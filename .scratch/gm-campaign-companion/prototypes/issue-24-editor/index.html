@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prep Vibe · Writing and linking prototype</title>
+  <link rel="stylesheet" href="editor.css">
+  <script defer src="sample.js"></script>
+  <script defer src="editor.js"></script>
+</head>
+<body data-variant="A">
+  <div class="workspace">
+    <header class="titlebar">
+      <div class="app-name">Prep Vibe <span>Prototype</span></div>
+      <span class="campaign">The Glass Station Files</span>
+      <div class="title-actions">
+        <button id="find" title="Find note (⌘⇧K)">Find note <kbd>⌘⇧K</kbd></button>
+        <button id="show-trial" aria-controls="trial" aria-expanded="false">Trial guide</button>
+      </div>
+    </header>
+    <div class="workarea">
+      <aside class="notes" aria-label="Campaign notes">
+        <h2>Campaign notes</h2>
+        <nav id="notes-list" aria-label="Notes"></nav>
+      </aside>
+      <main class="document">
+        <div class="toolbar" aria-label="Editor controls">
+          <button id="back" title="Return to writing (⌘⇧↵)" disabled>← Back</button>
+          <div class="toolbar-group" aria-label="Inline formatting">
+            <button id="bold" title="Bold (⌘B)" aria-label="Bold"><strong>B</strong></button>
+            <button id="italic" title="Italic (⌘I)" aria-label="Italic"><em>I</em></button>
+            <button id="link" title="Insert link (⌘K)">Link</button>
+          </div>
+          <button id="source-toggle" title="Switch source view (⌘⇧M)" aria-pressed="false">Markdown source</button>
+        </div>
+        <div id="panes" class="panes">
+          <section id="paper" class="paper" aria-label="Note editor">
+            <div class="page">
+              <p id="note-path" class="note-path"></p>
+              <h1 id="note-title"></h1>
+              <div id="blocks"></div>
+              <button id="add" class="add">+ Paragraph</button>
+            </div>
+          </section>
+          <section id="preview" class="paper preview" aria-label="Live formatted preview" hidden>
+            <div class="page" id="preview-content"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <footer class="status">
+      <span id="state" aria-live="polite"></span>
+      <span id="feedback" aria-live="polite"></span>
+      <span class="keys">Follow <kbd>⌘↵</kbd> · Back <kbd>⌘⇧↵</kbd></span>
+    </footer>
+  </div>
+
+  <div class="switcher" aria-label="Prototype variant">
+    <button id="prev" aria-label="Previous variant">←</button>
+    <select id="variant" aria-label="Editor variant">
+      <option value="A">A · Inline editor</option>
+      <option value="B">B · Side-by-side source</option>
+      <option value="C">C · Focused paragraph</option>
+    </select>
+    <button id="next" aria-label="Next variant">→</button>
+  </div>
+
+  <dialog id="picker" aria-labelledby="picker-title">
+    <form method="dialog" class="picker-heading">
+      <h2 id="picker-title"></h2>
+      <button type="button" id="cancel-picker" aria-label="Close note picker">Esc</button>
+    </form>
+    <input id="query" type="search" role="combobox" aria-label="Search notes" aria-controls="results" aria-expanded="true" autocomplete="off">
+    <div id="results" role="listbox" aria-label="Matching notes"></div>
+    <p class="picker-help"><kbd>↑</kbd> <kbd>↓</kbd> Choose <kbd>↵</kbd> Select <kbd>Esc</kbd> Resume writing</p>
+  </dialog>
+
+  <aside id="trial" aria-labelledby="trial-title" hidden>
+    <div class="trial-heading">
+      <h2 id="trial-title">Writing trial</h2>
+      <button id="hide-trial" aria-label="Close trial guide">×</button>
+    </div>
+    <ol>
+      <li>Continue the opening beat. Type “The recording says their names.”</li>
+      <li>Select “their names”, press <kbd>⌘B</kbd>, then use <kbd>⌘⇧M</kbd> to inspect and leave source.</li>
+      <li>Use <kbd>⌘K</kbd> to find <strong>The Relay Gallery</strong> or create <strong>Voice Archive</strong>. Press <kbd>↵</kbd> to insert the link.</li>
+      <li>Use <kbd>⌘↵</kbd> to follow the link. Add a line to the destination, then press <kbd>⌘⇧↵</kbd>.</li>
+      <li>Keep typing. Check that the paragraph, caret, view, and scroll position came back. Repeat with another variant.</li>
+    </ol>
+    <button id="reset">Reset sample</button>
+  </aside>
+</body>
+</html>
