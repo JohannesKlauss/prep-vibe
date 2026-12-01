@@ -29,13 +29,13 @@ The file also opens directly in a browser. Use the bottom switcher or add `?vari
 
 Record which layout you would use for real prep, where you reached for the mouse, and whether you had to look for your place or fix the text after a return. Reset before trying the next layout. The status line shows the note, view, paragraph, caret or selection in Markdown, and Back history depth.
 
-## Evidence and candidate spec
+## Trial result and spec direction
 
-The keyboard trial passed in Chromium and WebKit across the three layouts with both a newly created note and an existing note. It verified continued typing at the restored caret, source inspection, lookup, cancellation, and following existing wikilinks. A separate offline Chromium run restored a nonzero scroll position and keyboard focus in the inline variant. The GM's preference and native Mac shortcut behavior still need the hands-on trial.
+The GM chose **A · Inline editor** for real drafting. Carry forward the continuous formatted canvas, campaign notes rail, and one-shortcut access to Markdown source. **B** and **C** remain archived as comparison layouts.
 
-Start the GM trial in **A**. Its default matches the roadmap’s continuous formatted-writing direction and keeps source one shortcut away. **B** exposes the cost and benefit of a persistent preview. **C** tests whether a quieter window is worth showing raw source inside the active paragraph. The order is a recommendation for the trial. The GM chooses what to carry forward.
+The keyboard trial passed in Chromium and WebKit across the three layouts with both a newly created note and an existing note. It verified continued typing at the restored caret, source inspection, lookup, cancellation, and following existing wikilinks. A separate offline Chromium run restored a nonzero scroll position and keyboard focus in the inline variant. Native Mac shortcut behavior still needs implementation-level verification.
 
-Candidate behaviors to carry forward once confirmed:
+Carry these exercised behaviors into the spec.
 
 - Keep link insertion and quick lookup distinct. Insertion leaves the GM in the draft and creates a note only when the GM chooses **Create**. Quick lookup opens the note without changing the draft.
 - Use one Markdown model across formatted and source views. Keep the selection and writing position during a mode switch.
