@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prep Vibe #24 · Writing and linking</title>
+  <style>
+/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio, geometry.
+   Put this @layer first; product CSS outside the layer wins ordinary layout rules.
+   Native hidden and closed-dialog states take precedence over component display rules. */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  dialog:not([open]) { display: none !important; }
+
+  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
+
+  .od-stack   { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
+  .od-row     { display: flex; align-items: center; gap: var(--od-gap, 8px); }
+  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
+  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
+  .od-fill    { flex: 1 1 0; min-width: 0; }
+  .od-fixed   { flex: none; }
+  .od-grid    { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
+
+  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
+  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
+  .od-tile { display: grid; grid-template-rows: auto 1fr; }
+  :where(.od-tile) > :where(*) { display: block; }
+
+  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
+  .od-media-cover { width: 100%; height: 100%; object-fit: cover; }
+
+  .od-icon { display: inline-block; inline-size: var(--od-icon-size, 1em); block-size: var(--od-icon-size, 1em); flex: none; }
+
+  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .od-clamp-2, .od-clamp-3 { -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .od-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; }
+  .od-clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; }
+  .od-lines-2 { min-height: calc(2 * 1.4em); }
+
+  .od-nowrap  { white-space: nowrap; }
+  .od-keep    { word-break: keep-all; overflow-wrap: anywhere; }
+
+  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+
+  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+             padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
+  .od-rail::-webkit-scrollbar { display: none; }
+  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
+  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
+
+  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
+  .od-touch  { min-width: 44px; min-height: 44px; }
+}
+:root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* /OD-LAYOUT-PRIMITIVES v1 */
+  </style>
+  <link rel="stylesheet" href="styles.css">
+  <script src="editor.js" defer></script>
+</head>
+<body>
+  <svg class="od-icon symbol-bank" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C9.5 4.7 6.1 4.2 3.5 5.2v13c2.6-1 6-.5 8.5 1.3 2.5-1.8 5.9-2.3 8.5-1.3v-13c-2.6-1-6-.5-8.5 1.3Zm0 0v13"/></symbol>
+    <symbol id="i-write" viewBox="0 0 24 24"><path d="m15.5 5.5 3 3M5 19l4.4-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L5 19Z"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2.5-13-3 16"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.8"/><path d="m15 15 4.5 4.5"/></symbol>
+    <symbol id="i-follow" viewBox="0 0 24 24"><path d="M6 17 17 6M8 6h9v9"/></symbol>
+    <symbol id="i-return" viewBox="0 0 24 24"><path d="M5 10h10.5a3.5 3.5 0 0 1 0 7H13M9 6l-4 4 4 4"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M9 5v14m6-14v14"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H5m6-6-6 6 6 6"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a1.5 1.5 0 0 1 1.5-1.5h5l2 2h7a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5Z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 4h8l4 4v12H6zM14 4v5h4M9 13h6m-6 3.5h6"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14l4-4m-5.8 5.8-1 1a3 3 0 0 1-4.2-4.3l3.5-3.5a3 3 0 0 1 4.3 0m2.4 6a3 3 0 0 0 4.3 0l3.5-3.5a3 3 0 0 0-4.2-4.3l-1 1"/></symbol>
+    <symbol id="i-bold" viewBox="0 0 24 24"><path d="M7.5 5h5.3a3.4 3.4 0 0 1 0 6.8H7.5m0-6.8v14h6.2a3.6 3.6 0 0 0 0-7.2H7.5"/></symbol>
+    <symbol id="i-italic" viewBox="0 0 24 24"><path d="M12 5h7M5 19h7m3-14L9 19"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1M7 14h.1m3.3 0h6.5"/></symbol>
+    <symbol id="i-offline" viewBox="0 0 24 24"><path d="M5 17h14v4H5zm2-3 5-10 5 10M8 18.9h.1"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M9 5v14"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3.5 19h17L12 4Zm0 5v4m0 3h.01"/></symbol>
+  </svg>
+
+  <main class="board">
+    <header class="board-header">
+      <div class="board-meta od-row">
+        <div class="board-brand od-row">
+          <span class="brand-mark"><svg class="od-icon" aria-hidden="true"><use href="#i-book"/></svg></span>
+          <span>Prep Vibe</span>
+        </div>
+        <span class="issue">Issue #24</span>
+        <span class="prototype-label"><span aria-hidden="true"></span>Throwaway prototype</span>
+      </div>
+      <h1>What makes the editor feel right for writing and linking?</h1>
+    </header>
+
+    <nav class="stages" aria-label="Jump to a stage">
+      <button type="button" data-stage="write" aria-current="step"><svg class="od-icon" aria-hidden="true"><use href="#i-write"/></svg><span>Write &amp; format</span></button>
+      <button type="button" data-stage="source"><svg class="od-icon" aria-hidden="true"><use href="#i-code"/></svg><span>Inspect Markdown</span></button>
+      <button type="button" data-stage="picker"><svg class="od-icon" aria-hidden="true"><use href="#i-search"/></svg><span>Find or create</span></button>
+      <button type="button" data-stage="follow"><svg class="od-icon" aria-hidden="true"><use href="#i-follow"/></svg><span>Follow a link</span></button>
+      <button type="button" data-stage="return"><svg class="od-icon" aria-hidden="true"><use href="#i-return"/></svg><span>Return to writing</span></button>
+      <button type="button" data-stage="compare"><svg class="od-icon" aria-hidden="true"><use href="#i-layout"/></svg><span>Compare layouts</span></button>
+    </nav>
+
+    <section class="workbench" id="workbench" aria-label="Campaign editor">
+      <header class="window-head od-row">
+        <div class="traffic od-row" aria-hidden="true"><i></i><i></i><i></i></div>
+        <button type="button" class="window-back icon-button" data-command="return" aria-label="Return to previous note" title="Return to previous note (⌘⇧↵)" disabled><svg class="od-icon" aria-hidden="true"><use href="#i-back"/></svg></button>
+        <div class="window-title od-row">
+          <span>The Glass Station Files</span>
+          <svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+          <span class="window-note" id="window-note">Signal at Glass Station</span>
+        </div>
+        <button type="button" class="lookup od-row" data-command="lookup"><svg class="od-icon" aria-hidden="true"><use href="#i-search"/></svg><span>Quick lookup</span><kbd>⌘⇧K</kbd></button>
+      </header>
+
+      <div class="workspace" id="workspace">
+        <aside class="notes-rail od-scroll" id="notes-rail" aria-label="Campaign notes">
+          <div class="rail-heading od-row"><span>Campaign notes</span><button type="button" class="icon-button" data-command="new-note" aria-label="Create a note" title="Create a note"><svg class="od-icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+          <div id="note-tree">
+            <div class="tree-group"><button class="folder od-row" type="button" aria-expanded="true"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="od-icon" aria-hidden="true"><use href="#i-folder"/></svg>Sessions</button><button class="tree-note od-row" type="button" aria-current="page"><svg class="od-icon" aria-hidden="true"><use href="#i-file"/></svg><span>Signal at Glass Station</span></button></div>
+            <div class="tree-group"><button class="folder od-row" type="button" aria-expanded="true"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="od-icon" aria-hidden="true"><use href="#i-folder"/></svg>NPCs</button><button class="tree-note od-row" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-file"/></svg><span>Relay Custodian</span></button></div>
+            <div class="tree-group"><button class="folder od-row" type="button" aria-expanded="true"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="od-icon" aria-hidden="true"><use href="#i-folder"/></svg>Rooms</button><button class="tree-note od-row" type="button"><svg class="od-icon" aria-hidden="true"><use href="#i-file"/></svg><span>The Relay Gallery</span></button></div>
+            <div class="tree-group"><button class="folder od-row" type="button" aria-expanded="false"><svg class="od-icon" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="od-icon" aria-hidden="true"><use href="#i-folder"/></svg>Notes</button></div>
+          </div>
+          <div class="rail-foot od-row"><svg class="od-icon" aria-hidden="true"><use href="#i-offline"/></svg>Local workspace</div>
+        </aside>
+
+        <div class="editor-area od-screen">
+          <div class="editor-tools od-row" role="group" aria-label="Editor controls">
+            <div class="mode-switch od-row" role="group" aria-label="Editor mode">
+              <button type="button" data-command="write-mode" aria-pressed="true">Write</button>
+              <button type="button" data-command="source-mode" aria-pressed="false" title="Markdown source (⌘⇧M)">Markdown</button>
+            </div>
+            <div class="format-tools od-row" role="group" aria-label="Formatting">
+              <button type="button" class="icon-button" data-command="bold" aria-pressed="true" aria-label="Bold (⌘B)" title="Bold (⌘B)"><svg class="od-icon" aria-hidden="true"><use href="#i-bold"/></svg></button>
+              <button type="button" class="icon-button" data-command="italic" aria-pressed="false" aria-label="Italic (⌘I)" title="Italic (⌘I)"><svg class="od-icon" aria-hidden="true"><use href="#i-italic"/></svg></button>
+              <button type="button" class="insert-button od-row" data-command="insert" title="Insert link (⌘K)"><svg class="od-icon" aria-hidden="true"><use href="#i-link"/></svg><span>Insert link</span></button>
+              <button type="button" class="icon-button contextual-follow" data-command="follow" aria-label="Follow link (⌘↵)" title="Follow link (⌘↵)" disabled><svg class="od-icon" aria-hidden="true"><use href="#i-follow"/></svg></button>
+            </div>
+            <span class="editor-mode-label od-row" id="editor-mode-label"><svg class="od-icon" aria-hidden="true"><use href="#i-panel"/></svg>Inline editor</span>
+          </div>
+
+          <div class="editor-content" id="editor-content">
+            <div class="writing-scroll od-scroll" id="writing-scroll">
+              <article class="paper">
+                <div class="paper-path od-row"><svg class="od-icon" aria-hidden="true"><use href="#i-file"/></svg><span>Sessions/Signal at Glass Station.md</span></div>
+                <h2>Signal at Glass Station</h2>
+                <p>The relay repeats a status report from a sealed gallery. Ask each character what they expect the station to have saved for them.</p>
+                <h3>Opening Beat</h3>
+                <p>The dock lights return in pairs. The custodian greets the crew over a speaker but does not open the gallery door.</p>
+                <p>The recording says <strong class="preset-selection">their names</strong>.</p>
+                <div class="references"><span>Linked note</span><p><a class="note-link" href="#relay-custodian">Relay Custodian</a></p></div>
+              </article>
+            </div>
+          </div>
+
+          <footer class="app-status od-row">
+            <span class="status-text" id="editor-status" aria-live="polite">Opening Beat · 11 characters selected</span>
+            <span class="status-offline od-row"><span class="online-dot" aria-hidden="true"></span>Offline</span>
+            <span class="file-type">Markdown</span>
+          </footer>
+        </div>
+      </div>
+    </section>
+
+    <section class="comparison" id="comparison" aria-label="Compare editor arrangements" hidden></section>
+
+    <footer class="board-footer">
+      <div class="stage-guide od-row" id="stage-guide">
+        <span class="guide-key od-row"><kbd>⌘B</kbd><span>Bold</span></span>
+        <span class="guide-key od-row"><kbd>⌘I</kbd><span>Italic</span></span>
+        <span class="guide-key od-row"><kbd>⌘K</kbd><span>Insert link</span></span>
+      </div>
+      <details class="shortcut-help">
+        <summary><svg class="od-icon" aria-hidden="true"><use href="#i-keyboard"/></svg>Keyboard shortcuts<svg class="od-icon help-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <dl>
+          <div><dt>Bold</dt><dd><kbd>⌘B</kbd></dd></div>
+          <div><dt>Italic</dt><dd><kbd>⌘I</kbd></dd></div>
+          <div><dt>Markdown source</dt><dd><kbd>⌘⇧M</kbd></dd></div>
+          <div><dt>Insert link</dt><dd><kbd>⌘K</kbd></dd></div>
+          <div><dt>Quick lookup</dt><dd><kbd>⌘⇧K</kbd></dd></div>
+          <div><dt>Follow link</dt><dd><kbd>⌘↵</kbd></dd></div>
+          <div><dt>Return to previous note</dt><dd><kbd>⌘⇧↵</kbd></dd></div>
+          <div><dt>Cancel picker and restore selection</dt><dd><kbd>Esc</kbd></dd></div>
+        </dl>
+      </details>
+    </footer>
+  </main>
+
+  <dialog id="picker" class="picker" aria-labelledby="picker-title">
+    <div class="picker-head od-row">
+      <label id="picker-title" for="picker-search">Insert link</label>
+      <button type="button" class="picker-close" data-command="dismiss-picker" aria-label="Cancel picker"><kbd>Esc</kbd></button>
+    </div>
+    <div class="picker-input od-row">
+      <svg class="od-icon" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="picker-search" type="text" role="combobox" aria-controls="picker-results" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="picker-body">
+      <p class="picker-result-label" id="picker-label" role="status">Matching notes</p>
+      <div id="picker-results" role="listbox" aria-label="Note results"></div>
+    </div>
+    <footer class="picker-foot od-row">
+      <span class="guide-key od-row"><kbd>↑</kbd><kbd>↓</kbd><span>Choose</span></span>
+      <span class="guide-key od-row"><kbd>↵</kbd><span id="picker-action">Insert</span></span>
+      <span class="guide-key od-row"><kbd>Esc</kbd><span>Cancel</span></span>
+    </footer>
+  </dialog>
+</body>
+</html>

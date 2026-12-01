@@ -12,6 +12,8 @@ open .scratch/gm-campaign-companion/prototypes/issue-24-editor/index.html
 
 The file also opens directly in a browser. Use the bottom switcher or add `?variant=A`, `?variant=B`, or `?variant=C` to the URL. Open `writing-flow.tldr` with **File → Open** in tldraw to edit the wireflow. The `.tldr` file passed the [tldraw import parser](https://github.com/tldraw/tldraw/blob/main/packages/tldraw/src/lib/utils/tldr/file.ts).
 
+The [six-stage screen board](screens/index.html) was generated with Local Codex in the installed app. It opens offline and shows the same writing loop and all three layouts. Use the editor prototype above for the trial.
+
 | Layout | What it puts in front of the GM | What to watch for |
 | --- | --- | --- |
 | A · Inline editor | Formatted writing canvas and a campaign note rail. | Can the GM write without thinking about markup and still find related notes? |
