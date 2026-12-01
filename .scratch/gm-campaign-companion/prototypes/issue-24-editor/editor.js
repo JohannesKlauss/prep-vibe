@@ -566,7 +566,7 @@ function syncMention(field, data) {
   const { index, start, end } = cursor;
   const text = note().blocks[index];
   if (data === '@' && start === end && text[start - 1] === '@' &&
-      (start === 1 || /[\s([{'“‘*_]/.test(text[start - 2]))) {
+      (start === 1 || /[\s([{'“‘*_.,!?;:]/.test(text[start - 2]))) {
     beginMention(field, index, start - 1, start);
     return;
   }

@@ -1129,7 +1129,7 @@ content.addEventListener("beforeinput", event => {
     const selection = safePlace(capturePlace());
     const block = note().blocks.find(item => item.id === selection.id);
     const before = inlineRuns(block.raw).map(run => run.text).join("").slice(0, selection.start);
-    if (!before || /[\s([{'“‘*_]$/.test(before)) {
+    if (!before || /[\s([{'“‘*_.,!?;:]$/.test(before)) {
       event.preventDefault();
       pendingMarks = null;
       openPicker("insert", "", false, true);
