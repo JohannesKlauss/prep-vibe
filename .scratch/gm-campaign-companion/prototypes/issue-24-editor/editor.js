@@ -244,6 +244,7 @@ function drawPreview() {
 }
 
 function draw() {
+  closeMention();
   document.body.dataset.variant = variant;
   $('variant').value = variant;
   $('note-title').textContent = note().title;
@@ -403,26 +404,218 @@ function follow() {
   else say('Linked note could not be found');
 }
 
-function showPicker(kind) {
-  command = { kind, from: snapshot() };
-  $('picker-title').textContent = kind === 'link' ? 'Link a note' : 'Find a note';
-  const { index, start, end } = command.from.cursor;
-  const picked = note().blocks[index].slice(start, end).replace(/[*`]/g, '');
-  query.value = kind === 'link' && picked ? picked : '';
+const mentionPanel = $('mention');
+const mentionResults = $('mention-results');
+const noteTypes = [
+  { title: 'NPC', folder: 'NPCs', summary: 'Role, wants, and notes', sections: ['## At a glance', '**Role:** ', '**Wants:** ', '## Notes', ''] },
+  { title: 'Location', folder: 'Rooms', summary: 'First impression, features, and complications', sections: ['## First impression', '', '## Features', '', '## Complications', ''] },
+  { title: 'General note', folder: 'Notes', summary: 'Blank Markdown note', sections: [''] },
+];
+
+let mention;
+
+function noteMatches(term) {
+  const query = slug(term);
+  const words = query.split(/\s+/).filter(Boolean);
+  return [...notes.values()]
+    .filter((item) => words.every((word) => slug(`${item.title} ${item.path}`).includes(word)))
+    .sort((a, b) => Number(slug(b.title) === query) - Number(slug(a.title) === query));
+}
+
+function closeMention() {
+  if (!mention) return;
+  for (const attribute of ['aria-controls', 'aria-autocomplete', 'aria-activedescendant']) {
+    mention.field.removeAttribute(attribute);
+  }
+  mentionPanel.hidden = true;
+  mention = null;
+}
+
+function sourceCaretRect(field, index) {
+  const box = field.getBoundingClientRect();
+  const style = getComputedStyle(field);
+  const mirror = document.createElement('div');
+  for (const property of [
+    'border', 'padding', 'font', 'letterSpacing', 'wordSpacing', 'lineHeight', 'tabSize', 'textAlign',
+  ]) mirror.style[property] = style[property];
+  Object.assign(mirror.style, {
+    position: 'fixed', visibility: 'hidden', boxSizing: 'border-box', whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word', left: `${box.left - field.scrollLeft}px`,
+    top: `${box.top - field.scrollTop}px`, width: `${box.width}px`,
+  });
+  const point = document.createElement('span');
+  point.textContent = field.value.slice(index) || '\u200b';
+  mirror.append(field.value.slice(0, index), point);
+  document.body.append(mirror);
+  const rect = point.getClientRects()[0];
+  mirror.remove();
+  return rect;
+}
+
+function positionMention() {
+  if (!mention) return;
+  const { field, start } = mention;
+  let rect;
+  if (field instanceof HTMLTextAreaElement) {
+    rect = sourceCaretRect(field, start);
+  } else {
+    const range = document.createRange();
+    range.setStart(...locate(field, start));
+    range.collapse(true);
+    rect = range.getBoundingClientRect();
+  }
+  const fieldRect = field.getBoundingClientRect();
+  const viewport = paper.getBoundingClientRect();
+  const x = rect?.height ? rect.left : fieldRect.left;
+  const anchor = rect?.height ? rect : fieldRect;
+  if (anchor.top < viewport.top - 2 || anchor.bottom > viewport.bottom + 2) {
+    mentionPanel.hidden = true;
+    return;
+  }
+  mentionPanel.hidden = false;
+  const below = window.innerHeight - anchor.bottom - 16;
+  const above = anchor.top - 16;
+  const atTop = below < Math.min(mentionPanel.offsetHeight, 180) && above > below;
+  mentionResults.style.maxHeight = `${Math.max(46, Math.min(300, (atTop ? above : below) - 48))}px`;
+  mentionPanel.style.left = `${Math.max(10, Math.min(x, window.innerWidth - mentionPanel.offsetWidth - 10))}px`;
+  mentionPanel.style.top = `${atTop ? anchor.top - mentionPanel.offsetHeight - 6 : anchor.bottom + 6}px`;
+}
+
+function optionGroup(label, start, end) {
+  const group = document.createElement('div');
+  group.className = 'result-group';
+  group.role = 'group';
+  group.setAttribute('aria-label', label);
+  const heading = document.createElement('p');
+  heading.className = 'result-group-label';
+  heading.textContent = label;
+  heading.setAttribute('role', 'presentation');
+  group.append(heading);
+  for (let index = start; index < end; index++) {
+    const item = mention.options[index];
+    const row = document.createElement('div');
+    row.className = 'result';
+    row.role = 'option';
+    row.id = `mention-option-${index}`;
+    row.dataset.mentionIndex = index;
+    const name = document.createElement('span');
+    name.textContent = item.type?.title ?? item.title;
+    const detail = document.createElement('small');
+    detail.textContent = item.type?.summary ?? item.path.split('/')[0];
+    if (item.type) {
+      row.setAttribute('aria-label', `Create ${item.title} as ${item.type.title}`);
+      detail.className = 'note-type';
+    }
+    row.append(name, detail);
+    group.append(row);
+  }
+  return group;
+}
+
+function markMentionOption() {
+  for (const row of mentionResults.querySelectorAll('[data-mention-index]')) {
+    row.setAttribute('aria-selected', String(Number(row.dataset.mentionIndex) === mention.selected));
+  }
+  if (mention.selected < 0) {
+    mention.field.removeAttribute('aria-activedescendant');
+    return;
+  }
+  const selected = $(`mention-option-${mention.selected}`);
+  mention.field.setAttribute('aria-activedescendant', selected.id);
+  if (selected.offsetTop < mentionResults.scrollTop) mentionResults.scrollTop = selected.offsetTop;
+  const bottom = selected.offsetTop + selected.offsetHeight;
+  if (bottom > mentionResults.scrollTop + mentionResults.clientHeight) {
+    mentionResults.scrollTop = bottom - mentionResults.clientHeight;
+  }
+}
+
+function updateMentionResults() {
+  const title = mention.query.trim();
+  const matches = noteMatches(title).slice(0, 5);
+  const canCreate = title && !/[\\/:*?"<>|[\]()]/.test(title)
+    && ![...notes.values()].some((item) => slug(item.title) === slug(title));
+  const options = canCreate ? noteTypes.map((type) => ({
+    type, title, path: `${type.folder}/${title}.md`,
+  })) : [];
+  mention.options = [...matches, ...options];
+  mention.selected = matches.length ? 0 : -1;
+  mentionResults.style.maxHeight = '';
+  mentionResults.replaceChildren();
+  if (matches.length) mentionResults.append(optionGroup('Link an existing note', 0, matches.length));
+  if (options.length) mentionResults.append(optionGroup(`Create “${title}” as`, matches.length, mention.options.length));
+  if (!mention.options.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-results';
+    empty.textContent = 'No matching notes.';
+    mentionResults.append(empty);
+  }
+  mentionResults.scrollTop = 0;
+  positionMention();
+  markMentionOption();
+}
+
+function beginMention(field, index, start, end) {
+  closeMention();
+  mention = { field, index, start, end, query: '', options: [], selected: -1 };
+  field.setAttribute('aria-controls', mentionResults.id);
+  field.setAttribute('aria-autocomplete', 'list');
+  updateMentionResults();
+}
+
+function syncMention(field, data) {
+  const { index, start, end } = cursor;
+  const text = note().blocks[index];
+  if (data === '@' && start === end && text[start - 1] === '@' &&
+      (start === 1 || /[\s([{'“‘*_]/.test(text[start - 2]))) {
+    beginMention(field, index, start - 1, start);
+    return;
+  }
+  if (!mention) return;
+  if (field !== mention.field || start !== end || start <= mention.start || text[mention.start] !== '@') {
+    closeMention();
+    return;
+  }
+  mention.query = text.slice(mention.start + 1, start);
+  mention.end = start;
+  if (/[@\n]/.test(mention.query)) {
+    closeMention();
+    return;
+  }
+  updateMentionResults();
+}
+
+function insertMention(index = mention.selected) {
+  const item = mention.options[index];
+  if (!item) {
+    if (mention.options.length) say('Choose a note type to create');
+    return;
+  }
+  const selection = offset(mention.index, mention.start, mention.end);
+  if (item.type) notes.set(item.path, { title: item.title, path: item.path, blocks: [...item.type.sections] });
+  closeMention();
+  replaceSelection(`[${item.title}](${relativeLink(item.path)})`, selection);
+  say(item.type ? `Created and linked ${item.title} as ${item.type.title}` : `Linked ${item.title}`);
+}
+
+function startMention() {
+  const selection = readCursor();
+  replaceSelection('@', selection);
+  beginMention(activeBlock(), selection.index, selection.start, selection.start + 1);
+}
+
+
+function showPicker() {
+  closeMention();
+  command = { from: snapshot() };
+  query.value = '';
   picker.showModal();
   drawChoices(true);
   query.focus();
-  query.select();
 }
 
 function drawChoices(resetChoice = false) {
   if (!command) return;
-  const term = slug(query.value);
-  const matches = Array.from(notes.values()).filter((item) => slug(`${item.title} ${item.path}`).includes(term));
-  const allowCreate = command.kind === 'link' && term && !notes.has(`Notes/${query.value.trim()}.md`)
-    && !matches.some((item) => slug(item.title) === term) && !/[\\/:*?"<>|[\]()]/.test(query.value);
-  choices = matches.map((item) => ({ name: item.title, path: item.path }));
-  if (allowCreate) choices.push({ name: `Create “${query.value.trim()}”`, create: query.value.trim() });
+  choices = noteMatches(query.value);
   if (resetChoice) choiceIndex = 0;
   $('results').replaceChildren(...choices.map((item, index) => {
     const element = document.createElement('div');
@@ -432,8 +625,8 @@ function drawChoices(resetChoice = false) {
     element.dataset.choice = index;
     element.setAttribute('aria-selected', String(index === choiceIndex));
     const detail = document.createElement('small');
-    detail.textContent = item.path ?? 'New note';
-    element.append(item.name, detail);
+    detail.textContent = item.path;
+    element.append(item.title, detail);
     return element;
   }));
   if (choices.length) {
@@ -451,21 +644,24 @@ function drawChoices(resetChoice = false) {
 
 function choose(item) {
   if (!item) return;
-  const { kind, from } = command;
+  const { from } = command;
   command = null;
   picker.close();
-  if (kind === 'find') {
-    openNote(item.path, from);
-    return;
-  }
-  const target = item.path ?? `Notes/${item.create}.md`;
-  if (item.create) notes.set(target, { title: item.create, path: target, blocks: [''] });
-  const { index, start, end } = from.cursor;
-  const selection = note().blocks[index].slice(start, end).replace(/[*`]/g, '');
-  const label = selection && !/[\]\n]/.test(selection) ? selection : notes.get(target).title;
-  replaceSelection(`[${label}](${relativeLink(target)})`, from.cursor);
-  say(item.create ? `Created and linked ${item.create}` : `Linked ${notes.get(target).title}`);
+  openNote(item.path, from);
 }
+
+mentionPanel.addEventListener('mousedown', (event) => {
+  if (event.target.closest('[data-mention-index]')) event.preventDefault();
+});
+mentionPanel.addEventListener('click', (event) => {
+  const item = event.target.closest('[data-mention-index]');
+  if (item && mention) insertMention(Number(item.dataset.mentionIndex));
+});
+document.addEventListener('pointerdown', (event) => {
+  if (mention && !mentionPanel.contains(event.target) && !(event.target === mention.field)) closeMention();
+});
+paper.addEventListener('scroll', positionMention);
+window.addEventListener('resize', positionMention);
 
 $('blocks').addEventListener('focusin', (event) => {
   const element = event.target;
@@ -481,12 +677,14 @@ $('blocks').addEventListener('input', (event) => {
   const index = Number(field.dataset.block);
   note().blocks[index] = field instanceof HTMLTextAreaElement ? field.value : serialize(field);
   cursor = readCursor(field);
+  if (!event.isComposing) syncMention(field, event.data);
   drawPreview();
   showState();
 });
 
 $('blocks').addEventListener('focusout', (event) => {
   const field = event.target;
+  if (field === mention?.field) closeMention();
   if (!field.matches('.editable[contenteditable]') || !field.isConnected) return;
   const markdown = serialize(field);
   field.replaceChildren();
@@ -496,6 +694,9 @@ $('blocks').addEventListener('focusout', (event) => {
 document.addEventListener('selectionchange', () => {
   if (!document.activeElement?.matches('.block.editable')) return;
   cursor = readCursor();
+  if (mention && (cursor.index !== mention.index || cursor.start !== mention.end || cursor.end !== mention.end)) {
+    closeMention();
+  }
   showState();
 });
 
@@ -567,8 +768,8 @@ for (const id of ['bold', 'italic', 'source-toggle', 'link', 'add', 'find', 'bac
   });
 }
 
-$('find').onclick = () => showPicker('find');
-$('link').onclick = () => showPicker('link');
+$('find').onclick = showPicker;
+$('link').onclick = startMention;
 $('back').onclick = back;
 $('bold').onclick = () => format('**');
 $('italic').onclick = () => format('*');
@@ -594,13 +795,34 @@ document.addEventListener('keydown', (event) => {
   const edit = event.target.matches('.editable');
   const mod = event.metaKey || event.ctrlKey;
 
+  if (mention && edit && !mod && !event.altKey && !event.shiftKey) {
+    if (key === 'escape') {
+      event.preventDefault();
+      closeMention();
+      return;
+    }
+    if (key === 'enter' && mention.options.length) {
+      event.preventDefault();
+      insertMention();
+      return;
+    }
+    if (['arrowdown', 'arrowup'].includes(key) && mention.options.length) {
+      event.preventDefault();
+      const count = mention.options.length;
+      const next = mention.selected < 0 ? (key === 'arrowdown' ? 0 : count - 1)
+        : (mention.selected + (key === 'arrowdown' ? 1 : -1) + count) % count;
+      mention.selected = next;
+      markMentionOption();
+      return;
+    }
+    if (['enter', 'tab', 'arrowleft', 'arrowright'].includes(key)) closeMention();
+  }
   if (mod && !event.altKey) {
     const shortcut = event.shiftKey ? `shift+${key}` : key;
     const actions = {
       b: () => format('**'),
       i: () => format('*'),
-      k: () => showPicker('link'),
-      'shift+k': () => showPicker('find'),
+      'shift+k': showPicker,
       'shift+m': toggleSource,
       enter: follow,
       'shift+enter': back,

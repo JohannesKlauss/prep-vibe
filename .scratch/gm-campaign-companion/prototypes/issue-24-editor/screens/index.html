@@ -139,7 +139,7 @@
             <div class="format-tools od-row" role="group" aria-label="Formatting">
               <button type="button" class="icon-button" data-command="bold" aria-pressed="true" aria-label="Bold (⌘B)" title="Bold (⌘B)"><svg class="od-icon" aria-hidden="true"><use href="#i-bold"/></svg></button>
               <button type="button" class="icon-button" data-command="italic" aria-pressed="false" aria-label="Italic (⌘I)" title="Italic (⌘I)"><svg class="od-icon" aria-hidden="true"><use href="#i-italic"/></svg></button>
-              <button type="button" class="insert-button od-row" data-command="insert" title="Insert link (⌘K)"><svg class="od-icon" aria-hidden="true"><use href="#i-link"/></svg><span>Insert link</span></button>
+              <button type="button" class="insert-button od-row" data-command="insert" title="Type @ to link a note"><svg class="od-icon" aria-hidden="true"><use href="#i-link"/></svg><span>Insert link</span></button>
               <button type="button" class="icon-button contextual-follow" data-command="follow" aria-label="Follow link (⌘↵)" title="Follow link (⌘↵)" disabled><svg class="od-icon" aria-hidden="true"><use href="#i-follow"/></svg></button>
             </div>
             <span class="editor-mode-label od-row" id="editor-mode-label"><svg class="od-icon" aria-hidden="true"><use href="#i-panel"/></svg>Inline editor</span>
@@ -174,7 +174,7 @@
       <div class="stage-guide od-row" id="stage-guide">
         <span class="guide-key od-row"><kbd>⌘B</kbd><span>Bold</span></span>
         <span class="guide-key od-row"><kbd>⌘I</kbd><span>Italic</span></span>
-        <span class="guide-key od-row"><kbd>⌘K</kbd><span>Insert link</span></span>
+        <span class="guide-key od-row"><kbd>@</kbd><span>Insert link</span></span>
       </div>
       <details class="shortcut-help">
         <summary><svg class="od-icon" aria-hidden="true"><use href="#i-keyboard"/></svg>Keyboard shortcuts<svg class="od-icon help-chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
@@ -182,7 +182,7 @@
           <div><dt>Bold</dt><dd><kbd>⌘B</kbd></dd></div>
           <div><dt>Italic</dt><dd><kbd>⌘I</kbd></dd></div>
           <div><dt>Markdown source</dt><dd><kbd>⌘⇧M</kbd></dd></div>
-          <div><dt>Insert link</dt><dd><kbd>⌘K</kbd></dd></div>
+          <div><dt>Insert link</dt><dd><kbd>@</kbd></dd></div>
           <div><dt>Quick lookup</dt><dd><kbd>⌘⇧K</kbd></dd></div>
           <div><dt>Follow link</dt><dd><kbd>⌘↵</kbd></dd></div>
           <div><dt>Return to previous note</dt><dd><kbd>⌘⇧↵</kbd></dd></div>
@@ -198,6 +198,7 @@
       <button type="button" class="picker-close" data-command="dismiss-picker" aria-label="Cancel picker"><kbd>Esc</kbd></button>
     </div>
     <div class="picker-input od-row">
+      <span id="picker-prefix" aria-hidden="true"></span>
       <svg class="od-icon" aria-hidden="true"><use href="#i-search"/></svg>
       <input id="picker-search" type="text" role="combobox" aria-controls="picker-results" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false">
     </div>

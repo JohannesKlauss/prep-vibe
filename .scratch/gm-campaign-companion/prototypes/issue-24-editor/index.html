@@ -29,7 +29,7 @@
           <div class="toolbar-group" aria-label="Inline formatting">
             <button id="bold" title="Bold (⌘B)" aria-label="Bold"><strong>B</strong></button>
             <button id="italic" title="Italic (⌘I)" aria-label="Italic"><em>I</em></button>
-            <button id="link" title="Insert link (⌘K)">Link</button>
+            <button id="link" title="Type @ to link a note">Link <kbd>@</kbd></button>
           </div>
           <button id="source-toggle" title="Switch source view (⌘⇧M)" aria-pressed="false">Markdown source</button>
         </div>
@@ -65,9 +65,14 @@
     <button id="next" aria-label="Next variant">→</button>
   </div>
 
+  <div id="mention" aria-label="Link a note" hidden>
+    <div id="mention-results" role="listbox" aria-label="Link a note"></div>
+    <p class="picker-help"><kbd>↑</kbd> <kbd>↓</kbd> Choose <kbd>↵</kbd> Select <kbd>Esc</kbd> Dismiss</p>
+  </div>
+
   <dialog id="picker" aria-labelledby="picker-title">
     <form method="dialog" class="picker-heading">
-      <h2 id="picker-title"></h2>
+      <h2 id="picker-title">Find a note</h2>
       <button type="button" id="cancel-picker" aria-label="Close note picker">Esc</button>
     </form>
     <input id="query" type="search" role="combobox" aria-label="Search notes" aria-controls="results" aria-expanded="true" autocomplete="off">
@@ -83,7 +88,7 @@
     <ol>
       <li>Continue the opening beat. Type “The recording says their names.”</li>
       <li>Select “their names”, press <kbd>⌘B</kbd>, then use <kbd>⌘⇧M</kbd> to inspect and leave source.</li>
-      <li>Use <kbd>⌘K</kbd> to find <strong>The Relay Gallery</strong> or create <strong>Voice Archive</strong>. Press <kbd>↵</kbd> to insert the link.</li>
+      <li>Type <strong>@The Relay Gallery</strong> and press <kbd>↵</kbd> to link it. Try <strong>@Voice Archive</strong>, choose <strong>Location</strong> with the arrow keys, and press <kbd>↵</kbd> to create and link it.</li>
       <li>Use <kbd>⌘↵</kbd> to follow the link. Add a line to the destination, then press <kbd>⌘⇧↵</kbd>.</li>
       <li>Keep typing. Check that the paragraph, caret, view, and scroll position came back. Repeat with another variant.</li>
     </ol>

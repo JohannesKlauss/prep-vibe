@@ -3,7 +3,7 @@
 const sessionPath = "Sessions/Signal at Glass Station.md";
 const npcPath = "NPCs/Relay Custodian.md";
 const roomPath = "Rooms/The Relay Gallery.md";
-const voicePath = "Notes/Voice Archive.md";
+const voicePath = "Rooms/Voice Archive.md";
 const opening = "The relay repeats a status report from a sealed gallery. Ask each character what they expect the station to have saved for them.";
 const beat = "The dock lights return in pairs. The custodian greets the crew over a speaker but does not open the gallery door.";
 const addition = "The recording says **their names**.";
@@ -518,15 +518,15 @@ function keyLabel(key, title) {
 function renderGuide() {
   const hint = text => '<span class="guide-note">' + text + "</span>";
   const missingVoice = notes.has(voicePath) ? hint("Missing links keep their label and offer lookup.")
-    : '<span class="missing-guide od-row">Missing link example ' + inlineHtml("[[Notes/Voice Archive]]", sessionPath) + "</span>";
+    : '<span class="missing-guide od-row">Missing link example ' + inlineHtml("[[Rooms/Voice Archive]]", sessionPath) + "</span>";
   const guides = {
-    write: keyLabel("⌘B", "Bold") + keyLabel("⌘I", "Italic") + keyLabel("⌘K", "Insert link"),
+    write: keyLabel("⌘B", "Bold") + keyLabel("⌘I", "Italic") + keyLabel("@", "Link a note"),
     source: keyLabel("⌘⇧M", "Toggle Markdown source") + hint("Edits carry through to the rendered note."),
-    picker: keyLabel("⌘K", "Insert link") + keyLabel("⌘⇧K", "Quick lookup") + missingVoice,
+    picker: keyLabel("@", "Link a note") + keyLabel("⌘⇧K", "Quick lookup") + missingVoice,
     follow: keyLabel("⌘⇧↵", "Return to previous note") + hint("The back arrow returns to the saved writing position."),
     return: keyLabel("⌘↵", "Follow link") + hint("The green caret marks the restored writing position."),
     compare: comparing
-      ? keyLabel("⌘K", "Insert link") + keyLabel("⌘⇧K", "Quick lookup")
+      ? keyLabel("@", "Link a note") + keyLabel("⌘⇧K", "Quick lookup")
       : '<button type="button" class="guide-button od-row" data-command="all-layouts">' + icon("back") +
         'All layouts</button>' + keyLabel("⌘⇧M", "Toggle Markdown source")
   };
@@ -568,12 +568,7 @@ function clearFeedback() {
 }
 
 function makeVoice() {
-  if (!notes.has(voicePath)) {
-    notes.set(voicePath, { path: voicePath, title: "Voice Archive", blocks: [
-      { id: "voice-intro", type: "paragraph", raw: "" }
-    ] });
-    folded.delete("Notes");
-  }
+  if (!notes.has(voicePath)) createTypedNote(voicePath, "Voice Archive", noteTypes[1]);
 }
 
 function seedVoiceLink() {
@@ -584,7 +579,7 @@ function seedVoiceLink() {
   ));
   if (hasLink) return;
   const first = session.blocks.find(block => block.id === "opening") || session.blocks.find(block => block.type !== "heading");
-  first.raw += (first.raw ? " " : "") + "[Voice Archive](../Notes/Voice%20Archive.md)";
+  first.raw += (first.raw ? " " : "") + "[Voice Archive](../Rooms/Voice%20Archive.md)";
   delete session.source;
 }
 
@@ -628,8 +623,8 @@ function jump(next) {
   }
   presetSelection = next === "write";
   renderStageChrome();
-  renderEditor({ focus: next !== "picker" });
-  if (next === "picker") openPicker("insert", "Relay", true);
+  renderEditor({ focus: true });
+  if (next === "picker") openPicker("insert", demoName(), true);
 }
 
 function setSource(next) {
@@ -780,14 +775,86 @@ function insertLink(path, previous) {
   renderEditor({ focus: true, scroll: previous.scroll });
 }
 
-function openPicker(mode, query = "", demo = false) {
+const noteTypes = [
+  { title: "NPC", folder: "NPCs", summary: "Role, wants, and notes", sections: [
+    ["heading", "At a glance"], ["paragraph", "**Role:** "], ["paragraph", "**Wants:** "],
+    ["heading", "Notes"], ["paragraph", ""],
+  ] },
+  { title: "Location", folder: "Rooms", summary: "First impression, features, and complications", sections: [
+    ["heading", "First impression"], ["paragraph", ""], ["heading", "Features"], ["paragraph", ""],
+    ["heading", "Complications"], ["paragraph", ""],
+  ] },
+  { title: "General note", folder: "Notes", summary: "Blank Markdown note", sections: [["paragraph", ""]] },
+];
+
+function createTypedNote(path, title, type) {
+  notes.set(path, { path, title, blocks: type.sections.map(([kind, raw]) => ({ id: blockId(), type: kind, raw })) });
+  folded.delete(type.folder);
+}
+
+function anchorAtSelection() {
+  const active = document.activeElement;
+  if (active instanceof HTMLTextAreaElement && content.contains(active)) {
+    const field = active.getBoundingClientRect();
+    const style = getComputedStyle(active);
+    const mirror = document.createElement("div");
+    for (const key of ["font", "padding", "border", "letterSpacing", "lineHeight", "tabSize"]) mirror.style[key] = style[key];
+    Object.assign(mirror.style, {
+      position: "fixed", visibility: "hidden", boxSizing: "border-box", whiteSpace: "pre-wrap",
+      overflowWrap: "break-word", width: field.width + "px",
+      left: field.left - active.scrollLeft + "px", top: field.top - active.scrollTop + "px",
+    });
+    const text = document.createElement("span");
+    text.textContent = active.value.slice(active.selectionEnd) || "\u200b";
+    mirror.append(active.value.slice(0, active.selectionEnd), text);
+    document.body.append(mirror);
+    const rect = text.getClientRects()[0];
+    mirror.remove();
+    if (rect) return rect;
+  }
+  const selection = document.getSelection();
+  if (selection?.rangeCount && content.contains(selection.focusNode)) {
+    const point = selection.getRangeAt(0).cloneRange();
+    point.collapse(false);
+    const rect = point.getBoundingClientRect();
+    if (rect.height) return rect;
+  }
+  return (content.querySelector(".paper p[contenteditable]") || content).getBoundingClientRect();
+}
+
+function positionPicker() {
+  const anchor = pickerState?.anchor;
+  if (!anchor) return;
+  const left = Math.max(12, Math.min(anchor.left, window.innerWidth - picker.offsetWidth - 12));
+  const below = window.innerHeight - anchor.bottom - 18;
+  const above = anchor.top - 18;
+  const aboveCaret = picker.offsetHeight > below && above > below;
+  picker.style.maxHeight = Math.max(90, Math.min(aboveCaret ? above : below, 380)) + "px";
+  picker.style.left = left + "px";
+  picker.style.top = (aboveCaret ? anchor.top - picker.offsetHeight - 6 : anchor.bottom + 6) + "px";
+}
+
+function demoName() {
+  return notes.has(voicePath) ? "Dock Warden" : "Voice Archive";
+}
+
+function openPicker(mode, query = "", demo = false, typed = false) {
   if (picker.open || comparing) return;
   const previous = bookmark();
-  pickerState = { mode, previous, demo, index: 0, options: [] };
-  document.getElementById("picker-title").textContent = mode === "insert" ? "Insert link" : mode === "new" ? "Create note" : "Quick lookup";
+  const anchor = mode === "insert" ? anchorAtSelection() : null;
+  pickerState = { mode, previous, demo, typed, anchor, index: -1, options: [] };
+  picker.dataset.mode = mode;
+  picker.style.maxHeight = "";
+  document.getElementById("picker-prefix").textContent = mode === "insert" ? "@" : "";
+  document.getElementById("picker-title").textContent = mode === "insert" ? "Link a note" : mode === "new" ? "Create note" : "Quick lookup";
   pickerSearch.value = query;
   updatePicker();
-  picker.showModal();
+  if (anchor) {
+    picker.show();
+    positionPicker();
+  } else {
+    picker.showModal();
+  }
   pickerSearch.setAttribute("aria-expanded", "true");
   pickerSearch.focus({ preventScroll: true });
   pickerSearch.setSelectionRange(query.length, query.length);
@@ -799,28 +866,35 @@ function updatePicker() {
   const needles = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = Array.from(notes.values()).filter(item => item.path !== notePath && needles.every(term =>
     (item.title + " " + item.path).toLowerCase().includes(term)
-  ));
-  const title = query.replace(/[\\/\[\]]/g, " ").replace(/\s+/g, " ").trim();
-  const possiblePath = title ? "Notes/" + title + ".md" : null;
-  const duplicate = possiblePath && Array.from(notes.values()).find(item => item.path.toLowerCase() === possiblePath.toLowerCase());
-  const canCreate = Boolean(possiblePath && !duplicate);
-  pickerState.options = matches.map(item => ({ title: item.title, path: item.path }));
-  if (!matches.length && canCreate) pickerState.options.push({ title, path: possiblePath, create: true });
-  pickerState.index = Math.min(pickerState.index, Math.max(0, pickerState.options.length - 1));
+  )).slice(0, 5);
+  const exact = [...notes.values()].some(item => item.title.toLowerCase() === query.toLowerCase());
+  const canCreate = pickerState.mode !== "lookup" && query && !exact && !/[\\/:*?"<>|[\]()]/.test(query);
+  const create = canCreate ? noteTypes.map(type => ({
+    title: query, path: type.folder + "/" + query + ".md", type,
+  })) : [];
+  pickerState.options = [...matches, ...create];
+  pickerState.index = matches.length ? 0 : -1;
+  const createHeading = "Create “" + query + "” as";
   document.getElementById("picker-label").textContent = matches.length
     ? "Matching notes"
-    : query ? "No matching notes" : "Type a note name";
+    : create.length ? createHeading
+      : query ? "No matching notes" : "Type a note name";
   pickerResults.innerHTML = pickerState.options.map((option, index) =>
+    (index === matches.length && index > 0 && create.length
+      ? '<p class="picker-result-label" role="presentation">' + escapeHtml(createHeading) + "</p>" : "") +
     '<div class="picker-option" id="option-' + index + '" role="option" data-option="' + index +
-    '" aria-selected="false">' + icon(option.create ? "plus" : "file") +
-    '<span class="od-field od-fill"><span class="option-title">' +
-    (option.create ? "Create " : "") + escapeHtml(option.title) +
-    '</span><span class="option-path">' + escapeHtml(option.path) + "</span></span></div>"
+    '" aria-selected="false"' + (option.type ? ' aria-label="Create ' + escapeHtml(option.title) + ' as ' + escapeHtml(option.type.title) + '"' : '') + '>' + icon(option.type ? "plus" : "file") +
+    '<span class="od-fill"><span class="option-title">' +
+    escapeHtml(option.type?.title ?? option.title) +
+    '</span>' + (option.type ? "" : '<span class="option-path">' + escapeHtml(option.path) + "</span>") + '</span>' +
+    (option.type ? '<span class="option-type">' + escapeHtml(option.type.summary) + '</span>' : "") + "</div>"
   ).join("");
   demoQuery.hidden = !pickerState.demo;
-  demoQuery.textContent = query.toLowerCase() === "voice archive" ? "Try Relay" : "Try Voice Archive";
+  demoQuery.textContent = query.toLowerCase() === "relay" ? "Try a new name" : "Try an existing note";
   markPickerOption();
+  if (picker.open) positionPicker();
 }
+
 
 function markPickerOption() {
   const selected = pickerState.options[pickerState.index];
@@ -830,7 +904,7 @@ function markPickerOption() {
   if (selected) pickerSearch.setAttribute("aria-activedescendant", "option-" + pickerState.index);
   else pickerSearch.removeAttribute("aria-activedescendant");
   const action = pickerState.mode === "insert" ? "Insert" : "Open";
-  document.getElementById("picker-action").textContent = selected?.create
+  document.getElementById("picker-action").textContent = selected?.type
     ? pickerState.mode === "insert" ? "Create & link" : "Create & open"
     : action;
 }
@@ -846,10 +920,12 @@ function closePicker() {
 
 function cancelPicker() {
   if (!pickerState) return;
-  const { previous } = closePicker();
+  const draft = pickerSearch.value;
+  const { previous, typed } = closePicker();
   place = previous.place;
   applyPlace(place, true);
   applyScroll(previous.scroll);
+  if (typed) useTypedText("@" + draft);
   updateTools();
   updateStatus();
 }
@@ -859,12 +935,7 @@ function commitPicker(index) {
   const option = pickerState.options[index];
   if (!option) return;
   const { mode, previous } = closePicker();
-  if (option.create) {
-    notes.set(option.path, { path: option.path, title: option.title, blocks: [
-      { id: blockId(), type: "paragraph", raw: "" }
-    ] });
-    folded.delete("Notes");
-  }
+  if (option.type) createTypedNote(option.path, option.title, option.type);
   if (mode === "insert") insertLink(option.path, previous);
   else followNote(option.path, previous);
 }
@@ -945,8 +1016,7 @@ const commands = {
     comparison.querySelector("h2").focus({ preventScroll: true });
   },
   "demo-query": () => {
-    pickerSearch.value = pickerSearch.value.toLowerCase() === "voice archive" ? "Relay" : "Voice Archive";
-    pickerState.index = 0;
+    pickerSearch.value = pickerSearch.value.toLowerCase() === "relay" ? demoName() : "Relay";
     updatePicker();
     pickerSearch.focus();
   }
@@ -1016,7 +1086,8 @@ document.addEventListener("keydown", event => {
       const count = pickerState.options.length;
       if (count) {
         const direction = key === "arrowdown" ? 1 : -1;
-        pickerState.index = (pickerState.index + direction + count) % count;
+        pickerState.index = pickerState.index < 0 ? (direction > 0 ? 0 : count - 1)
+          : (pickerState.index + direction + count) % count;
         markPickerOption();
         document.getElementById("option-" + pickerState.index)?.scrollIntoView({ block: "nearest" });
       }
@@ -1034,9 +1105,9 @@ document.addEventListener("keydown", event => {
     } else if (key === "m" && event.shiftKey) {
       event.preventDefault();
       setSource(!sourceOnly);
-    } else if (key === "k") {
+    } else if (key === "k" && event.shiftKey) {
       event.preventDefault();
-      openPicker(event.shiftKey ? "lookup" : "insert");
+      openPicker("lookup");
     } else if (key === "enter") {
       event.preventDefault();
       if (event.shiftKey) returnToNote();
@@ -1054,6 +1125,17 @@ document.addEventListener("keydown", event => {
 });
 
 content.addEventListener("beforeinput", event => {
+  if (event.inputType === "insertText" && event.data === "@" && !event.isComposing) {
+    const selection = safePlace(capturePlace());
+    const block = note().blocks.find(item => item.id === selection.id);
+    const before = inlineRuns(block.raw).map(run => run.text).join("").slice(0, selection.start);
+    if (!before || /[\s([{'“‘*_]$/.test(before)) {
+      event.preventDefault();
+      pendingMarks = null;
+      openPicker("insert", "", false, true);
+      return;
+    }
+  }
   if (pendingMarks && event.inputType === "insertText" && event.data && !event.isComposing) {
     event.preventDefault();
     useTypedText(event.data);
@@ -1101,10 +1183,7 @@ content.addEventListener("pointerdown", () => {
   }
 });
 
-pickerSearch.addEventListener("input", () => {
-  pickerState.index = 0;
-  updatePicker();
-});
+pickerSearch.addEventListener("input", updatePicker);
 picker.addEventListener("cancel", event => {
   event.preventDefault();
   cancelPicker();
