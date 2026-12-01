@@ -16,6 +16,10 @@ Identify which question is being answered, using the user's prompt, the surround
 
 The two branches produce very different artifacts, so getting this wrong wastes the whole prototype. If the question is genuinely ambiguous and the user isn't reachable, default to whichever branch better matches the surrounding code (a backend module → logic; a page or component → UI) and state the assumption at the top of the prototype.
 
+## Review the prototype
+
+Use OpenDesign through its MCP server to create prototypes. When the user is checking how a prototype feels, put the runnable interaction in OpenDesign and give them a direct link to that version as the final review entry point. Use local dev routes and scratch harnesses for development and verification. Record the user's verdict against the OpenDesign version.
+
 ## Rules that apply to both
 
 1. **Throwaway from day one, and clearly marked as such.** Locate the prototype code close to where it will actually be used (next to the module or page it's prototyping for) so context is obvious, but name it so a casual reader can see it's a prototype, not production. For throwaway UI routes, obey whatever routing convention the project already uses; don't invent a new top-level structure.
