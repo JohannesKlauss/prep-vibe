@@ -2,7 +2,11 @@
 
 Which standalone macOS editor layout lets a GM keep writing while moving between linked notes? This throwaway browser prototype uses a synthetic Mothership scene from *The Glass Station Files*. All three layouts edit the same in-memory notes.
 
-## Run
+## Review
+
+The GM approved the [interactive prototype in the installed app](http://127.0.0.1:53193/projects/prep-vibe-24-write-and-link-c845/conversations/9559edcb-3ca7-40f9-9275-f9673abc78c0/files/index.html). The [archived screen board](screens/index.html) is an offline copy of that version.
+
+## Run the development preview
 
 From the repository root on macOS:
 
@@ -11,8 +15,6 @@ open .scratch/gm-campaign-companion/prototypes/issue-24-editor/index.html
 ```
 
 The file also opens directly in a browser. Use the bottom switcher or add `?variant=A`, `?variant=B`, or `?variant=C` to the URL. Open `writing-flow.tldr` with **File → Open** in tldraw to edit the wireflow. The `.tldr` file passed the [tldraw import parser](https://github.com/tldraw/tldraw/blob/main/packages/tldraw/src/lib/utils/tldr/file.ts).
-
-The [six-stage screen board](screens/index.html) was generated with Local Codex in the installed app. It opens offline and shows the same writing loop and all three layouts. Use the editor prototype above for the trial.
 
 | Layout | What it puts in front of the GM | What to watch for |
 | --- | --- | --- |
@@ -33,7 +35,7 @@ Record which layout you would use for real prep, where you reached for the mouse
 
 ## Trial result and spec direction
 
-The GM chose **A · Inline editor** for real drafting. Carry forward the continuous formatted canvas, campaign notes rail, and one-shortcut access to Markdown source. **B** and **C** remain archived as comparison layouts.
+The GM chose **A · Inline editor** for real drafting and approved the feel of the caret-anchored **@** picker and typed note creation in the installed app. Carry forward the continuous formatted canvas, campaign notes rail, and one-shortcut access to Markdown source. **B** and **C** remain archived as comparison layouts.
 
 The keyboard trial passed in Chromium and WebKit across the three layouts with both a newly created note and an existing note. It verified continued typing at the restored caret, source inspection, lookup, cancellation, and following existing wikilinks. A separate offline Chromium run restored a nonzero scroll position and keyboard focus in the inline variant. Native Mac shortcut behavior still needs implementation-level verification.
 
