@@ -15,6 +15,7 @@ use workspace::{
 
 type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
+const TOGGLE_RAIL: &str = "toggle-notes-rail";
 
 async fn run_workspace<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, WorkspaceError> + Send + 'static,
@@ -98,12 +99,14 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+O"),
     )?;
+    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
     for item in menu.items()? {
-        if let Some(submenu) = item.as_submenu()
-            && submenu.text()? == "File"
-        {
-            submenu.prepend(&open)?;
-            break;
+        if let Some(submenu) = item.as_submenu() {
+            match submenu.text()?.as_str() {
+                "File" => submenu.prepend(&open)?,
+                "View" => submenu.prepend(&toggle)?,
+                _ => {}
+            }
         }
     }
 
@@ -119,8 +122,9 @@ fn main() {
     builder
         .menu(app_menu)
         .on_menu_event(|app, event| {
-            if event.id() == OPEN_FOLDER {
-                let _ = app.emit(OPEN_FOLDER, ());
+            let command = event.id().as_ref();
+            if matches!(command, OPEN_FOLDER | TOGGLE_RAIL) {
+                let _ = app.emit(command, ());
             }
         })
         .setup(|app| {

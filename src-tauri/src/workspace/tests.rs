@@ -12,6 +12,11 @@ fn a_new_store_restores_a_campaign_from_markdown_and_reports_lost_access() {
     )
     .unwrap();
     std::fs::write(campaign_root.join("Fallback.MD"), "Plain text").unwrap();
+    std::fs::write(
+        campaign_root.join("Setext.md"),
+        "First\n<span>Second</span>\n======\n",
+    )
+    .unwrap();
 
     let store = WorkspaceStore::new(store_path.clone());
     assert!(restore_campaign(&store).unwrap().is_none());
@@ -29,6 +34,10 @@ fn a_new_store_restores_a_campaign_from_markdown_and_reports_lost_access() {
             NoteEntry {
                 path: NotePath("Sessions/session.md".into()),
                 title: "Signal at Glass Station".into(),
+            },
+            NoteEntry {
+                path: NotePath("Setext.md".into()),
+                title: "First <span>Second</span>".into(),
             },
         ],
     );

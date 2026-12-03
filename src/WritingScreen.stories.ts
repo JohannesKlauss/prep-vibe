@@ -1,6 +1,7 @@
 import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect } from "storybook/test";
+import { expect, fn } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 
@@ -21,23 +22,36 @@ async function setViewport(width: number) {
   }
 }
 
+function keyboardCommand(key: string) {
+  return async (invokeCommand: () => void) => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.altKey && event.key === key) {
+        event.preventDefault();
+        invokeCommand();
+      }
+    };
+
+    window.addEventListener("keydown", shortcut);
+
+    return () => window.removeEventListener("keydown", shortcut);
+  };
+}
+
 export const Wide: Story = {
   args: {
-    subscribeToOpenFolder: async (openFolder: () => void) => {
-      const shortcut = (event: KeyboardEvent) => {
-        if (event.altKey && event.key === "o") {
-          event.preventDefault();
-          openFolder();
-        }
-      };
+    subscribeToOpenFolder: keyboardCommand("o"),
+    subscribeToToggleRail: keyboardCommand("r"),
+    workspace: {
+      ...glassStationWorkspace(),
+      chooseAndOpen: fn(async () => {
+        document.querySelector("main")?.focus();
 
-      window.addEventListener("keydown", shortcut);
-
-      return () => window.removeEventListener("keydown", shortcut);
+        return Result.succeed(Option.none());
+      }),
     },
   },
   beforeEach: () => setViewport(1280),
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ args, canvas, userEvent }) => {
     const note = await canvas.findByRole("button", { name: "Signal at Glass Station" });
     note.focus();
     await userEvent.keyboard("{Enter}");
@@ -46,8 +60,15 @@ export const Wide: Story = {
     ).toBeVisible();
 
     await userEvent.keyboard("{Alt>}o{/Alt}");
+    await expect(args.workspace.chooseAndOpen).toHaveBeenCalledOnce();
     await expect(note).toHaveFocus();
     await expect(note).toHaveAttribute("aria-current", "true");
+
+    await userEvent.keyboard("{Alt>}r{/Alt}");
+    await expect(canvas.queryByRole("navigation", { name: "Campaign notes" })).toBeNull();
+    await expect(canvas.getByRole("main")).toHaveFocus();
+    await userEvent.keyboard("{Alt>}r{/Alt}");
+    await expect(canvas.getByRole("navigation", { name: "Campaign notes" })).toBeVisible();
   },
 };
 

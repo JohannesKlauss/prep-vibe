@@ -27,7 +27,9 @@ export function leadingTitle(source: string): string | undefined {
 
   return (
     inline.children
-      ?.map((token) => token.content)
+      ?.map((token) =>
+        token.type === "softbreak" || token.type === "hardbreak" ? " " : token.content,
+      )
       .join("")
       .trim() || undefined
   );

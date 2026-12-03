@@ -12,6 +12,7 @@ if (target) {
     props: {
       workspace: createCampaignWorkspace(),
       subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", openFolder),
+      subscribeToToggleRail: (toggleRail: () => void) => listen("toggle-notes-rail", toggleRail),
     },
   });
 }

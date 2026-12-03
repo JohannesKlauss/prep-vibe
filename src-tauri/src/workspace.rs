@@ -294,7 +294,9 @@ fn leading_heading(source: &str) -> Option<String> {
                 for event in parser.by_ref() {
                     match event {
                         Event::End(TagEnd::Heading(_)) => break,
-                        Event::Text(text) | Event::Code(text) => title.push_str(&text),
+                        Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) => {
+                            title.push_str(&text);
+                        }
                         Event::SoftBreak | Event::HardBreak => title.push(' '),
                         _ => {}
                     }

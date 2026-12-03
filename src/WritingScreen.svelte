@@ -17,15 +17,19 @@
 
   type Subscribe = (openFolder: () => void) => Promise<() => void>;
 
-  type Props = { workspace: CampaignWorkspace; subscribeToOpenFolder?: Subscribe };
+  type Props = {
+    workspace: CampaignWorkspace;
+    subscribeToOpenFolder?: Subscribe;
+    subscribeToToggleRail?: Subscribe;
+  };
 
-  let { workspace, subscribeToOpenFolder }: Props = $props();
+  let { workspace, subscribeToOpenFolder, subscribeToToggleRail }: Props = $props();
   const id = $props.id();
   const railId = `${id}-notes`;
   const viewport = window.matchMedia("(width < 840px)");
 
   let compact = $state(viewport.matches);
-  let railOpen = $state(false);
+  let railOpen = $state(!viewport.matches);
   let campaign = $state<Campaign>();
   let snapshot = $state<Snapshot>();
   let opening = $state(true);
@@ -45,7 +49,7 @@
     campaign = opened;
     snapshot = undefined;
     noteError = undefined;
-    railOpen = false;
+    railOpen = !compact;
   }
 
   async function restore() {
@@ -108,7 +112,11 @@
     }
 
     const wasOverlay = overlayVisible;
-    railOpen = false;
+
+    if (wasOverlay) {
+      railOpen = false;
+    }
+
     await tick();
 
     if (Result.isSuccess(outcome)) {
@@ -120,9 +128,30 @@
     }
   }
 
+  function railHasFocus() {
+    return document.getElementById(railId)?.contains(document.activeElement);
+  }
+
   function closeRail() {
     railOpen = false;
-    railToggle?.focus();
+
+    if (compact) {
+      railToggle?.focus();
+    } else if (railHasFocus()) {
+      documentPane.focus({ preventScroll: true });
+    }
+  }
+
+  function toggleRail() {
+    if (!campaign) {
+      return;
+    }
+
+    if (railOpen) {
+      closeRail();
+    } else {
+      railOpen = true;
+    }
   }
 
   function handleEscape(event: KeyboardEvent) {
@@ -133,9 +162,9 @@
 
   onMount(() => {
     const adjust = () => {
-      const railHadFocus = document.getElementById(railId)?.contains(document.activeElement);
+      const railHadFocus = railHasFocus();
       compact = viewport.matches;
-      railOpen = false;
+      railOpen = !compact;
 
       if (compact && railHadFocus) {
         void tick().then(() => railToggle?.focus());
@@ -143,19 +172,25 @@
     };
 
     viewport.addEventListener("change", adjust);
-    const subscription = subscribeToOpenFolder?.(openFolder);
+    const openSubscription = subscribeToOpenFolder?.(openFolder);
+    const railSubscription = subscribeToToggleRail?.(toggleRail);
     void restore();
 
     return () => {
       viewport.removeEventListener("change", adjust);
-      void subscription?.then((unsubscribe) => unsubscribe());
+      void openSubscription?.then((unsubscribe) => unsubscribe());
+      void railSubscription?.then((unsubscribe) => unsubscribe());
     };
   });
 </script>
 
 <svelte:window onkeydown={handleEscape} />
 
-<div class="window" class:with-campaign={campaign}>
+<div
+  class="window"
+  class:with-campaign={campaign}
+  class:with-wide-rail={campaign && !compact && railOpen}
+>
   {#if campaign}
     <header>
       <button
@@ -165,16 +200,16 @@
         aria-controls={railId}
         aria-expanded={overlayVisible}
         bind:this={railToggle}
-        onclick={() => (railOpen = !railOpen)}
+        onclick={toggleRail}
       >
         <span class="rail-icon" aria-hidden="true"></span>
         Notes
       </button>
     </header>
-    <div class="rail" class:overlay={overlayVisible} hidden={compact && !railOpen}>
+    <div class="rail" class:overlay={overlayVisible} hidden={!railOpen}>
       <NotesRail
         id={railId}
-        hidden={compact && !railOpen}
+        hidden={!railOpen}
         notes={campaign.notes}
         current={snapshot?.path}
         onSelect={openNote}
@@ -244,7 +279,7 @@
     position: relative;
   }
 
-  .with-campaign {
+  .with-wide-rail {
     grid-template-areas: "rail document";
     grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
