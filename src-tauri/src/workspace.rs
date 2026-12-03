@@ -171,6 +171,20 @@ struct ActiveWorkspace {
     source_layouts: HashMap<NotePath, (Revision, draft::Source)>,
 }
 
+impl ActiveWorkspace {
+    fn source_at(
+        &self,
+        path: &NotePath,
+        revision: &Revision,
+        bytes: &[u8],
+    ) -> Result<draft::Source, WorkspaceError> {
+        match self.source_layouts.get(path) {
+            Some((saved, source)) if saved == revision => Ok(source.clone()),
+            _ => draft::Source::from_bytes(bytes),
+        }
+    }
+}
+
 pub struct WorkspaceStore {
     last_file: PathBuf,
     active: Mutex<Option<ActiveWorkspace>>,
@@ -412,12 +426,7 @@ pub fn read_note(
     let bytes =
         read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
     let revision = Revision::of(&bytes);
-    let source = active
-        .source_layouts
-        .get(&path)
-        .filter(|(saved, _)| *saved == revision)
-        .map(|(_, source)| source.clone())
-        .map_or_else(|| draft::Source::from_bytes(&bytes), Ok)?;
+    let source = active.source_at(&path, &revision, &bytes)?;
 
     Ok(Snapshot {
         path,

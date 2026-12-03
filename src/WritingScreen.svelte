@@ -337,7 +337,7 @@
     {/if}
   {/if}
   <div class="reading-pane" inert={overlayVisible}>
-    {#if campaign && (folderError || noteError || saveError || blockedMessage)}
+    {#if campaign && (folderError || noteError || blockedMessage)}
       <div class="notices">
         {#if folderError}
           <div class="notice">
@@ -349,9 +349,6 @@
         {/if}
         {#if noteError}
           <p class="notice" role="alert">{noteError.message}</p>
-        {/if}
-        {#if saveError}
-          <p class="notice" role="alert">{saveError.message}</p>
         {/if}
         {#if blockedMessage}
           <p class="notice" role="status">{blockedMessage}</p>
@@ -381,7 +378,7 @@
             onEdit={appendEdit}
             onBlockedEdit={() => {
               blockedMessage =
-                "This selection touches hidden metadata. Edit that text in the Markdown file.";
+                "This edit would change hidden metadata. Edit that text in the Markdown file.";
             }}
             canEdit={() => !changingCampaign && !exiting}
           />
@@ -394,6 +391,11 @@
         </div>
       {/if}
     </main>
+    {#if saveError}
+      <div class="notices save-notice">
+        <p class="notice" role="alert">{saveError.message}</p>
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -526,6 +528,10 @@
   h1 {
     font: 500 var(--title-size)/1.17 var(--title-family);
     letter-spacing: -0.032em;
+  }
+
+  .save-notice {
+    padding-block: 0 12px;
   }
 
   .empty {

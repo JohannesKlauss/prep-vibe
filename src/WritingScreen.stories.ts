@@ -1,9 +1,10 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
+import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
-import type { CampaignWorkspace } from "./campaign-workspace";
+import { revision, type CampaignWorkspace } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 
 const meta = {
@@ -243,5 +244,65 @@ export const UnsavedDraftAfterDiskChange: Story = {
     await userEvent.keyboard("{Alt>}q{/Alt}");
     await expect(args.requestExit).not.toHaveBeenCalled();
     await expect(editor).toHaveTextContent("Draft Signal at Glass Station");
+  },
+};
+
+const compositionWorkspace = glassStationWorkspace();
+
+export const ComposedUnicode: Story = {
+  args: {
+    workspace: {
+      ...compositionWorkspace,
+      async readNote(handle, path) {
+        const opened = await compositionWorkspace.readNote(handle, path);
+
+        return Result.isSuccess(opened)
+          ? Result.succeed({ ...opened.value, markdownLf: "# A😀B", lineEndings: [] })
+          : opened;
+      },
+      saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
+    } satisfies CampaignWorkspace,
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    if (import.meta.env.MODE !== "test") {
+      return;
+    }
+
+    const { cdp } = await import("vitest/browser");
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await userEvent.click(editor);
+
+    await cdp().send("Input.imeSetComposition", {
+      text: "hana",
+      selectionStart: 4,
+      selectionEnd: 4,
+      replacementStart: 3,
+      replacementEnd: 5,
+    });
+    await waitFor(() => expect(editor).toHaveTextContent("AhanaB"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
+
+    await cdp().send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await waitFor(() => expect(editor).toHaveTextContent("A😀B"));
+    await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
+
+    await cdp().send("Input.imeSetComposition", {
+      text: "😁",
+      selectionStart: 2,
+      selectionEnd: 2,
+      replacementStart: 3,
+      replacementEnd: 5,
+    });
+    await cdp().send("Input.insertText", { text: "😁" });
+    await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
+    await expect(editor).toHaveTextContent("A😁B");
+    await expect(args.workspace.saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        steps: [{ changes: [{ fromUtf16: 3, toUtf16: 5, insertLf: "😁", lineEndings: [] }] }],
+      }),
+    );
   },
 };

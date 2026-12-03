@@ -39,6 +39,7 @@ export const config = {
     writeFileSync(join(campaign, "Sessions", singleLineFilename), singleLineSource);
     writeFileSync(join(campaign, "Sessions", "Ending Choice.md"), "Prior\rBeforeAfter!\nNext");
     writeFileSync(join(campaign, "Sessions", "Overlapping Saves.md"), "Opening");
+    writeFileSync(join(campaign, "Sessions", "Paste.md"), "Start");
     writeFileSync(outside, "# Outside campaign");
     symlinkSync(outside, join(campaign, "Escaping note.md"));
     process.env.PREP_VIBE_NATIVE_TEST_DIR = fixture;

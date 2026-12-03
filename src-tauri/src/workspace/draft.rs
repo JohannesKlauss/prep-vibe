@@ -227,10 +227,7 @@ pub fn save_draft(
         return Err(revision_mismatch());
     }
 
-    let source = match active.source_layouts.get(&draft.path) {
-        Some((revision, source)) if *revision == draft.base => source.clone(),
-        _ => Source::from_bytes(&base)?,
-    };
+    let source = active.source_at(&draft.path, &draft.base, &base)?;
     let source = materialize_draft(source, &draft.steps)?;
     let bytes = source.to_bytes();
     if bytes != base {

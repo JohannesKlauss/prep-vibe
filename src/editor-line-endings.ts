@@ -50,6 +50,46 @@ function nearestEnding(
   return (before <= after ? endings[left] : endings[right]) ?? "lf";
 }
 
+type ChangeRange = { from: number; to: number; fromAfter: number; toAfter: number };
+
+function splitsSurrogate(doc: Text, offset: number) {
+  return (
+    offset > 0 &&
+    offset < doc.length &&
+    (doc.sliceString(offset - 1, offset + 1).codePointAt(0) ?? 0) > 0xffff
+  );
+}
+
+function sourceChanges(tr: Transaction) {
+  const ranges: ChangeRange[] = [];
+  const before = tr.startState.doc;
+
+  tr.changes.iterChangedRanges((from, to, fromAfter, toAfter) => {
+    // A browser text-service diff can share one half of two different characters.
+    // Send the complete code points on either side of the edit over IPC.
+    const left = Number(splitsSurrogate(before, from) || splitsSurrogate(tr.newDoc, fromAfter));
+    const right = Number(splitsSurrogate(before, to) || splitsSurrogate(tr.newDoc, toAfter));
+
+    const range = {
+      from: from - left,
+      to: to + right,
+      fromAfter: fromAfter - left,
+      toAfter: toAfter + right,
+    };
+
+    const previous = ranges.at(-1);
+
+    if (previous && previous.to >= range.from) {
+      previous.to = Math.max(previous.to, range.to);
+      previous.toAfter = Math.max(previous.toAfter, range.toAfter);
+    } else {
+      ranges.push(range);
+    }
+  });
+
+  return ranges;
+}
+
 function toEditStep(
   tr: Transaction,
   endingsBefore: readonly LineEnding[],
@@ -60,17 +100,21 @@ function toEditStep(
   const supplied = tr.annotation(pastedEndings);
   let pasted = 0;
 
-  tr.changes.iterChangedRanges((from, to) => {
+  const ranges = sourceChanges(tr);
+
+  for (const { from, to } of ranges) {
     const end = doc.lineAt(to).number - 1;
 
     for (let index = doc.lineAt(from).number - 1; index < end; index += 1) {
       removed.add(index);
     }
-  });
+  }
 
   const changes: RangeEdit[] = [];
-  tr.changes.iterChanges((fromUtf16, toUtf16, fromAfter, _toAfter, insert) => {
-    const count = insert.lines - 1;
+
+  for (const { from: fromUtf16, to: toUtf16, fromAfter, toAfter } of ranges) {
+    const insertLf = tr.newDoc.sliceString(fromAfter, toAfter);
+    const count = tr.newDoc.lineAt(toAfter).number - tr.newDoc.lineAt(fromAfter).number;
     let lineEndings: readonly LineEnding[] = [];
 
     if (count && restored) {
@@ -84,8 +128,8 @@ function toEditStep(
       lineEndings = Array.from({ length: count }, () => ending);
     }
 
-    changes.push({ fromUtf16, toUtf16, insertLf: insert.toString(), lineEndings });
-  });
+    changes.push({ fromUtf16, toUtf16, insertLf, lineEndings });
+  }
 
   return { changes };
 }

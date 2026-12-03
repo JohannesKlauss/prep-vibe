@@ -1,4 +1,11 @@
-import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { draftFilename, draftSource, singleLineFilename } from "./draft-fixture.mjs";
@@ -183,8 +190,16 @@ describe("installed draft and autosave in WKWebView", () => {
     const fixture = fixtureDirectory();
     const root = join(fixture, "Glass Station");
     const note = join(root, "Sessions", "Overlapping Saves.md");
-    const sibling = join(root, "Sessions", draftFilename);
-    const siblingBytes = readFileSync(sibling);
+    const siblings = new Map();
+
+    for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+      const file = join(entry.parentPath, entry.name);
+
+      if (entry.isFile() && file !== note) {
+        siblings.set(file, readFileSync(file));
+      }
+    }
+
     await $("button=Overlapping Saves").click();
     const pause = join(fixture, "pause-save");
     writeFileSync(pause, "");
@@ -202,9 +217,41 @@ describe("installed draft and autosave in WKWebView", () => {
     }
 
     await expectBytes(note, "OpeningABC");
-    await expectBytes(sibling, siblingBytes);
+
+    for (const [file, bytes] of siblings) {
+      expect(readFileSync(file)).toEqual(bytes);
+    }
+
     await $("button=Draft Fidelity").click();
     await $("button=Overlapping Saves").click();
     await expect($(".cm-line=OpeningABC")).toBeDisplayed();
+  });
+
+  it("round-trips explicit plain-paste endings and hides the newly inserted comments", async () => {
+    const note = join(fixtureDirectory(), "Glass Station", "Sessions", "Paste.md");
+    await $("button=Paste").click();
+    await selectLines("Start", 5);
+    await browser.execute(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+      document.activeElement.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await expectBytes(note, "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+    const editor = $(".cm-content");
+    await expect(editor).toHaveText(expect.stringContaining("Visible"));
+    await expect(editor).not.toHaveText(expect.stringContaining("<!-- html -->"));
+    await expect(editor).not.toHaveText(expect.stringContaining("%% obsidian %%"));
+
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(note, "Start");
+    await browser.keys([Key.Command, Key.Shift, "Z"]);
+    await expectBytes(note, "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
   });
 });

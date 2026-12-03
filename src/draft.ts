@@ -17,10 +17,8 @@ type DraftState = {
   inFlight: Option.Option<DraftChanges>;
 };
 
-function applySaveReceipt(state: DraftState, sent: DraftChanges, receipt: SaveReceipt) {
-  state.pending.splice(0, sent.steps.length);
-  state.base = receipt.revision;
-  state.inFlight = Option.none();
+function applySaveReceipt(state: DraftState, receipt: SaveReceipt): DraftState {
+  return { ...state, base: receipt.revision, inFlight: Option.none() };
 }
 
 const saveDelayMs = 250;
@@ -56,7 +54,7 @@ export class NoteDraft {
       return false;
     }
 
-    while (this.state.pending.length && !this.failure) {
+    while ((Option.isSome(this.state.inFlight) || this.state.pending.length) && !this.failure) {
       this.draining ??= this.drain().finally(() => {
         this.draining = undefined;
       });
@@ -77,10 +75,10 @@ export class NoteDraft {
         workspace: this.handle,
         path: this.path,
         base: this.state.base,
-        steps: this.state.pending.slice(),
+        steps: this.state.pending,
       };
 
-      this.state.inFlight = Option.some(sent);
+      this.state = { ...this.state, pending: [], inFlight: Option.some(sent) };
 
       const result = await this.workspace.saveDraft(sent).catch(() =>
         Result.fail<WorkspaceError>({
@@ -91,15 +89,17 @@ export class NoteDraft {
 
       if (Result.isFailure(result)) {
         this.failure = result.error;
-        this.state.inFlight = Option.none();
+        this.state = {
+          ...this.state,
+          pending: [...sent.steps, ...this.state.pending],
+          inFlight: Option.none(),
+        };
         this.onFailure(result.error);
 
         return;
       }
 
-      if (Option.isSome(this.state.inFlight)) {
-        applySaveReceipt(this.state, this.state.inFlight.value, result.value);
-      }
+      this.state = applySaveReceipt(this.state, result.value);
     }
   }
 }

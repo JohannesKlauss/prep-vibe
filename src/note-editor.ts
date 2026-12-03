@@ -1,5 +1,4 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
-import { markdown } from "@codemirror/lang-markdown";
 import { ChangeSet, EditorState, type ChangeSpec } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type { EditStep, LineEnding, Snapshot } from "./campaign-workspace";
@@ -10,7 +9,7 @@ import { leadingTitle } from "./note-document";
 type Composition = {
   start: EditorState;
   changes: ChangeSet;
-  cancelled: boolean;
+  committed: boolean;
 };
 
 type EditorCallbacks = {
@@ -34,18 +33,25 @@ const editorTheme = EditorView.theme(
       maxWidth: "calc(620px + 2 * var(--editor-gutter))",
       padding: "var(--editor-top) var(--editor-gutter) 48px",
       width: "100%",
-      caretColor: "var(--ink)",
+      caretColor: "var(--accent)",
     },
     ".cm-line": { padding: "0" },
-    ".cm-cursor": { borderLeftColor: "var(--ink)" },
+    ".cm-cursor": { borderLeftColor: "var(--accent)" },
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
       {
         backgroundColor: "var(--selection)",
       },
+    "&.projected-selection-active .cm-cursorLayer, &.projected-selection-active .cm-selectionLayer":
+      { visibility: "hidden" },
+    ".projected-caret-layer": { visibility: "hidden" },
+    "&.cm-focused .projected-caret-layer": { visibility: "visible" },
+    ".projected-caret": { borderInlineStart: "1px solid var(--accent)" },
+    ".projected-selection": { backgroundColor: "var(--selection)" },
     ".cm-placeholder": { color: "var(--secondary)" },
     ".note-heading": {
       fontFamily: "var(--chrome-family)",
       fontWeight: "600",
+      lineHeight: "1.35",
     },
     ".note-h1, .note-title": {
       font: "500 var(--title-size)/1.17 var(--title-family)",
@@ -58,7 +64,7 @@ const editorTheme = EditorView.theme(
     ".note-code": {
       fontFamily: "var(--source-family)",
       backgroundColor: "var(--hover)",
-      fontSize: "0.82em",
+      fontSize: "0.78em",
     },
     ".note-link": { color: "var(--accent)", textDecoration: "underline" },
   },
@@ -93,7 +99,7 @@ function pastePlainText(event: ClipboardEvent, view: EditorView) {
 function committedComposition(staged: Composition) {
   const changes: ChangeSpec[] = [];
 
-  if (staged.cancelled) {
+  if (!staged.committed) {
     return changes;
   }
 
@@ -118,7 +124,6 @@ export function mountNoteEditor(
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
-      markdown({ pasteURLAsLink: false }),
       editorLineEndings(snapshot.lineEndings),
       history(),
       keymap.of([...historyKeymap, ...defaultKeymap]),
@@ -227,7 +232,7 @@ export function mountNoteEditor(
       composition = {
         start: view.state,
         changes: ChangeSet.empty(view.state.doc.length),
-        cancelled: false,
+        committed: false,
       };
     },
     true,
@@ -236,7 +241,7 @@ export function mountNoteEditor(
     "compositionend",
     (event) => {
       if (composition) {
-        composition.cancelled = event.data === "";
+        composition.committed = event.data !== "";
         scheduleSettle();
       }
     },
@@ -246,6 +251,7 @@ export function mountNoteEditor(
     "beforeinput",
     (event) => {
       if (composition && !event.isComposing && event.inputType === "insertText") {
+        composition.committed = true;
         scheduleSettle();
       }
     },
