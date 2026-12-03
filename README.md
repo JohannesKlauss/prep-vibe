@@ -36,6 +36,8 @@ pnpm test:native
 
 The seven-day cooldown applies to the complete npm and Cargo dependency graphs. The Cargo lockfile check must pass before compilation. The pinned Storybook release declares an optional Vite+ peer range that excludes Vite+ 1.8.0. The scoped override adds that exact version for Storybook 10.6.9. Chromium Storybook tests exercise the combination.
 
+The owner approved a temporary Cargo exception for #51 for the locked `pin-project-lite@0.2.19` after crates.io yanked the older compatible releases. The verifier still checks its publication time and yank status. The release meets the ordinary seven-day minimum on December 9, 2026 at 16:29:14 UTC.
+
 ## Installed walkthrough
 
 Copy `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe.app` to Applications. Copy `test/fixtures/glass-station` into a temporary local folder twice so that the original fixture stays intact.

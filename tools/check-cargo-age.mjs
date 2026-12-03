@@ -95,7 +95,24 @@ async function verify(name, version) {
 
   const timestamp = Date.parse(published);
 
-  if (!Number.isFinite(timestamp) || timestamp > cutoff) {
+  if (!Number.isFinite(timestamp)) {
+    throw new Error(`Release publication time could not be verified (${published}).`);
+  }
+
+  if (timestamp <= cutoff) {
+    return;
+  }
+
+  // Owner-approved for #51 because crates.io yanked the older compatible releases.
+  // The normal age check above takes precedence once this release reaches seven days.
+  if (
+    name === "pin-project-lite" &&
+    version === "0.2.19" &&
+    timestamp === Date.parse("2026-12-02T16:29:14Z") &&
+    release.yanked === false
+  ) {
+    console.warn("Temporary Cargo cooldown exception for pin-project-lite@0.2.19 (#51).");
+  } else {
     throw new Error(
       `Release must have a verified publication time at least seven days old (${published}).`,
     );
@@ -121,5 +138,5 @@ if (failures.length > 0) {
   console.error(failures.sort((left, right) => left.localeCompare(right)).join("\n"));
   process.exitCode = 1;
 } else {
-  console.log(`Verified the seven-day cooldown for ${locked.length} locked crates.`);
+  console.log(`Checked the seven-day cooldown policy for ${locked.length} locked crates.`);
 }
