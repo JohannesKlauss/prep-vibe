@@ -11,6 +11,12 @@ import { Key } from "webdriverio";
 import {
   draftFilename,
   draftSource,
+  formatFilename,
+  formatSource,
+  richPasteFilename,
+  richPasteSource,
+  unicodeSelection,
+  wrappedProse,
   pfmHeader,
   sceneFilename,
   sceneSource,
@@ -64,7 +70,16 @@ async function selectLines(
       const point = (text, offset) => {
         const line = lines.find((line) => line.textContent === text);
         const range = document.createRange();
-        range.setStart(line.firstChild, offset);
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        let localOffset = offset;
+
+        while (node && localOffset > node.length) {
+          localOffset -= node.length;
+          node = walker.nextNode();
+        }
+
+        range.setStart(node, localOffset);
         range.collapse(true);
         const rect = range.getBoundingClientRect();
 
@@ -99,6 +114,20 @@ async function selection() {
       headOffset: selected.focusOffset,
     };
   });
+}
+
+async function paste(flavors) {
+  await browser.execute((representations) => {
+    const data = new DataTransfer();
+
+    for (const [mime, text] of Object.entries(representations)) {
+      data.setData(mime, text);
+    }
+
+    document.activeElement.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  }, flavors);
 }
 
 describe("installed campaign workspace in WKWebView", () => {
@@ -244,17 +273,7 @@ describe("installed draft and autosave in WKWebView", () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", "Paste.md");
     await $("button=Paste").click();
     await selectLines("Start", 5);
-    await browser.execute(() => {
-      const data = new DataTransfer();
-      data.setData("text/plain", "\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
-      document.activeElement.dispatchEvent(
-        new ClipboardEvent("paste", {
-          clipboardData: data,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    });
+    await paste({ "text/plain": "\r\n<!-- html --> Visible\r%% obsidian %%\nEnd" });
 
     await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
     const editor = $(".cm-content");
@@ -266,6 +285,147 @@ describe("installed draft and autosave in WKWebView", () => {
     await expectBytes(note, pfmHeader + "Start");
     await browser.keys([Key.Command, Key.Shift, "Z"]);
     await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+  });
+});
+
+describe("writing commands and clipboard in WKWebView", () => {
+  it("moves through wrapped Unicode and saves source-backed formatting and list edits", async () => {
+    const note = join(fixtureDirectory(), "Glass Station", "Sessions", formatFilename);
+    await $("button=Writing Commands").click();
+    await $(`.cm-line=${wrappedProse}`).waitForDisplayed();
+    await expect(
+      await browser.execute((prose) => {
+        const row = [...document.querySelectorAll(".cm-line")].find(
+          (line) => line.textContent === prose,
+        );
+
+        const range = document.createRange();
+        range.selectNodeContents(row);
+
+        return range.getClientRects().length;
+      }, wrappedProse),
+    ).toBeGreaterThan(1);
+
+    const start = wrappedProse.indexOf(unicodeSelection);
+
+    await selectLines(wrappedProse, start);
+    await browser.keys(Key.ArrowDown);
+    await expect((await selection()).headOffset).toBeGreaterThan(start + unicodeSelection.length);
+    await browser.keys(Key.ArrowUp);
+    await expect((await selection()).headOffset).toBe(start);
+
+    await selectLines(wrappedProse, wrappedProse.indexOf(" heard"));
+    await browser.keys([Key.Alt, Key.ArrowLeft]);
+    await expect((await selection()).headOffset).toBe(wrappedProse.indexOf("crew"));
+    await selectLines(wrappedProse, start + unicodeSelection.length);
+    await browser.keys([Key.Shift, Key.ArrowLeft]);
+    await browser.keys([Key.Shift, Key.ArrowLeft]);
+    await expect(await selection()).toEqual({
+      anchor: wrappedProse,
+      head: wrappedProse,
+      anchorOffset: start + unicodeSelection.length,
+      headOffset: start,
+    });
+
+    await browser.keys([Key.Command, "b"]);
+    const bold = formatSource.replace(unicodeSelection, `*${unicodeSelection}*`);
+    await expectBytes(note, bold);
+    await expect(await selection()).toEqual({
+      anchor: unicodeSelection,
+      head: unicodeSelection,
+      anchorOffset: unicodeSelection.length,
+      headOffset: 0,
+    });
+    await browser.keys([Key.Command, "i"]);
+    const italic = bold.replace(unicodeSelection, `_${unicodeSelection}_`);
+    await expectBytes(note, italic);
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(note, bold);
+    await browser.keys([Key.Command, Key.Shift, "Z"]);
+    await expectBytes(note, italic);
+
+    await selectLines("Recall", 3);
+    await browser.keys([Key.Command, Key.Alt, "2"]);
+    const heading = italic.replace("Recall", "## Recall");
+    await expectBytes(note, heading);
+    await expect($('.cm-line[role="heading"]=Recall')).toBeDisplayed();
+    await browser.keys([Key.Command, Key.Alt, "0"]);
+    await expectBytes(note, italic);
+
+    await selectLines("Recall", 0, "Recall", 6);
+    await browser.keys([Key.Command, "e"]);
+    const code = italic.replace("Recall", "`Recall`");
+    await expectBytes(note, code);
+    await expect($(".note-code=Recall")).toBeDisplayed();
+
+    await selectLines("1. Listen", "1. Listen".length);
+    await browser.keys(Key.Enter);
+    const continued = code.replace("1. Listen", "1. Listen\n2. ");
+    await expectBytes(note, continued);
+    await browser.keys(Key.Enter);
+    const exited = code.replace("1. Listen", "1. Listen\n");
+    await expectBytes(note, exited);
+
+    await selectLines("• Move", "• Move".length);
+    await browser.keys(Key.Tab);
+    const indented = exited.replace("- Move", "  - Move");
+    await expectBytes(note, indented);
+    await browser.keys([Key.Shift, Key.Tab]);
+    await expectBytes(note, exited);
+  });
+
+  it("pastes PFM from HTML, links a reversed selection, and reopens exact mixed-ending bytes", async () => {
+    const note = join(fixtureDirectory(), "Glass Station", "Sessions", richPasteFilename);
+    await $("button=Clipboard Formats").click();
+    await selectLines("Relay link.", 10, "Relay link.", 0);
+    await paste({
+      "text/plain": "https://example.test/relay",
+      "text/html": '<a href="https://example.test/relay">https://example.test/relay</a>',
+    });
+
+    const linked = richPasteSource.replace(
+      "Relay link",
+      "[Relay link](<https://example.test/relay>)",
+    );
+
+    await expectBytes(note, linked);
+    await browser.keys("!");
+    const continued = linked.replace(">).", ">)!.");
+    await expectBytes(note, continued);
+
+    await selectLines("Paste here", 0, "Paste here", 10);
+    await paste({
+      "text/html":
+        '<h2>Detail</h2><p><strong>Bold</strong> <span style="font-style: italic">quiet</span> <code>x</code> ' +
+        '<a href="https://example.test">link</a></p>' +
+        '<ol start="4"><li>Outer<ul><li>Inner</li></ul></li><li>Last</li></ol>' +
+        "<script>discarded()</script>",
+      "text/plain": "different clipboard representation",
+    });
+
+    const converted = continued.replace(
+      "Paste here",
+      "## Detail\r\n\r\n*Bold* _quiet_ `x` [link](<https://example.test>)" +
+        "\r\n\r\n4. Outer\r\n   - Inner\r\n5. Last",
+    );
+
+    await expectBytes(note, converted);
+    await expect($(".note-bold=Bold")).toBeDisplayed();
+
+    await paste({
+      "text/html": "<img src='unavailable'><style>discarded</style>",
+      "text/plain": " café\rSecond\nThird\r\nFourth",
+    });
+    const fallback = converted.replace("5. Last", "5. Last café\rSecond\nThird\r\nFourth");
+    await expectBytes(note, fallback);
+    await browser.keys("!");
+    const typed = fallback.replace("Fourth", "Fourth!");
+    await expectBytes(note, typed);
+
+    await $("button=Writing Commands").click();
+    await $("button=Clipboard Formats").click();
+    await expect($(".cm-line=Fourth!")).toBeDisplayed();
+    await expectBytes(note, typed);
   });
 });
 

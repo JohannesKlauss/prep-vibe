@@ -4,6 +4,7 @@ import {
   Facet,
   StateEffect,
   StateField,
+  type ChangeSet,
   type Range,
   type SelectionRange,
   type Transaction,
@@ -85,16 +86,16 @@ const protection = StateField.define<Protection>({
   },
 });
 
-function touchesHiddenText(tr: Transaction) {
-  const { metadataEnd, ranges } = tr.startState.field(protection);
-  const doc = tr.startState.doc;
+export function touchesHiddenText(state: EditorState, changes: ChangeSet) {
+  const { metadataEnd, ranges } = state.field(protection);
+  const doc = state.doc;
 
   const needsDelimiterBreak =
     metadataEnd > 0 && metadataEnd === doc.length && doc.sliceString(doc.length - 1) !== "\n";
 
   let blocked = false;
 
-  tr.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
+  changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
     blocked ||= ranges.some(
       (hidden) =>
         from < hidden.toUtf16 &&
@@ -145,11 +146,23 @@ class DirectiveLabel extends WidgetType {
   }
 }
 
+class ListBullet extends WidgetType {
+  toDOM(view: EditorView) {
+    const bullet = view.dom.ownerDocument.createElement("span");
+    bullet.className = "note-list-marker";
+    bullet.textContent = "•";
+
+    return bullet;
+  }
+}
+
+const listBullet = new ListBullet();
+
 function touchesSelection(selection: SelectionRange, range: SourceRange) {
   return selection.from <= range.toUtf16 && selection.to >= range.fromUtf16;
 }
 
-function formattedRanges(state: EditorState, fallbackTitle: string | undefined) {
+function formattedDecorations(state: EditorState, fallbackTitle: string | undefined) {
   const projection = readPfmProjection(state);
   const hidden = projection.protected;
   const decorations: Range<Decoration>[] = [];
@@ -174,7 +187,19 @@ function formattedRanges(state: EditorState, fallbackTitle: string | undefined) 
   }
 
   for (const block of projection.blocks) {
-    if (block.kind !== "heading") {
+    if (block.kind === "list-item") {
+      const { fromUtf16 } = block.marker;
+      const line = state.doc.lineAt(fromUtf16);
+
+      if (!/^[ \t]*$/.test(state.sliceDoc(line.from, fromUtf16))) {
+        continue;
+      }
+
+      decorations.push(
+        block.ordered
+          ? Decoration.mark({ class: "note-list-marker" }).range(fromUtf16, block.marker.toUtf16)
+          : Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
+      );
       continue;
     }
 
@@ -346,10 +371,10 @@ function directiveVisibilityChanged(tr: Transaction) {
 
 export function formattedNote(context: NoteContext, fallbackTitle: string | undefined) {
   const projection = StateField.define<DecorationSet>({
-    create: (state) => formattedRanges(state, fallbackTitle),
+    create: (state) => formattedDecorations(state, fallbackTitle),
     update(value, tr) {
       return tr.docChanged || directiveVisibilityChanged(tr)
-        ? formattedRanges(tr.state, fallbackTitle)
+        ? formattedDecorations(tr.state, fallbackTitle)
         : value;
     },
     provide: (field) => EditorView.decorations.from(field),
@@ -373,7 +398,7 @@ export function formattedNote(context: NoteContext, fallbackTitle: string | unde
         tr.docChanged &&
         !tr.isUserEvent("undo") &&
         !tr.isUserEvent("redo") &&
-        touchesHiddenText(tr)
+        touchesHiddenText(tr.startState, tr.changes)
       ) {
         return { effects: blockedEdit.of(null) };
       }

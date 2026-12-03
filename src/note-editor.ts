@@ -1,14 +1,25 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
+import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
 import { ChangeSet, EditorState, type ChangeSpec } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
-import type { EditStep, LineEnding, Snapshot } from "./campaign-workspace";
-import { editorLineEndings, endingState, pastedEndings } from "./editor-line-endings";
+import type { EditStep, Snapshot } from "./campaign-workspace";
+import { editorLineEndings, endingState } from "./editor-line-endings";
 import {
   blockedEdit,
   firstVisiblePosition,
   formattedNote,
   readPfmProjection,
 } from "./editor-projection";
+import {
+  dispatchEditorChange,
+  planFormatting,
+  planPaste,
+  type ClipboardInput,
+  type EditorMenuAction,
+  type FormattingAction,
+} from "./editor-commands";
+import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
 
 type Composition = {
@@ -66,6 +77,7 @@ const editorTheme = EditorView.theme(
     ".note-title": { paddingBottom: "0.55em" },
     ".note-bold": { fontWeight: "700" },
     ".note-italic": { fontStyle: "italic" },
+    ".note-list-marker": { color: "var(--secondary)" },
     ".note-code": {
       fontFamily: "var(--source-family)",
       backgroundColor: "var(--hover)",
@@ -82,29 +94,8 @@ const editorTheme = EditorView.theme(
   { dark: true },
 );
 
-function pastePlainText(event: ClipboardEvent, view: EditorView) {
-  const text = event.clipboardData?.getData("text/plain");
-
-  if (!text) {
-    return false;
-  }
-
-  const endings: LineEnding[] = [];
-
-  const normalized = text.replace(/\r\n|\r|\n/g, (ending) => {
-    endings.push(ending === "\r\n" ? "crlf" : ending === "\r" ? "cr" : "lf");
-
-    return "\n";
-  });
-
-  view.dispatch({
-    ...view.state.replaceSelection(normalized),
-    annotations: [pastedEndings.of(endings), isolateHistory.of("full")],
-    userEvent: "input.paste",
-    scrollIntoView: true,
-  });
-
-  return true;
+function clipboardText(text: string | undefined) {
+  return text ? Option.some(text) : Option.none();
 }
 
 function committedComposition(staged: Composition) {
@@ -133,19 +124,91 @@ export function mountNoteEditor(
   let composition: Composition | undefined;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
 
+  function runFormatting(action: FormattingAction, target: EditorView) {
+    if (composition || target.composing || !callbacks.canEdit()) {
+      return false;
+    }
+
+    const plan = planFormatting(target.state, action);
+
+    if (Result.isFailure(plan)) {
+      callbacks.onBlockedEdit();
+
+      return true;
+    }
+
+    if (Option.isNone(plan.value)) {
+      return false;
+    }
+
+    dispatchEditorChange(target, plan.value.value, "input.format");
+
+    return true;
+  }
+
+  function runPaste(input: ClipboardInput, target: EditorView, asPlain = false) {
+    if (composition || target.composing || !callbacks.canEdit()) {
+      return;
+    }
+
+    const plan = planPaste(
+      target.state,
+      input,
+      (html) => convertClipboardHtml(target.dom.ownerDocument, html),
+      asPlain,
+    );
+
+    if (Result.isFailure(plan)) {
+      callbacks.onBlockedEdit();
+    } else if (Option.isSome(plan.value)) {
+      dispatchEditorChange(target, plan.value.value, "input.paste");
+    }
+  }
+
+  function paste(event: ClipboardEvent, target: EditorView) {
+    runPaste(
+      {
+        plain: clipboardText(event.clipboardData?.getData("text/plain")),
+        html: clipboardText(event.clipboardData?.getData("text/html")),
+      },
+      target,
+    );
+
+    return true;
+  }
+
+  const shortcuts = [
+    ["Mod-b", "bold"],
+    ["Mod-i", "italic"],
+    ["Mod-e", "inline-code"],
+    ["Mod-Alt-2", "heading"],
+    ["Mod-Alt-0", "paragraph"],
+    ["Enter", "continue-list"],
+    ["Tab", "indent-list"],
+    ["Shift-Tab", "outdent-list"],
+  ] as const;
+
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
       editorLineEndings(snapshot.lineEndings),
       history(),
-      keymap.of([...historyKeymap, ...defaultKeymap]),
+      keymap.of([
+        ...shortcuts.map(([key, action]) => ({
+          key,
+          run: (view: EditorView) => runFormatting(action, view),
+          preventDefault: key.startsWith("Mod-"),
+        })),
+        ...historyKeymap,
+        ...defaultKeymap,
+      ]),
       formattedNote(context, title),
       drawSelection(),
       EditorView.lineWrapping,
       placeholder("Start writing…"),
       editorTheme,
       EditorView.contentAttributes.of({ "aria-label": "Campaign note" }),
-      EditorView.domEventHandlers({ paste: pastePlainText }),
+      EditorView.domEventHandlers({ paste }),
     ],
   });
 
@@ -277,6 +340,17 @@ export function mountNoteEditor(
 
   return {
     focus: () => view.focus(),
+    runMenuAction(action: EditorMenuAction) {
+      if (view.root.activeElement !== view.contentDOM) {
+        return;
+      }
+
+      if (action.kind === "format") {
+        runFormatting(action.action, view);
+      } else {
+        runPaste({ plain: clipboardText(action.text), html: Option.none() }, view, true);
+      }
+    },
     readDocument: () => ({
       markdownLf: view.state.sliceDoc(),
       projection: readPfmProjection(view.state),

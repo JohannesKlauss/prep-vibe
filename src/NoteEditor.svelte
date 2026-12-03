@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { EditStep, Snapshot } from "./campaign-workspace";
   import type { NoteContext } from "./pfm";
+  import type { EditorMenuAction } from "./editor-commands";
   import { mountNoteEditor } from "./note-editor";
 
   type Props = {
@@ -19,6 +20,10 @@
 
   export function focus() {
     editor?.focus();
+  }
+
+  export function runMenuAction(action: EditorMenuAction) {
+    editor?.runMenuAction(action);
   }
 
   export function readDocument() {

@@ -18,9 +18,16 @@ type InlineSpan =
   | { kind: "strong" | "emphasis" | "code"; range: SourceRange; content: SourceRange }
   | { kind: "link"; range: SourceRange; content: SourceRange; target: NoteLink };
 
+export type ListItem = {
+  kind: "list-item";
+  range: SourceRange;
+  marker: SourceRange;
+  ordered: boolean;
+};
+
 type BlockSpan =
   | { kind: "heading"; range: SourceRange; content: SourceRange; level: number }
-  | { kind: "list-item"; range: SourceRange; marker: SourceRange; ordered: boolean };
+  | ListItem;
 
 export type Directive =
   | { kind: "npc-stat-block"; label: string; note: NoteLink }
@@ -41,6 +48,7 @@ export type PfmProjection = {
   directives: readonly DirectiveSpan[];
   protected: readonly SourceRange[];
   literal: readonly SourceRange[];
+  verbatim: readonly SourceRange[];
   failed: boolean;
 };
 
@@ -295,6 +303,7 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
   const blocks: BlockSpan[] = [];
   const directives: DirectiveSpan[] = [];
   const literal: SourceRange[] = [];
+  const verbatim: SourceRange[] = [];
 
   try {
     const masked = replaceRanges(
@@ -317,6 +326,15 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
 
     walk(new Cursor(nodes, source), (kind, cursor) => {
       const outer = range(cursor.start, cursor.end);
+
+      if (
+        kind === "code_fence" ||
+        kind === "definition" ||
+        kind === "table" ||
+        kind === "thematic_break"
+      ) {
+        verbatim.push(outer);
+      }
 
       if (literalKinds.has(kind)) {
         literal.push(outer);
@@ -375,6 +393,7 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
       directives,
       protected: protectedRanges,
       literal,
+      verbatim,
       failed: false,
     };
   } catch {
@@ -384,6 +403,7 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
       directives: [],
       protected: protectedRanges,
       literal: [],
+      verbatim: [],
       failed: true,
     };
   }

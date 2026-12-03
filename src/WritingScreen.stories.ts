@@ -511,3 +511,26 @@ export const PfmScene: Story = {
     await expect(canvas.getByRole("heading", { name: "XSignal Under Glass" })).toBeVisible();
   },
 };
+
+export const FormatReversedSelection: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const heading = await canvas.findByRole("heading", { name: "Signal at Glass Station" });
+    const text = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT).nextNode();
+
+    if (!text) {
+      throw new Error("Missing heading text");
+    }
+
+    canvas.getByRole("textbox", { name: "Campaign note" }).focus();
+    getSelection()?.setBaseAndExtent(text, 6, text, 0);
+    await waitFor(() => expect(getSelection()?.toString()).toBe("Signal"));
+    const modifier = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${modifier}>}b{/${modifier}}`);
+    await waitFor(() => expect(heading.querySelector(".note-bold")?.textContent).toBe("Signal"));
+    await expect(getSelection()?.toString()).toBe("Signal");
+    await expect(getSelection()?.direction).toBe("backward");
+  },
+};

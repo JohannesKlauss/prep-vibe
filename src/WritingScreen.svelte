@@ -4,6 +4,7 @@
   import { onMount, tick } from "svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
+  import type { EditorMenuAction } from "./editor-commands";
   import { NoteDraft } from "./draft";
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";
@@ -26,6 +27,7 @@
     subscribeToOpenFolder?: Subscribe;
     subscribeToToggleRail?: Subscribe;
     subscribeToClose?: Subscribe;
+    subscribeToEditorMenu?: (run: (action: EditorMenuAction) => void) => Promise<() => void>;
     requestExit?: () => Promise<void>;
   };
 
@@ -34,6 +36,7 @@
     subscribeToOpenFolder,
     subscribeToToggleRail,
     subscribeToClose,
+    subscribeToEditorMenu,
     requestExit,
   }: Props = $props();
 
@@ -362,6 +365,13 @@
     const openSubscription = subscribeToOpenFolder?.(openFolder);
     const railSubscription = subscribeToToggleRail?.(toggleRail);
     const closeSubscription = subscribeToClose?.(() => void closeApp());
+
+    const editorMenuSubscription = subscribeToEditorMenu?.((action) => {
+      if (!readingDocument && !formatChoice && !overlayVisible) {
+        editor?.runMenuAction(action);
+      }
+    });
+
     void restore();
 
     return () => {
@@ -369,6 +379,7 @@
       void openSubscription?.then((unsubscribe) => unsubscribe());
       void railSubscription?.then((unsubscribe) => unsubscribe());
       void closeSubscription?.then((unsubscribe) => unsubscribe());
+      void editorMenuSubscription?.then((unsubscribe) => unsubscribe());
     };
   });
 </script>
