@@ -10,16 +10,19 @@ import {
   type OpenOutcome,
 } from "../src/campaign-workspace";
 import { leadingTitle } from "../src/note-document";
+import { pfmMarker } from "../src/note-protection";
 import custodian from "./fixtures/glass-station/NPCs/Relay Custodian.md?raw";
 import portability from "./fixtures/glass-station/Notes/Portability Exercise.md?raw";
 import gallery from "./fixtures/glass-station/Rooms/The Relay Gallery.md?raw";
 import session from "./fixtures/glass-station/Sessions/Signal at Glass Station.md?raw";
+import pfmScene from "./fixtures/glass-station/Sessions/Signal Under Glass.md?raw";
 
 const notes = new Map([
-  ["NPCs/Relay Custodian.md", custodian],
+  ["NPCs/Relay Custodian.md", `${pfmMarker}\n\n${custodian}`],
   ["Notes/Portability Exercise.md", portability],
-  ["Rooms/The Relay Gallery.md", gallery],
-  ["Sessions/Signal at Glass Station.md", session],
+  ["Rooms/The Relay Gallery.md", `${pfmMarker}\n\n${gallery}`],
+  ["Sessions/Signal at Glass Station.md", `${pfmMarker}\n\n${session}`],
+  ["Sessions/Signal Under Glass.md", pfmScene],
 ]);
 
 const campaign: Campaign = {

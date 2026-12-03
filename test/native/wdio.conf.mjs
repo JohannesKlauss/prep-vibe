@@ -2,7 +2,13 @@ import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { draftFilename, draftSource } from "./draft-fixture.mjs";
+import {
+  draftFilename,
+  draftSource,
+  pfmHeader,
+  sceneFilename,
+  sceneSource,
+} from "./draft-fixture.mjs";
 
 let fixture;
 
@@ -31,8 +37,14 @@ export const config = {
     const outside = join(fixture, "Outside.md");
     cpSync(new URL("../fixtures/glass-station", import.meta.url), campaign, { recursive: true });
     writeFileSync(join(campaign, "Sessions", draftFilename), draftSource);
-    writeFileSync(join(campaign, "Sessions", "Overlapping Saves.md"), "Opening");
-    writeFileSync(join(campaign, "Sessions", "Paste.md"), "Start");
+    writeFileSync(join(campaign, "Sessions", sceneFilename), sceneSource);
+    writeFileSync(join(campaign, "Notes", "Ambiguous PFM.md"), "*Crew*");
+    writeFileSync(join(campaign, "Sessions", "Overlapping Saves.md"), pfmHeader + "Opening");
+    writeFileSync(join(campaign, "Sessions", "Paste.md"), pfmHeader + "Start");
+    writeFileSync(
+      join(campaign, "Notes", "Import Conflict.md"),
+      "# Import Conflict\n\n**Original**",
+    );
     writeFileSync(outside, "# Outside campaign");
     symlinkSync(outside, join(campaign, "Escaping note.md"));
     process.env.PREP_VIBE_NATIVE_TEST_DIR = fixture;

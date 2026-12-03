@@ -1,17 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { EditStep, Snapshot } from "./campaign-workspace";
+  import type { NoteContext } from "./pfm";
   import { mountNoteEditor } from "./note-editor";
 
   type Props = {
     snapshot: Snapshot;
+    context: NoteContext;
     title: string | undefined;
     onEdit: (step: EditStep) => void;
     onBlockedEdit: () => void;
     canEdit: () => boolean;
   };
 
-  let { snapshot, title, onEdit, onBlockedEdit, canEdit }: Props = $props();
+  let { snapshot, context, title, onEdit, onBlockedEdit, canEdit }: Props = $props();
   let host: HTMLDivElement;
   let editor: ReturnType<typeof mountNoteEditor> | undefined;
 
@@ -19,12 +21,16 @@
     editor?.focus();
   }
 
+  export function readDocument() {
+    return editor?.readDocument();
+  }
+
   export function isComposing() {
     return editor?.isComposing() ?? false;
   }
 
   onMount(() => {
-    editor = mountNoteEditor(host, snapshot, title, { onEdit, onBlockedEdit, canEdit });
+    editor = mountNoteEditor(host, snapshot, context, title, { onEdit, onBlockedEdit, canEdit });
 
     return () => editor?.destroy();
   });

@@ -3,7 +3,9 @@
   import { Option } from "byenull";
   import { onMount, tick } from "svelte";
   import NoteEditor from "./NoteEditor.svelte";
+  import NoteReader from "./NoteReader.svelte";
   import { NoteDraft } from "./draft";
+  import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";
   import {
     chooseCampaign,
@@ -43,13 +45,18 @@
   let railOpen = $state(!viewport.matches);
   let campaign = $state<Campaign>();
   let snapshot = $state<Snapshot>();
+  let readingDocument = $state.raw<ReturnType<NoteEditor["readDocument"]>>();
+  let formatChoice = $state<Snapshot>();
+  let importError = $state("");
+  let importNotices = $state<readonly string[]>([]);
+  let formatHeading = $state<HTMLHeadingElement>();
   let opening = $state(true);
   let folderError = $state<WorkspaceError>();
   let noteError = $state<WorkspaceError>();
   let saveError = $state<WorkspaceError>();
   let blockedMessage = $state("");
   let changingCampaign = false;
-  let closing = false;
+  let closing = $state(false);
   let exiting = false;
   let editor = $state<NoteEditor>();
   let draft: NoteDraft | undefined;
@@ -58,12 +65,21 @@
   let documentPane: HTMLElement;
 
   const overlayVisible = $derived(compact && railOpen);
+
+  const noteContext = $derived(
+    campaign && snapshot ? { campaign, path: snapshot.path } : undefined,
+  );
+
   const title = $derived(campaign?.notes.find((note) => note.path === snapshot?.path)?.title);
 
   function setCampaign(opened: Campaign) {
     noteRequest += 1;
     campaign = opened;
     snapshot = undefined;
+    readingDocument = undefined;
+    formatChoice = undefined;
+    importError = "";
+    importNotices = [];
     draft = undefined;
     noteError = undefined;
     blockedMessage = "";
@@ -171,6 +187,57 @@
     }
   }
 
+  function mountSnapshot(opened: Snapshot, format: NoteFormat) {
+    if (!campaign) {
+      return false;
+    }
+
+    const prepared = prepareNote(opened, format);
+
+    if (Result.isFailure(prepared)) {
+      importError = prepared.error;
+
+      return false;
+    }
+
+    draft = new NoteDraft(
+      workspace,
+      campaign.workspace,
+      opened.path,
+      opened.revision,
+      (error) => {
+        saveError = error;
+      },
+      prepared.value.preparation,
+    );
+    snapshot = prepared.value.snapshot;
+    readingDocument = undefined;
+    formatChoice = undefined;
+    importError = "";
+    importNotices = prepared.value.notices;
+
+    return true;
+  }
+
+  async function toggleReading() {
+    if (readingDocument) {
+      readingDocument = undefined;
+      await tick();
+      editor?.focus();
+    } else if (editor?.isComposing()) {
+      blockedMessage = "Finish composing text before opening the preview.";
+    } else {
+      readingDocument = editor?.readDocument();
+    }
+  }
+
+  async function chooseFormat(format: NoteFormat) {
+    if (formatChoice && mountSnapshot(formatChoice, format)) {
+      await tick();
+      editor?.focus();
+    }
+  }
+
   async function openNote(path: NotePath) {
     if (!campaign || opening || closing) {
       return;
@@ -182,6 +249,8 @@
 
     if (path === snapshot?.path) {
       noteError = undefined;
+      formatChoice = undefined;
+      importError = "";
       railOpen = wasOverlay ? false : railOpen;
       await tick();
       editor?.focus();
@@ -208,21 +277,24 @@
         noteError = undefined;
         blockedMessage = "";
         const opened = outcome.value;
-        draft = new NoteDraft(
-          workspace,
-          currentCampaign.workspace,
-          opened.path,
-          opened.revision,
-          (error) => {
-            saveError = error;
-          },
-        );
-        snapshot = opened;
+
+        if (detectNoteFormat(opened.markdownLf) === "marked-pfm") {
+          mountSnapshot(opened, "pfm");
+        } else {
+          formatChoice = opened;
+          importError = "";
+        }
       }
     }
 
     if (wasOverlay) {
       railOpen = false;
+    }
+
+    if (formatChoice) {
+      await tick();
+      formatHeading?.focus();
+    } else if (wasOverlay) {
       await tick();
 
       if (Result.isSuccess(outcome)) {
@@ -322,7 +394,7 @@
         id={railId}
         hidden={!railOpen}
         notes={campaign.notes}
-        current={snapshot?.path}
+        current={formatChoice?.path ?? snapshot?.path}
         onSelect={openNote}
       />
     </div>
@@ -369,26 +441,76 @@
             {folderError ? "Choose Folder…" : "Open Campaign Folder…"}
           </button>
         </div>
-      {:else if snapshot}
-        {#key snapshot}
-          <NoteEditor
-            bind:this={editor}
-            {snapshot}
-            {title}
-            onEdit={appendEdit}
-            onBlockedEdit={() => {
-              blockedMessage =
-                "This edit would change hidden metadata. Edit that text in the Markdown file.";
-            }}
-            canEdit={() => !changingCampaign && !exiting}
-          />
-        {/key}
       {:else}
-        <div class="document">
-          <p class="empty">
-            {campaign.notes.length === 0 ? "No notes in this folder" : "Choose a note to edit."}
-          </p>
-        </div>
+        {#if formatChoice}
+          <section class="document" aria-labelledby={`${id}-note-format`}>
+            <h1 id={`${id}-note-format`} bind:this={formatHeading} tabindex="-1">
+              Choose note format
+            </h1>
+            <p>{campaign.notes.find((note) => note.path === formatChoice?.path)?.title}</p>
+            {#if importError}
+              <p role="alert">{importError}</p>
+            {/if}
+            <button type="button" disabled={opening || closing} onclick={() => chooseFormat("pfm")}>
+              Open as PFM
+            </button>
+            <button
+              type="button"
+              disabled={opening || closing}
+              onclick={() => chooseFormat("obsidian")}
+            >
+              Import Obsidian Markdown
+            </button>
+          </section>
+        {/if}
+        {#if snapshot && noteContext}
+          <div class="editor-session" hidden={!!formatChoice}>
+            <div class="note-actions">
+              <button type="button" onclick={toggleReading}
+                >{readingDocument ? "Edit" : "Read"}</button
+              >
+            </div>
+            {#if importNotices.length}
+              <details class="document import-notices">
+                <summary>Import notes</summary>
+                <ul>
+                  {#each importNotices as notice}
+                    <li>{notice}</li>
+                  {/each}
+                </ul>
+              </details>
+            {/if}
+            <div class="note-body">
+              <div class="note-content" inert={!!readingDocument}>
+                {#key snapshot}
+                  <NoteEditor
+                    bind:this={editor}
+                    {snapshot}
+                    context={noteContext}
+                    {title}
+                    onEdit={appendEdit}
+                    onBlockedEdit={() => {
+                      blockedMessage =
+                        "This edit would change hidden metadata. Edit that text in the Markdown file.";
+                    }}
+                    canEdit={() => !changingCampaign && !exiting}
+                  />
+                {/key}
+              </div>
+              {#if readingDocument}
+                <div class="note-preview">
+                  <NoteReader {workspace} context={noteContext} document={readingDocument} />
+                </div>
+              {/if}
+            </div>
+          </div>
+        {:else if !formatChoice}
+          <div class="document">
+            <p class="empty">
+              {campaign.notes.length === 0 ? "No notes in this folder" : "Choose a note to edit."}
+            </p>
+          </div>
+        {/if}
       {/if}
     </main>
     {#if saveError}
@@ -528,6 +650,45 @@
   h1 {
     font: 500 var(--title-size)/1.17 var(--title-family);
     letter-spacing: -0.032em;
+  }
+
+  .editor-session {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .editor-session[hidden] {
+    display: none;
+  }
+
+  .note-actions {
+    align-self: end;
+    padding: 8px var(--editor-gutter) 0;
+  }
+
+  .note-body {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+  }
+
+  .note-content {
+    height: 100%;
+  }
+
+  .note-content[inert] {
+    visibility: hidden;
+  }
+
+  .note-preview {
+    inset: 0;
+    overflow: auto;
+    position: absolute;
+  }
+
+  .import-notices {
+    padding-block: 12px;
   }
 
   .save-notice {

@@ -4,10 +4,11 @@ import {
   EditorState,
   StateEffect,
   StateField,
+  type ChangeSpec,
   type Text,
   type Transaction,
 } from "@codemirror/state";
-import type { EditStep, LineEnding, RangeEdit } from "./campaign-workspace";
+import type { EditStep, LineEnding, RangeEdit, Snapshot } from "./campaign-workspace";
 
 const restoreEndings = StateEffect.define<readonly LineEnding[]>();
 export const pastedEndings = Annotation.define<readonly LineEnding[]>();
@@ -184,4 +185,19 @@ export function editorLineEndings(initial: readonly LineEnding[]) {
       changesEndings(tr) ? [restoreEndings.of(tr.startState.field(endingState).endings)] : [],
     ),
   ];
+}
+
+export function stageSourceChanges(
+  source: Pick<Snapshot, "markdownLf" | "lineEndings">,
+  changes: ChangeSpec,
+) {
+  const state = EditorState.create({
+    doc: source.markdownLf,
+    extensions: editorLineEndings(source.lineEndings),
+  });
+
+  const next = state.update({ changes }).state;
+  const { endings, step } = next.field(endingState);
+
+  return { markdownLf: next.sliceDoc(), lineEndings: endings, step };
 }
