@@ -1,6 +1,6 @@
 # Prep Vibe
 
-Prep Vibe opens a local campaign folder on macOS and shows its Markdown notes in a grouped Notes Rail. Use **File → Open Campaign Folder…** or **⌘O** to change folders. The app remembers the last folder and asks for a replacement if it becomes unavailable.
+Prep Vibe opens a local campaign folder on macOS and opens its Markdown notes for editing from a grouped Notes Rail. Edits autosave to the original files, and Undo and Redo remain available after each save. Use **File → Open Campaign Folder…** or **⌘O** to change folders. The app remembers the last folder and asks for a replacement if it becomes unavailable.
 
 ## Clean checkout
 

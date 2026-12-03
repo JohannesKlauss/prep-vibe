@@ -9,19 +9,19 @@ markdown.renderer.rules.link_close = () => "</span>";
 
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
-function stripFrontmatter(source: string): string {
+export function frontmatterEnd(source: string): number {
   const opening = /^(?:[ \t]*\n)*(---|\+\+\+)[ \t]*\n/.exec(source);
 
   if (!opening) {
-    return source;
+    return 0;
   }
 
   const content = source.slice(opening[0].length);
   const yaml = opening[1] === "---";
   const closing = (yaml ? /^(?:---|\.\.\.) *$/m : /^\+\+\+ *$/m).exec(content);
 
-  if (!closing || closing.index === 0 || /^[ \t]*(?:\n|$)/.test(content)) {
-    return source;
+  if (!closing) {
+    return 0;
   }
 
   // Keep this recognition rule in sync with leading_heading in the Rust catalog.
@@ -32,20 +32,20 @@ function stripFrontmatter(source: string): string {
     .find((line) => line !== "" && !line.startsWith("#"));
 
   if (!first) {
-    return source;
+    return 0;
   }
 
   const hasProperties = yaml
     ? first.search(/:(?=[ \t]|$)/) > 0
     : first.indexOf("=") > 0 || (first.startsWith("[") && first.endsWith("]"));
 
-  return hasProperties ? content.slice(closing.index + closing[0].length) : source;
+  return hasProperties ? opening[0].length + closing.index + closing[0].length : 0;
 }
 
 function noteBody(source: string): string {
   const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
-  return stripFrontmatter(normalized).replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
+  return normalized.slice(frontmatterEnd(normalized)).replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
 }
 
 export function leadingTitle(source: string): string | undefined {

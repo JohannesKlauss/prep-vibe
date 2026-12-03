@@ -1,8 +1,17 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
+import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { createCampaignWorkspace } from "./tauri-workspace";
-import { chooseCampaign, groupNotes, restoreLastCampaign, selectNote } from "./campaign-workspace";
+import {
+  chooseCampaign,
+  groupNotes,
+  restoreLastCampaign,
+  selectNote,
+  notePath,
+  revision,
+  workspaceHandle,
+} from "./campaign-workspace";
 
 const workspaceId = "703eec14-9415-4037-bb19-e656d326d98e";
 const sessionPath = "Sessions/Signal.md";
@@ -29,7 +38,9 @@ describe("campaign workspace", () => {
     const workspace = createCampaignWorkspace(async (command, args) => {
       if (
         command === "read_note" &&
-        args?.workspace === workspaceId &&
+        args &&
+        "workspace" in args &&
+        args.workspace === workspaceId &&
         args?.path === sessionPath
       ) {
         return { status: "ok", value: snapshot };
@@ -79,4 +90,35 @@ describe("campaign workspace", () => {
       kind: "invalid-request",
     });
   });
+});
+
+it("validates range edits before IPC and accepts only a valid revision receipt", async () => {
+  const calls: string[] = [];
+
+  const workspace = createCampaignWorkspace(async (command) => {
+    calls.push(command);
+
+    return { status: "ok", value: { revision: "b".repeat(64) } };
+  });
+
+  const input = {
+    workspace: v.parse(workspaceHandle, workspaceId),
+    path: v.parse(notePath, sessionPath),
+    base: v.parse(revision, "a".repeat(64)),
+    steps: [
+      { changes: [{ fromUtf16: 3, toUtf16: 4, insertLf: "\n", lineEndings: ["cr"] as const }] },
+    ],
+  };
+
+  expect(
+    Result.unwrapError(
+      await workspace.saveDraft({
+        ...input,
+        steps: [{ changes: [{ ...input.steps[0].changes[0], lineEndings: [] }] }],
+      }),
+    ).kind,
+  ).toBe("invalid-request");
+  expect(calls).toEqual([]);
+  expect(Result.unwrap(await workspace.saveDraft(input))).toEqual({ revision: "b".repeat(64) });
+  expect(calls).toEqual(["save_draft"]);
 });

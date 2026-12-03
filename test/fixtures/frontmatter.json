@@ -24,6 +24,12 @@
     "html": "<h1>Session</h1>\n"
   },
   {
+    "name": "YAML front matter with a blank first line",
+    "source": "---\n\ntype: session\n---\n# Session\n",
+    "title": "Session",
+    "html": "<h1>Session</h1>\n"
+  },
+  {
     "name": "YAML front matter with a dots terminator",
     "source": "---\n# General notes\ntype: session\n...\n# Session\n",
     "title": "Session",

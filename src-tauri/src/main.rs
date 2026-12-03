@@ -3,19 +3,21 @@ mod workspace;
 use std::{path::PathBuf, sync::Arc};
 
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewWindow,
+    AppHandle, Emitter, Manager, RunEvent, WebviewWindow, WindowEvent,
     async_runtime::spawn_blocking,
     menu::{Menu, MenuItem},
 };
 use tauri_plugin_dialog::DialogExt;
 
 use workspace::{
-    Campaign, NotePath, Outcome, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
+    Campaign, DraftChanges, NotePath, Outcome, SaveReceipt, Snapshot, WorkspaceError,
+    WorkspaceHandle, WorkspaceStore,
 };
 
 type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
+const CHECK_CLOSE: &str = "check-close";
 
 async fn run_workspace<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, WorkspaceError> + Send + 'static,
@@ -70,6 +72,49 @@ async fn read_note(
 ) -> Outcome<Snapshot> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
     run_workspace(move || workspace::read_note(&store, workspace, path)).await
+}
+
+#[tauri::command]
+async fn save_draft(app: AppHandle, draft: DraftChanges) -> Outcome<SaveReceipt> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || {
+        #[cfg(feature = "native-test")]
+        pause_native_test_save()?;
+
+        workspace::save_draft(&store, draft)
+    })
+    .await
+}
+
+#[tauri::command]
+fn close_after_flush(app: AppHandle) {
+    app.exit(0);
+}
+
+#[cfg(feature = "native-test")]
+fn pause_native_test_save() -> Result<(), WorkspaceError> {
+    use std::{
+        fs, thread,
+        time::{Duration, Instant},
+    };
+
+    let Some(directory) = native_test_directory() else {
+        return Ok(());
+    };
+    let pause = directory.join("pause-save");
+    if pause.exists() {
+        fs::write(directory.join("save-paused"), b"")
+            .map_err(|_| WorkspaceError::recovery_needed())?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while pause.exists() {
+            if Instant::now() >= deadline {
+                return Err(WorkspaceError::recovery_needed());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    Ok(())
 }
 
 fn workspace_store(app: &AppHandle) -> tauri::Result<WorkspaceStore> {
@@ -129,13 +174,39 @@ fn main() {
         })
         .setup(|app| {
             app.manage(Arc::new(workspace_store(app.handle())?));
+            #[cfg(feature = "native-test")]
+            if native_test_directory().is_some()
+                && let Some(window) = app.get_webview_window("main")
+            {
+                // WKWebView reports DOM-only selection changes to the editor only
+                // while this bundled test window is the active native window.
+                window.set_focus()?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             open_last,
             choose_and_open,
-            read_note
+            read_note,
+            save_draft,
+            close_after_flush
         ])
-        .run(tauri::generate_context!())
-        .expect("Prep Vibe could not start");
+        .build(tauri::generate_context!())
+        .expect("Prep Vibe could not start")
+        .run(|app, event| match event {
+            RunEvent::WindowEvent {
+                event: WindowEvent::CloseRequested { api, .. },
+                ..
+            } => {
+                api.prevent_close();
+                let _ = app.emit(CHECK_CLOSE, ());
+            }
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
+                api.prevent_exit();
+                let _ = app.emit(CHECK_CLOSE, ());
+            }
+            _ => {}
+        });
 }

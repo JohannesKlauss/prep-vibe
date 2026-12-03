@@ -42,19 +42,47 @@ export type Snapshot = {
   lineEndings: readonly LineEnding[];
 };
 
-export type OpenError = {
-  kind: "folder-unavailable" | "note-unavailable" | "invalid-request" | "recovery-needed";
+export type RangeEdit = {
+  fromUtf16: number;
+  toUtf16: number;
+  insertLf: string;
+  lineEndings: readonly LineEnding[];
+};
+
+export type EditStep = { changes: readonly RangeEdit[] };
+
+export type DraftChanges = {
+  workspace: WorkspaceHandle;
+  path: NotePath;
+  base: Revision;
+  steps: readonly EditStep[];
+};
+
+export type SaveReceipt = { revision: Revision };
+
+export type WorkspaceError = {
+  kind:
+    | "folder-unavailable"
+    | "note-unavailable"
+    | "invalid-request"
+    | "recovery-needed"
+    | "revision-mismatch"
+    | "write-failed";
   message: string;
 };
 
 export type NoteGroup = { label: string; notes: readonly NoteEntry[] };
 
-export type OpenOutcome = Result.Result<Option.Option<Campaign>, OpenError>;
+export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>;
 
 export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
-  readNote(workspace: WorkspaceHandle, path: NotePath): Promise<Result.Result<Snapshot, OpenError>>;
+  saveDraft(input: DraftChanges): Promise<Result.Result<SaveReceipt, WorkspaceError>>;
+  readNote(
+    workspace: WorkspaceHandle,
+    path: NotePath,
+  ): Promise<Result.Result<Snapshot, WorkspaceError>>;
 }
 
 export function restoreLastCampaign(workspace: CampaignWorkspace): Promise<OpenOutcome> {
@@ -69,7 +97,7 @@ export function selectNote(
   workspace: CampaignWorkspace,
   campaign: Campaign,
   path: NotePath,
-): Promise<Result.Result<Snapshot, OpenError>> {
+): Promise<Result.Result<Snapshot, WorkspaceError>> {
   if (!campaign.notes.some((note) => note.path === path)) {
     return Promise.resolve(
       Result.fail({
