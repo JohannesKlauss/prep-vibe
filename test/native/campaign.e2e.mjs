@@ -40,6 +40,8 @@ async function selectLines(
   focusText = anchorText,
   focusOffset = anchorOffset,
 ) {
+  await $(`.cm-line=${anchorText}`).waitForDisplayed();
+
   await browser.execute(
     (anchorText, anchorOffset, focusText, focusOffset) => {
       const content = document.querySelector(".cm-content");
@@ -63,6 +65,15 @@ async function selectLines(
     focusText,
     focusOffset,
   );
+}
+
+async function insertParagraph() {
+  // Exercise a generated break through WebKit's contenteditable insertion path.
+  await browser.execute(() => {
+    if (!document.execCommand("insertParagraph")) {
+      throw new Error("WKWebView did not insert a paragraph into the active editor.");
+    }
+  });
 }
 
 async function selection() {
@@ -173,16 +184,16 @@ describe("installed draft and autosave in WKWebView", () => {
     const note = join(sessions, "Ending Choice.md");
     await $("button=Ending Choice").click();
     await selectLines("BeforeAfter!", 6);
-    await browser.keys(Key.Enter);
+    await insertParagraph();
     await expectBytes(note, "Prior\rBefore\rAfter!\nNext");
 
     await selectLines("After!", 5);
-    await browser.keys(Key.Enter);
+    await insertParagraph();
     await expectBytes(note, "Prior\rBefore\rAfter\n!\nNext");
 
     await $("button=Single Line").click();
     await selectLines("Unbroken", 2);
-    await browser.keys(Key.Enter);
+    await insertParagraph();
     await expectBytes(join(sessions, singleLineFilename), "Un\nbroken");
   });
 
