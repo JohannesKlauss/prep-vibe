@@ -6,7 +6,7 @@
 
 Use Penguin-Flavoured Markdown (PFM) in the writing canvas and add a read view for the open draft. Switching views keeps the CodeMirror session mounted so returning to Edit restores its selection, scroll and history. The integration covers headings, emphasis, links, inline code and the NPC stat block, callout and timeline sample directives. The sample NPC uses a campaign note reference and sample stats, with a readable unavailable state. Rich paste, formatting commands, link navigation and export assembly have their own issues. [PFM specification](https://github.com/pngwn/MDsveX/blob/efcca0f/PFM.md) · [Writing commands #53](https://github.com/JohannesKlauss/prep-vibe/issues/53) · [Prep and PDF #11](https://github.com/JohannesKlauss/prep-vibe/issues/11)
 
-Pin `mdsvex@1.2.0`, `@mdsvex/parse@1.2.0` and `@mdsvex/migrate@0.2.1` after the seven-day cooldown. The mdsvex runtime first shipped in 1.2.0. Its direct release reaches seven days at 16:03:48.594 UTC on December 8, 2026. A frozen pnpm install must also validate the locked transitive graph. [mdsvex release](https://github.com/pngwn/MDsveX/releases/tag/mdsvex%401.2.0) · [npm publication metadata](https://registry.npmjs.org/mdsvex) · [Dependency policy](https://github.com/JohannesKlauss/prep-vibe/blob/534ccec4519089656a22f646099b1084fe2dee92/pnpm-workspace.yaml)
+Pin `mdsvex@1.2.0`, `@mdsvex/parse@1.2.0` and `@mdsvex/migrate@0.2.1`. The mdsvex runtime first shipped in 1.2.0. The owner approved an exact-version release-age exception for `mdsvex`, `@mdsvex/parse` and the transitive `@mdsvex/render` at 1.2.0. All three releases reach seven days by December 8, 2026 at 16:04 UTC. [mdsvex release](https://github.com/pngwn/MDsveX/releases/tag/mdsvex%401.2.0) · [npm publication metadata](https://registry.npmjs.org/mdsvex) · [Dependency policy](https://github.com/JohannesKlauss/prep-vibe/blob/534ccec4519089656a22f646099b1084fe2dee92/pnpm-workspace.yaml)
 
 ## Domain and type design
 
@@ -139,7 +139,7 @@ flowchart TD
 
 The production CodeMirror projection was exercised with 1,000 middle-of-note transactions after 250 warm-up changes, using 4,003 UTF-16 code units from the Glass Station fixtures. Median time was 0.327 ms and 95th percentile was 0.404 ms on an Apple M2 Max. The measurement includes the editor state update, source protection and decoration calculation. It excludes view paint and saving.
 
-The candidate lockfile pins the reviewed versions. The repository's frozen install currently rejects the three mdsvex 1.2.0 packages. Local verification used the same published packages from the isolated spike. The draft PR is subject to the unchanged dependency policy.
+The frozen install validates the full locked dependency graph with the exact-version release-age exception.
 
 ## Verification plan and spike evidence
 

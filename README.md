@@ -36,6 +36,8 @@ pnpm test:native
 
 The seven-day cooldown applies to the complete npm and Cargo dependency graphs. The Cargo lockfile check must pass before compilation. The pinned Storybook release declares an optional Vite+ peer range that excludes Vite+ 1.8.0. The scoped override adds that exact version for Storybook 10.6.9. Chromium Storybook tests exercise the combination.
 
+For #60, the owner approved an npm cooldown exception for `mdsvex`, `@mdsvex/parse` and `@mdsvex/render` at 1.2.0. All three pins meet the ordinary seven-day minimum by December 8, 2026 at 16:04 UTC.
+
 The owner approved a temporary Cargo exception for #51 for the locked `pin-project-lite@0.2.19` after crates.io yanked the older compatible releases. The verifier still checks its publication time and yank status. The release meets the ordinary seven-day minimum on December 9, 2026 at 16:29:14 UTC.
 
 ## Installed walkthrough
