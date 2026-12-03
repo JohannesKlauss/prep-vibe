@@ -3,8 +3,13 @@ import { ChangeSet, EditorState, type ChangeSpec } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type { EditStep, LineEnding, Snapshot } from "./campaign-workspace";
 import { editorLineEndings, endingState, pastedEndings } from "./editor-line-endings";
-import { blockedEdit, firstVisiblePosition, formattedNote } from "./editor-projection";
-import { leadingTitle } from "./note-document";
+import {
+  blockedEdit,
+  firstVisiblePosition,
+  formattedNote,
+  readPfmProjection,
+} from "./editor-projection";
+import type { NoteContext } from "./pfm";
 
 type Composition = {
   start: EditorState;
@@ -66,6 +71,12 @@ const editorTheme = EditorView.theme(
       backgroundColor: "var(--hover)",
       fontSize: "0.78em",
     },
+    ".note-directive": {
+      borderInlineStart: "2px solid var(--divider)",
+      paddingInlineStart: "12px",
+    },
+    ".note-directive-callout": { borderInlineStartColor: "var(--accent)" },
+    ".note-directive-label": { fontFamily: "var(--chrome-family)", fontWeight: "600" },
     ".note-link": { color: "var(--accent)", textDecoration: "underline" },
   },
   { dark: true },
@@ -115,6 +126,7 @@ function committedComposition(staged: Composition) {
 export function mountNoteEditor(
   parent: HTMLElement,
   snapshot: Snapshot,
+  context: NoteContext,
   title: string | undefined,
   callbacks: EditorCallbacks,
 ) {
@@ -127,7 +139,7 @@ export function mountNoteEditor(
       editorLineEndings(snapshot.lineEndings),
       history(),
       keymap.of([...historyKeymap, ...defaultKeymap]),
-      formattedNote(leadingTitle(snapshot.markdownLf) ? undefined : title),
+      formattedNote(context, title),
       drawSelection(),
       EditorView.lineWrapping,
       placeholder("Start writing…"),
@@ -265,6 +277,10 @@ export function mountNoteEditor(
 
   return {
     focus: () => view.focus(),
+    readDocument: () => ({
+      markdownLf: view.state.sliceDoc(),
+      projection: readPfmProjection(view.state),
+    }),
     isComposing: () => composition !== undefined,
     destroy: () => {
       clearTimeout(settleTimer);

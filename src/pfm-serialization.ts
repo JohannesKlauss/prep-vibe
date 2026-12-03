@@ -1,0 +1,52 @@
+import type { SourceRange } from "./pfm";
+
+type InlinePfm = { source: string; content: SourceRange };
+
+export type PfmInlineAction = "strong" | "emphasis" | "inline-code";
+
+function surround(content: string, before: string, after: string): InlinePfm {
+  return {
+    source: before + content + after,
+    content: { fromUtf16: before.length, toUtf16: before.length + content.length },
+  };
+}
+
+function escapeInline(content: string) {
+  return content.replace(/[\\_`*~$[\]{}<>&^|:]/g, "\\$&");
+}
+
+export function serializePfmInline(action: PfmInlineAction, content: string): InlinePfm {
+  if (action === "inline-code") {
+    let count = 1;
+
+    for (const match of content.matchAll(/`+/g)) {
+      count = Math.max(count, match[0].length + 1);
+    }
+
+    const delimiter = "`".repeat(count);
+    const padding = /^[ `]|[ `]$/.test(content) && !!content.trim() ? " " : "";
+
+    return surround(content, delimiter + padding, padding + delimiter);
+  }
+
+  const text = content.trim();
+
+  if (!text || text.includes("\n")) {
+    return surround(escapeInline(content), "", "");
+  }
+
+  const from = content.indexOf(text);
+  const delimiter = action === "strong" ? "*" : "_";
+
+  return surround(
+    escapeInline(text),
+    content.slice(0, from) + delimiter,
+    delimiter + content.slice(from + text.length),
+  );
+}
+
+export function serializePfmLink(label: string, destination: string): InlinePfm {
+  const target = destination.replace(/[<>\\\r\n]/g, encodeURIComponent);
+
+  return surround(escapeInline(label), "[", `](<${target}>)`);
+}

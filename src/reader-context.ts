@@ -1,0 +1,34 @@
+import { Result } from "@praha/byethrow";
+import { selectNote, type CampaignWorkspace } from "./campaign-workspace";
+import { resolveNoteLink, type NoteContext } from "./pfm";
+
+export const readerContext = Symbol();
+
+export type ReaderContext = { workspace: CampaignWorkspace; note: NoteContext };
+
+export async function readNpcBlock(context: ReaderContext, destination: string) {
+  const target = resolveNoteLink(context.note, destination);
+  const unavailable = { kind: "unavailable", message: "NPC note unavailable" } as const;
+
+  if (target.kind !== "campaign-note") {
+    return unavailable;
+  }
+
+  try {
+    const source = await selectNote(context.workspace, context.note.campaign, target.path);
+
+    if (Result.isSuccess(source)) {
+      return {
+        kind: "available",
+        heading:
+          context.note.campaign.notes.find((note) => note.path === target.path)?.title ??
+          target.path,
+        sampleStats: ["Guard · Resolve 3"],
+      } as const;
+    }
+  } catch {
+    return unavailable;
+  }
+
+  return unavailable;
+}

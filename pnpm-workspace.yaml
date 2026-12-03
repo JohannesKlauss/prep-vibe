@@ -1,4 +1,9 @@
 minimumReleaseAge: 10080
+# Owner-approved exception for the PFM runtime in #60. Remove after December 8, 2026 at 16:04 UTC.
+minimumReleaseAgeExclude:
+  - "mdsvex@1.2.0"
+  - "@mdsvex/parse@1.2.0"
+  - "@mdsvex/render@1.2.0"
 minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
 trustLockfile: false

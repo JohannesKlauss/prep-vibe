@@ -8,7 +8,13 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { Key } from "webdriverio";
-import { draftFilename, draftSource } from "./draft-fixture.mjs";
+import {
+  draftFilename,
+  draftSource,
+  pfmHeader,
+  sceneFilename,
+  sceneSource,
+} from "./draft-fixture.mjs";
 
 function fixtureDirectory() {
   const fixture = process.env.PREP_VIBE_NATIVE_TEST_DIR;
@@ -42,29 +48,44 @@ async function selectLines(
 ) {
   await $(`.cm-line=${anchorText}`).waitForDisplayed();
 
-  await browser.execute(
+  await browser.execute((text) => {
+    const line = [...document.querySelectorAll(".cm-line")].find(
+      (item) => item.textContent === text,
+    );
+
+    line?.scrollIntoView({ block: "nearest" });
+  }, anchorText);
+
+  const [anchor, head] = await browser.execute(
     (anchorText, anchorOffset, focusText, focusOffset) => {
       const content = document.querySelector(".cm-content");
       const lines = [...content.querySelectorAll(".cm-line")];
 
-      const find = (text) => {
+      const point = (text, offset) => {
         const line = lines.find((line) => line.textContent === text);
+        const range = document.createRange();
+        range.setStart(line.firstChild, offset);
+        range.collapse(true);
+        const rect = range.getBoundingClientRect();
 
-        if (!line) {
-          throw new Error(`Missing editor line ${text}`);
-        }
-
-        return line.firstChild;
+        return { x: Math.round(rect.left), y: Math.ceil(rect.top + 1) };
       };
 
-      content.focus();
-      getSelection().setBaseAndExtent(find(anchorText), anchorOffset, find(focusText), focusOffset);
+      return [point(anchorText, anchorOffset), point(focusText, focusOffset)];
     },
     anchorText,
     anchorOffset,
     focusText,
     focusOffset,
   );
+
+  const pointer = browser.action("pointer").move(anchor).down({ button: 0 });
+
+  if (anchorText !== focusText || anchorOffset !== focusOffset) {
+    pointer.move(head);
+  }
+
+  await pointer.up({ button: 0 }).perform();
 }
 
 async function selection() {
@@ -94,6 +115,7 @@ describe("installed campaign workspace in WKWebView", () => {
     const session = await $("button=Signal at Glass Station");
     await session.waitForDisplayed();
     await session.click();
+    await $("button=Import Obsidian Markdown").click();
     await expect($('.cm-line[role="heading"]')).toHaveText("Signal at Glass Station");
     await expect($(".cm-line*=The receiver repeats")).toHaveText(
       "The receiver repeats the crew manifest until the station answers",
@@ -103,14 +125,20 @@ describe("installed campaign workspace in WKWebView", () => {
     const fixture = fixtureDirectory();
 
     const changedNote = join(fixture, "Glass Station", "Notes", "Portability Exercise.md");
+    const original = readFileSync(changedNote);
     unlinkSync(changedNote);
     symlinkSync(join(fixture, "Outside.md"), changedNote);
 
-    await $("button=Portability Exercise").click();
-    await expect($('[role="alert"]')).toHaveText(
-      "Prep Vibe couldn’t read that note. It may have moved or become inaccessible.",
-    );
-    await expect($('.cm-line[role="heading"]')).toHaveText("Signal at Glass Station");
+    try {
+      await $("button=Portability Exercise").click();
+      await expect($('[role="alert"]')).toHaveText(
+        "Prep Vibe couldn’t read that note. It may have moved or become inaccessible.",
+      );
+      await expect($('.cm-line[role="heading"]')).toHaveText("Signal at Glass Station");
+    } finally {
+      unlinkSync(changedNote);
+      writeFileSync(changedNote, original);
+    }
   });
 });
 
@@ -165,6 +193,7 @@ describe("installed draft and autosave in WKWebView", () => {
     });
 
     await $("button=Signal at Glass Station").click();
+    await $("button=Import Obsidian Markdown").click();
     await $("button=Draft Fidelity").click();
     await expect($(".cm-line=BeforeAfter!")).toBeDisplayed();
     await expectBytes(note, joined);
@@ -195,12 +224,12 @@ describe("installed draft and autosave in WKWebView", () => {
       await browser.keys("B");
       await browser.keys("C");
       await expect($(".cm-content")).toHaveText(expect.stringContaining("OpeningABC"));
-      await expectBytes(note, "Opening");
+      await expectBytes(note, pfmHeader + "Opening");
     } finally {
       unlinkSync(pause);
     }
 
-    await expectBytes(note, "OpeningABC");
+    await expectBytes(note, pfmHeader + "OpeningABC");
 
     for (const [file, bytes] of siblings) {
       expect(readFileSync(file)).toEqual(bytes);
@@ -227,15 +256,141 @@ describe("installed draft and autosave in WKWebView", () => {
       );
     });
 
-    await expectBytes(note, "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+    await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
     const editor = $(".cm-content");
     await expect(editor).toHaveText(expect.stringContaining("Visible"));
     await expect(editor).not.toHaveText(expect.stringContaining("<!-- html -->"));
     await expect(editor).not.toHaveText(expect.stringContaining("%% obsidian %%"));
 
     await browser.keys([Key.Command, "z"]);
-    await expectBytes(note, "Start");
+    await expectBytes(note, pfmHeader + "Start");
     await browser.keys([Key.Command, Key.Shift, "Z"]);
-    await expectBytes(note, "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+    await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+  });
+});
+
+describe("PFM reading and import in WKWebView", () => {
+  it("reads and edits three directives from the same BOM and mixed-ending note", async () => {
+    const note = join(fixtureDirectory(), "Glass Station", "Sessions", sceneFilename);
+    await $("button=Signal Under Glass").click();
+    await expect($(".note-bold=relay crew")).toBeDisplayed();
+    await expect($(".note-italic=unlit")).toBeDisplayed();
+    await $("button=Read").click();
+    const preview = $('[aria-label="Note preview"]');
+    await expect(preview.$("strong=relay crew")).toBeDisplayed();
+    await expect(preview.$("em=unlit")).toBeDisplayed();
+    await expect(preview.$("code=ARCHIVE")).toBeDisplayed();
+    await expect(preview.$("h2=Mara")).toBeDisplayed();
+    await expect(preview.$("p=Guard · Resolve 3")).toBeDisplayed();
+    await expect(preview.$("h2=Relay hazard")).toBeDisplayed();
+    await expect(preview.$("h2=Shift change")).toBeDisplayed();
+    await expect(preview.$("a, b, img")).not.toExist();
+    await expect(preview.$('[data-note-path="Rooms/The Relay Gallery.md"]')).toBeDisplayed();
+    await expect(preview).toHaveText(expect.stringContaining("<b>STANDBY</b>"));
+    await $("button=Edit").click();
+
+    const line = "Mara repeats the call sign 🛰️ from the far side of the door.";
+    const emoji = line.indexOf("🛰️");
+    await selectLines(line, emoji + "🛰️".length, line, emoji);
+    await expect(await selection()).toEqual({
+      anchor: line,
+      head: line,
+      anchorOffset: emoji + "🛰️".length,
+      headOffset: emoji,
+    });
+    await browser.keys("Q");
+    const replaced = sceneSource.replace("🛰️", "Q");
+    await expectBytes(note, replaced);
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(note, sceneSource);
+    await expect(await selection()).toEqual({
+      anchor: line,
+      head: line,
+      anchorOffset: emoji + "🛰️".length,
+      headOffset: emoji,
+    });
+    await browser.keys([Key.Command, Key.Shift, "Z"]);
+    await expectBytes(note, replaced);
+
+    await selectLines("See The Relay Gallery.", 0);
+    await browser.keys("_");
+    const incomplete = replaced.replace("See [", "_See [");
+    await expectBytes(note, incomplete);
+    await expect($(".cm-line=_See The Relay Gallery.")).toBeDisplayed();
+    await $("button=Read").click();
+    await expect(preview.$("h2=Relay hazard")).toBeDisplayed();
+    await expect(preview).toHaveText(expect.stringContaining("_See The Relay Gallery."));
+    await $("button=Edit").click();
+
+    await $("button=Draft Fidelity").click();
+    await $("button=Signal Under Glass").click();
+    await expect($(".cm-line=_See The Relay Gallery.")).toBeDisplayed();
+    await expectBytes(note, incomplete);
+  });
+
+  it("stages the Obsidian fixture, saves edited PFM once, and reopens it directly", async () => {
+    const note = join(fixtureDirectory(), "Glass Station", "Notes", "Portability Exercise.md");
+    const original = readFileSync(note, "utf8");
+    await $("button=Portability Exercise").click();
+    await $("button=Import Obsidian Markdown").click();
+    await $("button=Read").click();
+    const preview = $('[aria-label="Note preview"]');
+    await expect(preview.$("strong=bold")).toBeDisplayed();
+    await expect(preview.$("em=italics")).toBeDisplayed();
+    await expect(preview.$("blockquote")).toHaveText(expect.stringContaining("[!question]"));
+    await expect(preview).toHaveText(
+      expect.stringContaining("[[NPCs/Relay Custodian|Station caretaker]]"),
+    );
+    await expect(preview).not.toHaveText(expect.stringContaining("Obsidian-only comment"));
+    await expectBytes(note, original);
+
+    await $("button=Draft Fidelity").click();
+    await expectBytes(note, original);
+    await $("button=Portability Exercise").click();
+    await $("button=Import Obsidian Markdown").click();
+    await selectLines("Portability Exercise", 0);
+    await browser.keys("X");
+
+    const expected = original
+      .replace("---\n\n# Portability Exercise", `---\n${pfmHeader}# XPortability Exercise`)
+      .replace(
+        "[[NPCs/Relay Custodian|Station caretaker]]",
+        "\\[\\[NPCs/Relay Custodian|Station caretaker\\]\\]",
+      )
+      .replace(
+        "[[Unknown Signal|Unresolved signal]]",
+        "\\[\\[Unknown Signal|Unresolved signal\\]\\]",
+      )
+      .replace("**bold**, *italics*", "*bold*, _italics_");
+
+    await expectBytes(note, expected);
+    await $("button=Draft Fidelity").click();
+    await $("button=Portability Exercise").click();
+    await expect($(".cm-line=XPortability Exercise")).toBeDisplayed();
+    await expect($("button=Import Obsidian Markdown")).not.toExist();
+
+    await expectBytes(note, expected);
+  });
+
+  it("keeps ambiguous native emphasis and preserves both sides of a first-save conflict", async () => {
+    const root = join(fixtureDirectory(), "Glass Station", "Notes");
+    const native = join(root, "Ambiguous PFM.md");
+    await $("button=Ambiguous PFM").click();
+    await $("button=Open as PFM").click();
+    await expect($(".note-bold=Crew")).toBeDisplayed();
+    await expectBytes(native, "*Crew*");
+
+    const conflicted = join(root, "Import Conflict.md");
+    await $("button=Import Conflict").click();
+    await $("button=Import Obsidian Markdown").click();
+    await expect($(".note-bold=Original")).toBeDisplayed();
+    writeFileSync(conflicted, "# External update");
+    await selectLines("Import Conflict", 0);
+    await browser.keys("X");
+    await expect($('[role="alert"]')).toHaveText(
+      "This note changed on disk. Your edits are still open.",
+    );
+    await expect($(".cm-line=XImport Conflict")).toBeDisplayed();
+    await expectBytes(conflicted, "# External update");
   });
 });

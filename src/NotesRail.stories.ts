@@ -24,6 +24,6 @@ export const GroupedNotes: Story = {
     const first = canvas.getByRole("button", { name: "Portability Exercise" });
     first.focus();
     await userEvent.keyboard("{End}{Enter}");
-    await expect(args.onSelect).toHaveBeenCalledWith("Sessions/Signal at Glass Station.md");
+    await expect(args.onSelect).toHaveBeenCalledWith("Sessions/Signal Under Glass.md");
   },
 };

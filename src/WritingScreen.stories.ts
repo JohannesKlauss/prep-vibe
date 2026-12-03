@@ -6,6 +6,7 @@ import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import { revision, type CampaignWorkspace } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
+import { pfmMarker } from "./note-protection";
 
 const meta = {
   title: "Campaign/Writing Screen",
@@ -86,7 +87,7 @@ export const Compact: Story = {
     const rail = canvas.getByRole("navigation", { name: "Campaign notes" });
     await expect(rail).toBeVisible();
     await expect(rail.getElementsByTagName("button")[0]).toHaveFocus();
-    await userEvent.keyboard("{End}{Enter}");
+    await userEvent.keyboard("{End}{ArrowUp}{Enter}");
     await expect(
       await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
     ).toBeVisible();
@@ -248,6 +249,7 @@ export const UnsavedDraftAfterDiskChange: Story = {
 };
 
 const compositionWorkspace = glassStationWorkspace();
+const testMarker = `${pfmMarker}\n\n`;
 
 export const ComposedUnicode: Story = {
   args: {
@@ -257,7 +259,11 @@ export const ComposedUnicode: Story = {
         const opened = await compositionWorkspace.readNote(handle, path);
 
         return Result.isSuccess(opened)
-          ? Result.succeed({ ...opened.value, markdownLf: "# A😀B", lineEndings: [] })
+          ? Result.succeed({
+              ...opened.value,
+              markdownLf: testMarker + "# A😀B",
+              lineEndings: ["lf", "lf"],
+            })
           : opened;
       },
       saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
@@ -272,14 +278,30 @@ export const ComposedUnicode: Story = {
     const { cdp } = await import("vitest/browser");
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    await userEvent.click(editor);
+    editor.focus();
+
+    async function selectEmoji() {
+      const tree = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let node = tree.nextNode();
+
+      while (node && node.textContent !== "A😀B") {
+        node = tree.nextNode();
+      }
+
+      if (!node) {
+        throw new Error("Missing editor text for composition");
+      }
+
+      getSelection()?.setBaseAndExtent(node, 3, node, 1);
+      await waitFor(() => expect(getSelection()?.toString()).toBe("😀"));
+    }
+
+    await selectEmoji();
 
     await cdp().send("Input.imeSetComposition", {
       text: "hana",
       selectionStart: 4,
       selectionEnd: 4,
-      replacementStart: 3,
-      replacementEnd: 5,
     });
     await waitFor(() => expect(editor).toHaveTextContent("AhanaB"));
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -289,19 +311,29 @@ export const ComposedUnicode: Story = {
     await waitFor(() => expect(editor).toHaveTextContent("A😀B"));
     await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
 
+    await selectEmoji();
     await cdp().send("Input.imeSetComposition", {
       text: "😁",
       selectionStart: 2,
       selectionEnd: 2,
-      replacementStart: 3,
-      replacementEnd: 5,
     });
     await cdp().send("Input.insertText", { text: "😁" });
     await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
     await expect(editor).toHaveTextContent("A😁B");
     await expect(args.workspace.saveDraft).toHaveBeenCalledWith(
       expect.objectContaining({
-        steps: [{ changes: [{ fromUtf16: 3, toUtf16: 5, insertLf: "😁", lineEndings: [] }] }],
+        steps: [
+          {
+            changes: [
+              {
+                fromUtf16: testMarker.length + 3,
+                toUtf16: testMarker.length + 5,
+                insertLf: "😁",
+                lineEndings: [],
+              },
+            ],
+          },
+        ],
       }),
     );
   },
@@ -324,10 +356,10 @@ export const GeneratedLineEndings: Story = {
           path.startsWith("Sessions/")
             ? {
                 ...opened.value,
-                markdownLf: "Prior\nBeforeAfter!\nNext",
-                lineEndings: ["cr", "lf"],
+                markdownLf: testMarker + "Prior\nBeforeAfter!\nNext",
+                lineEndings: ["lf", "lf", "cr", "lf"],
               }
-            : { ...opened.value, markdownLf: "Unbroken", lineEndings: [] },
+            : { ...opened.value, markdownLf: testMarker + "Unbroken", lineEndings: ["lf", "lf"] },
         );
       },
       saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
@@ -344,7 +376,16 @@ export const GeneratedLineEndings: Story = {
         1,
         expect.objectContaining({
           steps: [
-            { changes: [{ fromUtf16: 12, toUtf16: 12, insertLf: "\n", lineEndings: ["cr"] }] },
+            {
+              changes: [
+                {
+                  fromUtf16: testMarker.length + 12,
+                  toUtf16: testMarker.length + 12,
+                  insertLf: "\n",
+                  lineEndings: ["cr"],
+                },
+              ],
+            },
           ],
         }),
       ),
@@ -356,7 +397,16 @@ export const GeneratedLineEndings: Story = {
         2,
         expect.objectContaining({
           steps: [
-            { changes: [{ fromUtf16: 18, toUtf16: 18, insertLf: "\n", lineEndings: ["lf"] }] },
+            {
+              changes: [
+                {
+                  fromUtf16: testMarker.length + 18,
+                  toUtf16: testMarker.length + 18,
+                  insertLf: "\n",
+                  lineEndings: ["lf"],
+                },
+              ],
+            },
           ],
         }),
       ),
@@ -371,9 +421,93 @@ export const GeneratedLineEndings: Story = {
       expect(args.workspace.saveDraft).toHaveBeenNthCalledWith(
         3,
         expect.objectContaining({
-          steps: [{ changes: [{ fromUtf16: 2, toUtf16: 2, insertLf: "\n", lineEndings: ["lf"] }] }],
+          steps: [
+            {
+              changes: [
+                {
+                  fromUtf16: testMarker.length + 2,
+                  toUtf16: testMarker.length + 2,
+                  insertLf: "\n",
+                  lineEndings: ["lf"],
+                },
+              ],
+            },
+          ],
         }),
       ),
     );
+  },
+};
+
+const importWorkspace = glassStationWorkspace();
+
+export const ImportOnFirstEdit: Story = {
+  args: {
+    workspace: { ...importWorkspace, saveDraft: fn((draft) => importWorkspace.saveDraft(draft)) },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    const note = await canvas.findByRole("button", { name: "Portability Exercise" });
+    await userEvent.click(note);
+    await userEvent.click(await canvas.findByRole("button", { name: "Import Obsidian Markdown" }));
+    const heading = await canvas.findByRole("heading", { name: "Portability Exercise" });
+    await expect(heading).toBeVisible();
+    await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
+
+    const editor = canvas.getByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("X");
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    await canvas.findByRole("heading", { name: "The Relay Gallery" });
+    await expect(args.workspace.saveDraft).toHaveBeenCalledOnce();
+    await expect(args.workspace.saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        base: "0".repeat(64),
+        steps: [expect.anything(), expect.anything()],
+      }),
+    );
+    await userEvent.click(note);
+    await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
+      "XPortability Exercise",
+    );
+    await expect(canvas.queryByRole("button", { name: "Import Obsidian Markdown" })).toBeNull();
+  },
+};
+
+export const PfmScene: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await expect(canvas.getByRole("heading", { name: "Signal Under Glass" })).toBeVisible();
+    await expect(editor.querySelector(".note-bold")).toHaveTextContent("relay crew");
+    await expect(editor.querySelector(".note-italic")).toHaveTextContent("unlit");
+    await expect(editor.querySelector(".note-link")).toHaveTextContent("Gallery observation glass");
+    await expect(editor).toHaveTextContent("Relay hazard");
+    await expect(editor).toHaveTextContent("::Unknown[_Keep delimiters_]");
+
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    const preview = await canvas.findByRole("article", { name: "Note preview" });
+    await expect(preview.querySelector("strong")).toHaveTextContent("relay crew");
+    await expect(preview.querySelector("em")).toHaveTextContent("unlit");
+    await expect(preview.querySelector("code")).toHaveTextContent("ARCHIVE");
+    await expect(preview.querySelector("a, b, img")).toBeNull();
+    await expect(preview).toHaveTextContent("<b>STANDBY</b>");
+    await expect(preview).toHaveTextContent("An image description");
+    await expect(preview).toHaveTextContent("::Unknown[_Keep delimiters_]");
+    await expect(preview.querySelector("[data-note-path]")).toHaveAttribute(
+      "data-note-path",
+      "Rooms/The Relay Gallery.md",
+    );
+    await expect(await canvas.findByText("Guard · Resolve 3")).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "Relay hazard" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "Shift change" })).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await expect(editor).toHaveFocus();
+    await userEvent.keyboard("X");
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await expect(canvas.getByRole("heading", { name: "XSignal Under Glass" })).toBeVisible();
   },
 };

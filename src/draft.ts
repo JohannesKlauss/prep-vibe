@@ -50,12 +50,15 @@ export class NoteDraft {
     private readonly path: NotePath,
     base: Revision,
     private readonly onFailure: (error: WorkspaceError) => void,
+    private preparation?: EditStep,
   ) {
     this.state = { kind: "ready", base, pending: [] };
   }
 
   append(step: EditStep) {
-    this.state = { ...this.state, pending: [...this.state.pending, step] };
+    const pending = this.preparation ? [this.preparation, step] : [...this.state.pending, step];
+    this.preparation = undefined;
+    this.state = { ...this.state, pending };
 
     if (this.state.kind === "ready" && this.timer === undefined) {
       this.timer = setTimeout(() => void this.flush(), saveDelayMs);

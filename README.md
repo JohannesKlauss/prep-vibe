@@ -1,6 +1,6 @@
 # Prep Vibe
 
-Prep Vibe opens a local campaign folder on macOS and opens its Markdown notes for editing from a grouped Notes Rail. Edits autosave to the original files, and Undo and Redo remain available after each save. Use **File → Open Campaign Folder…** or **⌘O** to change folders. The app remembers the last folder and asks for a replacement if it becomes unavailable.
+Prep Vibe opens a local campaign folder on macOS and opens its Markdown notes for editing from a grouped Notes Rail. Edits autosave to the original files, and Undo and Redo remain available after each save. Unmarked notes ask whether to open as Penguin-Flavoured Markdown or import Obsidian Markdown. Import stages the conversion until the first edit saves. Use **File → Open Campaign Folder…** or **⌘O** to change folders. The app remembers the last folder and asks for a replacement if it becomes unavailable.
 
 ## Clean checkout
 
@@ -36,13 +36,15 @@ pnpm test:native
 
 The seven-day cooldown applies to the complete npm and Cargo dependency graphs. The Cargo lockfile check must pass before compilation. The pinned Storybook release declares an optional Vite+ peer range that excludes Vite+ 1.8.0. The scoped override adds that exact version for Storybook 10.6.9. Chromium Storybook tests exercise the combination.
 
+For #60, the owner approved an npm cooldown exception for `mdsvex`, `@mdsvex/parse` and `@mdsvex/render` at 1.2.0. All three pins meet the ordinary seven-day minimum by December 8, 2026 at 16:04 UTC.
+
 The owner approved a temporary Cargo exception for #51 for the locked `pin-project-lite@0.2.19` after crates.io yanked the older compatible releases. The verifier still checks its publication time and yank status. The release meets the ordinary seven-day minimum on December 9, 2026 at 16:29:14 UTC.
 
 ## Installed walkthrough
 
 Copy `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe.app` to Applications. Copy `test/fixtures/glass-station` into a temporary local folder twice so that the original fixture stays intact.
 
-1. With the dev server stopped and networking disabled, open the app from Finder. Choose the first copy and open **Signal at Glass Station** under **Sessions**.
+1. With the dev server stopped and networking disabled, open the app from Finder. Choose the first copy and open **Signal Under Glass** under **Sessions**.
 2. With the note focused, use **File → Open Campaign Folder…** and cancel. Check the same note, window and keyboard focus.
 3. Quit with **⌘Q** and relaunch from Finder. Check that the Notes Rail lists the last campaign.
 4. Quit and move the remembered folder to a different path. Relaunch and use **Choose Folder…** to open the second copy.

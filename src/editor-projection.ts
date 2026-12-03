@@ -1,8 +1,7 @@
-import { markdown } from "@codemirror/lang-markdown";
-import { syntaxTree } from "@codemirror/language";
 import {
   EditorSelection,
   EditorState,
+  Facet,
   StateEffect,
   StateField,
   type Range,
@@ -17,35 +16,38 @@ import {
   layer,
   type DecorationSet,
 } from "@codemirror/view";
-import { frontmatterEnd } from "./note-document";
+import { markerEnd, metadataEnd } from "./note-protection";
+import { projectPfm, type NoteContext, type PfmProjection, type SourceRange } from "./pfm";
+import { Option } from "byenull";
 
-type HiddenRange = { from: number; to: number };
+type Protection = { metadataEnd: number; ranges: readonly SourceRange[] };
 
-type Protection = { metadataEnd: number; ranges: readonly HiddenRange[] };
-
-const noteMarkdown = markdown({
-  pasteURLAsLink: false,
-  extensions: {
-    defineNodes: ["ObsidianComment"],
-    parseInline: [
-      {
-        name: "ObsidianComment",
-        after: "Escape",
-        parse(context, next, pos) {
-          if (next !== 37 || context.char(pos + 1) !== 37) {
-            return -1;
-          }
-
-          const end = context.slice(pos + 2, context.end).indexOf("%%");
-
-          return end < 0
-            ? -1
-            : context.addElement(context.elt("ObsidianComment", pos, pos + end + 4));
-        },
-      },
-    ],
+const pfmProjection = StateField.define<PfmProjection>({
+  create(state) {
+    return projectPfm(state.sliceDoc(), requiredContext(state));
+  },
+  update(value, tr) {
+    return tr.docChanged ? projectPfm(tr.newDoc.toString(), requiredContext(tr.state)) : value;
   },
 });
+
+const noteContext = Facet.define<NoteContext, NoteContext | undefined>({
+  combine: (values) => values[0],
+});
+
+function requiredContext(state: EditorState) {
+  const context = state.facet(noteContext);
+
+  if (!context) {
+    throw new Error("Missing campaign note context");
+  }
+
+  return context;
+}
+
+export function readPfmProjection(state: EditorState) {
+  return state.field(pfmProjection);
+}
 
 export const blockedEdit = StateEffect.define<null>();
 
@@ -67,83 +69,19 @@ class NoteTitle extends WidgetType {
   }
 }
 
-function readProtection(
-  state: EditorState,
-  tree: ReturnType<typeof syntaxTree>,
-  previous: readonly HiddenRange[] = [],
-): Protection {
+function readProtection(state: EditorState): Protection {
   const source = state.sliceDoc();
-  const end = frontmatterEnd(source);
-  const ranges: HiddenRange[] = [];
 
-  const metadataEnd = end ? end + Number(source[end] === "\n") : 0;
-
-  if (metadataEnd) {
-    ranges.push({ from: 0, to: metadataEnd });
-  }
-
-  tree.iterate({
-    enter(node) {
-      if (node.from < metadataEnd) {
-        return;
-      }
-
-      let to = node.to;
-
-      if (node.name !== "ObsidianComment") {
-        if (node.name !== "Comment" && node.name !== "CommentBlock") {
-          return;
-        }
-
-        const match = /^<!--[\s\S]*?-->/.exec(source.slice(node.from, node.to));
-
-        if (!match) {
-          return;
-        }
-
-        to = node.from + match[0].length;
-      }
-
-      const line = state.doc.lineAt(node.from);
-      const last = state.doc.lineAt(to);
-
-      const ownLines =
-        !source.slice(line.from, node.from).trim() && !source.slice(to, last.to).trim();
-
-      ranges.push(
-        ownLines
-          ? { from: line.from, to: Math.min(last.to + 1, source.length) }
-          : { from: node.from, to },
-      );
-    },
-  });
-
-  // CodeMirror can finish parsing the offscreen tail in a later transaction.
-  // Keep the ranges already known there until the parser reaches them again.
-  const protectedEnd = ranges.at(-1)?.to ?? 0;
-
-  const offscreen = previous.filter(
-    ({ from, to }) => to > tree.length && from >= protectedEnd && from < to,
-  );
-
-  return { metadataEnd, ranges: ranges.concat(offscreen) };
+  return {
+    metadataEnd: markerEnd(source) || metadataEnd(source),
+    ranges: readPfmProjection(state).protected,
+  };
 }
 
 const protection = StateField.define<Protection>({
-  create: (state) => readProtection(state, noteMarkdown.language.parser.parse(state.sliceDoc())),
+  create: readProtection,
   update(value, tr) {
-    const tree = syntaxTree(tr.state);
-
-    if (!tr.docChanged && tree === syntaxTree(tr.startState)) {
-      return value;
-    }
-
-    const mapped = value.ranges.map(({ from, to }) => ({
-      from: tr.changes.mapPos(from, 1),
-      to: tr.changes.mapPos(to, -1),
-    }));
-
-    return readProtection(tr.state, tree, mapped);
+    return tr.docChanged ? readProtection(tr.state) : value;
   },
 });
 
@@ -159,7 +97,8 @@ function touchesHiddenText(tr: Transaction) {
   tr.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
     blocked ||= ranges.some(
       (hidden) =>
-        from < hidden.to && (to > hidden.from || (from === to && from === 0 && hidden.from === 0)),
+        from < hidden.toUtf16 &&
+        (to > hidden.fromUtf16 || (from === to && from === 0 && hidden.fromUtf16 === 0)),
     );
     blocked ||= needsDelimiterBreak && from === metadataEnd && insert.line(1).length > 0;
   });
@@ -167,15 +106,15 @@ function touchesHiddenText(tr: Transaction) {
   return blocked;
 }
 
-function visibleStart(ranges: readonly HiddenRange[]) {
+function visibleStart(ranges: readonly SourceRange[]) {
   let position = 0;
 
-  for (const { from, to } of ranges) {
-    if (from !== position) {
+  for (const { fromUtf16, toUtf16 } of ranges) {
+    if (fromUtf16 !== position) {
       break;
     }
 
-    position = to;
+    position = toUtf16;
   }
 
   return position;
@@ -184,18 +123,49 @@ function visibleStart(ranges: readonly HiddenRange[]) {
 function hide(state: EditorState, from: number, to: number) {
   return Decoration.replace({
     block: state.doc.lineAt(from).number !== state.doc.lineAt(to).number,
+    inclusiveEnd: false,
   }).range(from, to);
 }
 
-function formattedRanges(state: EditorState, fallbackTitle: string | undefined) {
-  const hidden = state.field(protection).ranges;
-  const decorations: Range<Decoration>[] = [];
-
-  for (const { from, to } of hidden) {
-    decorations.push(hide(state, from, to));
+class DirectiveLabel extends WidgetType {
+  constructor(private readonly text: string) {
+    super();
   }
 
-  if (fallbackTitle) {
+  eq(other: DirectiveLabel) {
+    return other.text === this.text;
+  }
+
+  toDOM(view: EditorView) {
+    const label = view.dom.ownerDocument.createElement("span");
+    label.className = "note-directive-label";
+    label.textContent = this.text;
+
+    return label;
+  }
+}
+
+function touchesSelection(selection: SelectionRange, range: SourceRange) {
+  return selection.from <= range.toUtf16 && selection.to >= range.fromUtf16;
+}
+
+function formattedRanges(state: EditorState, fallbackTitle: string | undefined) {
+  const projection = readPfmProjection(state);
+  const hidden = projection.protected;
+  const decorations: Range<Decoration>[] = [];
+
+  const firstHeading = projection.blocks.find((block) => block.kind === "heading");
+  const titleStart = firstHeading?.range.fromUtf16 ?? 0;
+
+  const beforeTitle = hidden.reduce(
+    (offset, { fromUtf16, toUtf16 }) =>
+      fromUtf16 < titleStart && !state.sliceDoc(offset, fromUtf16).trim() ? toUtf16 : offset,
+    0,
+  );
+
+  const hasLeadingHeading = firstHeading && !state.sliceDoc(beforeTitle, titleStart).trim();
+
+  if (fallbackTitle && !hasLeadingHeading) {
     decorations.push(
       Decoration.widget({ widget: new NoteTitle(fallbackTitle), block: true, side: -1 }).range(
         visibleStart(hidden),
@@ -203,113 +173,126 @@ function formattedRanges(state: EditorState, fallbackTitle: string | undefined) 
     );
   }
 
-  syntaxTree(state).iterate({
-    enter(node) {
-      if (node.name === "Document") {
-        return;
-      }
+  for (const block of projection.blocks) {
+    if (block.kind !== "heading") {
+      continue;
+    }
 
-      if (hidden.some(({ from, to }) => from <= node.from && node.to <= to)) {
-        return false;
-      }
+    const level = String(block.level);
+    const line = state.doc.lineAt(block.range.fromUtf16);
+    decorations.push(
+      Decoration.line({
+        class: `note-heading note-h${level}`,
+        attributes: { role: "heading", "aria-level": level },
+      }).range(line.from),
+    );
 
-      const { name, from, to } = node;
-      const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name);
+    if (block.range.fromUtf16 < block.content.fromUtf16) {
+      decorations.push(hide(state, block.range.fromUtf16, block.content.fromUtf16));
+    }
+  }
 
-      if (heading) {
-        const line = state.doc.lineAt(from);
-        const level = heading[2];
-        decorations.push(
-          Decoration.line({
-            class: `note-heading note-h${level}`,
-            attributes: {
-              role: "heading",
-              "aria-level": level,
-            },
-          }).range(line.from),
-        );
-        const firstMark = node.node.firstChild;
-        const lastMark = node.node.lastChild;
+  const styles = {
+    strong: "note-bold",
+    emphasis: "note-italic",
+    code: "note-code",
+    link: "note-link",
+  };
 
-        if (heading[1] === "ATX" && firstMark?.name === "HeaderMark") {
-          const whitespace = /^[ \t]*/.exec(state.sliceDoc(firstMark.to, line.to))?.[0].length ?? 0;
-          decorations.push(hide(state, firstMark.from, firstMark.to + whitespace));
+  for (const span of projection.inline) {
+    decorations.push(
+      Decoration.mark({ class: styles[span.kind] }).range(
+        span.content.fromUtf16,
+        span.content.toUtf16,
+      ),
+      hide(state, span.range.fromUtf16, span.content.fromUtf16),
+      hide(state, span.content.toUtf16, span.range.toUtf16),
+    );
+  }
 
-          if (lastMark?.name === "HeaderMark" && lastMark.from > firstMark.from) {
-            decorations.push(hide(state, lastMark.from, lastMark.to));
-          }
-        }
+  const selection = state.selection.main;
 
-        return;
-      }
+  const blockedSpans = projection.directives.flatMap((directive) => {
+    const closing = Option.isSome(directive.closing) ? [directive.closing.value] : [];
 
-      if (
-        (name === "Emphasis" || name === "StrongEmphasis" || name === "InlineCode") &&
-        state.doc.lineAt(from).number === state.doc.lineAt(to).number
-      ) {
-        const opening = node.node.firstChild;
-        const closing = node.node.lastChild;
-
-        const styles = {
-          Emphasis: "note-italic",
-          StrongEmphasis: "note-bold",
-          InlineCode: "note-code",
-        };
-
-        if (opening && closing && opening.to < closing.from) {
-          const inner = state.sliceDoc(opening.to, closing.from);
-
-          if (name !== "InlineCode" || inner.trim() === inner) {
-            decorations.push(
-              Decoration.mark({ class: styles[name] }).range(opening.to, closing.from),
-              hide(state, opening.from, opening.to),
-              hide(state, closing.from, closing.to),
-            );
-          }
-        }
-
-        return;
-      }
-
-      if (name === "Link" && node.node.getChild("URL")) {
-        const [opening, closing] = node.node.getChildren("LinkMark");
-
-        if (
-          opening &&
-          closing &&
-          opening.to < closing.from &&
-          !/[\n\\&[\]]/.test(state.sliceDoc(opening.to, closing.from))
-        ) {
-          decorations.push(
-            Decoration.mark({ class: "note-link" }).range(opening.to, closing.from),
-            hide(state, from, opening.to),
-            hide(state, closing.from, to),
-          );
-
-          return false;
-        }
-      }
-    },
+    return [directive.opening, ...closing];
   });
 
-  return Decoration.set(decorations, true);
+  // Header markups belong to their widgets. Drop inline decorations inside them.
+  const projected = decorations.filter(
+    ({ from, to }) => !blockedSpans.some((span) => span.fromUtf16 <= from && to <= span.toUtf16),
+  );
+
+  for (const range of hidden) {
+    const covered = blockedSpans.some(
+      (span) =>
+        span.fromUtf16 <= range.fromUtf16 &&
+        range.toUtf16 <= span.toUtf16 &&
+        !touchesSelection(selection, span),
+    );
+
+    if (!covered) {
+      projected.push(hide(state, range.fromUtf16, range.toUtf16));
+    }
+  }
+
+  for (const directive of projection.directives) {
+    const { opening, closing, body, value } = directive;
+    const label = value.kind === "npc-stat-block" ? `NPC · ${value.label}` : value.label;
+    const openLine = state.doc.lineAt(opening.fromUtf16);
+
+    const endLine = state.doc.lineAt(
+      Option.isSome(closing) ? closing.value.fromUtf16 : opening.fromUtf16,
+    );
+
+    for (let number = openLine.number; number <= endLine.number; number += 1) {
+      projected.push(
+        Decoration.line({ class: `note-directive note-directive-${value.kind}` }).range(
+          state.doc.line(number).from,
+        ),
+      );
+    }
+
+    if (!touchesSelection(selection, opening)) {
+      projected.push(
+        Decoration.replace({ widget: new DirectiveLabel(label) }).range(
+          opening.fromUtf16,
+          opening.toUtf16,
+        ),
+      );
+    }
+
+    if (
+      Option.isSome(body) &&
+      Option.isSome(closing) &&
+      !touchesSelection(selection, closing.value)
+    ) {
+      projected.push(hide(state, closing.value.fromUtf16, closing.value.toUtf16));
+    }
+  }
+
+  return Decoration.set(projected, true);
 }
 
 function atomicHiddenRanges(state: EditorState): DecorationSet {
   return Decoration.set(
-    state.field(protection).ranges.map(({ from, to }) => hide(state, from, to)),
+    state.field(protection).ranges.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
     true,
   );
 }
 
-function visibleEndpoint(position: number, ranges: readonly HiddenRange[]) {
-  const hidden = ranges.find(({ from, to }) => from < position && position < to);
+function visibleEndpoint(position: number, ranges: readonly SourceRange[]) {
+  const hidden = ranges.find(
+    ({ fromUtf16, toUtf16 }) => fromUtf16 < position && position < toUtf16,
+  );
 
   if (!hidden) {
     return position;
   }
 
-  return position - hidden.from < hidden.to - position ? hidden.from : hidden.to;
+  const { fromUtf16, toUtf16 } = hidden;
+
+  return position - fromUtf16 < toUtf16 - position ? fromUtf16 : toUtf16;
 }
 
 function visibleSelection(state: EditorState): SelectionRange {
@@ -345,11 +328,27 @@ function projectedSelectionLayer(cursor: boolean) {
   });
 }
 
-export function formattedNote(fallbackTitle: string | undefined) {
+function directiveVisibilityChanged(tr: Transaction) {
+  if (!tr.selection) {
+    return false;
+  }
+
+  const before = tr.startState.selection.main;
+  const after = tr.newSelection.main;
+
+  return readPfmProjection(tr.startState).directives.some(
+    ({ opening, closing }) =>
+      touchesSelection(before, opening) !== touchesSelection(after, opening) ||
+      (Option.isSome(closing) &&
+        touchesSelection(before, closing.value) !== touchesSelection(after, closing.value)),
+  );
+}
+
+export function formattedNote(context: NoteContext, fallbackTitle: string | undefined) {
   const projection = StateField.define<DecorationSet>({
     create: (state) => formattedRanges(state, fallbackTitle),
     update(value, tr) {
-      return tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+      return tr.docChanged || directiveVisibilityChanged(tr)
         ? formattedRanges(tr.state, fallbackTitle)
         : value;
     },
@@ -357,7 +356,8 @@ export function formattedNote(fallbackTitle: string | undefined) {
   });
 
   return [
-    noteMarkdown,
+    noteContext.of(context),
+    pfmProjection,
     protection,
     projection,
     EditorView.editorAttributes.of((view) =>
@@ -385,9 +385,8 @@ export function formattedNote(fallbackTitle: string | undefined) {
 
 export function firstVisiblePosition(state: EditorState) {
   const position = visibleStart(state.field(protection).ranges);
+  const text = state.sliceDoc(position);
+  const leading = /^(?:[ \t]*\n)*(?:#{1,6}[ \t]+)?/.exec(text);
 
-  // Put the caret after the opening ATX marker when the note starts with a heading.
-  const text = state.doc.lineAt(position).text.slice(position - state.doc.lineAt(position).from);
-
-  return position + (/^#{1,6}[ \t]+/.exec(text)?.[0].length ?? 0);
+  return position + (leading?.[0].length ?? 0);
 }
