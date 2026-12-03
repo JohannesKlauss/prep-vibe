@@ -33,7 +33,43 @@ const campaign: Campaign = {
 export function glassStationWorkspace(
   restore: OpenOutcome = Result.succeed(Option.some(campaign)),
 ): CampaignWorkspace {
+  const documents = new Map(notes);
+  const revisions = new Map<string, number>();
+
+  const noteRevision = (path: string) =>
+    v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
+
   return {
+    async saveDraft(draft) {
+      const before = documents.get(draft.path);
+
+      if (before === undefined || draft.workspace !== campaign.workspace) {
+        return Result.fail({ kind: "note-unavailable", message: "That note is unavailable." });
+      }
+
+      if (draft.base !== noteRevision(draft.path)) {
+        return Result.fail({ kind: "revision-mismatch", message: "That note changed." });
+      }
+
+      let markdown = before;
+
+      for (const step of draft.steps) {
+        let next = "";
+        let offset = 0;
+
+        for (const change of step.changes) {
+          next += markdown.slice(offset, change.fromUtf16) + change.insertLf;
+          offset = change.toUtf16;
+        }
+
+        markdown = next + markdown.slice(offset);
+      }
+
+      documents.set(draft.path, markdown);
+      revisions.set(draft.path, (revisions.get(draft.path) ?? 0) + 1);
+
+      return Result.succeed({ revision: noteRevision(draft.path) });
+    },
     async openLast() {
       return restore;
     },
@@ -43,7 +79,7 @@ export function glassStationWorkspace(
         : Result.succeed(Option.some(campaign));
     },
     async readNote(workspace, path) {
-      const markdownLf = notes.get(path);
+      const markdownLf = documents.get(path);
 
       if (workspace !== campaign.workspace || markdownLf === undefined) {
         return Result.fail({ kind: "note-unavailable", message: "That note is unavailable." });
@@ -51,7 +87,7 @@ export function glassStationWorkspace(
 
       return Result.succeed({
         path,
-        revision: v.parse(revision, "a".repeat(64)),
+        revision: noteRevision(path),
         markdownLf,
         lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf"),
       });

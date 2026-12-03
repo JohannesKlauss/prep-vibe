@@ -90,7 +90,7 @@ export const Compact: Story = {
       await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
     ).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(canvas.getByRole("main")).toHaveFocus();
+    await expect(canvas.getByRole("textbox", { name: "Campaign note" })).toHaveFocus();
   },
 };
 
@@ -132,8 +132,14 @@ export const ReadErrorWhileScrolled: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
     await canvas.findByRole("heading", { name: "Signal at Glass Station" });
 
-    const documentPane = canvas.getByRole("main");
-    documentPane.scrollTop = documentPane.scrollHeight;
+    const documentPane = canvas.getByRole("main").querySelector(".cm-scroller");
+
+    if (!documentPane) {
+      throw new Error("Missing editor scroller.");
+    }
+
+    documentPane.scrollTop = 550;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const readingPosition = documentPane.scrollTop;
     await expect(readingPosition).toBeGreaterThan(0);
 
@@ -187,5 +193,55 @@ export const CompactRailWithFolderError: Story = {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(toggle).toHaveFocus();
     await expect(retry).toBeVisible();
+  },
+};
+
+export const DraftAndReopen: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    const session = await canvas.findByRole("button", { name: "Signal at Glass Station" });
+    await userEvent.click(session);
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    await canvas.findByRole("heading", { name: "The Relay Gallery" });
+    await userEvent.click(session);
+    await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
+      "Draft Signal at Glass Station",
+    );
+  },
+};
+
+export const UnsavedDraftAfterDiskChange: Story = {
+  args: {
+    subscribeToClose: keyboardCommand("q"),
+    requestExit: fn(async () => {}),
+    workspace: {
+      ...glassStationWorkspace(),
+      async saveDraft() {
+        return Result.fail({
+          kind: "revision-mismatch",
+          message: "This note changed on disk. Your edits are still open.",
+        });
+      },
+    },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("This note changed on disk");
+    await expect(editor).toHaveTextContent("Draft Signal at Glass Station");
+
+    editor.focus();
+    await userEvent.keyboard("{Alt>}q{/Alt}");
+    await expect(args.requestExit).not.toHaveBeenCalled();
+    await expect(editor).toHaveTextContent("Draft Signal at Glass Station");
   },
 };

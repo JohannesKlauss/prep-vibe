@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fmt::Write as _,
     fs,
     io::{self, Read, Write},
@@ -6,16 +7,22 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-use cap_std::{ambient_authority, fs::Dir};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, File},
+};
 use pulldown_cmark::{Event, MetadataBlockKind, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod draft;
+pub use draft::{DraftChanges, SaveReceipt, save_draft};
+
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct NotePath(String);
 
@@ -43,9 +50,27 @@ impl WorkspaceHandle {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 struct Revision(String);
+
+impl Revision {
+    fn of(bytes: &[u8]) -> Self {
+        let mut digest = String::with_capacity(64);
+        for byte in Sha256::digest(bytes) {
+            write!(&mut digest, "{byte:02x}").expect("writing to a string cannot fail");
+        }
+        Self(digest)
+    }
+
+    fn is_valid(&self) -> bool {
+        self.0.len() == 64
+            && self
+                .0
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    }
+}
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
 pub struct NoteEntry {
@@ -60,7 +85,7 @@ pub struct Campaign {
     notes: Vec<NoteEntry>,
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum LineEnding {
     Lf,
@@ -100,6 +125,8 @@ enum ErrorKind {
     NoteUnavailable,
     InvalidRequest,
     RecoveryNeeded,
+    RevisionMismatch,
+    WriteFailed,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,7 +153,7 @@ impl WorkspaceError {
     fn invalid_request() -> Self {
         Self {
             kind: ErrorKind::InvalidRequest,
-            message: "Prep Vibe received an invalid workspace or note path.",
+            message: "Prep Vibe received an invalid note request.",
         }
     }
 
@@ -141,6 +168,7 @@ impl WorkspaceError {
 struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
+    source_layouts: HashMap<NotePath, (Revision, draft::Source)>,
 }
 
 pub struct WorkspaceStore {
@@ -217,7 +245,14 @@ fn load_campaign(root: &Path) -> Result<(ActiveWorkspace, Campaign), WorkspaceEr
         notes,
     };
 
-    Ok((ActiveWorkspace { handle, root }, campaign))
+    Ok((
+        ActiveWorkspace {
+            handle,
+            root,
+            source_layouts: HashMap::new(),
+        },
+        campaign,
+    ))
 }
 
 fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
@@ -326,7 +361,7 @@ fn leading_heading(source: &str) -> Option<String> {
     None
 }
 
-// Keep this recognition rule in sync with stripFrontmatter in the Markdown reader.
+// Keep this recognition rule in sync with frontmatterEnd in the Markdown document.
 fn starts_with_metadata_property(line: &str, kind: MetadataBlockKind) -> bool {
     match kind {
         MetadataBlockKind::YamlStyle => line
@@ -341,19 +376,23 @@ fn starts_with_metadata_property(line: &str, kind: MetadataBlockKind) -> bool {
 }
 
 fn read_markdown(root: &Dir, path: &NotePath) -> io::Result<Vec<u8>> {
-    // All operations resolve relative to the open directory capability, including symlinks.
-    if !root.metadata(&path.0)?.is_file() {
+    open_markdown(root, Path::new(&path.0)).map(|(_, bytes)| bytes)
+}
+
+fn open_markdown(root: &Dir, path: &Path) -> io::Result<(File, Vec<u8>)> {
+    // All operations resolve relative to the open directory capability.
+    if !root.metadata(path)?.is_file() {
         return Err(io::Error::other("Expected a regular Markdown file"));
     }
 
-    let mut file = root.open(&path.0)?;
+    let mut file = root.open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("Expected a regular Markdown file"));
     }
 
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    Ok(bytes)
+    Ok((file, bytes))
 }
 
 pub fn read_note(
@@ -372,19 +411,19 @@ pub fn read_note(
         .ok_or_else(WorkspaceError::invalid_request)?;
     let bytes =
         read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
-    let raw = std::str::from_utf8(&bytes).map_err(|_| WorkspaceError::note_unavailable())?;
-    let mut digest = String::with_capacity(64);
-    for byte in Sha256::digest(&bytes) {
-        write!(&mut digest, "{byte:02x}").expect("writing to a string cannot fail");
-    }
-    let revision = Revision(digest);
-    let (markdown_lf, line_endings) = normalize_line_endings(raw);
+    let revision = Revision::of(&bytes);
+    let source = active
+        .source_layouts
+        .get(&path)
+        .filter(|(saved, _)| *saved == revision)
+        .map(|(_, source)| source.clone())
+        .map_or_else(|| draft::Source::from_bytes(&bytes), Ok)?;
 
     Ok(Snapshot {
         path,
         revision,
-        markdown_lf,
-        line_endings,
+        markdown_lf: source.markdown_lf,
+        line_endings: source.line_endings,
     })
 }
 

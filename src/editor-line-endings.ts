@@ -1,0 +1,143 @@
+import { invertedEffects, isolateHistory } from "@codemirror/commands";
+import {
+  Annotation,
+  EditorState,
+  StateEffect,
+  StateField,
+  type Text,
+  type Transaction,
+} from "@codemirror/state";
+import type { EditStep, LineEnding, RangeEdit } from "./campaign-workspace";
+
+const restoreEndings = StateEffect.define<readonly LineEnding[]>();
+export const pastedEndings = Annotation.define<readonly LineEnding[]>();
+
+type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
+
+function changesEndings(tr: Transaction) {
+  let structural = false;
+
+  tr.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
+    structural ||=
+      insert.lines > 1 ||
+      tr.startState.doc.lineAt(from).number !== tr.startState.doc.lineAt(to).number;
+  });
+
+  return structural;
+}
+
+function nearestEnding(
+  doc: Text,
+  endings: readonly LineEnding[],
+  removed: ReadonlySet<number>,
+  from: number,
+  to: number,
+): LineEnding {
+  let left = doc.lineAt(from).number - 2;
+  let right = doc.lineAt(to).number - 1;
+
+  while (left >= 0 && removed.has(left)) {
+    left -= 1;
+  }
+
+  while (right < endings.length && removed.has(right)) {
+    right += 1;
+  }
+
+  const before = left < 0 ? Infinity : from - doc.line(left + 1).to - 1;
+  const after = right >= endings.length ? Infinity : doc.line(right + 1).to - to;
+
+  return (before <= after ? endings[left] : endings[right]) ?? "lf";
+}
+
+function toEditStep(
+  tr: Transaction,
+  endingsBefore: readonly LineEnding[],
+  restored?: readonly LineEnding[],
+): EditStep {
+  const doc = tr.startState.doc;
+  const removed = new Set<number>();
+  const supplied = tr.annotation(pastedEndings);
+  let pasted = 0;
+
+  tr.changes.iterChangedRanges((from, to) => {
+    const end = doc.lineAt(to).number - 1;
+
+    for (let index = doc.lineAt(from).number - 1; index < end; index += 1) {
+      removed.add(index);
+    }
+  });
+
+  const changes: RangeEdit[] = [];
+  tr.changes.iterChanges((fromUtf16, toUtf16, fromAfter, _toAfter, insert) => {
+    const count = insert.lines - 1;
+    let lineEndings: readonly LineEnding[] = [];
+
+    if (count && restored) {
+      const first = tr.newDoc.lineAt(fromAfter).number - 1;
+      lineEndings = restored.slice(first, first + count);
+    } else if (count && supplied) {
+      lineEndings = supplied.slice(pasted, pasted + count);
+      pasted += count;
+    } else if (count) {
+      const ending = nearestEnding(doc, endingsBefore, removed, fromUtf16, toUtf16);
+      lineEndings = Array.from({ length: count }, () => ending);
+    }
+
+    changes.push({ fromUtf16, toUtf16, insertLf: insert.toString(), lineEndings });
+  });
+
+  return { changes };
+}
+
+function applyEndings(before: readonly LineEnding[], doc: Text, step: EditStep) {
+  const endings: LineEnding[] = [];
+  let previous = 0;
+
+  for (const change of step.changes) {
+    const from = doc.lineAt(change.fromUtf16).number - 1;
+
+    for (let index = previous; index < from; index += 1) {
+      endings.push(before[index]);
+    }
+
+    for (const ending of change.lineEndings) {
+      endings.push(ending);
+    }
+
+    previous = doc.lineAt(change.toUtf16).number - 1;
+  }
+
+  return endings.concat(before.slice(previous));
+}
+
+export const endingState = StateField.define<EndingState>({
+  create: () => ({ endings: [] }),
+  update(value, tr) {
+    if (!tr.docChanged) {
+      return value;
+    }
+
+    const restored = tr.effects.find((effect) => effect.is(restoreEndings))?.value;
+    const step = toEditStep(tr, value.endings, restored);
+
+    const endings =
+      restored ??
+      (changesEndings(tr) ? applyEndings(value.endings, tr.startState.doc, step) : value.endings);
+
+    return { endings, step };
+  },
+});
+
+export function editorLineEndings(initial: readonly LineEnding[]) {
+  return [
+    endingState.init(() => ({ endings: initial })),
+    // Keep each structural edit together with its original line-ending layout.
+    EditorState.transactionExtender.of((tr) =>
+      changesEndings(tr) ? { annotations: isolateHistory.of("full") } : null,
+    ),
+    invertedEffects.of((tr) =>
+      changesEndings(tr) ? [restoreEndings.of(tr.startState.field(endingState).endings)] : [],
+    ),
+  ];
+}

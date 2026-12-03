@@ -1,3 +1,4 @@
+use super::draft::{EditStep, RangeEdit};
 use super::*;
 
 #[test]
@@ -121,4 +122,155 @@ fn the_catalog_distinguishes_frontmatter_from_thematic_breaks() {
             .unwrap();
         assert_eq!(entry.title, case.title.unwrap_or(case.name), "{path}");
     }
+}
+
+#[test]
+fn an_ordered_draft_preserves_the_bom_and_unedited_bytes() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let note = root.join("Session.md");
+    let sibling = root.join("Sibling.md");
+    fs::write(&note, "\u{feff}🛰a\r\nb\rc\n[link](<Odd%20Name.md>)").unwrap();
+    fs::write(&sibling, b"Sibling\r\n").unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let path = NotePath("Session.md".into());
+    let snapshot = read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
+
+    let receipt = save_draft(
+        &store,
+        DraftChanges {
+            workspace: campaign.workspace.clone(),
+            path: path.clone(),
+            base: snapshot.revision,
+            steps: vec![
+                EditStep {
+                    changes: vec![
+                        RangeEdit {
+                            from_utf16: 3,
+                            to_utf16: 4,
+                            insert_lf: String::new(),
+                            line_endings: vec![],
+                        },
+                        RangeEdit {
+                            from_utf16: 7,
+                            to_utf16: 7,
+                            insert_lf: "!".into(),
+                            line_endings: vec![],
+                        },
+                    ],
+                },
+                EditStep {
+                    changes: vec![RangeEdit {
+                        from_utf16: 4,
+                        to_utf16: 4,
+                        insert_lf: "\n".into(),
+                        line_endings: vec![LineEnding::Crlf],
+                    }],
+                },
+            ],
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read(&note).unwrap(),
+        "\u{feff}🛰ab\r\n\rc!\n[link](<Odd%20Name.md>)".as_bytes()
+    );
+    assert_eq!(fs::read(&sibling).unwrap(), b"Sibling\r\n");
+    assert_eq!(
+        read_note(&store, campaign.workspace, path)
+            .unwrap()
+            .revision,
+        receipt.revision
+    );
+}
+
+#[test]
+fn invalid_ranges_and_stale_revisions_leave_the_file_untouched() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let note = root.join("Session.md");
+    let original = "🛰\r\nOutside";
+    fs::write(&note, original).unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let path = NotePath("Session.md".into());
+    let insert = |from_utf16, to_utf16| RangeEdit {
+        from_utf16,
+        to_utf16,
+        insert_lf: "x".into(),
+        line_endings: vec![],
+    };
+    let save = |changes| {
+        save_draft(
+            &store,
+            DraftChanges {
+                workspace: campaign.workspace.clone(),
+                path: path.clone(),
+                base: Revision::of(original.as_bytes()),
+                steps: vec![EditStep { changes }],
+            },
+        )
+    };
+
+    for changes in [
+        vec![insert(1, 2)],
+        vec![insert(2, 4), insert(3, 5)],
+        vec![insert(2, 100)],
+        vec![RangeEdit {
+            insert_lf: "\n".into(),
+            ..insert(0, 0)
+        }],
+    ] {
+        assert_eq!(save(changes).unwrap_err().kind, ErrorKind::InvalidRequest);
+        assert_eq!(fs::read(&note).unwrap(), original.as_bytes());
+    }
+
+    fs::write(&note, b"External edit\n").unwrap();
+    assert_eq!(
+        save(vec![insert(0, 0)]).unwrap_err().kind,
+        ErrorKind::RevisionMismatch
+    );
+    assert_eq!(fs::read(&note).unwrap(), b"External edit\n");
+}
+
+#[test]
+fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let note = root.join("Session.md");
+    fs::write(&note, b"a\rX\nb").unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let path = NotePath("Session.md".into());
+    let snapshot = read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
+    let save = |base, from_utf16, to_utf16, text: &str| {
+        save_draft(
+            &store,
+            DraftChanges {
+                workspace: campaign.workspace.clone(),
+                path: path.clone(),
+                base,
+                steps: vec![EditStep {
+                    changes: vec![RangeEdit {
+                        from_utf16,
+                        to_utf16,
+                        insert_lf: text.into(),
+                        line_endings: vec![],
+                    }],
+                }],
+            },
+        )
+        .unwrap()
+    };
+
+    let joined = save(snapshot.revision, 2, 3, "");
+    assert_eq!(fs::read(&note).unwrap(), b"a\r\nb");
+
+    save(joined.revision, 2, 2, "X");
+    assert_eq!(fs::read(&note).unwrap(), b"a\rX\nb");
 }

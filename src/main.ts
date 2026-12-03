@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mount } from "svelte";
 import "./station-dark.css";
@@ -12,6 +13,8 @@ if (target) {
     props: {
       workspace: createCampaignWorkspace(),
       subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", openFolder),
+      requestExit: () => invoke<void>("close_after_flush"),
+      subscribeToClose: (close: () => void) => listen("check-close", close),
       subscribeToToggleRail: (toggleRail: () => void) => listen("toggle-notes-rail", toggleRail),
     },
   });
