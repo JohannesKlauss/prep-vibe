@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mount } from "svelte";
 import "./station-dark.css";
-import type { EditorMenuAction } from "./editor-commands";
+import * as v from "valibot";
+import { editorMenuAction, type EditorMenuAction } from "./editor-menu";
 import WritingScreen from "./WritingScreen.svelte";
 import { createCampaignWorkspace } from "./tauri-workspace";
 
@@ -17,7 +18,17 @@ if (target) {
       requestExit: () => invoke<void>("close_after_flush"),
       subscribeToClose: (close: () => void) => listen("check-close", close),
       subscribeToEditorMenu: (run: (action: EditorMenuAction) => void) =>
-        listen<EditorMenuAction>("editor-menu", ({ payload }) => run(payload)),
+        listen(
+          "editor-menu",
+          ({ payload }) => {
+            const action = v.safeParse(editorMenuAction, payload);
+
+            if (action.success) {
+              run(action.output);
+            }
+          },
+          { target: { kind: "WebviewWindow", label: "main" } },
+        ),
       subscribeToToggleRail: (toggleRail: () => void) => listen("toggle-notes-rail", toggleRail),
     },
   });

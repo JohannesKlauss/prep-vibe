@@ -23,24 +23,54 @@ const EDITOR_MENU: &str = "editor-menu";
 #[cfg(target_os = "macos")]
 const PASTE_PLAIN: &str = "paste-plain";
 
-const FORMATTING: [(&str, &str, &str); 5] = [
-    ("heading", "Heading", "CmdOrCtrl+Alt+2"),
-    ("paragraph", "Paragraph", "CmdOrCtrl+Alt+0"),
-    ("bold", "Bold", "CmdOrCtrl+B"),
-    ("italic", "Italic", "CmdOrCtrl+I"),
-    ("inline-code", "Inline Code", "CmdOrCtrl+E"),
-];
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum FormatAction {
+    Heading,
+    Paragraph,
+    Bold,
+    Italic,
+    InlineCode,
+}
+
+#[derive(serde::Deserialize)]
+struct FormatMenuItem {
+    action: FormatAction,
+    label: String,
+    shortcut: String,
+}
+
+impl FormatAction {
+    fn from_menu_id(id: &str) -> Option<Self> {
+        let id = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(id);
+        serde::Deserialize::deserialize(id).ok()
+    }
+
+    fn menu_id(self) -> &'static str {
+        match self {
+            Self::Heading => "heading",
+            Self::Paragraph => "paragraph",
+            Self::Bold => "bold",
+            Self::Italic => "italic",
+            Self::InlineCode => "inline-code",
+        }
+    }
+}
 
 #[derive(serde::Serialize, Clone)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-enum EditorMenuAction<'a> {
+enum EditorMenuAction {
     Format {
-        action: &'a str,
+        action: FormatAction,
     },
     #[cfg(target_os = "macos")]
     PastePlain {
         text: String,
     },
+}
+
+fn format_menu_items() -> Result<Vec<FormatMenuItem>, serde_json::Error> {
+    serde_json::from_str(include_str!("../../src/editor-menu.json"))
 }
 
 async fn run_workspace<T: Send + 'static>(
@@ -170,11 +200,15 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     )?;
     let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
     let format = Submenu::new(app, "Format", true)?;
-    for (action, label, accelerator) in FORMATTING {
+    for item in format_menu_items().map_err(tauri::Error::Json)? {
+        let accelerator = item
+            .shortcut
+            .replacen("Mod-", "CmdOrCtrl+", 1)
+            .replace('-', "+");
         format.append(&MenuItem::with_id(
             app,
-            action,
-            label,
+            item.action.menu_id(),
+            item.label,
             true,
             Some(accelerator),
         )?)?;
@@ -215,11 +249,11 @@ fn main() {
             let command = event.id().as_ref();
             if matches!(command, OPEN_FOLDER | TOGGLE_RAIL) {
                 let _ = app.emit(command, ());
-            } else if FORMATTING.iter().any(|(action, _, _)| *action == command) {
+            } else if let Some(action) = FormatAction::from_menu_id(command) {
                 let _ = app.emit_to(
-                    "main",
+                    tauri::EventTarget::webview_window("main"),
                     EDITOR_MENU,
-                    EditorMenuAction::Format { action: command },
+                    EditorMenuAction::Format { action },
                 );
             }
             #[cfg(target_os = "macos")]
@@ -231,7 +265,7 @@ fn main() {
                     .stringForType(unsafe { NSPasteboardTypeString })
                 {
                     let _ = app.emit_to(
-                        "main",
+                        tauri::EventTarget::webview_window("main"),
                         EDITOR_MENU,
                         EditorMenuAction::PastePlain {
                             text: text.to_string(),
@@ -277,4 +311,25 @@ fn main() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::{EditorMenuAction, FormatAction, format_menu_items};
+
+    #[test]
+    fn format_menu_ids_round_trip_to_webview_actions() -> Result<(), serde_json::Error> {
+        let items = format_menu_items()?;
+        assert_eq!(items.len(), 5);
+        for item in items {
+            let id = item.action.menu_id();
+            let action = FormatAction::from_menu_id(id).expect("known format menu ID");
+            let payload = serde_json::to_value(EditorMenuAction::Format { action })?;
+            assert_eq!(
+                payload,
+                serde_json::json!({ "kind": "format", "action": id })
+            );
+        }
+        Ok(())
+    }
 }

@@ -15,10 +15,21 @@ export function escapePfmText(content: string) {
   return content.replace(/[\\_`*~$[\]{}<>^|:]|&(?=(?:#\w+|\w+);)/g, "\\$&");
 }
 
+function needsIntrawordMarker(character: string | undefined) {
+  return (
+    !!character &&
+    (character.length > 1 ||
+      !/[\s\p{P}\p{S}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
+        character,
+      ))
+  );
+}
+
 export function serializePfmInline(
   action: PfmInlineAction,
   content: string,
   contentType: "text" | "pfm" = "text",
+  neighbors?: { before: string; after: string },
 ): InlinePfm {
   const serialize = contentType === "text" ? escapePfmText : (text: string) => text;
 
@@ -47,12 +58,20 @@ export function serializePfmInline(
   }
 
   const from = content.indexOf(text);
+  const before = content.slice(0, from);
+  const after = content.slice(from + text.length);
 
-  return surround(
-    serialize(text),
-    content.slice(0, from) + delimiter,
-    delimiter + content.slice(from + text.length),
-  );
+  const opening =
+    !before && needsIntrawordMarker(neighbors?.before.match(/.$/su)?.[0])
+      ? "|" + delimiter
+      : delimiter;
+
+  const closing =
+    !after && needsIntrawordMarker(neighbors?.after.match(/^./su)?.[0])
+      ? delimiter + "|"
+      : delimiter;
+
+  return surround(serialize(text), before + opening, closing + after);
 }
 
 export function serializePfmLink(
@@ -60,7 +79,7 @@ export function serializePfmLink(
   destination: string,
   labelType: "text" | "pfm" = "text",
 ): InlinePfm {
-  const target = destination.replace(/[<>\\\r\n]/g, encodeURIComponent);
+  const target = destination.replace(/[<>{}\\\r\n]/g, encodeURIComponent);
 
   return surround(labelType === "text" ? escapePfmText(label) : label, "[", `](<${target}>)`);
 }

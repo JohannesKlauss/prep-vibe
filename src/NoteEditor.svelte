@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import type { EditStep, Snapshot } from "./campaign-workspace";
   import type { NoteContext } from "./pfm";
-  import type { EditorMenuAction } from "./editor-commands";
+  import type { EditorMenuAction } from "./editor-menu";
   import { mountNoteEditor } from "./note-editor";
 
   type Props = {

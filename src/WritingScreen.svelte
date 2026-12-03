@@ -4,7 +4,7 @@
   import { onMount, tick } from "svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
-  import type { EditorMenuAction } from "./editor-commands";
+  import type { EditorMenuAction } from "./editor-menu";
   import { NoteDraft } from "./draft";
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";

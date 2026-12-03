@@ -16,9 +16,9 @@ import {
   planFormatting,
   planPaste,
   type ClipboardInput,
-  type EditorMenuAction,
   type FormattingAction,
 } from "./editor-commands";
+import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
 
@@ -94,10 +94,6 @@ const editorTheme = EditorView.theme(
   { dark: true },
 );
 
-function clipboardText(text: string | undefined) {
-  return text ? Option.some(text) : Option.none();
-}
-
 function committedComposition(staged: Composition) {
   const changes: ChangeSpec[] = [];
 
@@ -146,17 +142,12 @@ export function mountNoteEditor(
     return true;
   }
 
-  function runPaste(input: ClipboardInput, target: EditorView, asPlain = false) {
+  function runPaste(input: ClipboardInput, target: EditorView) {
     if (composition || target.composing || !callbacks.canEdit()) {
       return;
     }
 
-    const plan = planPaste(
-      target.state,
-      input,
-      (html) => convertClipboardHtml(target.dom.ownerDocument, html),
-      asPlain,
-    );
+    const plan = planPaste(target.state, input);
 
     if (Result.isFailure(plan)) {
       callbacks.onBlockedEdit();
@@ -166,26 +157,26 @@ export function mountNoteEditor(
   }
 
   function paste(event: ClipboardEvent, target: EditorView) {
-    runPaste(
-      {
-        plain: clipboardText(event.clipboardData?.getData("text/plain")),
-        html: clipboardText(event.clipboardData?.getData("text/html")),
-      },
-      target,
-    );
+    if (!composition && !target.composing && callbacks.canEdit()) {
+      const html = event.clipboardData?.getData("text/html");
+
+      runPaste(
+        {
+          kind: "clipboard",
+          plain: event.clipboardData?.getData("text/plain"),
+          rich: html ? convertClipboardHtml(target.dom.ownerDocument, html) : undefined,
+        },
+        target,
+      );
+    }
 
     return true;
   }
 
-  const shortcuts = [
-    ["Mod-b", "bold"],
-    ["Mod-i", "italic"],
-    ["Mod-e", "inline-code"],
-    ["Mod-Alt-2", "heading"],
-    ["Mod-Alt-0", "paragraph"],
-    ["Enter", "continue-list"],
-    ["Tab", "indent-list"],
-    ["Shift-Tab", "outdent-list"],
+  const listShortcuts = [
+    { shortcut: "Enter", action: "continue-list" },
+    { shortcut: "Tab", action: "indent-list" },
+    { shortcut: "Shift-Tab", action: "outdent-list" },
   ] as const;
 
   const state = EditorState.create({
@@ -194,10 +185,10 @@ export function mountNoteEditor(
       editorLineEndings(snapshot.lineEndings),
       history(),
       keymap.of([
-        ...shortcuts.map(([key, action]) => ({
-          key,
+        ...[...formatShortcuts, ...listShortcuts].map(({ shortcut, action }) => ({
+          key: shortcut,
           run: (view: EditorView) => runFormatting(action, view),
-          preventDefault: key.startsWith("Mod-"),
+          preventDefault: shortcut.startsWith("Mod-"),
         })),
         ...historyKeymap,
         ...defaultKeymap,
@@ -348,7 +339,7 @@ export function mountNoteEditor(
       if (action.kind === "format") {
         runFormatting(action.action, view);
       } else {
-        runPaste({ plain: clipboardText(action.text), html: Option.none() }, view, true);
+        runPaste({ kind: "plain", text: action.text }, view);
       }
     },
     readDocument: () => ({

@@ -50,6 +50,10 @@ export function readPfmProjection(state: EditorState) {
   return state.field(pfmProjection);
 }
 
+export function projectEditorChanges(state: EditorState, changes: ChangeSet) {
+  return projectPfm(changes.apply(state.doc).toString(), requiredContext(state));
+}
+
 export const blockedEdit = StateEffect.define<null>();
 
 class NoteTitle extends WidgetType {

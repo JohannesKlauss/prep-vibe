@@ -383,13 +383,26 @@ describe("writing commands and clipboard in WKWebView", () => {
     await browser.keys([Key.Shift, Key.Tab]);
     await expectBytes(note, exited);
 
+    await selectLines("  • B", 5);
+    await browser.keys([Key.Shift, Key.Tab]);
+    const moved = exited.replace("  - B\r  - C\n", "  - C\n- B\r");
+    await expectBytes(note, moved);
+    await browser.keys("!");
+    await expectBytes(note, moved.replace("- B\r", "- B!\r"));
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(note, moved);
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(note, exited);
+    await browser.keys([Key.Command, Key.Shift, "Z"]);
+    await expectBytes(note, moved);
+
     await selectLines("```txt", 0);
     await browser.keys([Key.Command, "b"]);
     await expect($(".cm-line=```txt")).toBeDisplayed();
 
     await selectLines("    - ", 6);
     await browser.keys(Key.Enter);
-    await expectBytes(note, exited + "\n    ");
+    await expectBytes(note, moved + "\n    ");
   });
 
   it("pastes PFM from HTML, links a reversed selection, and reopens exact mixed-ending bytes", async () => {
@@ -456,6 +469,49 @@ describe("writing commands and clipboard in WKWebView", () => {
     await $("button=Clipboard Formats").click();
     await expect($(".cm-line=Fourth!")).toBeDisplayed();
     await expectBytes(note, typed);
+  });
+
+  it("preserves rich block boundaries and renders intraword formatting and literal prose", async () => {
+    const note = join(fixtureDirectory(), "Glass Station", "Sessions", "Clipboard Structure.md");
+    await $("button=Clipboard Structure").click();
+    await selectLines("leftright", 4);
+    await paste({
+      "text/html":
+        "<h2>Section</h2><p>open<em>ing</em> and a<strong>b</strong>c</p>" +
+        "<p><span>1</span><span>. not a list</span></p>" +
+        '<p><img alt="# not a heading"></p>' +
+        '<p><a href="https://example.test/"><code>x[y]</code></a></p>',
+    });
+
+    const inserted =
+      pfmHeader +
+      [
+        "left",
+        "## Section",
+        "open|_ing_ and a|*b*|c",
+        "1\\. not a list",
+        "\\# not a heading",
+        "[`x[y]`](<https://example.test/>)",
+        "right",
+      ].join("\n\n");
+
+    await expectBytes(note, inserted);
+    await expect($('.cm-line[role="heading"]=Section')).toBeDisplayed();
+    await expect($(".cm-line=opening and abc")).toBeDisplayed();
+    await expect($(".cm-content").$("em=ing")).toBeDisplayed();
+    await expect($(".cm-content").$("strong=b")).toBeDisplayed();
+    await expect($(".cm-line=1. not a list")).toBeDisplayed();
+    await expect($(".cm-line=# not a heading")).toBeDisplayed();
+    await expect($('.cm-content [role="link"]').$("code=x[y]")).toBeDisplayed();
+
+    await browser.keys("!");
+    await expectBytes(note, inserted.replace(">)\n\nright", ">)!\n\nright"));
+    await $("button=Read").click();
+    const preview = $('[aria-label="Note preview"]');
+
+    await expect(preview.$("h2=Section")).toBeDisplayed();
+    await expect(preview.$("em=ing")).toBeDisplayed();
+    await expect(preview.$("code=x[y]")).toBeDisplayed();
   });
 });
 
