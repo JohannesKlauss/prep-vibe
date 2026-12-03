@@ -10,8 +10,8 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use workspace::{
-    Campaign, DraftChanges, NotePath, Outcome, SaveReceipt, Snapshot, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore,
+    Campaign, ConflictChoice, ConflictId, DraftChanges, NotePath, Outcome, SaveReceipt, Snapshot,
+    WorkspaceError, WorkspaceHandle, WorkspaceStore,
 };
 
 type SharedStore = Arc<WorkspaceStore>;
@@ -138,6 +138,24 @@ async fn save_draft(app: AppHandle, draft: DraftChanges) -> Outcome<SaveReceipt>
         workspace::save_draft(&store, draft)
     })
     .await
+}
+
+#[tauri::command]
+async fn recover_draft(app: AppHandle, draft: DraftChanges) -> Outcome<()> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || workspace::recover_draft(&store, draft)).await
+}
+
+#[tauri::command]
+async fn apply_conflict_choice(
+    app: AppHandle,
+    workspace: WorkspaceHandle,
+    conflict_id: ConflictId,
+    choice: ConflictChoice,
+) -> Outcome<Snapshot> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || workspace::apply_conflict_choice(&store, workspace, conflict_id, choice))
+        .await
 }
 
 #[tauri::command]
@@ -291,6 +309,8 @@ fn main() {
             choose_and_open,
             read_note,
             save_draft,
+            recover_draft,
+            apply_conflict_choice,
             close_after_flush
         ])
         .build(tauri::generate_context!())

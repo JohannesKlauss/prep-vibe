@@ -16,6 +16,10 @@ import {
 
 let fixture;
 
+export const application = resolve(
+  "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe Native Test.app/Contents/MacOS/prep-vibe",
+);
+
 export const config = {
   runner: "local",
   framework: "mocha",
@@ -27,9 +31,7 @@ export const config = {
     {
       browserName: "tauri",
       "tauri:options": {
-        application: resolve(
-          "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe Native Test.app/Contents/MacOS/prep-vibe",
-        ),
+        application,
       },
     },
   ],
@@ -52,6 +54,14 @@ export const config = {
       join(campaign, "Notes", "Import Conflict.md"),
       "# Import Conflict\n\n**Original**",
     );
+
+    for (const name of ["Retry Draft", "External Choice", "Prep Vibe Choice"]) {
+      writeFileSync(
+        join(campaign, "Sessions", `${name}.md`),
+        `\uFEFF${pfmHeader}Opening\r\nSecond\rThird`,
+      );
+    }
+
     writeFileSync(outside, "# Outside campaign");
     symlinkSync(outside, join(campaign, "Escaping note.md"));
     process.env.PREP_VIBE_NATIVE_TEST_DIR = fixture;

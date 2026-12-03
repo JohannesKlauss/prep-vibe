@@ -21,6 +21,20 @@ export const notePath = v.pipe(
 
 export const workspaceHandle = v.pipe(v.string(), v.uuid(), v.brand("WorkspaceHandle"));
 export const revision = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/), v.brand("Revision"));
+export const conflictId = v.pipe(v.string(), v.uuid());
+export const conflictChoice = v.picklist(["external", "prep-vibe"]);
+
+export const conflict = v.strictObject({
+  id: conflictId,
+  path: notePath,
+  externalMarkdown: v.string(),
+  draftMarkdown: v.string(),
+});
+
+export type Conflict = v.InferOutput<typeof conflict>;
+
+export type ConflictChoice = v.InferOutput<typeof conflictChoice>;
+
 export const lineEnding = v.picklist(["lf", "crlf", "cr"]);
 
 export type NotePath = v.InferOutput<typeof notePath>;
@@ -40,6 +54,7 @@ export type Snapshot = {
   revision: Revision;
   markdownLf: string;
   lineEndings: readonly LineEnding[];
+  recovery?: Conflict;
 };
 
 export type RangeEdit = {
@@ -60,16 +75,15 @@ export type DraftChanges = {
 
 export type SaveReceipt = { revision: Revision };
 
-export type WorkspaceError = {
-  kind:
-    | "folder-unavailable"
-    | "note-unavailable"
-    | "invalid-request"
-    | "recovery-needed"
-    | "revision-mismatch"
-    | "write-failed";
-  message: string;
-};
+export type RecoveryError =
+  | { kind: "invalid-request" | "recovery-needed" | "write-failed"; message: string }
+  | { kind: "conflict"; conflict: Conflict };
+
+export type WorkspaceError =
+  | RecoveryError
+  | { kind: "folder-unavailable" | "note-unavailable"; message: string };
+
+export type SaveOutcome = Result.Result<SaveReceipt, WorkspaceError>;
 
 export type NoteGroup = { label: string; notes: readonly NoteEntry[] };
 
@@ -78,7 +92,13 @@ export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>
 export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
-  saveDraft(input: DraftChanges): Promise<Result.Result<SaveReceipt, WorkspaceError>>;
+  saveDraft(input: DraftChanges): Promise<SaveOutcome>;
+  recoverDraft(input: DraftChanges): Promise<Result.Result<void, RecoveryError>>;
+  applyConflictChoice(
+    workspace: WorkspaceHandle,
+    conflictId: string,
+    choice: ConflictChoice,
+  ): Promise<Result.Result<Snapshot, RecoveryError>>;
   readNote(
     workspace: WorkspaceHandle,
     path: NotePath,

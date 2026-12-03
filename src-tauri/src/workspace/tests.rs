@@ -229,11 +229,13 @@ fn invalid_ranges_and_stale_revisions_leave_the_file_untouched() {
         assert_eq!(fs::read(&note).unwrap(), original.as_bytes());
     }
 
+    read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
     fs::write(&note, b"External edit\n").unwrap();
-    assert_eq!(
-        save(vec![insert(0, 0)]).unwrap_err().kind,
-        ErrorKind::RevisionMismatch
-    );
+    let error = save(vec![insert(0, 0)]).unwrap_err();
+    let payload = serde_json::to_value(error).unwrap();
+    assert_eq!(payload["kind"], "conflict");
+    assert_eq!(payload["conflict"]["externalMarkdown"], "External edit\n");
+    assert_eq!(payload["conflict"]["draftMarkdown"], "x🛰\r\nOutside");
     assert_eq!(fs::read(&note).unwrap(), b"External edit\n");
 }
 

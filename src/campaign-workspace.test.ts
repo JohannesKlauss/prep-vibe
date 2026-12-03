@@ -39,9 +39,9 @@ describe("campaign workspace", () => {
       if (
         command === "read_note" &&
         args &&
-        "workspace" in args &&
+        "path" in args &&
         args.workspace === workspaceId &&
-        args?.path === sessionPath
+        args.path === sessionPath
       ) {
         return { status: "ok", value: snapshot };
       }

@@ -51,7 +51,7 @@ export function glassStationWorkspace(
       }
 
       if (draft.base !== noteRevision(draft.path)) {
-        return Result.fail({ kind: "revision-mismatch", message: "That note changed." });
+        return Result.fail({ kind: "write-failed", message: "That note changed." });
       }
 
       let markdown = before;
@@ -72,6 +72,12 @@ export function glassStationWorkspace(
       revisions.set(draft.path, (revisions.get(draft.path) ?? 0) + 1);
 
       return Result.succeed({ revision: noteRevision(draft.path) });
+    },
+    async recoverDraft() {
+      return Result.succeed(undefined);
+    },
+    async applyConflictChoice() {
+      return Result.fail({ kind: "invalid-request", message: "That conflict is unavailable." });
     },
     async openLast() {
       return restore;

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ErrorKind, LineEnding, NotePath, Revision, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    normalize_line_endings, open_markdown,
+    ActiveWorkspace, Conflict, ErrorKind, LineEnding, NotePath, Revision, Snapshot, WorkspaceError,
+    WorkspaceHandle, WorkspaceStore, normalize_line_endings, open_markdown, recovery,
 };
 
 #[derive(Deserialize)]
@@ -56,7 +56,7 @@ impl Source {
         })
     }
 
-    fn to_bytes(&self) -> Vec<u8> {
+    pub(super) fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(self.markdown_lf.len());
         if self.bom {
             bytes.extend_from_slice("\u{feff}".as_bytes());
@@ -72,6 +72,21 @@ impl Source {
         }
         bytes.extend_from_slice(lines.next().expect("source has a final line").as_bytes());
         bytes
+    }
+
+    pub(super) fn into_snapshot(
+        self,
+        path: NotePath,
+        revision: Revision,
+        recovery: Option<Conflict>,
+    ) -> Snapshot {
+        Snapshot {
+            path,
+            revision,
+            markdown_lf: self.markdown_lf,
+            line_endings: self.line_endings,
+            recovery,
+        }
     }
 }
 
@@ -134,21 +149,17 @@ fn materialize_draft(mut source: Source, steps: &[EditStep]) -> Result<Source, W
     Ok(source)
 }
 
-fn write_failed() -> WorkspaceError {
-    WorkspaceError {
-        kind: ErrorKind::WriteFailed,
-        message: "Prep Vibe couldn’t save this note. Your edits are still open.",
-    }
+pub(super) fn write_failed() -> WorkspaceError {
+    WorkspaceError::message(
+        ErrorKind::WriteFailed,
+        "Prep Vibe couldn’t save this note. Your edits are still open.",
+    )
 }
 
-fn revision_mismatch() -> WorkspaceError {
-    WorkspaceError {
-        kind: ErrorKind::RevisionMismatch,
-        message: "This note changed on disk. Your edits are still open.",
-    }
-}
-
-fn current_note(directory: &Dir, name: &Path) -> Result<(Permissions, Vec<u8>), WorkspaceError> {
+pub(super) fn current_note(
+    directory: &Dir,
+    name: &Path,
+) -> Result<(Permissions, Vec<u8>), WorkspaceError> {
     if !directory
         .symlink_metadata(name)
         .is_ok_and(|metadata| metadata.is_file())
@@ -161,13 +172,13 @@ fn current_note(directory: &Dir, name: &Path) -> Result<(Permissions, Vec<u8>), 
     Ok((permissions, bytes))
 }
 
-fn replace_note(
+pub(super) fn replace_note(
     directory: &Dir,
     name: &Path,
     base: &[u8],
     bytes: &[u8],
     permissions: Permissions,
-) -> Result<(), WorkspaceError> {
+) -> Result<ReplaceNote, WorkspaceError> {
     let temporary = format!(".prep-vibe-{}.tmp", Uuid::new_v4());
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
@@ -182,67 +193,100 @@ fn replace_note(
         file.sync_all().map_err(|_| write_failed())?;
 
         // Check again after preparing the replacement, before overwriting the note.
-        if current_note(directory, name)?.1 != base {
-            return Err(revision_mismatch());
+        let (_, current) = current_note(directory, name)?;
+        if current != base {
+            return Ok(ReplaceNote::Changed(current));
         }
         directory
             .rename(&temporary, directory, name)
-            .map_err(|_| write_failed())
+            .map_err(|_| write_failed())?;
+        Ok(ReplaceNote::Written)
     })();
 
-    if result.is_err() {
+    if !matches!(result, Ok(ReplaceNote::Written)) {
         let _ = directory.remove_file(&temporary);
     }
     result
+}
+
+pub(super) enum ReplaceNote {
+    Written,
+    Changed(Vec<u8>),
+}
+
+pub(super) fn note_directory(
+    root: &Dir,
+    path: &NotePath,
+) -> Result<(Dir, std::path::PathBuf), WorkspaceError> {
+    let path = Path::new(&path.0);
+    let name = path
+        .file_name()
+        .ok_or_else(WorkspaceError::invalid_request)?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let directory = root
+        .open_dir(parent)
+        .map_err(|_| WorkspaceError::note_unavailable())?;
+    Ok((directory, name.into()))
+}
+
+impl DraftChanges {
+    pub(super) fn materialize(
+        &self,
+        active: &ActiveWorkspace,
+        disk: Option<&[u8]>,
+    ) -> Result<Source, WorkspaceError> {
+        if !self.path.is_valid() || !self.base.is_valid() || self.steps.is_empty() {
+            return Err(WorkspaceError::invalid_request());
+        }
+        let source = match active.source_at(&self.path, &self.base) {
+            Some(known) => known.clone(),
+            None => {
+                let base = disk
+                    .filter(|bytes| Revision::of(bytes) == self.base)
+                    .ok_or_else(WorkspaceError::invalid_request)?;
+                Source::from_bytes(base)?
+            }
+        };
+        materialize_draft(source, &self.steps)
+    }
 }
 
 pub fn save_draft(
     store: &WorkspaceStore,
     draft: DraftChanges,
 ) -> Result<SaveReceipt, WorkspaceError> {
-    if !draft.path.is_valid() || !draft.base.is_valid() || draft.steps.is_empty() {
+    if !draft.path.is_valid() {
         return Err(WorkspaceError::invalid_request());
     }
-
     let mut active = store.active()?;
     let active = active
         .as_mut()
         .filter(|active| active.handle == draft.workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    let path = Path::new(&draft.path.0);
-    let name = Path::new(
-        path.file_name()
-            .ok_or_else(WorkspaceError::invalid_request)?,
-    );
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let directory = active
-        .root
-        .open_dir(parent)
-        .map_err(|_| WorkspaceError::note_unavailable())?;
-    let (permissions, base) = current_note(&directory, name)?;
-    if Revision::of(&base) != draft.base {
-        return Err(revision_mismatch());
+    let (directory, name) = note_directory(&active.root, &draft.path)?;
+    let (permissions, disk) = current_note(&directory, &name)?;
+    let source = draft.materialize(active, Some(&disk))?;
+    let bytes = source.to_bytes();
+    if Revision::of(&disk) != draft.base || active.conflicts.contains_key(&draft.path) {
+        return Err(WorkspaceError::conflict(
+            active.review(draft.path, &disk, source),
+        ));
     }
 
-    let source = active.source_at(&draft.path, &draft.base, &base)?;
-    let source = materialize_draft(source, &draft.steps)?;
-    let bytes = source.to_bytes();
-    if bytes != base {
-        replace_note(&directory, name, &base, &bytes, permissions)?;
+    if bytes != disk
+        && let ReplaceNote::Changed(external) =
+            replace_note(&directory, &name, &disk, &bytes, permissions)?
+    {
+        return Err(WorkspaceError::conflict(
+            active.review(draft.path, &external, source),
+        ));
     }
 
     let revision = Revision::of(&bytes);
-    // A standalone CR can become adjacent to an LF after an edit. The bytes
-    // are identical to a CRLF, so remember this live editor's boundary for its next batch.
-    if Source::from_bytes(&bytes)? == source {
-        active.source_layouts.remove(&draft.path);
-    } else {
-        active
-            .source_layouts
-            .insert(draft.path, (revision.clone(), source));
-    }
+    active.acknowledge(&draft.path, source, revision.clone());
+    recovery::remove_saved_recovery(store, active, &draft.path);
     Ok(SaveReceipt { revision })
 }

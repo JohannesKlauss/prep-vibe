@@ -31,6 +31,7 @@ type Composition = {
 type EditorCallbacks = {
   onEdit: (step: EditStep) => void;
   onBlockedEdit: () => void;
+  onCompositionSettled: () => void;
   canEdit: () => boolean;
 };
 
@@ -262,6 +263,8 @@ export function mountNoteEditor(
     const changes = committedComposition(staged);
 
     if (doc.eq(staged.start.doc) && staged.changes.empty) {
+      callbacks.onCompositionSettled();
+
       return;
     }
 
@@ -278,6 +281,8 @@ export function mountNoteEditor(
         userEvent: "input.type.compose.start",
       });
     }
+
+    callbacks.onCompositionSettled();
   }
 
   function scheduleSettle() {
