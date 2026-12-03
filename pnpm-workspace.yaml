@@ -1,0 +1,13 @@
+minimumReleaseAge: 10080
+minimumReleaseAgeStrict: true
+minimumReleaseAgeIgnoreMissingTime: false
+trustLockfile: false
+strictPeerDependencies: true
+overrides:
+  "vite@*": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+  "vitest@*": "5.1.1"
+  "storybook@10.6.9>vite-plus:peer": "^0.1.15 || ^0.2.0 || 1.8.0"
+allowBuilds:
+  esbuild: true
+  edgedriver: false
+  geckodriver: false
