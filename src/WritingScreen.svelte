@@ -76,6 +76,12 @@
 
     if (Result.isFailure(outcome)) {
       folderError = outcome.error;
+
+      if (overlayVisible) {
+        closeRail();
+
+        return;
+      }
     } else if (Option.isSome(outcome.value)) {
       folderError = undefined;
       setCampaign(outcome.value.value);
@@ -151,6 +157,10 @@
       closeRail();
     } else {
       railOpen = true;
+
+      if (compact) {
+        railToggle?.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -225,22 +235,9 @@
       ></button>
     {/if}
   {/if}
-  <main bind:this={documentPane} tabindex="-1" aria-label="Campaign document">
-    {#if !campaign}
-      <div class="start">
-        <h1>Prep Vibe</h1>
-        {#if folderError}
-          <p role="alert">{folderError.message}</p>
-        {/if}
-        {#if opening}
-          <p role="status">Opening campaign…</p>
-        {/if}
-        <button class="primary" type="button" aria-disabled={opening} onclick={openFolder}>
-          {folderError ? "Choose Folder…" : "Open Campaign Folder…"}
-        </button>
-      </div>
-    {:else}
-      <div class="document">
+  <div class="reading-pane" inert={overlayVisible}>
+    {#if campaign && (folderError || noteError)}
+      <div class="notices">
         {#if folderError}
           <div class="notice">
             <p role="alert">{folderError.message}</p>
@@ -252,20 +249,39 @@
         {#if noteError}
           <p class="notice" role="alert">{noteError.message}</p>
         {/if}
-        {#if snapshot}
-          <article aria-label={title}>
-            {#if !lead}<h1>{title}</h1>{/if}
-            <!-- MarkdownIt escapes raw HTML and renders links and images as text. -->
-            {@html formatted}
-          </article>
-        {:else}
-          <p class="empty">
-            {campaign.notes.length === 0 ? "No notes in this folder" : "Choose a note to read."}
-          </p>
-        {/if}
       </div>
     {/if}
-  </main>
+    <main bind:this={documentPane} tabindex="-1" aria-label="Campaign document">
+      {#if !campaign}
+        <div class="start">
+          <h1>Prep Vibe</h1>
+          {#if folderError}
+            <p role="alert">{folderError.message}</p>
+          {/if}
+          {#if opening}
+            <p role="status">Opening campaign…</p>
+          {/if}
+          <button class="primary" type="button" aria-disabled={opening} onclick={openFolder}>
+            {folderError ? "Choose Folder…" : "Open Campaign Folder…"}
+          </button>
+        </div>
+      {:else}
+        <div class="document">
+          {#if snapshot}
+            <article aria-label={title}>
+              {#if !lead}<h1>{title}</h1>{/if}
+              <!-- MarkdownIt escapes raw HTML and renders links and images as text. -->
+              {@html formatted}
+            </article>
+          {:else}
+            <p class="empty">
+              {campaign.notes.length === 0 ? "No notes in this folder" : "Choose a note to read."}
+            </p>
+          {/if}
+        </div>
+      {/if}
+    </main>
+  </div>
 </div>
 
 <style>
@@ -328,8 +344,16 @@
     min-height: 0;
   }
 
-  main {
+  .reading-pane {
+    display: flex;
+    flex-direction: column;
     grid-area: document;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  main {
+    flex: 1;
     min-height: 0;
     overflow: auto;
     scrollbar-width: thin;
@@ -368,10 +392,22 @@
     background: var(--focus);
   }
 
-  .document {
+  .document,
+  .notices {
     margin-inline: auto;
     max-width: calc(620px + 2 * var(--editor-gutter));
-    padding: var(--editor-top) var(--editor-gutter) 48px;
+    padding-inline: var(--editor-gutter);
+    width: 100%;
+  }
+
+  .document {
+    padding-block: var(--editor-top) 48px;
+  }
+
+  .notices {
+    display: grid;
+    gap: 8px;
+    padding-block-start: 12px;
   }
 
   article {
@@ -435,7 +471,7 @@
     background: var(--elevated);
     border-radius: var(--control-radius);
     color: var(--danger);
-    margin-block: 0 20px;
+    margin: 0;
     padding: 12px;
   }
 

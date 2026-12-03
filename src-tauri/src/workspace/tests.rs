@@ -89,3 +89,36 @@ fn an_outside_symlink_is_unavailable_even_when_it_replaces_a_catalogued_note() {
     let result = read_note(&store, campaign.workspace, note.path);
     assert_eq!(result.unwrap_err().kind, ErrorKind::NoteUnavailable);
 }
+
+#[test]
+fn the_catalog_distinguishes_frontmatter_from_thematic_breaks() {
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        source: String,
+        title: Option<String>,
+    }
+
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../test/fixtures/frontmatter.json")).unwrap();
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+
+    for case in &cases {
+        fs::write(root.join(format!("{}.md", case.name)), &case.source).unwrap();
+    }
+
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+
+    for case in cases {
+        let path = format!("{}.md", case.name);
+        let entry = campaign
+            .notes
+            .iter()
+            .find(|entry| entry.path.0 == path)
+            .unwrap();
+        assert_eq!(entry.title, case.title.unwrap_or(case.name), "{path}");
+    }
+}
