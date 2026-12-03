@@ -95,13 +95,16 @@ function contains(from: number, to: number, span: SourceRange) {
 function canFormat(state: EditorState, from: number, to: number) {
   const { failed, literal, verbatim, directives } = readPfmProjection(state);
 
+  const touches = (span: SourceRange) =>
+    from === to ? span.fromUtf16 <= from && from < span.toUtf16 : overlaps(from, to, span);
+
   return (
     !failed &&
-    ![...literal, ...verbatim].some((span) => overlaps(from, to, span)) &&
+    !literal.some(touches) &&
+    !verbatim.some(touches) &&
     !directives.some(
       ({ opening, closing }) =>
-        overlaps(from, to, opening) ||
-        (Option.isSome(closing) && overlaps(from, to, closing.value)),
+        touches(opening) || (Option.isSome(closing) && touches(closing.value)),
     )
   );
 }
@@ -137,10 +140,6 @@ function planBlock(state: EditorState, action: "heading" | "paragraph"): EditorP
   for (let number = first.number; number <= last.number; number += 1) {
     const line = state.doc.line(number);
 
-    if (touchesHiddenText(state, state.changes({ from: line.from, to: line.to, insert: "#" }))) {
-      return Result.fail("protected-metadata");
-    }
-
     const heading = headings.get(number);
 
     if (action === "paragraph" && heading) {
@@ -161,13 +160,19 @@ function planBlock(state: EditorState, action: "heading" | "paragraph"): EditorP
     }
   }
 
-  return planChange(state, changes);
+  const changeSet = state.changes(changes);
+  const { anchor, head } = state.selection.main;
+
+  return planChange(state, changeSet, {
+    anchor: changeSet.mapPos(anchor, 1),
+    head: changeSet.mapPos(head, 1),
+  });
 }
 
 const inlineActions = {
-  bold: { kind: "strong", action: "strong", marker: "*" },
-  italic: { kind: "emphasis", action: "emphasis", marker: "_" },
-  "inline-code": { kind: "code", action: "inline-code", marker: "`" },
+  bold: { kind: "strong", action: "strong" },
+  italic: { kind: "emphasis", action: "emphasis" },
+  "inline-code": { kind: "code", action: "inline-code" },
 } as const;
 
 function preservesInlineSpans(
@@ -198,7 +203,7 @@ function planInline(state: EditorState, action: keyof typeof inlineActions): Edi
   const selected = state.selection.main;
   const { from, to, empty } = selected;
   const projection = readPfmProjection(state);
-  const { kind, action: inlineAction, marker } = inlineActions[action];
+  const { kind, action: inlineAction } = inlineActions[action];
 
   if (projection.protected.some((span) => overlaps(from, to, span))) {
     return Result.fail("protected-metadata");
@@ -238,15 +243,17 @@ function planInline(state: EditorState, action: keyof typeof inlineActions): Edi
     return Result.succeed(Option.none());
   }
 
-  if (empty && state.sliceDoc(Math.max(0, from - 1), to + 1) === marker + marker) {
-    return planChange(state, { from: from - 1, to: to + 1 }, { anchor: from - 1, head: from - 1 });
-  }
-
-  const formatted = empty
-    ? { source: marker + marker, content: { fromUtf16: 1, toUtf16: 1 } }
-    : serializePfmInline(inlineAction, text, "pfm");
-
+  const formatted = serializePfmInline(inlineAction, text, "pfm");
   const changes = { from, to, insert: formatted.source };
+
+  if (empty) {
+    const opening = from - formatted.content.fromUtf16;
+    const closing = opening + formatted.source.length;
+
+    if (opening >= 0 && state.sliceDoc(opening, closing) === formatted.source) {
+      return planChange(state, { from: opening, to: closing }, { anchor: opening, head: opening });
+    }
+  }
 
   if (!empty) {
     const formattedState = state.update({ changes, filter: false }).state;
@@ -306,6 +313,48 @@ function webUrl(text: string | undefined) {
   return url;
 }
 
+function pastedLink(state: EditorState, url: string) {
+  const { from, to, empty } = state.selection.main;
+  const selected = state.sliceDoc(from, to);
+
+  if (empty || !selected.trim() || selected.includes("\n") || !canFormat(state, from, to)) {
+    return undefined;
+  }
+
+  const spans = readPfmProjection(state).inline;
+
+  const existing = spans.find(
+    ({ kind, range, content }) =>
+      (kind === "link" || kind === "code") &&
+      range.fromUtf16 <= from &&
+      from <= content.fromUtf16 &&
+      content.toUtf16 <= to &&
+      to <= range.toUtf16,
+  );
+
+  if (existing) {
+    const label = existing.kind === "link" ? existing.content : existing.range;
+
+    return {
+      from: existing.range.fromUtf16,
+      to: existing.range.toUtf16,
+      insert: serializePfmLink(state.sliceDoc(label.fromUtf16, label.toUtf16), url, "pfm").source,
+    };
+  }
+
+  if (!preservesInlineSpans(state, from, to, "link")) {
+    return undefined;
+  }
+
+  const completeMark = spans.some(({ range }) => from <= range.fromUtf16 && range.toUtf16 <= to);
+
+  return {
+    from,
+    to,
+    insert: serializePfmLink(selected, url, completeMark ? "pfm" : "text").source,
+  };
+}
+
 export function planPaste(
   state: EditorState,
   input: ClipboardInput,
@@ -314,26 +363,19 @@ export function planPaste(
 ): EditorPlan {
   const plain = Option.isSome(input.plain) ? input.plain.value : undefined;
   const html = Option.isSome(input.html) ? input.html.value : undefined;
-  const { from, to, empty } = state.selection.main;
-  const text = state.sliceDoc(from, to);
+  const { from, to } = state.selection.main;
   const url = asPlain ? undefined : webUrl(plain);
+  const link = url && pastedLink(state, url);
   const endings: LineEnding[] = [];
   let insert: string | undefined;
 
-  if (
-    url &&
-    !empty &&
-    text.trim() &&
-    !text.includes("\n") &&
-    canFormat(state, from, to) &&
-    preservesInlineSpans(state, from, to, "link")
-  ) {
-    const completeMark = readPfmProjection(state).inline.some(
-      ({ range }) => from <= range.fromUtf16 && range.toUtf16 <= to,
-    );
+  if (link) {
+    const caret = link.from + link.insert.length;
 
-    insert = serializePfmLink(text, url, completeMark ? "pfm" : "text").source;
-  } else if (!asPlain && !url && html) {
+    return planChange(state, link, { anchor: caret, head: caret });
+  }
+
+  if (!asPlain && !url && html) {
     insert = convertHtml(html);
   }
 

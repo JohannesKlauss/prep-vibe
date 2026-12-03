@@ -529,7 +529,7 @@ export const FormatReversedSelection: Story = {
     await waitFor(() => expect(getSelection()?.toString()).toBe("Signal"));
     const modifier = /Mac/.test(navigator.platform) ? "Meta" : "Control";
     await userEvent.keyboard(`{${modifier}>}b{/${modifier}}`);
-    await waitFor(() => expect(heading.querySelector(".note-bold")?.textContent).toBe("Signal"));
+    await waitFor(() => expect(heading.querySelector("strong")?.textContent).toBe("Signal"));
     await expect(getSelection()?.toString()).toBe("Signal");
     await expect(getSelection()?.direction).toBe("backward");
   },

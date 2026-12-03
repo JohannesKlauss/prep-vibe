@@ -49,6 +49,7 @@ export type PfmProjection = {
   protected: readonly SourceRange[];
   literal: readonly SourceRange[];
   verbatim: readonly SourceRange[];
+  escapes: readonly SourceRange[];
   failed: boolean;
 };
 
@@ -228,6 +229,13 @@ const literalKinds = new Set([
   "footnote_definition",
 ]);
 
+function escapedTextStart(cursor: Cursor) {
+  const { start, source } = cursor;
+
+  // The parser starts a new text node after a consumed escape.
+  return source[start - 1] === "\\" && /[\p{P}\p{S}]/u.test(source[start]);
+}
+
 function visibleInlines(
   cursor: Cursor,
   kind: string,
@@ -258,10 +266,34 @@ function visibleInlines(
         : undefined;
     case "link": {
       const href = v.safeParse(v.string(), cursor.meta()?.href);
+      const escapes: SourceRange[] = [];
 
-      return href.success && !/[\\&[\]]/.test(text)
-        ? { kind: "link", range: outer, content, target: resolveNoteLink(context, href.output) }
-        : undefined;
+      walk(cursor, (child, node) => {
+        const from = node.start - 1;
+
+        if (child === "text" && from >= content.fromUtf16 && escapedTextStart(node)) {
+          escapes.push(range(from, node.start));
+        }
+
+        return child !== "code_span";
+      });
+
+      const escapesAt = new Set(escapes.map(({ fromUtf16 }) => fromUtf16 - content.fromUtf16));
+
+      const ambiguous = Array.from(text.matchAll(/[\\[\]]|&(?=(?:#\w+|\w+);)/g)).some(
+        ({ index }) => !escapesAt.has(index) && !escapesAt.has(index - 1),
+      );
+
+      if (href.success && !ambiguous) {
+        return {
+          kind: "link",
+          range: outer,
+          content,
+          target: resolveNoteLink(context, href.output),
+        };
+      }
+
+      return undefined;
     }
   }
 }
@@ -304,6 +336,7 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
   const directives: DirectiveSpan[] = [];
   const literal: SourceRange[] = [];
   const verbatim: SourceRange[] = [];
+  const escapes: SourceRange[] = [];
 
   try {
     const masked = replaceRanges(
@@ -326,6 +359,10 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
 
     walk(new Cursor(nodes, source), (kind, cursor) => {
       const outer = range(cursor.start, cursor.end);
+
+      if (kind === "text" && escapedTextStart(cursor)) {
+        escapes.push(range(cursor.start - 1, cursor.start));
+      }
 
       if (
         kind === "code_fence" ||
@@ -366,9 +403,10 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
       }
 
       if (kind === "list_item") {
+        const lineStart = source.lastIndexOf("\n", cursor.start - 1) + 1;
         const mark = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(source.slice(cursor.start, cursor.end));
 
-        if (mark) {
+        if (mark && /^[ \t]*$/.test(source.slice(lineStart, cursor.start))) {
           blocks.push({
             kind: "list-item",
             range: outer,
@@ -394,6 +432,7 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
       protected: protectedRanges,
       literal,
       verbatim,
+      escapes: escapes.filter((span) => !literal.some((item) => intersects(item, span))),
       failed: false,
     };
   } catch {
@@ -404,6 +443,7 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
       protected: protectedRanges,
       literal: [],
       verbatim: [],
+      escapes: [],
       failed: true,
     };
   }

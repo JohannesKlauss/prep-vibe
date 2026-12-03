@@ -189,11 +189,6 @@ function formattedDecorations(state: EditorState, fallbackTitle: string | undefi
   for (const block of projection.blocks) {
     if (block.kind === "list-item") {
       const { fromUtf16 } = block.marker;
-      const line = state.doc.lineAt(fromUtf16);
-
-      if (!/^[ \t]*$/.test(state.sliceDoc(line.from, fromUtf16))) {
-        continue;
-      }
 
       decorations.push(
         block.ordered
@@ -218,21 +213,22 @@ function formattedDecorations(state: EditorState, fallbackTitle: string | undefi
   }
 
   const styles = {
-    strong: "note-bold",
-    emphasis: "note-italic",
-    code: "note-code",
-    link: "note-link",
+    strong: { class: "note-bold", tagName: "strong" },
+    emphasis: { class: "note-italic", tagName: "em" },
+    code: { class: "note-code", tagName: "code" },
+    link: { class: "note-link", attributes: { role: "link", "aria-disabled": "true" } },
   };
 
   for (const span of projection.inline) {
     decorations.push(
-      Decoration.mark({ class: styles[span.kind] }).range(
-        span.content.fromUtf16,
-        span.content.toUtf16,
-      ),
+      Decoration.mark(styles[span.kind]).range(span.content.fromUtf16, span.content.toUtf16),
       hide(state, span.range.fromUtf16, span.content.fromUtf16),
       hide(state, span.content.toUtf16, span.range.toUtf16),
     );
+  }
+
+  for (const escape of projection.escapes) {
+    decorations.push(hide(state, escape.fromUtf16, escape.toUtf16));
   }
 
   const selection = state.selection.main;

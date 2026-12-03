@@ -52,7 +52,13 @@ async function selectLines(
   focusText = anchorText,
   focusOffset = anchorOffset,
 ) {
-  await $(`.cm-line=${anchorText}`).waitForDisplayed();
+  await browser.waitUntil(() =>
+    browser.execute(
+      (text) =>
+        [...document.querySelectorAll(".cm-line")].some((line) => line.textContent === text),
+      anchorText,
+    ),
+  );
 
   await browser.execute((text) => {
     const line = [...document.querySelectorAll(".cm-line")].find(
@@ -344,11 +350,15 @@ describe("writing commands and clipboard in WKWebView", () => {
     await browser.keys([Key.Command, Key.Shift, "Z"]);
     await expectBytes(note, italic);
 
-    await selectLines("Recall", 3);
+    await selectLines("Recall", 0);
     await browser.keys([Key.Command, Key.Alt, "2"]);
     const heading = italic.replace("Recall", "## Recall");
     await expectBytes(note, heading);
     await expect($('.cm-line[role="heading"]=Recall')).toBeDisplayed();
+    await browser.keys("X");
+    await expectBytes(note, heading.replace("## Recall", "## XRecall"));
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(note, heading);
     await browser.keys([Key.Command, Key.Alt, "0"]);
     await expectBytes(note, italic);
 
@@ -356,7 +366,7 @@ describe("writing commands and clipboard in WKWebView", () => {
     await browser.keys([Key.Command, "e"]);
     const code = italic.replace("Recall", "`Recall`");
     await expectBytes(note, code);
-    await expect($(".note-code=Recall")).toBeDisplayed();
+    await expect($(".cm-content").$("code=Recall")).toBeDisplayed();
 
     await selectLines("1. Listen", "1. Listen".length);
     await browser.keys(Key.Enter);
@@ -372,25 +382,42 @@ describe("writing commands and clipboard in WKWebView", () => {
     await expectBytes(note, indented);
     await browser.keys([Key.Shift, Key.Tab]);
     await expectBytes(note, exited);
+
+    await selectLines("```txt", 0);
+    await browser.keys([Key.Command, "b"]);
+    await expect($(".cm-line=```txt")).toBeDisplayed();
+
+    await selectLines("    - ", 6);
+    await browser.keys(Key.Enter);
+    await expectBytes(note, exited + "\n    ");
   });
 
   it("pastes PFM from HTML, links a reversed selection, and reopens exact mixed-ending bytes", async () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", richPasteFilename);
     await $("button=Clipboard Formats").click();
-    await selectLines("Relay link.", 10, "Relay link.", 0);
+    const label = "Relay [A] & B";
+
+    await selectLines(label + ".", label.length, label + ".", 0);
     await paste({
       "text/plain": "https://example.test/relay",
       "text/html": '<a href="https://example.test/relay">https://example.test/relay</a>',
     });
 
     const linked = richPasteSource.replace(
-      "Relay link",
-      "[Relay link](<https://example.test/relay>)",
+      label,
+      "[Relay \\[A\\] & B](<https://example.test/relay>)",
     );
 
     await expectBytes(note, linked);
+    await expect($('.cm-content [role="link"]')).toHaveText(label);
+
+    await selectLines(label + ".", label.length, label + ".", 0);
+    await paste({ "text/plain": "https://example.test/updated" });
+    const retargeted = linked.replace("/relay", "/updated");
+
+    await expectBytes(note, retargeted);
     await browser.keys("!");
-    const continued = linked.replace(">).", ">)!.");
+    const continued = retargeted.replace(">).", ">)!.");
     await expectBytes(note, continued);
 
     await selectLines("Paste here", 0, "Paste here", 10);
@@ -398,6 +425,7 @@ describe("writing commands and clipboard in WKWebView", () => {
       "text/html":
         '<h2>Detail</h2><p><strong>Bold</strong> <span style="font-style: italic">quiet</span> <code>x</code> ' +
         '<a href="https://example.test">link</a></p>' +
+        "<p><span>#</span> Recall</p>" +
         '<ol start="4"><li>Outer<ul><li>Inner</li></ul></li><li>Last</li></ol>' +
         "<script>discarded()</script>",
       "text/plain": "different clipboard representation",
@@ -406,11 +434,13 @@ describe("writing commands and clipboard in WKWebView", () => {
     const converted = continued.replace(
       "Paste here",
       "## Detail\r\n\r\n*Bold* _quiet_ `x` [link](<https://example.test>)" +
-        "\r\n\r\n4. Outer\r\n   - Inner\r\n5. Last",
+        "\r\n\r\n\\# Recall\r\n\r\n4. Outer\r\n   - Inner\r\n5. Last",
     );
 
     await expectBytes(note, converted);
-    await expect($(".note-bold=Bold")).toBeDisplayed();
+    await expect($(".cm-content").$("strong=Bold")).toBeDisplayed();
+    await expect($(".cm-line=# Recall")).toBeDisplayed();
+    await expect($('.cm-line[role="heading"]=Recall')).not.toExist();
 
     await paste({
       "text/html": "<img src='unavailable'><style>discarded</style>",

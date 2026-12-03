@@ -84,7 +84,7 @@ function renderChildren(node: Node): string {
 function renderNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
     return escapePfmText((node.textContent ?? "").replace(/[\t\n\f\r ]+/g, " ")).replace(
-      /^( *)([-+#=]|\d+[.)])(?= )/,
+      /^( *)([-+#=]+|\d+[.)])(?= |$)/,
       (_all, spaces: string, token: string) => spaces + token.slice(0, -1) + "\\" + token.slice(-1),
     );
   }

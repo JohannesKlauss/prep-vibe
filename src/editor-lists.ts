@@ -10,11 +10,7 @@ const emptyMarker = /^([ \t]*)((?:[-+*]|\d+[.)])[ \t]+)(?:\[[ xX]\][ \t]*)?$/;
 
 function listItems(state: EditorState) {
   return readPfmProjection(state).blocks.filter(
-    (block): block is ListItem =>
-      block.kind === "list-item" &&
-      /^[ \t]*$/.test(
-        state.sliceDoc(state.doc.lineAt(block.marker.fromUtf16).from, block.marker.fromUtf16),
-      ),
+    (block): block is ListItem => block.kind === "list-item",
   );
 }
 
@@ -29,6 +25,29 @@ function markerColumn(state: EditorState, item: ListItem, end = false) {
   return countColumn(state.sliceDoc(line.from, end ? toUtf16 : fromUtf16), state.tabSize);
 }
 
+function emptyListMarker(state: EditorState, items: ListItem[], line: Line) {
+  const marker = emptyMarker.exec(line.text);
+
+  if (!marker || !marker[1]) {
+    return marker;
+  }
+
+  const column = countColumn(marker[1], state.tabSize);
+
+  const previous =
+    currentItem(items, line.to) ?? items.findLast((item) => item.range.toUtf16 < line.from);
+
+  if (
+    previous &&
+    !state.sliceDoc(Math.min(previous.range.toUtf16, line.from), line.from).trim() &&
+    (column === markerColumn(state, previous) || column === markerColumn(state, previous, true))
+  ) {
+    return marker;
+  }
+
+  return null;
+}
+
 function continueList(state: EditorState, items: ListItem[]) {
   const { from, to } = state.selection.main;
   const line = state.doc.lineAt(from);
@@ -37,9 +56,9 @@ function continueList(state: EditorState, items: ListItem[]) {
     return undefined;
   }
 
-  const empty = emptyMarker.exec(line.text);
+  const empty = emptyListMarker(state, items, line);
 
-  if (empty && from >= line.from + empty[1].length + empty[2].length) {
+  if (empty && from === line.to) {
     return {
       changes: { from: line.from, to: line.to },
       selection: { anchor: line.from, head: line.from },
@@ -48,16 +67,21 @@ function continueList(state: EditorState, items: ListItem[]) {
 
   const item = currentItem(items, from);
 
-  if (!item || from < item.marker.toUtf16 || to > item.range.toUtf16) {
+  if (!item || to > item.range.toUtf16) {
     return undefined;
   }
 
   const start = state.doc.lineAt(item.marker.fromUtf16);
+  const task = /^\[[ xX]\][ \t]+/.exec(state.sliceDoc(item.marker.toUtf16, start.to));
+
+  if (from < item.marker.toUtf16 + (task?.[0].length ?? 0)) {
+    return undefined;
+  }
+
   const indent = state.sliceDoc(start.from, item.marker.fromUtf16);
   const marker = state.sliceDoc(item.marker.fromUtf16, item.marker.toUtf16);
   const ordered = /^(\d+)([.)][ \t]+)$/.exec(marker);
   const next = ordered ? Number(ordered[1]) + 1 + ordered[2] : marker;
-  const task = /^\[[ xX]\][ \t]+/.test(state.sliceDoc(item.marker.toUtf16, start.to));
   const insert = "\n" + indent + next + (task ? "[ ] " : "");
 
   return {
@@ -79,7 +103,7 @@ function indentItems(
 
   if (!selected.length) {
     const current = currentItem(items, state.selection.main.from);
-    const empty = emptyMarker.exec(first.text);
+    const empty = emptyListMarker(state, items, first);
 
     if (empty && first.number === last.number) {
       const fromUtf16 = first.from + empty[1].length;

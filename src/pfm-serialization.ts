@@ -12,7 +12,7 @@ function surround(content: string, before: string, after: string): InlinePfm {
 }
 
 export function escapePfmText(content: string) {
-  return content.replace(/[\\_`*~$[\]{}<>&^|:]/g, "\\$&");
+  return content.replace(/[\\_`*~$[\]{}<>^|:]|&(?=(?:#\w+|\w+);)/g, "\\$&");
 }
 
 export function serializePfmInline(
@@ -35,14 +35,18 @@ export function serializePfmInline(
     return surround(content, delimiter + padding, padding + delimiter);
   }
 
+  const delimiter = action === "strong" ? "*" : "_";
   const text = content.trim();
+
+  if (!content) {
+    return surround("", delimiter, delimiter);
+  }
 
   if (!text || text.includes("\n")) {
     return surround(serialize(content), "", "");
   }
 
   const from = content.indexOf(text);
-  const delimiter = action === "strong" ? "*" : "_";
 
   return surround(
     serialize(text),

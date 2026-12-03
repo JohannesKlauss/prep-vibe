@@ -35,7 +35,7 @@ export const formatSource =
   pfmHeader +
   wrappedProse +
   "\r\n\r\nRecall\r\n\r:::Callout[Relay hazard]\nKeep this directive.\n:::" +
-  "\r\n\r\n1. Listen\n\n- Stay\r\n- Move\r\n";
+  "\r\n\r\n1. Listen\n\n- Stay\r\n- Move\r\n\r\n```txt\nRaw\n```\n\n    - ";
 
 export const richPasteFilename = "Clipboard Formats.md";
-export const richPasteSource = "\uFEFF" + pfmHeader + "Relay link.\r\n\r\nPaste here\r\n\rTail";
+export const richPasteSource = "\uFEFF" + pfmHeader + "Relay [A] & B.\r\n\r\nPaste here\r\n\rTail";
