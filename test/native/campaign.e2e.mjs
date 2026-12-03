@@ -1,7 +1,12 @@
-import assert from "node:assert/strict";
+import { symlinkSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 
 describe("installed campaign workspace in WKWebView", () => {
   it("opens a Markdown-only campaign and reads the measured session through the writing screen", async () => {
+    // Select the only window through WebDriver. The service's automatic focus
+    // recovery requires the separate WDIO command plugin.
+    await browser.switchToWindow(await browser.getWindowHandle());
+
     const open = await $("button=Open Campaign Folder…");
     await open.waitForExist();
     await browser.waitUntil(async () => (await open.getAttribute("aria-disabled")) === "false");
@@ -16,21 +21,20 @@ describe("installed campaign workspace in WKWebView", () => {
     );
     await expect($("button=Escaping note")).not.toExist();
 
-    const denied = await browser.execute(async () => {
-      const invoke = window.__TAURI_INTERNALS__.invoke;
-      const opened = await invoke("open_last");
+    const fixture = process.env.PREP_VIBE_NATIVE_TEST_DIR;
 
-      if (opened.status !== "ok" || opened.value === null) {
-        throw new Error("Expected the selected campaign to be saved.");
-      }
+    if (!fixture) {
+      throw new Error("Missing isolated native test directory.");
+    }
 
-      return invoke("read_note", {
-        workspace: opened.value.workspace,
-        path: "Escaping note.md",
-      });
-    });
+    const changedNote = join(fixture, "Glass Station", "Notes", "Portability Exercise.md");
+    unlinkSync(changedNote);
+    symlinkSync(join(fixture, "Outside.md"), changedNote);
 
-    assert.equal(denied.status, "error");
-    assert.equal(denied.error.kind, "note-unavailable");
+    await $("button=Portability Exercise").click();
+    await expect($('[role="alert"]')).toHaveText(
+      "Prep Vibe couldn’t read that note. It may have moved or become inaccessible.",
+    );
+    await expect($("article h1")).toHaveText("Signal at Glass Station");
   });
 });
