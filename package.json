@@ -1,0 +1,48 @@
+{
+  "name": "prep-vibe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "storybook": "storybook dev -p 6006",
+    "check:native": "node tools/check-cargo-age.mjs",
+    "check:lint-policy": "node tools/check-lint-policy.mjs",
+    "test:native": "wdio run test/native/wdio.conf.mjs"
+  },
+  "dependencies": {
+    "@praha/byethrow": "0.13.0",
+    "@tauri-apps/api": "2.12.5",
+    "byenull": "0.1.0",
+    "markdown-it": "14.3.3",
+    "svelte": "5.59.2",
+    "valibot": "1.5.0"
+  },
+  "devDependencies": {
+    "@storybook/addon-vitest": "10.6.9",
+    "@storybook/svelte-vite": "10.6.9",
+    "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@tauri-apps/cli": "2.12.6",
+    "@types/markdown-it": "14.2.0",
+    "@vitest/browser": "5.1.1",
+    "@vitest/browser-playwright": "5.1.1",
+    "@wdio/cli": "9.31.9",
+    "@wdio/local-runner": "9.31.9",
+    "@wdio/mocha-framework": "9.31.9",
+    "@wdio/spec-reporter": "9.31.2",
+    "@wdio/tauri-service": "1.5.1",
+    "playwright": "1.65.1",
+    "storybook": "10.6.9",
+    "svelte-check": "4.7.8",
+    "typescript": "5.9.3",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vite-plus": "1.8.0",
+    "vitest": "5.1.1",
+    "webdriverio": "9.31.9"
+  },
+  "engines": {
+    "node": "24.23.0"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

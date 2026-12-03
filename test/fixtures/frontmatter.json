@@ -1,0 +1,38 @@
+[
+  {
+    "name": "thematic breaks",
+    "source": "---\n\n# Session\n\nRead this.\n\n---\n",
+    "title": null,
+    "html": "<hr>\n<h1>Session</h1>\n<p>Read this.</p>\n<hr>\n"
+  },
+  {
+    "name": "thematic break adjacent to a heading",
+    "source": "---\n# Session\n\nRead this.\n\n---\n",
+    "title": null,
+    "html": "<hr>\n<h1>Session</h1>\n<p>Read this.</p>\n<hr>\n"
+  },
+  {
+    "name": "thematic break before a second heading",
+    "source": "---\n# Session\n\nRead this.\n\n---\n\n# After the break\n",
+    "title": null,
+    "html": "<hr>\n<h1>Session</h1>\n<p>Read this.</p>\n<hr>\n<h1>After the break</h1>\n"
+  },
+  {
+    "name": "YAML front matter after a blank line",
+    "source": "\n---\ntype: session\n---\n# Session\n",
+    "title": "Session",
+    "html": "<h1>Session</h1>\n"
+  },
+  {
+    "name": "YAML front matter with a dots terminator",
+    "source": "---\n# General notes\ntype: session\n...\n# Session\n",
+    "title": "Session",
+    "html": "<h1>Session</h1>\n"
+  },
+  {
+    "name": "TOML front matter with a table",
+    "source": "+++\n[note]\ntype = \"session\"\n+++\n# Session\n",
+    "title": "Session",
+    "html": "<h1>Session</h1>\n"
+  }
+]

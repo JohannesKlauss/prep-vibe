@@ -1,0 +1,67 @@
+:root {
+  color-scheme: dark;
+  --desktop: #141317;
+  --chrome: #1c1b20;
+  --rail: #1e1d23;
+  --canvas: #242329;
+  --elevated: #2d2b33;
+  --ink: #efedf1;
+  --secondary: #b5afb9;
+  --divider: #49454f;
+  --hover: #2b2930;
+  --selection: #3c3547;
+  --accent: #c6b7d8;
+  --focus: #d2c2e5;
+  --danger: #ffc0af;
+  --primary-ink: #141317;
+  --control-radius: 5px;
+  --footer-inset: 20px;
+  --editor-top: 40px;
+  --editor-gutter: 48px;
+  --rail-width: 224px;
+  --title-size: 36px;
+  --title-family: "Avenir Next", Avenir, sans-serif;
+  --chrome-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --prose-family: Charter, "Bitstream Charter", Georgia, serif;
+  --source-family: "SF Mono", Menlo, monospace;
+
+  background: var(--canvas);
+  color: var(--ink);
+  font: 13px/1.4 var(--chrome-family);
+}
+
+@media (width < 1200px) {
+  :root {
+    --rail-width: 200px;
+  }
+}
+
+@media (width < 840px) {
+  :root {
+    --editor-gutter: 32px;
+  }
+}
+
+@media (width <= 520px) {
+  :root {
+    --editor-gutter: 16px;
+    --title-size: 30px;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

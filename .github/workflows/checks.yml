@@ -1,0 +1,72 @@
+name: Checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.26.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vp check
+      - run: pnpm check:lint-policy
+      - run: pnpm exec svelte-check --tsconfig ./tsconfig.json
+      - run: pnpm exec vitest run --project unit
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec vitest run --project storybook
+
+  native:
+    name: Native (macOS arm64)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.26.0
+      - run: pnpm install --frozen-lockfile
+      - name: Record macOS runner and SDK
+        run: |
+          {
+            echo "Runner image: ${ImageOS} ${ImageVersion}"
+            uname -m
+            sw_vers
+            xcodebuild -version
+            xcrun --show-sdk-version
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(uname -m)" = arm64
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          test "$(xcrun --show-sdk-version | cut -d. -f1)" -ge 26
+      - run: rustup show && rustc --version
+      - run: pnpm check:native
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Build ordinary arm64 app
+        run: pnpm exec tauri build --target aarch64-apple-darwin --bundles app -- --locked
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+      - name: Build bundled WKWebView test target
+        run: pnpm exec tauri build --target aarch64-apple-darwin --bundles app --config src-tauri/tauri.native-test.conf.json --features native-test -- --locked
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+      - run: pnpm test:native

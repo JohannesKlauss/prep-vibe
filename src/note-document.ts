@@ -1,0 +1,70 @@
+import MarkdownIt from "markdown-it";
+
+const markdown = new MarkdownIt({ html: false, linkify: false });
+
+// This slice displays the note locally. Keep link labels and image descriptions readable.
+markdown.renderer.rules.link_open = () => '<span class="note-link">';
+
+markdown.renderer.rules.link_close = () => "</span>";
+
+markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
+
+function stripFrontmatter(source: string): string {
+  const opening = /^(?:[ \t]*\n)*(---|\+\+\+)[ \t]*\n/.exec(source);
+
+  if (!opening) {
+    return source;
+  }
+
+  const content = source.slice(opening[0].length);
+  const yaml = opening[1] === "---";
+  const closing = (yaml ? /^(?:---|\.\.\.) *$/m : /^\+\+\+ *$/m).exec(content);
+
+  if (!closing || closing.index === 0 || /^[ \t]*(?:\n|$)/.test(content)) {
+    return source;
+  }
+
+  // Keep this recognition rule in sync with leading_heading in the Rust catalog.
+  const first = content
+    .slice(0, closing.index)
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "" && !line.startsWith("#"));
+
+  if (!first) {
+    return source;
+  }
+
+  const hasProperties = yaml
+    ? first.search(/:(?=[ \t]|$)/) > 0
+    : first.indexOf("=") > 0 || (first.startsWith("[") && first.endsWith("]"));
+
+  return hasProperties ? content.slice(closing.index + closing[0].length) : source;
+}
+
+function noteBody(source: string): string {
+  const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+
+  return stripFrontmatter(normalized).replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
+}
+
+export function leadingTitle(source: string): string | undefined {
+  const [opening, inline] = markdown.parse(noteBody(source), {});
+
+  if (opening?.type !== "heading_open" || inline?.type !== "inline") {
+    return undefined;
+  }
+
+  return (
+    inline.children
+      ?.map((token) =>
+        token.type === "softbreak" || token.type === "hardbreak" ? " " : token.content,
+      )
+      .join("")
+      .trim() || undefined
+  );
+}
+
+export function renderNote(source: string): string {
+  return markdown.render(noteBody(source));
+}
