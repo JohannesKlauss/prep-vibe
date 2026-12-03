@@ -20,7 +20,7 @@ export function frontmatterEnd(source: string): number {
   const yaml = opening[1] === "---";
   const closing = (yaml ? /^(?:---|\.\.\.) *$/m : /^\+\+\+ *$/m).exec(content);
 
-  if (!closing || closing.index === 0 || /^[ \t]*(?:\n|$)/.test(content)) {
+  if (!closing) {
     return 0;
   }
 

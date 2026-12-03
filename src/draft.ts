@@ -1,5 +1,4 @@
 import { Result } from "@praha/byethrow";
-import { Option } from "byenull";
 import type {
   CampaignWorkspace,
   DraftChanges,
@@ -11,23 +10,39 @@ import type {
   WorkspaceHandle,
 } from "./campaign-workspace";
 
-type DraftState = {
-  base: Revision;
-  pending: EditStep[];
-  inFlight: Option.Option<DraftChanges>;
+type SavingDraft = {
+  kind: "saving";
+  batch: DraftChanges;
+  pending: readonly EditStep[];
+  completion: Promise<void>;
 };
 
-function applySaveReceipt(state: DraftState, receipt: SaveReceipt): DraftState {
-  return { ...state, base: receipt.revision, inFlight: Option.none() };
+type DraftState =
+  | { kind: "ready"; base: Revision; pending: readonly EditStep[] }
+  | SavingDraft
+  | { kind: "blocked"; base: Revision; pending: readonly EditStep[]; error: WorkspaceError };
+
+function applySaveOutcome(
+  state: SavingDraft,
+  outcome: Result.Result<SaveReceipt, WorkspaceError>,
+): Exclude<DraftState, SavingDraft> {
+  if (Result.isFailure(outcome)) {
+    return {
+      kind: "blocked",
+      base: state.batch.base,
+      pending: [...state.batch.steps, ...state.pending],
+      error: outcome.error,
+    };
+  }
+
+  return { kind: "ready", base: outcome.value.revision, pending: state.pending };
 }
 
 const saveDelayMs = 250;
 
 export class NoteDraft {
   private state: DraftState;
-  private failure?: WorkspaceError;
   private timer?: ReturnType<typeof setTimeout>;
-  private draining?: Promise<void>;
 
   constructor(
     private readonly workspace: CampaignWorkspace,
@@ -36,70 +51,69 @@ export class NoteDraft {
     base: Revision,
     private readonly onFailure: (error: WorkspaceError) => void,
   ) {
-    this.state = { base, pending: [], inFlight: Option.none() };
+    this.state = { kind: "ready", base, pending: [] };
   }
 
   append(step: EditStep) {
-    this.state.pending.push(step);
+    this.state = { ...this.state, pending: [...this.state.pending, step] };
 
-    if (!this.failure && !this.draining && this.timer === undefined) {
+    if (this.state.kind === "ready" && this.timer === undefined) {
       this.timer = setTimeout(() => void this.flush(), saveDelayMs);
     }
   }
 
   async flush(): Promise<boolean> {
-    this.cancelTimer();
+    while (true) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+      const state = this.state;
 
-    if (this.failure) {
-      return false;
-    }
-
-    while ((Option.isSome(this.state.inFlight) || this.state.pending.length) && !this.failure) {
-      this.draining ??= this.drain().finally(() => {
-        this.draining = undefined;
-      });
-      await this.draining;
-    }
-
-    return this.failure === undefined;
-  }
-
-  private cancelTimer() {
-    clearTimeout(this.timer);
-    this.timer = undefined;
-  }
-
-  private async drain() {
-    while (this.state.pending.length) {
-      const sent: DraftChanges = {
-        workspace: this.handle,
-        path: this.path,
-        base: this.state.base,
-        steps: this.state.pending,
-      };
-
-      this.state = { ...this.state, pending: [], inFlight: Option.some(sent) };
-
-      const result = await this.workspace.saveDraft(sent).catch(() =>
-        Result.fail<WorkspaceError>({
-          kind: "write-failed",
-          message: "Prep Vibe couldn’t save this note. Your edits are still open.",
-        }),
-      );
-
-      if (Result.isFailure(result)) {
-        this.failure = result.error;
-        this.state = {
-          ...this.state,
-          pending: [...sent.steps, ...this.state.pending],
-          inFlight: Option.none(),
-        };
-        this.onFailure(result.error);
-
-        return;
+      if (state.kind === "blocked") {
+        return false;
       }
 
-      this.state = applySaveReceipt(this.state, result.value);
+      if (state.kind === "saving") {
+        await state.completion;
+        continue;
+      }
+
+      if (state.pending.length === 0) {
+        return true;
+      }
+
+      const batch: DraftChanges = {
+        workspace: this.handle,
+        path: this.path,
+        base: state.base,
+        steps: state.pending,
+      };
+
+      const completion = Promise.resolve().then(() => this.save(batch));
+      this.state = { kind: "saving", batch, pending: [], completion };
+    }
+  }
+
+  private async save(batch: DraftChanges) {
+    let outcome: Result.Result<SaveReceipt, WorkspaceError>;
+
+    try {
+      outcome = await this.workspace.saveDraft(batch);
+    } catch {
+      outcome = Result.fail({
+        kind: "write-failed",
+        message: "Prep Vibe couldn’t save this note. Your edits are still open.",
+      });
+    }
+
+    const state = this.state;
+
+    if (state.kind === "saving" && state.batch === batch) {
+      const next = applySaveOutcome(state, outcome);
+      this.state = next;
+
+      if (next.kind === "blocked") {
+        this.onFailure(next.error);
+      }
     }
   }
 }

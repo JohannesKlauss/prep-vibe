@@ -11,7 +11,7 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, File},
 };
-use pulldown_cmark::{Event, MetadataBlockKind, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -315,34 +315,10 @@ fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::R
 fn leading_heading(source: &str) -> Option<String> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let source = source.replace("\r\n", "\n").replace('\r', "\n");
-    let mut options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
-    options.insert(Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS);
-    let mut parser = Parser::new_ext(&source, options);
-    let mut allows_metadata = true;
+    let mut parser = Parser::new(strip_frontmatter(&source));
     while let Some(event) = parser.next() {
         match event {
-            Event::Start(Tag::MetadataBlock(kind)) if allows_metadata => {
-                let mut has_properties = None;
-                for event in parser.by_ref() {
-                    match event {
-                        Event::End(TagEnd::MetadataBlock(_)) => break,
-                        Event::Text(text) if has_properties.is_none() => {
-                            has_properties = text
-                                .lines()
-                                .map(str::trim)
-                                .find(|line| !line.is_empty() && !line.starts_with('#'))
-                                .map(|line| starts_with_metadata_property(line, kind));
-                        }
-                        _ => {}
-                    }
-                }
-                if has_properties != Some(true) {
-                    return None;
-                }
-                allows_metadata = false;
-            }
             Event::Start(Tag::HtmlBlock) => {
-                allows_metadata = false;
                 if !matches!(parser.next(), Some(Event::Html(html)) if html.trim_start().starts_with("<!--"))
                 {
                     return None;
@@ -375,17 +351,54 @@ fn leading_heading(source: &str) -> Option<String> {
     None
 }
 
-// Keep this recognition rule in sync with frontmatterEnd in the Markdown document.
-fn starts_with_metadata_property(line: &str, kind: MetadataBlockKind) -> bool {
-    match kind {
-        MetadataBlockKind::YamlStyle => line
-            .match_indices(':')
-            .find(|(index, _)| matches!(line.as_bytes().get(index + 1), None | Some(b' ' | b'\t')))
-            .is_some_and(|(index, _)| index > 0),
-        MetadataBlockKind::PlusesStyle => {
-            line.find('=').is_some_and(|index| index > 0)
-                || (line.starts_with('[') && line.ends_with(']'))
+// Match the editor's leading frontmatter rules, including blank lines after the opener.
+fn strip_frontmatter(source: &str) -> &str {
+    let mut remaining = source;
+    let opening = loop {
+        let Some((line, next)) = remaining.split_once('\n') else {
+            return source;
+        };
+        remaining = next;
+        let line = line.trim_end_matches([' ', '\t']);
+        if !line.is_empty() {
+            break line;
         }
+    };
+    let yaml = match opening {
+        "---" => true,
+        "+++" => false,
+        _ => return source,
+    };
+
+    let mut has_properties = None;
+    for line in remaining.split_inclusive('\n') {
+        remaining = &remaining[line.len()..];
+        let marker = line.trim_end_matches([' ', '\n']);
+        if marker == opening || (yaml && marker == "...") {
+            return if has_properties == Some(true) {
+                remaining
+            } else {
+                source
+            };
+        }
+
+        let property = line.trim();
+        if has_properties.is_none() && !property.is_empty() && !property.starts_with('#') {
+            has_properties = Some(starts_with_metadata_property(property, yaml));
+        }
+    }
+
+    source
+}
+
+fn starts_with_metadata_property(line: &str, yaml: bool) -> bool {
+    if yaml {
+        line.match_indices(':')
+            .find(|(index, _)| matches!(line.as_bytes().get(index + 1), None | Some(b' ' | b'\t')))
+            .is_some_and(|(index, _)| index > 0)
+    } else {
+        line.find('=').is_some_and(|index| index > 0)
+            || (line.starts_with('[') && line.ends_with(']'))
     }
 }
 
