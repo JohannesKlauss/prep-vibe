@@ -11,7 +11,11 @@ import {
 import type { EditStep, LineEnding, RangeEdit, Snapshot } from "./campaign-workspace";
 
 const restoreEndings = StateEffect.define<readonly LineEnding[]>();
-export const pastedEndings = Annotation.define<readonly LineEnding[]>();
+export const suppliedEndings = Annotation.define<readonly LineEnding[]>();
+
+export function planEditStep(tr: Transaction) {
+  return toEditStep(tr, tr.startState.field(endingState).endings);
+}
 
 type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
 
@@ -98,8 +102,8 @@ function toEditStep(
 ): EditStep {
   const doc = tr.startState.doc;
   const removed = new Set<number>();
-  const supplied = tr.annotation(pastedEndings);
-  let pasted = 0;
+  const supplied = tr.annotation(suppliedEndings);
+  let suppliedCount = 0;
 
   const ranges = sourceChanges(tr);
 
@@ -122,8 +126,8 @@ function toEditStep(
       const first = tr.newDoc.lineAt(fromAfter).number - 1;
       lineEndings = restored.slice(first, first + count);
     } else if (count && supplied) {
-      lineEndings = supplied.slice(pasted, pasted + count);
-      pasted += count;
+      lineEndings = supplied.slice(suppliedCount, suppliedCount + count);
+      suppliedCount += count;
     } else if (count) {
       const ending = nearestEnding(doc, endingsBefore, removed, fromUtf16, toUtf16);
       lineEndings = Array.from({ length: count }, () => ending);

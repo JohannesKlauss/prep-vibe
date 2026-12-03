@@ -5,6 +5,10 @@ import { join, resolve } from "node:path";
 import {
   draftFilename,
   draftSource,
+  formatFilename,
+  formatSource,
+  richPasteFilename,
+  richPasteSource,
   pfmHeader,
   sceneFilename,
   sceneSource,
@@ -37,6 +41,8 @@ export const config = {
     const outside = join(fixture, "Outside.md");
     cpSync(new URL("../fixtures/glass-station", import.meta.url), campaign, { recursive: true });
     writeFileSync(join(campaign, "Sessions", draftFilename), draftSource);
+    writeFileSync(join(campaign, "Sessions", formatFilename), formatSource);
+    writeFileSync(join(campaign, "Sessions", richPasteFilename), richPasteSource);
     writeFileSync(join(campaign, "Sessions", sceneFilename), sceneSource);
     writeFileSync(join(campaign, "Notes", "Ambiguous PFM.md"), "*Crew*");
     writeFileSync(join(campaign, "Sessions", "Overlapping Saves.md"), pfmHeader + "Opening");

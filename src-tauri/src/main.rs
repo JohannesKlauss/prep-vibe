@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, WebviewWindow, WindowEvent,
     async_runtime::spawn_blocking,
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, Submenu},
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -18,6 +18,30 @@ type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
 const CHECK_CLOSE: &str = "check-close";
+
+const EDITOR_MENU: &str = "editor-menu";
+#[cfg(target_os = "macos")]
+const PASTE_PLAIN: &str = "paste-plain";
+
+const FORMATTING: [(&str, &str, &str); 5] = [
+    ("heading", "Heading", "CmdOrCtrl+Alt+2"),
+    ("paragraph", "Paragraph", "CmdOrCtrl+Alt+0"),
+    ("bold", "Bold", "CmdOrCtrl+B"),
+    ("italic", "Italic", "CmdOrCtrl+I"),
+    ("inline-code", "Inline Code", "CmdOrCtrl+E"),
+];
+
+#[derive(serde::Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum EditorMenuAction<'a> {
+    Format {
+        action: &'a str,
+    },
+    #[cfg(target_os = "macos")]
+    PastePlain {
+        text: String,
+    },
+}
 
 async fn run_workspace<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, WorkspaceError> + Send + 'static,
@@ -145,11 +169,32 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         Some("CmdOrCtrl+O"),
     )?;
     let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
-    for item in menu.items()? {
+    let format = Submenu::new(app, "Format", true)?;
+    for (action, label, accelerator) in FORMATTING {
+        format.append(&MenuItem::with_id(
+            app,
+            action,
+            label,
+            true,
+            Some(accelerator),
+        )?)?;
+    }
+    for (index, item) in menu.items()?.into_iter().enumerate() {
         if let Some(submenu) = item.as_submenu() {
             match submenu.text()?.as_str() {
                 "File" => submenu.prepend(&open)?,
-                "View" => submenu.prepend(&toggle)?,
+                "View" => {
+                    menu.insert(&format, index)?;
+                    submenu.prepend(&toggle)?;
+                }
+                #[cfg(target_os = "macos")]
+                "Edit" => submenu.append(&MenuItem::with_id(
+                    app,
+                    PASTE_PLAIN,
+                    "Paste as Plain Text",
+                    true,
+                    Some("CmdOrCtrl+Shift+V"),
+                )?)?,
                 _ => {}
             }
         }
@@ -170,6 +215,29 @@ fn main() {
             let command = event.id().as_ref();
             if matches!(command, OPEN_FOLDER | TOGGLE_RAIL) {
                 let _ = app.emit(command, ());
+            } else if FORMATTING.iter().any(|(action, _, _)| *action == command) {
+                let _ = app.emit_to(
+                    "main",
+                    EDITOR_MENU,
+                    EditorMenuAction::Format { action: command },
+                );
+            }
+            #[cfg(target_os = "macos")]
+            if command == PASTE_PLAIN {
+                use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+
+                // AppKit provides this immutable singleton pasteboard type.
+                if let Some(text) = NSPasteboard::generalPasteboard()
+                    .stringForType(unsafe { NSPasteboardTypeString })
+                {
+                    let _ = app.emit_to(
+                        "main",
+                        EDITOR_MENU,
+                        EditorMenuAction::PastePlain {
+                            text: text.to_string(),
+                        },
+                    );
+                }
             }
         })
         .setup(|app| {
