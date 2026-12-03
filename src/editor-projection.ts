@@ -154,10 +154,6 @@ function formattedRanges(state: EditorState, fallbackTitle: string | undefined) 
   const hidden = projection.protected;
   const decorations: Range<Decoration>[] = [];
 
-  for (const { fromUtf16, toUtf16 } of hidden) {
-    decorations.push(hide(state, fromUtf16, toUtf16));
-  }
-
   const firstHeading = projection.blocks.find((block) => block.kind === "heading");
   const titleStart = firstHeading?.range.fromUtf16 ?? 0;
 
@@ -203,14 +199,7 @@ function formattedRanges(state: EditorState, fallbackTitle: string | undefined) 
     link: "note-link",
   };
 
-  let linkEnd = 0;
-
   for (const span of projection.inline) {
-    // A link's label carries its own visible text and formatting.
-    if (span.range.fromUtf16 < linkEnd) {
-      continue;
-    }
-
     decorations.push(
       Decoration.mark({ class: styles[span.kind] }).range(
         span.content.fromUtf16,
@@ -219,10 +208,6 @@ function formattedRanges(state: EditorState, fallbackTitle: string | undefined) 
       hide(state, span.range.fromUtf16, span.content.fromUtf16),
       hide(state, span.content.toUtf16, span.range.toUtf16),
     );
-
-    if (span.kind === "link") {
-      linkEnd = span.range.toUtf16;
-    }
   }
 
   const selection = state.selection.main;
@@ -237,6 +222,19 @@ function formattedRanges(state: EditorState, fallbackTitle: string | undefined) 
   const projected = decorations.filter(
     ({ from, to }) => !blockedSpans.some((span) => span.fromUtf16 <= from && to <= span.toUtf16),
   );
+
+  for (const range of hidden) {
+    const covered = blockedSpans.some(
+      (span) =>
+        span.fromUtf16 <= range.fromUtf16 &&
+        range.toUtf16 <= span.toUtf16 &&
+        !touchesSelection(selection, span),
+    );
+
+    if (!covered) {
+      projected.push(hide(state, range.fromUtf16, range.toUtf16));
+    }
+  }
 
   for (const directive of projection.directives) {
     const { opening, closing, body, value } = directive;

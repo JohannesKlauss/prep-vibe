@@ -232,7 +232,13 @@
   }
 
   async function chooseFormat(format: NoteFormat) {
-    if (formatChoice && mountSnapshot(formatChoice, format)) {
+    if (!formatChoice || opening || closing) {
+      return;
+    }
+
+    noteRequest += 1;
+
+    if (mountSnapshot(formatChoice, format)) {
       await tick();
       editor?.focus();
     }

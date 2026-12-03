@@ -272,6 +272,23 @@ function walk(cursor: Cursor, visit: (kind: string, cursor: Cursor) => boolean) 
   cursor.goto_parent();
 }
 
+export function rawHtmlRanges(markdownLf: string, start: number) {
+  const { nodes, source } = parse_markdown_svelte(markdownLf.slice(start));
+  const html: SourceRange[] = [];
+
+  walk(new Cursor(nodes, source), (kind, cursor) => {
+    if (kind === "html" || kind === "html_comment") {
+      html.push(range(start + cursor.start, start + cursor.end));
+
+      return false;
+    }
+
+    return true;
+  });
+
+  return html;
+}
+
 export function projectPfm(markdownLf: string, context: NoteContext): PfmProjection {
   const protectedRanges = concealedRanges(markdownLf);
   const inline: InlineSpan[] = [];
@@ -280,9 +297,19 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
   const literal: SourceRange[] = [];
 
   try {
-    const { nodes, source, errors } = parse_markdown_svelte(
-      replaceRanges(markdownLf, protectedRanges, (text) => text.replace(/[^\n]/g, " ")),
+    const masked = replaceRanges(
+      markdownLf,
+      protectedRanges.map((span) => ({
+        span,
+        replace: (text) => text.replace(/[^\n]/g, " "),
+      })),
     );
+
+    if (masked === undefined) {
+      throw new Error("Overlapping protected PFM ranges");
+    }
+
+    const { nodes, source, errors } = parse_markdown_svelte(masked);
 
     if (errors.size) {
       throw new Error("Unreadable PFM source");
@@ -342,7 +369,14 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
       return true;
     });
 
-    return { inline, blocks, directives, protected: protectedRanges, literal, failed: false };
+    return {
+      inline: inline.filter((span) => !literal.some((item) => intersects(item, span.range))),
+      blocks,
+      directives,
+      protected: protectedRanges,
+      literal,
+      failed: false,
+    };
   } catch {
     return {
       inline: [],
@@ -355,18 +389,21 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
   }
 }
 
-function replaceRanges(
-  source: string,
-  ranges: readonly SourceRange[],
-  replace: (value: string) => string,
-) {
+type SourceReplacement = { span: SourceRange; replace: (value: string) => string };
+
+function replaceRanges(source: string, replacements: readonly SourceReplacement[]) {
   let result = "";
   let offset = 0;
 
-  for (const item of ranges) {
-    result +=
-      source.slice(offset, item.fromUtf16) + replace(source.slice(item.fromUtf16, item.toUtf16));
-    offset = item.toUtf16;
+  for (const { span, replace } of replacements) {
+    const { fromUtf16: from, toUtf16: to } = span;
+
+    if (from < offset || from > to || to > source.length) {
+      return undefined;
+    }
+
+    result += source.slice(offset, from) + replace(source.slice(from, to));
+    offset = to;
   }
 
   return result + source.slice(offset);
@@ -413,9 +450,11 @@ export function prepareReading(
   projection: PfmProjection,
   context: NoteContext,
 ): ReadingInput {
+  const conceal = projection.protected.map((span) => ({ span, replace: () => "" }));
+
   const fallback: ReadingInput = {
     kind: "literal",
-    text: replaceRanges(markdownLf, projection.protected, () => ""),
+    text: replaceRanges(markdownLf, conceal) ?? "",
   };
 
   if (projection.failed) {
@@ -424,24 +463,14 @@ export function prepareReading(
 
   const edits = [
     ...projection.literal.map((span) => ({ span, replace: escapeLiteral })),
-    ...projection.protected.map((span) => ({ span, replace: () => "" })),
+    ...conceal,
   ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 
-  let safeSource = "";
-  let offset = 0;
+  const safeSource = replaceRanges(markdownLf, edits);
 
-  for (const { span, replace } of edits) {
-    if (span.fromUtf16 < offset || span.toUtf16 > markdownLf.length) {
-      return fallback;
-    }
-
-    safeSource +=
-      markdownLf.slice(offset, span.fromUtf16) +
-      replace(markdownLf.slice(span.fromUtf16, span.toUtf16));
-    offset = span.toUtf16;
+  if (safeSource === undefined) {
+    return fallback;
   }
-
-  safeSource += markdownLf.slice(offset);
 
   try {
     const { nodes, source, errors } = parse_markdown_svelte(safeSource);

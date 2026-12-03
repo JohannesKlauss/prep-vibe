@@ -29,9 +29,20 @@ export function serializePfmInline(action: PfmInlineAction, content: string): In
     return surround(content, delimiter + padding, padding + delimiter);
   }
 
+  const text = content.trim();
+
+  if (!text || text.includes("\n")) {
+    return surround(escapeInline(content), "", "");
+  }
+
+  const from = content.indexOf(text);
   const delimiter = action === "strong" ? "*" : "_";
 
-  return surround(escapeInline(content), delimiter, delimiter);
+  return surround(
+    escapeInline(text),
+    content.slice(0, from) + delimiter,
+    delimiter + content.slice(from + text.length),
+  );
 }
 
 export function serializePfmLink(label: string, destination: string): InlinePfm {

@@ -18,40 +18,25 @@ export function markerEnd(source: string): number {
   return marker ? after + marker[0].length : 0;
 }
 
-export const noteMarkdown = markdown({
-  pasteURLAsLink: false,
-  extensions: {
-    defineNodes: ["ObsidianComment"],
-    parseInline: [
-      {
-        name: "ObsidianComment",
-        after: "Escape",
-        parse(context, next, pos) {
-          if (next !== 37 || context.char(pos + 1) !== 37) {
-            return -1;
-          }
+const notes = markdown({ pasteURLAsLink: false });
 
-          const end = context.slice(pos + 2, context.end).indexOf("%%");
+function escaped(source: string, offset: number) {
+  let index = offset;
 
-          return end < 0
-            ? -1
-            : context.addElement(context.elt("ObsidianComment", pos, pos + end + 4));
-        },
-      },
-    ],
-  },
-});
+  while (source[index - 1] === "\\") {
+    index -= 1;
+  }
+
+  return (offset - index) % 2 !== 0;
+}
 
 export function protectedComments(source: string): HiddenRange[] {
   const ranges: HiddenRange[] = [];
+  const literal: HiddenRange[] = [];
   const after = markerEnd(source) || metadataEnd(source);
 
-  noteMarkdown.language.parser.parse(source.slice(after)).iterate({
+  notes.language.parser.parse(source.slice(after)).iterate({
     enter({ name, from, to }) {
-      if (name === "ObsidianComment") {
-        ranges.push({ from: after + from, to: after + to });
-      }
-
       if (name === "Comment" || name === "CommentBlock") {
         const match = /^<!--[\s\S]*?-->/.exec(source.slice(after + from, after + to));
 
@@ -59,10 +44,51 @@ export function protectedComments(source: string): HiddenRange[] {
           ranges.push({ from: after + from, to: after + from + match[0].length });
         }
       }
+
+      if (["FencedCode", "CodeBlock", "InlineCode", "HTMLBlock", "HTMLTag"].includes(name)) {
+        literal.push({ from: after + from, to: after + to });
+
+        return false;
+      }
     },
   });
 
-  return ranges;
+  // Comments can span paragraphs. Pair delimiters outside code and HTML.
+  const ignored = [...ranges, ...literal].sort((a, b) => a.from - b.from);
+  let index = 0;
+  let opening: number | undefined;
+
+  for (const match of source.slice(after).matchAll(/%%/g)) {
+    const pos = after + match.index;
+
+    while (ignored[index]?.to <= pos) {
+      index += 1;
+    }
+
+    if (ignored[index]?.from <= pos || escaped(source, pos)) {
+      continue;
+    }
+
+    if (opening === undefined) {
+      opening = pos;
+    } else {
+      ranges.push({ from: opening, to: pos + 2 });
+      opening = undefined;
+    }
+  }
+
+  ranges.sort((a, b) => a.from - b.from || b.to - a.to);
+
+  // A multiline comment can contain an HTML comment. The outer span owns it.
+  const distinct: HiddenRange[] = [];
+
+  for (const item of ranges) {
+    if (item.from >= (distinct.at(-1)?.to ?? 0)) {
+      distinct.push(item);
+    }
+  }
+
+  return distinct;
 }
 
 export function wholeCommentLine(source: string, range: HiddenRange): HiddenRange {

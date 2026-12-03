@@ -278,14 +278,30 @@ export const ComposedUnicode: Story = {
     const { cdp } = await import("vitest/browser");
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    await userEvent.click(editor);
+    editor.focus();
+
+    async function selectEmoji() {
+      const tree = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let node = tree.nextNode();
+
+      while (node && node.textContent !== "A😀B") {
+        node = tree.nextNode();
+      }
+
+      if (!node) {
+        throw new Error("Missing editor text for composition");
+      }
+
+      getSelection()?.setBaseAndExtent(node, 3, node, 1);
+      await waitFor(() => expect(getSelection()?.toString()).toBe("😀"));
+    }
+
+    await selectEmoji();
 
     await cdp().send("Input.imeSetComposition", {
       text: "hana",
       selectionStart: 4,
       selectionEnd: 4,
-      replacementStart: 3,
-      replacementEnd: 5,
     });
     await waitFor(() => expect(editor).toHaveTextContent("AhanaB"));
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -295,12 +311,11 @@ export const ComposedUnicode: Story = {
     await waitFor(() => expect(editor).toHaveTextContent("A😀B"));
     await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
 
+    await selectEmoji();
     await cdp().send("Input.imeSetComposition", {
       text: "😁",
       selectionStart: 2,
       selectionEnd: 2,
-      replacementStart: 3,
-      replacementEnd: 5,
     });
     await cdp().send("Input.insertText", { text: "😁" });
     await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
@@ -470,6 +485,7 @@ export const PfmScene: Story = {
     await expect(editor.querySelector(".note-italic")).toHaveTextContent("unlit");
     await expect(editor.querySelector(".note-link")).toHaveTextContent("Gallery observation glass");
     await expect(editor).toHaveTextContent("Relay hazard");
+    await expect(editor).toHaveTextContent("::Unknown[_Keep delimiters_]");
 
     await userEvent.click(canvas.getByRole("button", { name: "Read" }));
     const preview = await canvas.findByRole("article", { name: "Note preview" });
@@ -479,6 +495,7 @@ export const PfmScene: Story = {
     await expect(preview.querySelector("a, b, img")).toBeNull();
     await expect(preview).toHaveTextContent("<b>STANDBY</b>");
     await expect(preview).toHaveTextContent("An image description");
+    await expect(preview).toHaveTextContent("::Unknown[_Keep delimiters_]");
     await expect(preview.querySelector("[data-note-path]")).toHaveAttribute(
       "data-note-path",
       "Rooms/The Relay Gallery.md",

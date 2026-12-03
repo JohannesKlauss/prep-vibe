@@ -10,6 +10,7 @@ import {
   protectedComments,
   wholeCommentLine,
 } from "./note-protection";
+import { rawHtmlRanges } from "./pfm";
 
 export type NoteFormat = "pfm" | "obsidian";
 
@@ -56,7 +57,22 @@ function diffSource(before: string, after: string, offset: number, changes: Sour
 }
 
 function importSource(source: string, start: number, prefix: string) {
-  const anchors = protectedComments(source);
+  const protectedRanges = [
+    ...protectedComments(source),
+    ...rawHtmlRanges(source, start).map(({ fromUtf16, toUtf16 }) => ({
+      from: fromUtf16,
+      to: toUtf16,
+    })),
+  ].sort((a, b) => a.from - b.from || b.to - a.to);
+
+  const anchors: typeof protectedRanges = [];
+
+  for (const item of protectedRanges) {
+    if (item.from >= (anchors.at(-1)?.to ?? start)) {
+      anchors.push(item);
+    }
+  }
+
   let name = "prepVibeProtectedComment";
 
   while (source.includes(name)) {

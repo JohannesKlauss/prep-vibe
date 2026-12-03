@@ -21,3 +21,5 @@ See [The Relay Gallery](../Rooms/The%20Relay%20Gallery.md).
 The station is quiet.
 
 The console reads <b>STANDBY</b>. ![An image description](https://example.invalid/signal.png)
+
+::Unknown[_Keep delimiters_]
