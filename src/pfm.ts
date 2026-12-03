@@ -23,6 +23,8 @@ export type ListItem = {
   range: SourceRange;
   marker: SourceRange;
   ordered: boolean;
+  listFrom: number;
+  parentFrom: number | null;
 };
 
 type BlockSpan =
@@ -240,6 +242,7 @@ function visibleInlines(
   cursor: Cursor,
   kind: string,
   context: NoteContext,
+  parentEnd: number,
 ): InlineSpan | undefined {
   const outer = range(cursor.start, cursor.end);
   const content = range(cursor.value_start, cursor.value_end);
@@ -257,9 +260,15 @@ function visibleInlines(
 
   switch (kind) {
     case "emphasis":
-      return { kind: "emphasis", range: outer, content };
     case "strong_emphasis":
-      return { kind: "strong", range: outer, content };
+      return {
+        kind: kind === "emphasis" ? "emphasis" : "strong",
+        range: range(
+          outer.fromUtf16,
+          outer.toUtf16 + Number(cursor.end < parentEnd && source[cursor.end] === "|"),
+        ),
+        content,
+      };
     case "code_span":
       return text.trim() === text && source[cursor.start] === "`"
         ? { kind: "code", range: outer, content }
@@ -267,21 +276,36 @@ function visibleInlines(
     case "link": {
       const href = v.safeParse(v.string(), cursor.meta()?.href);
       const escapes: SourceRange[] = [];
+      const code: SourceRange[] = [];
 
       walk(cursor, (child, node) => {
         const from = node.start - 1;
+
+        if (child === "code_span") {
+          code.push(range(node.start, node.end));
+
+          return false;
+        }
 
         if (child === "text" && from >= content.fromUtf16 && escapedTextStart(node)) {
           escapes.push(range(from, node.start));
         }
 
-        return child !== "code_span";
+        return true;
       });
 
       const escapesAt = new Set(escapes.map(({ fromUtf16 }) => fromUtf16 - content.fromUtf16));
 
       const ambiguous = Array.from(text.matchAll(/[\\[\]]|&(?=(?:#\w+|\w+);)/g)).some(
-        ({ index }) => !escapesAt.has(index) && !escapesAt.has(index - 1),
+        ({ index }) => {
+          const at = index + content.fromUtf16;
+
+          return (
+            !escapesAt.has(index) &&
+            !escapesAt.has(index - 1) &&
+            !code.some((span) => span.fromUtf16 <= at && at < span.toUtf16)
+          );
+        },
       );
 
       if (href.success && !ambiguous) {
@@ -298,13 +322,17 @@ function visibleInlines(
   }
 }
 
-function walk(cursor: Cursor, visit: (kind: string, cursor: Cursor) => boolean) {
+type PfmParent = { kind: string; start: number; end: number };
+
+function walk(cursor: Cursor, visit: (kind: string, cursor: Cursor, parent: PfmParent) => boolean) {
+  const parent = { kind: kind_to_string(cursor.kind), start: cursor.start, end: cursor.end };
+
   if (!cursor.goto_first_child()) {
     return;
   }
 
   do {
-    if (visit(kind_to_string(cursor.kind), cursor)) {
+    if (visit(kind_to_string(cursor.kind), cursor, parent)) {
       walk(cursor, visit);
     }
   } while (cursor.goto_next_sibling());
@@ -357,7 +385,9 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
       throw new Error("Unreadable PFM source");
     }
 
-    walk(new Cursor(nodes, source), (kind, cursor) => {
+    const listParents = new Map<number, number | null>();
+
+    walk(new Cursor(nodes, source), (kind, cursor, parent) => {
       const outer = range(cursor.start, cursor.end);
 
       if (kind === "text" && escapedTextStart(cursor)) {
@@ -402,21 +432,30 @@ export function projectPfm(markdownLf: string, context: NoteContext): PfmProject
         blocks.push({ kind: "heading", range: outer, content, level: cursor.extra });
       }
 
-      if (kind === "list_item") {
+      if (kind === "list") {
+        listParents.set(cursor.start, parent.kind === "list_item" ? parent.start : null);
+      }
+
+      if (kind === "list_item" && parent.kind === "list") {
         const lineStart = source.lastIndexOf("\n", cursor.start - 1) + 1;
-        const mark = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(source.slice(cursor.start, cursor.end));
+
+        const mark = /^([ \t]*)((?:[-+*]|\d+[.)])[ \t]+)/.exec(
+          source.slice(cursor.start, cursor.end),
+        );
 
         if (mark && /^[ \t]*$/.test(source.slice(lineStart, cursor.start))) {
           blocks.push({
             kind: "list-item",
             range: outer,
-            marker: range(cursor.start, cursor.start + mark[0].length),
-            ordered: /^\d/.test(mark[0]),
+            marker: range(cursor.start + mark[1].length, cursor.start + mark[0].length),
+            ordered: /^\d/.test(mark[2]),
+            listFrom: parent.start,
+            parentFrom: listParents.get(parent.start) ?? null,
           });
         }
       }
 
-      const span = visibleInlines(cursor, kind, context);
+      const span = visibleInlines(cursor, kind, context, parent.end);
 
       if (span && !protectedRanges.some((item) => intersects(item, span.range))) {
         inline.push(span);

@@ -1,37 +1,35 @@
 import { isolateHistory } from "@codemirror/commands";
-import { type ChangeSpec, type EditorState, type SelectionRange } from "@codemirror/state";
+import {
+  type ChangeSet,
+  type ChangeSpec,
+  type EditorState,
+  type SelectionRange,
+} from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
-import type { EditStep, LineEnding } from "./campaign-workspace";
-import { suppliedEndings, planEditStep } from "./editor-line-endings";
-import { readPfmProjection, touchesHiddenText } from "./editor-projection";
+import type { LineEnding } from "./campaign-workspace";
+import { suppliedEndings } from "./editor-line-endings";
+import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-projection";
 import { planListChanges } from "./editor-lists";
+import type { MenuFormatting } from "./editor-menu";
 import type { SourceRange } from "./pfm";
-import { serializePfmInline, serializePfmLink } from "./pfm-serialization";
+import { serializeRichInline, type RichPaste } from "./pfm-clipboard";
+import { escapePfmText, serializePfmInline, serializePfmLink } from "./pfm-serialization";
 
-export type FormattingAction =
-  | "heading"
-  | "paragraph"
-  | "bold"
-  | "italic"
-  | "inline-code"
-  | "continue-list"
-  | "indent-list"
-  | "outdent-list";
+export type FormattingAction = MenuFormatting | "continue-list" | "indent-list" | "outdent-list";
 
-export type EditorMenuAction =
-  | {
-      kind: "format";
-      action: Exclude<FormattingAction, "continue-list" | "indent-list" | "outdent-list">;
-    }
-  | { kind: "paste-plain"; text: string };
-
-export type ClipboardInput = { plain: Option.Option<string>; html: Option.Option<string> };
+export type ClipboardInput =
+  | { kind: "clipboard"; plain?: string; rich?: RichPaste }
+  | { kind: "plain"; text: string };
 
 type SourceSelection = { anchor: number; head: number };
 
-type EditorChange = { step: EditStep; selection: SourceSelection };
+type EditorChange = {
+  changes: ChangeSet;
+  selection?: SourceSelection;
+  endings?: readonly LineEnding[];
+};
 
 type EditorCommandError = "protected-metadata";
 
@@ -53,14 +51,7 @@ function planChange(
     return Result.fail("protected-metadata");
   }
 
-  const tr = state.update({
-    changes: changeSet,
-    selection,
-    filter: false,
-    annotations: endings && suppliedEndings.of(endings),
-  });
-
-  return Result.succeed(Option.some({ step: planEditStep(tr), selection: tr.newSelection.main }));
+  return Result.succeed(Option.some({ changes: changeSet, selection, endings }));
 }
 
 export function dispatchEditorChange(
@@ -69,14 +60,10 @@ export function dispatchEditorChange(
   userEvent: "input.format" | "input.paste",
 ) {
   view.dispatch({
-    changes: change.step.changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
-      from: fromUtf16,
-      to: toUtf16,
-      insert: insertLf,
-    })),
+    changes: change.changes,
     selection: change.selection,
     annotations: [
-      suppliedEndings.of(change.step.changes.flatMap(({ lineEndings }) => lineEndings)),
+      ...(change.endings ? [suppliedEndings.of(change.endings)] : []),
       isolateHistory.of("full"),
     ],
     userEvent,
@@ -144,6 +131,9 @@ function planBlock(state: EditorState, action: "heading" | "paragraph"): EditorP
 
     if (action === "paragraph" && heading) {
       changes.push({ from: heading.range.fromUtf16, to: heading.content.fromUtf16 });
+    } else if (action === "heading" && heading && heading.level !== 2) {
+      const start = heading.range.fromUtf16;
+      changes.push({ from: start, to: start + heading.level, insert: "##" });
     } else if (action === "heading" && !heading) {
       if (
         !canFormat(state, line.from, line.to) ||
@@ -156,7 +146,13 @@ function planBlock(state: EditorState, action: "heading" | "paragraph"): EditorP
       }
 
       const indent = /^[ \t]*/.exec(line.text)?.[0].length ?? 0;
-      changes.push({ from: line.from + indent, insert: "## " });
+      const start = line.from + indent;
+
+      if (projection.protected.some((span) => span.fromUtf16 <= start && start < span.toUtf16)) {
+        return Result.fail("protected-metadata");
+      }
+
+      changes.push({ from: start, insert: "## " });
     }
   }
 
@@ -187,7 +183,8 @@ function preservesInlineSpans(
     }
 
     return (
-      span.kind !== "code" &&
+      (span.kind !== "code" ||
+        (kind === "link" && from <= span.range.fromUtf16 && span.range.toUtf16 <= to)) &&
       kind !== "code" &&
       (kind !== "link" || span.kind !== "link") &&
       (contains(from, to, span.content) ||
@@ -243,7 +240,11 @@ function planInline(state: EditorState, action: keyof typeof inlineActions): Edi
     return Result.succeed(Option.none());
   }
 
-  const formatted = serializePfmInline(inlineAction, text, "pfm");
+  const formatted = serializePfmInline(inlineAction, text, "pfm", {
+    before: state.sliceDoc(Math.max(0, from - 2), from),
+    after: state.sliceDoc(to, to + 2),
+  });
+
   const changes = { from, to, insert: formatted.source };
 
   if (empty) {
@@ -256,11 +257,11 @@ function planInline(state: EditorState, action: keyof typeof inlineActions): Edi
   }
 
   if (!empty) {
-    const formattedState = state.update({ changes, filter: false }).state;
+    const projection = projectEditorChanges(state, state.changes(changes));
     const content = formatted.content;
 
     if (
-      !readPfmProjection(formattedState).inline.some(
+      !projection.inline.some(
         (span) =>
           span.kind === kind &&
           span.content.fromUtf16 === from + content.fromUtf16 &&
@@ -297,7 +298,7 @@ export function planFormatting(state: EditorState, action: FormattingAction): Ed
       const planned = planListChanges(state, action, first, last);
 
       return planned
-        ? planChange(state, planned.changes, planned.selection)
+        ? planChange(state, planned.changes, planned.selection, planned.endings)
         : Result.succeed(Option.none());
     }
   }
@@ -314,16 +315,32 @@ function webUrl(text: string | undefined) {
 }
 
 function pastedLink(state: EditorState, url: string) {
-  const { from, to, empty } = state.selection.main;
+  const { empty } = state.selection.main;
+  let { from, to } = state.selection.main;
   const selected = state.sliceDoc(from, to);
 
   if (empty || !selected.trim() || selected.includes("\n") || !canFormat(state, from, to)) {
     return undefined;
   }
 
-  const spans = readPfmProjection(state).inline;
+  const { inline, escapes } = readPfmProjection(state);
 
-  const existing = spans.find(
+  // The caret can sit on either side of a concealed delimiter at a visible edge.
+  for (const { kind, range, content } of inline) {
+    if (kind === "link" || contains(from, to, content)) {
+      continue;
+    }
+
+    if (range.fromUtf16 < from && from <= content.fromUtf16 && content.toUtf16 <= to) {
+      from = range.fromUtf16;
+    }
+
+    if (from <= content.fromUtf16 && content.toUtf16 <= to && to < range.toUtf16) {
+      to = range.toUtf16;
+    }
+  }
+
+  const existing = inline.find(
     ({ kind, range, content }) =>
       (kind === "link" || kind === "code") &&
       range.fromUtf16 <= from &&
@@ -332,42 +349,97 @@ function pastedLink(state: EditorState, url: string) {
       to <= range.toUtf16,
   );
 
-  if (existing) {
-    const label = existing.kind === "link" ? existing.content : existing.range;
-
-    return {
-      from: existing.range.fromUtf16,
-      to: existing.range.toUtf16,
-      insert: serializePfmLink(state.sliceDoc(label.fromUtf16, label.toUtf16), url, "pfm").source,
-    };
-  }
-
-  if (!preservesInlineSpans(state, from, to, "link")) {
+  if (!existing && !preservesInlineSpans(state, from, to, "link")) {
     return undefined;
   }
 
-  const completeMark = spans.some(({ range }) => from <= range.fromUtf16 && range.toUtf16 <= to);
+  const labelRange = existing?.kind === "link" ? existing.content : existing?.range;
+  const labelFrom = labelRange?.fromUtf16 ?? from;
+  const labelTo = labelRange?.toUtf16 ?? to;
 
-  return {
-    from,
-    to,
-    insert: serializePfmLink(selected, url, completeMark ? "pfm" : "text").source,
-  };
+  const syntax: SourceRange[] = escapes.map((escape) => ({
+    ...escape,
+    toUtf16: escape.toUtf16 + 1,
+  }));
+
+  for (const span of inline) {
+    if (span.kind === "link" || span.range.fromUtf16 < labelFrom || labelTo < span.range.toUtf16) {
+      continue;
+    }
+
+    if (span.kind === "code") {
+      syntax.push(span.range);
+    } else {
+      syntax.push(
+        { fromUtf16: span.range.fromUtf16, toUtf16: span.content.fromUtf16 },
+        { fromUtf16: span.content.toUtf16, toUtf16: span.range.toUtf16 },
+      );
+    }
+  }
+
+  syntax.sort((a, b) => a.fromUtf16 - b.fromUtf16 || b.toUtf16 - a.toUtf16);
+  let label = "";
+  let cursor = labelFrom;
+
+  for (const span of syntax) {
+    if (cursor <= span.fromUtf16 && span.toUtf16 <= labelTo) {
+      label += escapePfmText(state.sliceDoc(cursor, span.fromUtf16));
+      label += state.sliceDoc(span.fromUtf16, span.toUtf16);
+      cursor = span.toUtf16;
+    }
+  }
+
+  label += escapePfmText(state.sliceDoc(cursor, labelTo));
+  const link = serializePfmLink(label, url, "pfm");
+  const start = existing?.range.fromUtf16 ?? from;
+  const end = existing?.range.toUtf16 ?? to;
+  const changes = { from: start, to: end, insert: link.source };
+
+  return projectEditorChanges(state, state.changes(changes)).inline.some(
+    (span) =>
+      span.kind === "link" &&
+      span.range.fromUtf16 === start &&
+      span.range.toUtf16 === start + link.source.length &&
+      span.content.fromUtf16 === start + link.content.fromUtf16 &&
+      span.content.toUtf16 === start + link.content.toUtf16,
+  )
+    ? changes
+    : undefined;
 }
 
-export function planPaste(
-  state: EditorState,
-  input: ClipboardInput,
-  convertHtml: (html: string) => string | undefined,
-  asPlain = false,
-): EditorPlan {
-  const plain = Option.isSome(input.plain) ? input.plain.value : undefined;
-  const html = Option.isSome(input.html) ? input.html.value : undefined;
+function richInsertion(state: EditorState, rich: RichPaste, from: number, to: number) {
+  const first = state.doc.lineAt(from);
+  const last = state.doc.lineAt(to);
+  const left = state.sliceDoc(first.from, from);
+  const right = state.sliceDoc(to, last.to);
+
+  if (rich.kind === "inline") {
+    return { insert: serializeRichInline(rich, left, right), trailing: 0 };
+  }
+
+  const before = left.trim()
+    ? "\n\n"
+    : first.number > 1 && state.doc.line(first.number - 1).text.trim()
+      ? "\n"
+      : "";
+
+  const after = right.trim()
+    ? "\n\n"
+    : last.number < state.doc.lines && state.doc.line(last.number + 1).text.trim()
+      ? "\n"
+      : "";
+
+  return { insert: before + rich.source + after, trailing: after.length };
+}
+
+export function planPaste(state: EditorState, input: ClipboardInput): EditorPlan {
+  const plain = input.kind === "plain" ? input.text : input.plain;
   const { from, to } = state.selection.main;
-  const url = asPlain ? undefined : webUrl(plain);
+  const url = input.kind === "clipboard" ? webUrl(plain) : undefined;
   const link = url && pastedLink(state, url);
   const endings: LineEnding[] = [];
   let insert: string | undefined;
+  let trailing = 0;
 
   if (link) {
     const caret = link.from + link.insert.length;
@@ -375,8 +447,8 @@ export function planPaste(
     return planChange(state, link, { anchor: caret, head: caret });
   }
 
-  if (!asPlain && !url && html) {
-    insert = convertHtml(html);
+  if (input.kind === "clipboard" && !url && input.rich) {
+    ({ insert, trailing } = richInsertion(state, input.rich, from, to));
   }
 
   if (!insert && plain) {
@@ -391,7 +463,7 @@ export function planPaste(
     return Result.succeed(Option.none());
   }
 
-  const caret = from + insert.length;
+  const caret = from + insert.length - trailing;
 
   return planChange(
     state,

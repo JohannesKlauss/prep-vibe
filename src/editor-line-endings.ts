@@ -13,10 +13,6 @@ import type { EditStep, LineEnding, RangeEdit, Snapshot } from "./campaign-works
 const restoreEndings = StateEffect.define<readonly LineEnding[]>();
 export const suppliedEndings = Annotation.define<readonly LineEnding[]>();
 
-export function planEditStep(tr: Transaction) {
-  return toEditStep(tr, tr.startState.field(endingState).endings);
-}
-
 type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
 
 function changesEndings(tr: Transaction) {

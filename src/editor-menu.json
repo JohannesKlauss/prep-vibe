@@ -1,0 +1,7 @@
+[
+  { "action": "heading", "label": "Heading", "shortcut": "Mod-Alt-2" },
+  { "action": "paragraph", "label": "Paragraph", "shortcut": "Mod-Alt-0" },
+  { "action": "bold", "label": "Bold", "shortcut": "Mod-b" },
+  { "action": "italic", "label": "Italic", "shortcut": "Mod-i" },
+  { "action": "inline-code", "label": "Inline Code", "shortcut": "Mod-e" }
+]

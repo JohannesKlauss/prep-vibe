@@ -43,6 +43,7 @@ export const config = {
     writeFileSync(join(campaign, "Sessions", draftFilename), draftSource);
     writeFileSync(join(campaign, "Sessions", formatFilename), formatSource);
     writeFileSync(join(campaign, "Sessions", richPasteFilename), richPasteSource);
+    writeFileSync(join(campaign, "Sessions", "Clipboard Structure.md"), pfmHeader + "leftright");
     writeFileSync(join(campaign, "Sessions", sceneFilename), sceneSource);
     writeFileSync(join(campaign, "Notes", "Ambiguous PFM.md"), "*Crew*");
     writeFileSync(join(campaign, "Sessions", "Overlapping Saves.md"), pfmHeader + "Opening");
