@@ -2,12 +2,7 @@ import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import {
-  draftFilename,
-  draftSource,
-  singleLineFilename,
-  singleLineSource,
-} from "./draft-fixture.mjs";
+import { draftFilename, draftSource } from "./draft-fixture.mjs";
 
 let fixture;
 
@@ -36,8 +31,6 @@ export const config = {
     const outside = join(fixture, "Outside.md");
     cpSync(new URL("../fixtures/glass-station", import.meta.url), campaign, { recursive: true });
     writeFileSync(join(campaign, "Sessions", draftFilename), draftSource);
-    writeFileSync(join(campaign, "Sessions", singleLineFilename), singleLineSource);
-    writeFileSync(join(campaign, "Sessions", "Ending Choice.md"), "Prior\rBeforeAfter!\nNext");
     writeFileSync(join(campaign, "Sessions", "Overlapping Saves.md"), "Opening");
     writeFileSync(join(campaign, "Sessions", "Paste.md"), "Start");
     writeFileSync(outside, "# Outside campaign");

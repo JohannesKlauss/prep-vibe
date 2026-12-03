@@ -306,3 +306,74 @@ export const ComposedUnicode: Story = {
     );
   },
 };
+
+const endingWorkspace = glassStationWorkspace();
+
+export const GeneratedLineEndings: Story = {
+  args: {
+    workspace: {
+      ...endingWorkspace,
+      async readNote(handle, path) {
+        const opened = await endingWorkspace.readNote(handle, path);
+
+        if (Result.isFailure(opened)) {
+          return opened;
+        }
+
+        return Result.succeed(
+          path.startsWith("Sessions/")
+            ? {
+                ...opened.value,
+                markdownLf: "Prior\nBeforeAfter!\nNext",
+                lineEndings: ["cr", "lf"],
+              }
+            : { ...opened.value, markdownLf: "Unbroken", lineEndings: [] },
+        );
+      },
+      saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
+    } satisfies CampaignWorkspace,
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("{ArrowDown}{Home}" + "{ArrowRight}".repeat(6) + "{Enter}");
+    await waitFor(() =>
+      expect(args.workspace.saveDraft).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          steps: [
+            { changes: [{ fromUtf16: 12, toUtf16: 12, insertLf: "\n", lineEndings: ["cr"] }] },
+          ],
+        }),
+      ),
+    );
+
+    await userEvent.keyboard("{ArrowRight}".repeat(5) + "{Enter}");
+    await waitFor(() =>
+      expect(args.workspace.saveDraft).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          steps: [
+            { changes: [{ fromUtf16: 18, toUtf16: 18, insertLf: "\n", lineEndings: ["lf"] }] },
+          ],
+        }),
+      ),
+    );
+
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    const singleLine = await canvas.findByRole("textbox", { name: "Campaign note" });
+    singleLine.focus();
+    await expect(singleLine).toHaveTextContent("Unbroken");
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{Enter}");
+    await waitFor(() =>
+      expect(args.workspace.saveDraft).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          steps: [{ changes: [{ fromUtf16: 2, toUtf16: 2, insertLf: "\n", lineEndings: ["lf"] }] }],
+        }),
+      ),
+    );
+  },
+};

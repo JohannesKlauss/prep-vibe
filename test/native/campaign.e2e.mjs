@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { Key } from "webdriverio";
-import { draftFilename, draftSource, singleLineFilename } from "./draft-fixture.mjs";
+import { draftFilename, draftSource } from "./draft-fixture.mjs";
 
 function fixtureDirectory() {
   const fixture = process.env.PREP_VIBE_NATIVE_TEST_DIR;
@@ -65,15 +65,6 @@ async function selectLines(
     focusText,
     focusOffset,
   );
-}
-
-async function insertParagraph() {
-  // Exercise a generated break through WebKit's contenteditable insertion path.
-  await browser.execute(() => {
-    if (!document.execCommand("insertParagraph")) {
-      throw new Error("WKWebView did not insert a paragraph into the active editor.");
-    }
-  });
 }
 
 async function selection() {
@@ -177,24 +168,6 @@ describe("installed draft and autosave in WKWebView", () => {
     await $("button=Draft Fidelity").click();
     await expect($(".cm-line=BeforeAfter!")).toBeDisplayed();
     await expectBytes(note, joined);
-  });
-
-  it("chooses the preceding ending on ties, the nearest ending otherwise, and LF for a new break", async () => {
-    const sessions = join(fixtureDirectory(), "Glass Station", "Sessions");
-    const note = join(sessions, "Ending Choice.md");
-    await $("button=Ending Choice").click();
-    await selectLines("BeforeAfter!", 6);
-    await insertParagraph();
-    await expectBytes(note, "Prior\rBefore\rAfter!\nNext");
-
-    await selectLines("After!", 5);
-    await insertParagraph();
-    await expectBytes(note, "Prior\rBefore\rAfter\n!\nNext");
-
-    await $("button=Single Line").click();
-    await selectLines("Unbroken", 2);
-    await insertParagraph();
-    await expectBytes(join(sessions, singleLineFilename), "Un\nbroken");
   });
 
   it("keeps typing while a save is paused and saves every edit once in order", async () => {
