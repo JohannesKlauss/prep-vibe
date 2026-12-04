@@ -1,11 +1,7 @@
 import { defineRule } from "vite-plus/lint/plugins";
 
-import {
-	classifyUnsafeDictionary,
-	classifyUnsafeDictionaryValue,
-	createTypeEnvironment,
-	type TypeEnvironment,
-} from "../shared/dictionary-types.ts";
+import { classifyUnsafeDictionary, classifyUnsafeDictionaryValue } from "../shared/unsafe-dictionaries.ts";
+import { createTypeEnvironment, type TypeEnvironment } from "../shared/dictionary-types.ts";
 import { visibleTypeAlias } from "../shared/type-alias-resolution.ts";
 
 import type { ESTree } from "vite-plus/lint/plugins";
@@ -88,17 +84,22 @@ function isInsideTypeParameterConstraint(node: ESTree.TSType): boolean {
 	return false;
 }
 
-function shouldReportType(node: ESTree.TSType, environment: TypeEnvironment): boolean {
-	if (isInsideTypeParameterConstraint(node)) return false;
-	if (isPlainAliasConsumerUse(node, environment)) return false;
-	if (classifyUnsafeDictionary(node, environment) === null) return false;
+function hasUnsafeDictionaryAncestor(node: ESTree.TSType, environment: TypeEnvironment): boolean {
 	let current: ESTree.Node | null = node.parent;
 	while (current !== null && current.type !== "Program") {
 		if (isTypeNode(current) && classifyUnsafeDictionary(current, environment) !== null)
-			return false;
+			return true;
 		current = current.parent;
 	}
-	return true;
+	return false;
+}
+
+function reportableUnsafeDictionary(node: ESTree.TSType, environment: TypeEnvironment) {
+	if (isInsideTypeParameterConstraint(node)) return null;
+	if (isPlainAliasConsumerUse(node, environment)) return null;
+	const unsafe = classifyUnsafeDictionary(node, environment);
+	if (unsafe === null || hasUnsafeDictionaryAncestor(node, environment)) return null;
+	return unsafe;
 }
 
 /** Disallow object-dictionary contracts whose direct value type is an unsafe escape hatch. */
@@ -120,8 +121,8 @@ export const noUnsafeDictionaryTypeRule = defineRule({
 			context.report({ node, messageId: "unsafeDictionary", data: { value } });
 		};
 		const reportIfUnsafe = (node: ESTree.TSType) => {
-			if (environment === null || !shouldReportType(node, environment)) return;
-			const unsafe = classifyUnsafeDictionary(node, environment);
+			if (environment === null) return;
+			const unsafe = reportableUnsafeDictionary(node, environment);
 			if (unsafe === null) return;
 			report(node, unsafe.unsafeValue);
 		};
@@ -137,12 +138,8 @@ export const noUnsafeDictionaryTypeRule = defineRule({
 			TSTypeLiteral: reportIfUnsafe,
 			TSMappedType: reportIfUnsafe,
 			TSIndexSignature(node) {
-				if (
-					environment === null ||
-					node.typeAnnotation === null ||
-					node.parent.type === "TSTypeLiteral"
-				)
-					return;
+				if (node.parent.type === "TSTypeLiteral") return;
+				if (environment === null || node.typeAnnotation === null) return;
 				const unsafe = classifyUnsafeDictionaryValue(
 					node.typeAnnotation.typeAnnotation,
 					environment,

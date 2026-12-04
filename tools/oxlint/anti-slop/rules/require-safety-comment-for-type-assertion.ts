@@ -23,9 +23,8 @@ function isConstAssertion(node: TypeAssertion): boolean {
 }
 
 function configuredSafetyMarkers(option: unknown): readonly string[] {
-  if (typeof option !== "object" || option === null || !("markers" in option)) {
-    return DEFAULT_SAFETY_MARKERS;
-  }
+  if (typeof option !== "object" || option === null) return DEFAULT_SAFETY_MARKERS;
+  if (!("markers" in option)) return DEFAULT_SAFETY_MARKERS;
   const configured = option.markers;
   if (!Array.isArray(configured)) return DEFAULT_SAFETY_MARKERS;
   const markers = configured.flatMap((marker) =>

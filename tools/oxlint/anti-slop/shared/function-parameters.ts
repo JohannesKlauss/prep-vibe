@@ -1,4 +1,7 @@
-import type { ESTree, SourceCode } from "vite-plus/lint/plugins";
+import type { ESTree, SourceCode, Variable } from "vite-plus/lint/plugins";
+
+import { isFunctionExpression } from "./local-function.ts";
+import { singleDefinition, variableDeclarator } from "./scope.ts";
 
 export type FunctionParameter = ESTree.ParamPattern;
 
@@ -46,4 +49,22 @@ export function functionParameterBindingName(
 	return annotationStart === undefined
 		? sourceText
 		: sourceText.slice(0, annotationStart - parameter.start).trimEnd();
+}
+
+function parameterAnnotation(
+	sourceCode: SourceCode,
+	variable: Variable,
+): ESTree.TSTypeAnnotation | null {
+	const definition = singleDefinition(variable);
+	if (definition?.type !== "Parameter" || !isFunctionExpression(definition.node)) return null;
+	const parameter = definition.node.params.find(
+		(candidate) => functionParameterBindingName(candidate, sourceCode) === variable.name,
+	);
+	return parameter === undefined ? null : (functionParameterTypeAnnotation(parameter) ?? null);
+}
+
+export function bindingAnnotation(sourceCode: SourceCode, variable: Variable): ESTree.TSTypeAnnotation | null {
+	const identifier = variableDeclarator(variable)?.id;
+	if (identifier?.type === "Identifier") return identifier.typeAnnotation ?? null;
+	return parameterAnnotation(sourceCode, variable);
 }

@@ -15,7 +15,7 @@ export function isGlobalReflectMethodCall(
   callee: ESTree.Expression,
   methodName: string,
 ): boolean {
-  if (!("property" in callee) || !("object" in callee) || !("computed" in callee)) return false;
+  if (callee.type !== "MemberExpression") return false;
   if (!isGlobalReflect(sourceCode, callee.object)) return false;
   const property = callee.property;
   return callee.computed

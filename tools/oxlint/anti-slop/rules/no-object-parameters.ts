@@ -20,6 +20,12 @@ type ParameterOwner =
 	| ESTree.TSFunctionType
 	| ESTree.TSMethodSignature;
 
+function matchesObject(resolved: ESTree.TSType, matches: (child: ESTree.TSType) => boolean): boolean {
+	if (resolved.type === "TSObjectKeyword") return true;
+	if (resolved.type === "TSParenthesizedType") return matches(resolved.typeAnnotation);
+	return resolved.type === "TSUnionType" && resolved.types.some(matches);
+}
+
 /** Ban the broad object type on function inputs, including local aliases to object. */
 export const noObjectParametersRule = defineRule({
 	meta: {
@@ -36,23 +42,13 @@ export const noObjectParametersRule = defineRule({
 	createOnce(context) {
 		let environment: TypeAliasEnvironment | null = null;
 
-		const resolvesToObject = (type: ESTree.TSType): boolean =>
-			environment !== null &&
-			resolvedTypeMatches(type, environment, (resolved, matches) => {
-				if (resolved.type === "TSObjectKeyword") return true;
-				if (resolved.type === "TSParenthesizedType") {
-					return matches(resolved.typeAnnotation);
-				}
-				return (
-					resolved.type === "TSUnionType" && resolved.types.some(matches)
-				);
-			});
 
 		const checkParameters = (node: ParameterOwner) => {
+			if (environment === null) return;
 			for (const parameter of node.params) {
 				const annotation = functionParameterTypeAnnotation(parameter);
 				if (annotation === null || annotation === undefined) continue;
-				if (!resolvesToObject(annotation.typeAnnotation)) continue;
+				if (!resolvedTypeMatches(annotation.typeAnnotation, environment, matchesObject)) continue;
 				context.report({
 					node: annotation.typeAnnotation,
 					messageId: "objectParameter",

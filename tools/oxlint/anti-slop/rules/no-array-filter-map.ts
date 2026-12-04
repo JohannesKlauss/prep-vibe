@@ -2,6 +2,8 @@ import { defineRule } from "vite-plus/lint/plugins";
 
 import { arrayMethodTarget, isKnownArrayExpression, unwrapArrayExpression } from "../shared/array-method.ts";
 
+const precedingMethods = new Map([["map", "filter"], ["filter", "map"]]);
+
 /** Reject eager array filter/map pipelines; lazy iterator helpers remain allowed. */
 export const noArrayFilterMapRule = defineRule({
   meta: {
@@ -15,11 +17,13 @@ export const noArrayFilterMapRule = defineRule({
     return {
       CallExpression(node) {
         const outer = arrayMethodTarget(node.callee);
-        if (outer === null || (outer.name !== "map" && outer.name !== "filter")) return;
+        if (outer === null) return;
+        const preceding = precedingMethods.get(outer.name);
+        if (preceding === undefined) return;
         const innerCall = unwrapArrayExpression(outer.object);
         if (innerCall.type !== "CallExpression") return;
         const inner = arrayMethodTarget(innerCall.callee);
-        if (inner === null || inner.name !== (outer.name === "map" ? "filter" : "map")) return;
+        if (inner === null || inner.name !== preceding) return;
         if (!isKnownArrayExpression(context.sourceCode, inner.object)) return;
         context.report({ node, messageId: "arrayFilterMap", data: { first: inner.name, second: outer.name } });
       },

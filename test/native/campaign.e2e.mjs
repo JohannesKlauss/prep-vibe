@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -13,11 +11,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Key, remote } from "webdriverio";
-import { application } from "./wdio.conf.mjs";
+import { Key } from "webdriverio";
 import {
   draftFilename,
   draftSource,
@@ -32,120 +28,15 @@ import {
   sceneSource,
 } from "./draft-fixture.mjs";
 
-function fixtureDirectory() {
-  const fixture = process.env.PREP_VIBE_NATIVE_TEST_DIR;
-
-  if (!fixture) {
-    throw new Error("Missing isolated native test directory.");
-  }
-
-  return fixture;
-}
-
-async function expectBytes(path, expected) {
-  try {
-    await browser.waitUntil(() => readFileSync(path).equals(Buffer.from(expected)));
-  } catch {
-    const actual = readFileSync(path, "utf8");
-    const editor = await $(".cm-content").getText();
-    const alerts = await $$('[role="alert"]').map((alert) => alert.getText());
-
-    throw new Error(
-      `Expected bytes ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}. Editor: ${JSON.stringify(editor)}. Alerts: ${alerts.join(" ")}`,
-    );
-  }
-}
-
-async function selectLines(
-  anchorText,
-  anchorOffset,
-  focusText = anchorText,
-  focusOffset = anchorOffset,
-  client = browser,
-) {
-  await client.waitUntil(() =>
-    client.execute(
-      (text) =>
-        [...document.querySelectorAll(".cm-line")].some((line) => line.textContent === text),
-      anchorText,
-    ),
-  );
-
-  await client.execute((text) => {
-    const line = [...document.querySelectorAll(".cm-line")].find(
-      (item) => item.textContent === text,
-    );
-
-    line?.scrollIntoView({ block: "nearest" });
-  }, anchorText);
-
-  const [anchor, head] = await client.execute(
-    (anchorText, anchorOffset, focusText, focusOffset) => {
-      const content = document.querySelector(".cm-content");
-      const lines = [...content.querySelectorAll(".cm-line")];
-
-      const point = (text, offset) => {
-        const line = lines.find((line) => line.textContent === text);
-        const range = document.createRange();
-        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-        let node = walker.nextNode();
-        let localOffset = offset;
-
-        while (node && localOffset > node.length) {
-          localOffset -= node.length;
-          node = walker.nextNode();
-        }
-
-        range.setStart(node, localOffset);
-        range.collapse(true);
-        const rect = range.getBoundingClientRect();
-
-        return { x: Math.round(rect.left), y: Math.ceil(rect.top + 1) };
-      };
-
-      return [point(anchorText, anchorOffset), point(focusText, focusOffset)];
-    },
-    anchorText,
-    anchorOffset,
-    focusText,
-    focusOffset,
-  );
-
-  const pointer = client.action("pointer").move(anchor).down({ button: 0 });
-
-  if (anchorText !== focusText || anchorOffset !== focusOffset) {
-    pointer.move(head);
-  }
-
-  await pointer.up({ button: 0 }).perform();
-}
-
-async function selection() {
-  return browser.execute(() => {
-    const selected = getSelection();
-
-    return {
-      anchor: selected.anchorNode?.textContent,
-      head: selected.focusNode?.textContent,
-      anchorOffset: selected.anchorOffset,
-      headOffset: selected.focusOffset,
-    };
-  });
-}
-
-async function paste(flavors, client = browser) {
-  await client.execute((representations) => {
-    const data = new DataTransfer();
-
-    for (const [mime, text] of Object.entries(representations)) {
-      data.setData(mime, text);
-    }
-
-    document.activeElement.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
-    );
-  }, flavors);
-}
+import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
+import {
+  expectBytes,
+  fixtureDirectory,
+  launchFixture,
+  paste,
+  selectLines,
+  selection,
+} from "./webdriver-fixture.mjs";
 
 describe("installed campaign workspace in WKWebView", () => {
   it("opens a Markdown-only campaign and reads the measured session through the writing screen", async () => {
@@ -209,7 +100,7 @@ describe("installed draft and autosave in WKWebView", () => {
     const edited = draftSource.replace("&NotEqualTilde;", "&NotEqualTilde;!");
     await expectBytes(note, edited);
 
-    await selectLines("After!", 0, "Before", 6);
+    await selectLines("After!", 0, { focusText: "Before", focusOffset: 6 });
     await browser.keys(Key.Backspace);
     const joined = edited.replace("Before\r\nAfter!", "BeforeAfter!");
     await expectBytes(note, joined);
@@ -373,7 +264,7 @@ describe("writing commands and clipboard in WKWebView", () => {
     await browser.keys([Key.Command, Key.Alt, "0"]);
     await expectBytes(note, italic);
 
-    await selectLines("Recall", 0, "Recall", 6);
+    await selectLines("Recall", 0, { focusOffset: 6 });
     await browser.keys([Key.Command, "e"]);
     const code = italic.replace("Recall", "`Recall`");
     await expectBytes(note, code);
@@ -421,7 +312,7 @@ describe("writing commands and clipboard in WKWebView", () => {
     await $("button=Clipboard Formats").click();
     const label = "Relay [A] & B";
 
-    await selectLines(label + ".", label.length, label + ".", 0);
+    await selectLines(label + ".", label.length, { focusOffset: 0 });
     await paste({
       "text/plain": "https://example.test/relay",
       "text/html": '<a href="https://example.test/relay">https://example.test/relay</a>',
@@ -435,7 +326,7 @@ describe("writing commands and clipboard in WKWebView", () => {
     await expectBytes(note, linked);
     await expect($('.cm-content [role="link"]')).toHaveText(label);
 
-    await selectLines(label + ".", label.length, label + ".", 0);
+    await selectLines(label + ".", label.length, { focusOffset: 0 });
     await paste({ "text/plain": "https://example.test/updated" });
     const retargeted = linked.replace("/relay", "/updated");
 
@@ -444,7 +335,7 @@ describe("writing commands and clipboard in WKWebView", () => {
     const continued = retargeted.replace(">).", ">)!.");
     await expectBytes(note, continued);
 
-    await selectLines("Paste here", 0, "Paste here", 10);
+    await selectLines("Paste here", 0, { focusOffset: 10 });
     await paste({
       "text/html":
         '<h2>Detail</h2><p><strong>Bold</strong> <span style="font-style: italic">quiet</span> <code>x</code> ' +
@@ -550,7 +441,7 @@ describe("PFM reading and import in WKWebView", () => {
 
     const original = "See The Relay Gallery.";
     const head = original.indexOf("Relay");
-    await selectLines(original, head + 5, original, head);
+    await selectLines(original, head + 5, { focusOffset: head });
     const before = await selection();
     await expect($('footer[aria-label="Go shortcuts"]')).toHaveText("⌘↵ Follow");
     await emitGoCommand("follow");
@@ -595,7 +486,7 @@ describe("PFM reading and import in WKWebView", () => {
 
     const line = "Mara repeats the call sign 🛰️ from the far side of the door.";
     const emoji = line.indexOf("🛰️");
-    await selectLines(line, emoji + "🛰️".length, line, emoji);
+    await selectLines(line, emoji + "🛰️".length, { focusOffset: emoji });
     await expect(await selection()).toEqual({
       anchor: line,
       head: line,
@@ -909,7 +800,7 @@ describe("save recovery and external edits in bundled WKWebView", () => {
       await client.$("button=Close Recovery").click();
       await client.$(".cm-line=Opening").waitForDisplayed();
       chmodSync(root, 0o555);
-      await selectLines("Opening", 7, "Opening", 7, client);
+      await selectLines("Opening", 7, { client });
       await client.keys("A");
       await client.$("button=Retry").waitForDisplayed();
       await client.keys("B");
@@ -933,7 +824,7 @@ describe("save recovery and external edits in bundled WKWebView", () => {
       renameSync(state, `${state}-saved`);
       writeFileSync(state, "blocks recovery directory creation");
       chmodSync(root, 0o555);
-      await selectLines("OpeningAB", 9, "OpeningAB", 9, reopened);
+      await selectLines("OpeningAB", 9, { client: reopened });
       await reopened.keys("C");
       await reopened.$("button=Retry").waitForDisplayed();
       await reopened.closeWindow();
@@ -954,277 +845,4 @@ describe("save recovery and external edits in bundled WKWebView", () => {
   });
 });
 
-async function launchFixture(fixture) {
-  const socket = createServer().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const { port } = socket.address();
-  await new Promise((resolve) => socket.close(resolve));
-
-  const child = spawn(application, {
-    env: {
-      ...process.env,
-      PREP_VIBE_NATIVE_TEST_DIR: fixture,
-      TAURI_WEBDRIVER_PORT: String(port),
-      WDIO_EMBEDDED_SERVER: "true",
-    },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-
-  const exited = once(child, "exit");
-
-  try {
-    await Promise.race([
-      browser.waitUntil(
-        async () => {
-          try {
-            const response = await fetch(`http://127.0.0.1:${port}/status`, {
-              signal: AbortSignal.timeout(1_000),
-            });
-
-            return (await response.json()).value.ready;
-          } catch {
-            return false;
-          }
-        },
-        { timeout: 15_000, timeoutMsg: "The fixture's WebDriver server did not start." },
-      ),
-      exited.then(([code, signal]) => {
-        throw new Error(
-          `Fixture app exited before WebDriver was ready (code ${code}, signal ${signal}).`,
-        );
-      }),
-    ]);
-
-    const client = await remote({
-      port,
-      hostname: "127.0.0.1",
-      capabilities: { browserName: "tauri" },
-      connectionRetryCount: 0,
-      logLevel: "warn",
-    });
-
-    await client.switchToWindow(await client.getWindowHandle());
-
-    return { client, child, exited };
-  } catch (error) {
-    child.kill();
-    await exited.catch(() => undefined);
-    throw error;
-  }
-}
-
-async function withCreationFixture(run) {
-  const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-create-"));
-  const root = join(fixture, "Glass Station");
-  const source = join(root, "Sessions", "Link Draft.md");
-  mkdirSync(join(root, "Sessions"), { recursive: true });
-  mkdirSync(join(root, "NPCs"));
-  mkdirSync(join(root, "Notes"));
-  writeFileSync(source, pfmHeader + "# Link Draft\r\n\r\nRecord.");
-  let app;
-
-  async function openFixture(mode = "choose") {
-    app = await launchFixture(fixture);
-    const client = app.client;
-
-    // On relaunch the startup button disappears as the remembered campaign loads.
-    // Wait for that campaign rather than racing the chooser against restoration.
-    if (mode === "choose") {
-      const open = client.$('.start button[aria-disabled="false"]');
-      await open.waitForDisplayed({ timeout: 15_000 });
-      await open.click();
-    }
-
-    const note = client.$("button=Link Draft");
-    await note.waitForDisplayed({ timeout: 15_000 });
-    await note.click();
-
-    return client;
-  }
-
-  async function interrupt() {
-    app.child.kill("SIGKILL");
-    await app.exited;
-    app = undefined;
-  }
-
-  try {
-    await run({ fixture, root, source, openFixture, interrupt });
-  } finally {
-    if (app) {
-      app.child.kill();
-      await app.exited;
-    }
-
-    rmSync(fixture, { recursive: true, force: true });
-  }
-}
-
-async function startCreate(client, title) {
-  await selectLines("Record.", 7, "Record.", 7, client);
-  await client.keys([" ", "@"]);
-  await paste({ "text/plain": title }, client);
-  await client.$('[role="option"][aria-selected="true"]').waitForDisplayed();
-  await client.keys([Key.ArrowDown, Key.Enter]);
-}
-
-describe("Create and Link in bundled WKWebView", () => {
-  it("writes exact Unicode PFM and resolves a folder-scoped link after reopen", async () => {
-    await withCreationFixture(async ({ root, source, openFixture, interrupt }) => {
-      const title = "Écho [船] #2?";
-      const npc = join(root, "NPCs", title + ".md");
-      const folder = "notes";
-      renameSync(join(root, "Notes"), join(root, "Staging"));
-      renameSync(join(root, "Staging"), join(root, folder));
-      const target = join(root, folder, title + ".md");
-      const targetText = pfmHeader + "# Écho \\[船\\] \\#2?\n\n";
-      writeFileSync(npc, pfmHeader + "# " + title);
-      const client = await openFixture();
-
-      await startCreate(client, title);
-      const line = "Record. Écho [船] #2?";
-      await client.$(".cm-line=" + line).waitForDisplayed();
-      expect(readdirSync(root)).not.toContain("Notes");
-      expect(
-        await client.execute(() => document.activeElement?.classList.contains("cm-content")),
-      ).toBe(true);
-      await client.keys([" ", "g", "o"]);
-
-      const sourceText =
-        pfmHeader +
-        `# Link Draft\r\n\r\nRecord. [Écho \\[船\\] #2?](<../${folder}/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>) go`;
-
-      await client.waitUntil(() => readFileSync(source, "utf8") === sourceText);
-      expect(readFileSync(target)).toEqual(Buffer.from(targetText));
-      expect(readFileSync(npc, "utf8")).toBe(pfmHeader + "# " + title);
-
-      await interrupt();
-      const reopened = await openFixture("restore");
-      await reopened.$("button=Read").click();
-      await reopened.$(`[data-note-path="${folder}/Écho [船] #2?.md"]`).waitForDisplayed();
-      expect(readFileSync(source)).toEqual(Buffer.from(sourceText));
-      expect(readFileSync(target)).toEqual(Buffer.from(targetText));
-    });
-  });
-
-  it("keeps a raced destination untouched and orders later typing on the editable query", async () => {
-    await withCreationFixture(async ({ fixture, root, source, openFixture }) => {
-      const client = await openFixture();
-      const pause = join(fixture, "pause-create-intent");
-      writeFileSync(pause, "");
-      await startCreate(client, "Claimed");
-      await client.waitUntil(() => existsSync(join(fixture, "create-intent-paused")));
-
-      const target = join(root, "Notes", "Claimed.md");
-      writeFileSync(target, "# Another writer’s note\n");
-      await client.keys("X");
-      unlinkSync(pause);
-      await client.$('p[role="alert"]').waitForDisplayed();
-      await client.waitUntil(() => readFileSync(source, "utf8").endsWith("Record. @ClaimedX"));
-      expect(readFileSync(target, "utf8")).toBe("# Another writer’s note\n");
-      expect(
-        await client.execute(() => document.activeElement?.classList.contains("cm-content")),
-      ).toBe(true);
-      await client.$('[role="option"][aria-selected="true"]').waitForDisplayed();
-      await client.keys(Key.Enter);
-      await client.$(".cm-line=Record. ClaimedX").waitForDisplayed();
-    });
-  });
-
-  for (const stage of ["target", "source"]) {
-    it(`resumes exactly once after interruption after the ${stage} write`, async () => {
-      await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
-        const client = await openFixture();
-        const pause = join(fixture, `pause-create-${stage}`);
-        writeFileSync(pause, "");
-        await startCreate(client, "Archive");
-        await client.waitUntil(() => existsSync(join(fixture, `create-${stage}-paused`)));
-        await interrupt();
-        unlinkSync(pause);
-
-        const reopened = await openFixture("restore");
-        await reopened.$(".cm-line=Record. Archive").waitForDisplayed();
-        expect(readFileSync(source, "utf8")).toBe(
-          pfmHeader + "# Link Draft\r\n\r\nRecord. [Archive](<../Notes/Archive.md>)",
-        );
-        expect(readdirSync(join(root, "Notes"))).toEqual(["Archive.md"]);
-        expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(
-          pfmHeader + "# Archive\n\n",
-        );
-      });
-    });
-  }
-
-  it("offers the retained query if either file changed during an interruption", async () => {
-    await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
-      const client = await openFixture();
-      const pause = join(fixture, "pause-create-target");
-      writeFileSync(pause, "");
-      await startCreate(client, "Archive");
-      await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
-      await interrupt();
-      unlinkSync(pause);
-
-      const target = join(root, "Notes", "Archive.md");
-      const external = pfmHeader + "# Link Draft\n\nExternal source";
-      writeFileSync(source, external);
-      writeFileSync(target, "# External target");
-      const reopened = await openFixture("restore");
-      const review = reopened.$("dialog[open]");
-      await review.waitForDisplayed();
-      expect(await review.getText()).toContain("Review recovered changes");
-      expect(await review.getText()).toContain("Record. @Archive");
-      expect(readFileSync(source, "utf8")).toBe(external);
-      expect(readFileSync(target, "utf8")).toBe("# External target");
-    });
-  });
-
-  it("can restore the retained draft when the source was deleted", async () => {
-    await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
-      const client = await openFixture();
-      const pause = join(fixture, "pause-create-target");
-      writeFileSync(pause, "");
-      await startCreate(client, "Archive");
-      await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
-      await interrupt();
-      unlinkSync(pause);
-      unlinkSync(source);
-
-      const reopened = await openFixture("restore");
-      const review = reopened.$("dialog[open]");
-      await review.waitForDisplayed();
-      expect(await review.getText()).toContain("The original note is missing.");
-      expect(existsSync(source)).toBe(false);
-      await reopened.$("button=Restore Recovered Draft").click();
-      await reopened.$(".cm-line=Record. @Archive").waitForDisplayed();
-      expect(readFileSync(source, "utf8")).toBe(pfmHeader + "# Link Draft\r\n\r\nRecord. @Archive");
-      expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(
-        pfmHeader + "# Archive\n\n",
-      );
-    });
-  });
-
-  it("offers the retained draft when the source path is occupied by a directory", async () => {
-    await withCreationFixture(async ({ fixture, source, openFixture, interrupt }) => {
-      const client = await openFixture();
-      const pause = join(fixture, "pause-create-target");
-      writeFileSync(pause, "");
-      await startCreate(client, "Archive");
-      await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
-      await interrupt();
-      unlinkSync(pause);
-      unlinkSync(source);
-      mkdirSync(source);
-      writeFileSync(join(source, "External.md"), "Keep this file");
-
-      const reopened = await openFixture("restore");
-      const review = reopened.$("dialog[open]");
-      await review.waitForDisplayed();
-      expect(await review.getText()).toContain("The original note is unavailable.");
-      expect(await review.getText()).toContain("Record. @Archive");
-      await reopened.$("button=Keep External Change").click();
-      await review.waitForDisplayed({ reverse: true });
-      expect(readFileSync(join(source, "External.md"), "utf8")).toBe("Keep this file");
-    });
-  });
-});
+registerCreateAndLinkSuite();

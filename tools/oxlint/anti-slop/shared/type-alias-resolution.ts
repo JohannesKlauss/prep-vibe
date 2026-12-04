@@ -1,8 +1,8 @@
 import type { ESTree } from "vite-plus/lint/plugins";
 
+import { visitSubtree, type VisitorKeys } from "./ast-children.ts";
 import { lexicalTypeParameterNames } from "./lexical-type-parameters.ts";
 
-type VisitorKeys = Readonly<Record<string, readonly string[]>>;
 type TypeScope = ESTree.Node;
 
 type TypeBinding = {
@@ -31,86 +31,67 @@ export type ResolvedTypeMatcher = (
 
 const environmentsByProgram = new WeakMap<ESTree.Program, TypeAliasEnvironment>();
 
-function isNode(value: unknown): value is ESTree.Node {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		"type" in value &&
-		typeof value.type === "string"
-	);
-}
+const typeScopes = new Set([
+	"Program",
+	"BlockStatement",
+	"TSModuleBlock",
+	"StaticBlock",
+	"SwitchStatement",
+]);
 
 function enclosingTypeScope(node: ESTree.Node): TypeScope {
 	let current: ESTree.Node | null = node.parent;
 	while (current !== null) {
-		if (
-			current.type === "Program" ||
-			current.type === "BlockStatement" ||
-			current.type === "TSModuleBlock" ||
-			current.type === "StaticBlock" ||
-			current.type === "SwitchStatement"
-		) {
-			return current;
-		}
+		if (typeScopes.has(current.type)) return current;
 		current = current.parent;
 	}
 	return node;
 }
 
-function declaredTypeBinding(node: ESTree.Node): {
-	readonly alias: ESTree.TSTypeAliasDeclaration | null;
-	readonly name: string;
-} | null {
-	if (node.type === "TSTypeAliasDeclaration") {
-		return { alias: node, name: node.id.name };
+function importedTypeName(node: ESTree.Node): string | null {
+	switch (node.type) {
+		case "ImportSpecifier":
+		case "ImportDefaultSpecifier":
+		case "ImportNamespaceSpecifier":
+			return node.local.name;
+		default:
+			return null;
 	}
-	if (
-		node.type === "TSInterfaceDeclaration" ||
-		node.type === "TSEnumDeclaration" ||
-		node.type === "ClassDeclaration" ||
-		node.type === "ClassExpression"
-	) {
-		return node.id === null ? null : { alias: null, name: node.id.name };
+}
+
+function nonAliasTypeName(node: ESTree.Node): string | null {
+	switch (node.type) {
+		case "TSInterfaceDeclaration":
+		case "TSEnumDeclaration":
+		case "ClassDeclaration":
+		case "ClassExpression":
+			return node.id?.name ?? null;
+		default:
+			return importedTypeName(node);
 	}
-	if (
-		node.type === "ImportSpecifier" ||
-		node.type === "ImportDefaultSpecifier" ||
-		node.type === "ImportNamespaceSpecifier"
-	) {
-		return { alias: null, name: node.local.name };
-	}
-	return null;
+}
+
+function declaredTypeBinding(node: ESTree.Node): Omit<TypeBinding, "scope"> | null {
+	if (node.type === "TSTypeAliasDeclaration") return { alias: node, name: node.id.name };
+	const name = nonAliasTypeName(node);
+	return name === null ? null : { alias: null, name };
 }
 
 function collectTypeBindings(
-	node: ESTree.Node,
+	program: ESTree.Program,
 	visitorKeys: VisitorKeys,
-	bindingsByName: Map<string, TypeBinding[]>,
-	aliases: ESTree.TSTypeAliasDeclaration[],
-): void {
-	const declared = declaredTypeBinding(node);
-	if (declared !== null) {
+): Pick<TypeAliasEnvironment, "bindingsByName" | "aliases"> {
+	const bindingsByName = new Map<string, TypeBinding[]>();
+	const aliases: ESTree.TSTypeAliasDeclaration[] = [];
+	visitSubtree(program, visitorKeys, (node) => {
+		const declared = declaredTypeBinding(node);
+		if (declared === null) return;
 		const bindings = bindingsByName.get(declared.name) ?? [];
 		bindings.push({ ...declared, scope: enclosingTypeScope(node) });
 		bindingsByName.set(declared.name, bindings);
 		if (declared.alias !== null) aliases.push(declared.alias);
-	}
-
-	// SAFETY: Oxlint's visitor keys identify only ESTree child-node properties.
-	const fields = node as unknown as Readonly<Record<string, unknown>>;
-	for (const key of visitorKeys[node.type] ?? []) {
-		const value = fields[key];
-		if (isNode(value)) {
-			collectTypeBindings(value, visitorKeys, bindingsByName, aliases);
-			continue;
-		}
-		if (!Array.isArray(value)) continue;
-		for (const child of value) {
-			if (isNode(child)) {
-				collectTypeBindings(child, visitorKeys, bindingsByName, aliases);
-			}
-		}
-	}
+	});
+	return { bindingsByName, aliases };
 }
 
 /** Collect every lexical type alias and competing type binding in a program. */
@@ -120,10 +101,7 @@ export function createTypeAliasEnvironment(
 ): TypeAliasEnvironment {
 	const cached = environmentsByProgram.get(program);
 	if (cached !== undefined) return cached;
-	const bindingsByName = new Map<string, TypeBinding[]>();
-	const aliases: ESTree.TSTypeAliasDeclaration[] = [];
-	collectTypeBindings(program, visitorKeys, bindingsByName, aliases);
-	const environment = { aliases, bindingsByName, visitorKeys };
+	const environment = { ...collectTypeBindings(program, visitorKeys), visitorKeys };
 	environmentsByProgram.set(program, environment);
 	return environment;
 }
@@ -208,43 +186,47 @@ function aliasSubstitutions(
 	return next;
 }
 
+type TypeResolution = Substitution & {
+	readonly resolvingAliases: ReadonlySet<ESTree.TSTypeAliasDeclaration>;
+};
+
+function resolveTypeReference(
+	current: ESTree.TSTypeReference,
+	environment: TypeAliasEnvironment,
+	resolution: TypeResolution,
+): TypeResolution | null {
+	const name = typeReferenceName(current);
+	if (name === null) return null;
+	const { substitutions, resolvingAliases } = resolution;
+	const substitution = substitutions.get(name);
+	if (substitution !== undefined && !current.typeArguments?.params.length) {
+		return { ...substitution, resolvingAliases };
+	}
+	const alias = visibleTypeAlias(name, current, environment);
+	if (alias === null || resolvingAliases.has(alias)) return null;
+	const nextSubstitutions = aliasSubstitutions(alias, current, substitutions);
+	if (nextSubstitutions === null) return null;
+	return {
+		type: alias.typeAnnotation,
+		substitutions: nextSubstitutions,
+		resolvingAliases: new Set([...resolvingAliases, alias]),
+	};
+}
+
 /** Match a type after resolving visible aliases and substituting their type parameters. */
 export function resolvedTypeMatches(
 	type: ESTree.TSType,
 	environment: TypeAliasEnvironment,
 	matcher: ResolvedTypeMatcher,
 ): boolean {
-	const evaluate = (
-		current: ESTree.TSType,
-		substitutions: Substitutions,
-		resolvingAliases: ReadonlySet<ESTree.TSTypeAliasDeclaration>,
-	): boolean => {
-		if (current.type === "TSTypeReference") {
-			const name = typeReferenceName(current);
-			if (name !== null) {
-				const substitution = substitutions.get(name);
-				if (substitution !== undefined && !current.typeArguments?.params.length) {
-					return evaluate(
-						substitution.type,
-						substitution.substitutions,
-						resolvingAliases,
-					);
-				}
-				const alias = visibleTypeAlias(name, current, environment);
-				if (alias !== null && !resolvingAliases.has(alias)) {
-					const nextSubstitutions = aliasSubstitutions(alias, current, substitutions);
-					if (nextSubstitutions !== null) {
-						const nextResolving = new Set(resolvingAliases);
-						nextResolving.add(alias);
-						return evaluate(alias.typeAnnotation, nextSubstitutions, nextResolving);
-					}
-				}
-			}
-		}
-		return matcher(current, (child) =>
-			evaluate(child, substitutions, resolvingAliases),
-		);
+	const evaluate = (resolution: TypeResolution): boolean => {
+		const current = resolution.type;
+		const resolved = current.type === "TSTypeReference"
+			? resolveTypeReference(current, environment, resolution)
+			: null;
+		if (resolved !== null) return evaluate(resolved);
+		return matcher(current, (child) => evaluate({ ...resolution, type: child }));
 	};
 
-	return evaluate(type, new Map(), new Set());
+	return evaluate({ type, substitutions: new Map(), resolvingAliases: new Set() });
 }
