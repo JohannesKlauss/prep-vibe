@@ -8,6 +8,7 @@ const ignores = [
   ".codex/**",
   ".idea/**",
   ".scratch/**",
+  "docs/design",
   "tools/oxlint/anti-slop/**",
   "src-tauri/target/**",
   "src-tauri/gen/**",

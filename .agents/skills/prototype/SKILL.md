@@ -1,30 +1,31 @@
 ---
 name: prototype
-description: Build a throwaway prototype to answer a design question. Use when the user wants to sanity-check whether a state model or logic feels right, or explore what a UI should look like.
+description: Build a throwaway interactive prototype in OpenDesign to explore a state model, logic, or UI design question.
 ---
 
 # Prototype
 
-A prototype is **throwaway code that answers a question**. The question decides the shape.
+A prototype answers a specific question through an interaction people can try. Use the local OpenDesign app and its `open-design` MCP server to create and iterate on the design and runnable prototype.
 
 ## Pick a branch
 
-Identify which question is being answered, using the user's prompt, the surrounding code, or by asking if the user is around:
+Identify the question from the request and surrounding code:
 
-- **"Does this logic / state model feel right?"** → [LOGIC.md](LOGIC.md). Build a single shareable HTML file (free-play buttons plus tabbed guided walkthroughs) that pushes the state machine through cases that are hard to reason about on paper, and that a non-developer can drive.
-- **"What should this look like?"** → [UI.md](UI.md). Generate several radically different UI variations on a single route, switchable via a URL search param and a floating bottom bar.
+- **Does this logic or state model feel right?** Read [LOGIC.md](LOGIC.md) for a state-driven prototype with free play and guided scenarios.
+- **What should this look like?** Read [UI.md](UI.md) for distinct UI alternatives that can be compared in context.
 
-The two branches produce very different artifacts, so getting this wrong wastes the whole prototype. If the question is genuinely ambiguous and the user isn't reachable, default to whichever branch better matches the surrounding code (a backend module → logic; a page or component → UI) and state the assumption at the top of the prototype.
+If the question is genuinely ambiguous, ask when necessary; otherwise use the surrounding context and state your assumption in the prototype.
 
-## Review the prototype
+## Work in OpenDesign
 
-Use OpenDesign through its MCP server to create prototypes. When the user is checking how a prototype feels, put the runnable interaction in OpenDesign and give them a direct link to that version as the final review entry point. Use local dev routes and scratch harnesses for development and verification. Record the user's verdict against the OpenDesign version.
+Use the available `open-design:open-design-mode` skill for the local MCP setup, brief, execution, and delivery workflow. The app's MCP server is local; select the execution mode according to that skill and the user's request. Do not silently substitute a separate HTML file or application route for the OpenDesign deliverable. If OpenDesign or its MCP server is unavailable, follow the setup and recovery instructions in that skill and explain any blocker.
 
-## Rules that apply to both
+Provide OpenDesign with the question, relevant product context, and the branch-specific interaction requirements. Use existing code, screenshots, and design conventions as context when useful. Local scratch code or routes may support development and verification, but the reviewable prototype belongs in OpenDesign. Verify the resulting interaction and give the user the run's direct Preview or Studio link for review.
 
-1. **Throwaway from day one, and clearly marked as such.** Locate the prototype code close to where it will actually be used (next to the module or page it's prototyping for) so context is obvious, but name it so a casual reader can see it's a prototype, not production. For throwaway UI routes, obey whatever routing convention the project already uses; don't invent a new top-level structure.
-2. **Trivial to run.** A UI prototype starts from one command in the project's task runner: `pnpm <name>`, `python <path>`, `bun <path>`, etc. A logic demo is a single HTML file the user double-clicks. Either way, no thinking required to start it.
-3. **No persistence by default.** State lives in memory. Persistence is the thing the prototype is _checking_, not something it should depend on. If the question explicitly involves a database, hit a scratch DB or a local file with a clear "PROTOTYPE, wipe me" name.
-4. **Skip the polish.** No tests, no error handling beyond what makes the prototype _runnable_, no abstractions. The point is to learn something fast.
-5. **Surface the state.** After every action (logic) or on every variant switch (UI), print or render the full relevant state so the user can see what changed.
-6. **Capture it when done.** Fold any validated decision into the real code, then capture the prototype itself as a **primary source**: commit it to a throwaway branch, out of main, and leave a context pointer to that branch on the implementation issue. Capture the answer too (the verdict and the question it settled) in the issue or a commit. The main branch keeps only the validated decision.
+## Shared rules
+
+1. Mark the work clearly as a prototype and keep it focused on the question.
+2. Make it easy for a non-developer to explore; use domain language and show the relevant state as it changes.
+3. Keep state in memory unless persistence is the subject of the question. Stub real mutations.
+4. Favor learning quickly over production hardening. Do not add tests or abstractions solely for throwaway work.
+5. Record the question, OpenDesign version or link, and user verdict when the question has been answered. When implementation is requested, fold the validated decision into production code; preserve any prototype source on a throwaway branch and point to it from the implementation issue when appropriate. Keep throwaway implementation out of the main branch.
