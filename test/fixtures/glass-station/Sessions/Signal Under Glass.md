@@ -18,7 +18,7 @@ See [The Relay Gallery](../Rooms/The%20Relay%20Gallery.md).
 - Second bell: the relay shuts down.
 :::
 
-The station is quiet.
+The station is quiet. [Missing log](../Notes/Missing%20Log.md).
 
 The console reads <b>STANDBY</b>. ![An image description](https://example.invalid/signal.png)
 

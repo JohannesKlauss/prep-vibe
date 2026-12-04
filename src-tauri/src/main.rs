@@ -21,6 +21,76 @@ const TOGGLE_RAIL: &str = "toggle-notes-rail";
 const CHECK_CLOSE: &str = "check-close";
 
 const EDITOR_MENU: &str = "editor-menu";
+const GO_COMMAND: &str = "go-command";
+const GO_FOLLOW: &str = "go-follow";
+const GO_RETURN: &str = "go-return";
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum GoCommand {
+    Follow,
+    Return,
+}
+
+fn emit_go_to_window(window: &WebviewWindow, command: GoCommand) -> tauri::Result<()> {
+    window.emit_to(
+        tauri::EventTarget::webview_window(window.label()),
+        GO_COMMAND,
+        command,
+    )
+}
+
+fn emit_go_command(app: &AppHandle, command: GoCommand) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("main")
+        && window.is_focused()?
+    {
+        emit_go_to_window(&window, command)?;
+    }
+
+    Ok(())
+}
+#[cfg(target_os = "macos")]
+fn register_go_shortcuts(app: AppHandle) {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags as Flags};
+    use std::ptr::{NonNull, null_mut};
+
+    const RETURN_KEY: u16 = 0x24;
+    const KEYPAD_ENTER_KEY: u16 = 0x4c;
+    let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
+        // AppKit owns this event for the duration of the callback.
+        let key = unsafe { event.as_ref() };
+        let modifiers =
+            key.modifierFlags() & (Flags::Command | Flags::Control | Flags::Option | Flags::Shift);
+
+        if !matches!(key.keyCode(), RETURN_KEY | KEYPAD_ENTER_KEY)
+            || !modifiers.contains(Flags::Command)
+            || modifiers.intersects(Flags::Control | Flags::Option)
+        {
+            return event.as_ptr();
+        }
+
+        if !key.isARepeat() {
+            let command = if modifiers.contains(Flags::Shift) {
+                GoCommand::Return
+            } else {
+                GoCommand::Follow
+            };
+            let _ = emit_go_command(&app, command);
+        }
+
+        null_mut()
+    });
+
+    // WKWebView can consume Command–Return before the Go menu receives it.
+    // Install one app-local handler before the responder chain. Returning null
+    // consumes the chord so it cannot also dispatch from the menu or insert a newline.
+    // AppKit keeps the block for the application's lifetime.
+    unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler)
+    };
+}
+
 #[cfg(target_os = "macos")]
 const PASTE_PLAIN: &str = "paste-plain";
 
@@ -268,6 +338,16 @@ fn native_test_directory() -> Option<PathBuf> {
     std::env::var_os("PREP_VIBE_NATIVE_TEST_DIR").map(PathBuf::from)
 }
 
+#[cfg(feature = "native-test")]
+#[tauri::command]
+fn emit_test_go_command(window: WebviewWindow, command: GoCommand) -> Result<(), String> {
+    if native_test_directory().is_none() {
+        return Err("Missing isolated native test workspace.".into());
+    }
+
+    emit_go_to_window(&window, command).map_err(|error| error.to_string())
+}
+
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
     let open = MenuItem::with_id(
@@ -292,12 +372,29 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             Some(accelerator),
         )?)?;
     }
+    let go = Submenu::new(app, "Go", true)?;
+    go.append(&MenuItem::with_id(
+        app,
+        GO_FOLLOW,
+        "Follow Link",
+        true,
+        Some("CmdOrCtrl+Enter"),
+    )?)?;
+    go.append(&MenuItem::with_id(
+        app,
+        GO_RETURN,
+        "Return to Draft",
+        true,
+        Some("CmdOrCtrl+Shift+Enter"),
+    )?)?;
+
     for (index, item) in menu.items()?.into_iter().enumerate() {
         if let Some(submenu) = item.as_submenu() {
             match submenu.text()?.as_str() {
                 "File" => submenu.prepend(&open)?,
                 "View" => {
                     menu.insert(&format, index)?;
+                    menu.insert(&go, index + 2)?;
                     submenu.prepend(&toggle)?;
                 }
                 #[cfg(target_os = "macos")]
@@ -328,6 +425,10 @@ fn main() {
             let command = event.id().as_ref();
             if matches!(command, OPEN_FOLDER | TOGGLE_RAIL) {
                 let _ = app.emit(command, ());
+            } else if command == GO_FOLLOW {
+                let _ = emit_go_command(app, GoCommand::Follow);
+            } else if command == GO_RETURN {
+                let _ = emit_go_command(app, GoCommand::Return);
             } else if let Some(action) = FormatAction::from_menu_id(command) {
                 let _ = app.emit_to(
                     tauri::EventTarget::webview_window("main"),
@@ -355,6 +456,8 @@ fn main() {
         })
         .setup(|app| {
             app.manage(Arc::new(workspace_store(app.handle())?));
+            #[cfg(target_os = "macos")]
+            register_go_shortcuts(app.handle().clone());
             #[cfg(feature = "native-test")]
             if native_test_directory().is_some()
                 && let Some(window) = app.get_webview_window("main")
@@ -374,7 +477,9 @@ fn main() {
             create_and_link,
             recover_draft,
             apply_conflict_choice,
-            close_after_flush
+            close_after_flush,
+            #[cfg(feature = "native-test")]
+            emit_test_go_command
         ])
         .build(tauri::generate_context!())
         .expect("Prep Vibe could not start")

@@ -9,7 +9,7 @@ import {
   type ChangeSpec,
 } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
-import type { CreatePlan, EditStep, Snapshot } from "./campaign-workspace";
+import type { CreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
 import { editorLineEndings, endingState, suppliedEndings } from "./editor-line-endings";
 import {
   blockedEdit,
@@ -28,6 +28,12 @@ import {
   type FormattingAction,
 } from "./editor-commands";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
+import {
+  captureReturnPoint,
+  focusRestoredPosition,
+  restoreSelectionAndViewport,
+  type ReturnPoint,
+} from "./go-command";
 import { planGeneralNote, type ActiveQuery } from "./general-note";
 import {
   clearPicker,
@@ -52,12 +58,15 @@ type Creation = {
   result?: { link: CreatedLink | undefined };
 };
 
+export type EditorGoState = { available: boolean; target?: NotePath };
+
 type EditorCallbacks = {
-  onEdit: (step: EditStep) => void;
+  onEdit: (step: EditStep, status: "pending" | "saved") => void;
   onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
+  onGoState: (state: EditorGoState | undefined) => void;
 };
 
 const editorTheme = EditorView.theme(
@@ -154,7 +163,7 @@ export function mountNoteEditor(
       const step = tr.state.field(endingState).step;
 
       if (step) {
-        callbacks.onEdit(step);
+        callbacks.onEdit(step, "pending");
       }
     }
   }
@@ -228,6 +237,7 @@ export function mountNoteEditor(
     view.scrollDOM.scrollLeft = scrollLeft;
     view.scrollDOM.scrollTop = scrollTop;
     view.dispatch({ effects: EditorView.scrollIntoView(next.selection.main) });
+    callbacks.onEdit({ changes: [linkEdit] }, "saved");
     rebased.forEach(recordEdit);
   }
 
@@ -336,6 +346,36 @@ export function mountNoteEditor(
     return true;
   }
 
+  const picker = generalNotePicker(id, startCreation);
+
+  function goState(target: EditorView): EditorGoState | undefined {
+    if (target.root.activeElement !== target.contentDOM) {
+      return undefined;
+    }
+
+    if (composition || target.composing || creation || picker.isActive(target.state)) {
+      return { available: false };
+    }
+
+    const { head } = target.state.selection.main;
+    const spans = readPfmProjection(target.state).inline;
+
+    const link =
+      spans.find(
+        (span) => span.kind === "link" && span.range.fromUtf16 <= head && head < span.range.toUtf16,
+      ) ?? spans.find((span) => span.kind === "link" && span.range.toUtf16 === head);
+
+    return {
+      available: true,
+      target:
+        link?.kind === "link" &&
+        link.target.kind === "campaign-note" &&
+        link.target.path !== snapshot.path
+          ? link.target.path
+          : undefined,
+    };
+  }
+
   const listShortcuts = [
     { shortcut: "Enter", action: "continue-list" },
     { shortcut: "Tab", action: "indent-list" },
@@ -358,7 +398,12 @@ export function mountNoteEditor(
       ]),
       contextSlot.of(noteContext.of(context)),
       formattedNote(title),
-      generalNotePicker(id, startCreation),
+      picker.extensions,
+      EditorView.updateListener.of((update) => {
+        if (update.transactions.length || update.focusChanged) {
+          callbacks.onGoState(goState(update.view));
+        }
+      }),
       drawSelection(),
       EditorView.lineWrapping,
       placeholder("Start writing…"),
@@ -422,6 +467,7 @@ export function mountNoteEditor(
     settleTimer = undefined;
     const staged = composition;
     composition = undefined;
+    callbacks.onGoState(goState(view));
 
     if (!staged) {
       return;
@@ -475,6 +521,7 @@ export function mountNoteEditor(
         changes: ChangeSet.empty(view.state.doc.length),
         committed: false,
       };
+      callbacks.onGoState(goState(view));
     },
     true,
   );
@@ -505,7 +552,30 @@ export function mountNoteEditor(
   });
 
   return {
-    focus: () => view.focus(),
+    goState: () => goState(view),
+    updateContext(context: NoteContext) {
+      if (view.state.facet(noteContext)?.campaign !== context.campaign) {
+        view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
+      }
+    },
+    captureReturnPoint: () => captureReturnPoint(view, snapshot.path),
+    restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
+    focusReturnPoint: (point: ReturnPoint) => focusRestoredPosition(view, point),
+    insertTypedText(text: string) {
+      const before = view.state.doc;
+
+      view.dispatch({
+        ...view.state.replaceSelection(text),
+        scrollIntoView: true,
+        userEvent: "input.type",
+      });
+
+      return view.state.doc !== before;
+    },
+    focus() {
+      view.focus();
+      callbacks.onGoState(goState(view));
+    },
     runMenuAction(action: EditorMenuAction) {
       if (view.root.activeElement !== view.contentDOM) {
         return;
