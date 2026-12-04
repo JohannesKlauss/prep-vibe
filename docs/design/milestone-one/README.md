@@ -1,6 +1,6 @@
 # Prep Vibe milestone one design review
 
-The GM approved **r4** for milestone-one macOS implementation on December 2, 2026. Use this revision for [issue #28](https://github.com/JohannesKlauss/prep-vibe/issues/28). The review uses *The Glass Station Files*, a synthetic Mothership campaign.
+The GM approved **r4** for milestone-one macOS implementation on December 2, 2026. Use this revision for [issue #28](https://github.com/JohannesKlauss/prep-vibe/issues/28). The review uses _The Glass Station Files_, a synthetic Mothership campaign.
 
 Open [board/index.html](board/index.html) from a local checkout to review the approved interactive board. The [editable Local Codex project](http://127.0.0.1:50495/projects/prep-vibe-28-milestone-1-macos-design-2030/conversations/b081241e-d04e-4e3d-9910-9f2fecce6f6f/files/index.html) is available on the design Mac. Use the top row to switch between the live draft, the compact window, and the other review states. The mockup simulates folder access, saves, and external edits with sample data.
 
@@ -8,8 +8,8 @@ Open [board/index.html](board/index.html) from a local checkout to review the ap
 
 1. In **Draft**, put the caret after “The recording says their names.” Type a space and `@The Relay Gallery`, then press **↵** to link the existing note.
 2. Type a space and `@Voice Archive`. Use **↓** to select **Location** and **↵** to create and link it. Continue typing in the same paragraph.
-3. Use **⌘↵** at the link to open *Voice Archive*. Try **⌘⇧↵** to return and type immediately. Repeat with a selection in Markdown source using **⌘⇧M**.
-4. Hover *Relay Custodian* for a preview. Search for `Relay` in the notes rail, then press **Esc** to clear the filter. Open quick lookup with **⌘⇧K**, search for a title or a path, and press **Esc** to return to the draft position.
+3. Use **⌘↵** at the link to open _Voice Archive_. Try **⌘⇧↵** to return and type immediately. Repeat with a selection in Markdown source using **⌘⇧M**.
+4. Hover _Relay Custodian_ for a preview. Search for `Relay` in the notes rail, then press **Esc** to clear the filter. Open quick lookup with **⌘⇧K**, search for a title or a path, and press **Esc** to return to the draft position.
 5. In **Create & link**, select **Duplicate path**. Use **Folder opening** and **Save & conflict** for the failure states and the two conflict choices.
 6. Open **Settings → Campaign Appearance…** to compare Charter with system sans or switch between dark and daylight. Use **Narrow window** to review the rail as an overlay.
 

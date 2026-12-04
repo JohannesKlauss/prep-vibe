@@ -1,98 +1,154 @@
 <!doctype html>
 <html lang="en" data-theme="dark">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Prep Vibe · Milestone 1 review</title>
-  <link rel="stylesheet" href="theme.css">
-  <script defer src="sample.js"></script>
-  <script defer src="editor.js"></script>
-</head>
-<body>
-  <nav class="menu-bar" aria-label="App menus">
-    <strong>Prep Vibe</strong>
-    <details><summary>File</summary><div class="menu">
-      <button data-command="folder">Open Campaign Folder… <kbd>⌘O</kbd></button>
-      <button data-command="new">New Note…</button>
-    </div></details>
-    <details><summary>Edit</summary><div class="menu">
-      <button data-command="undo">Undo <kbd>⌘Z</kbd></button>
-      <button data-command="redo">Redo <kbd>⌘⇧Z</kbd></button>
-      <button data-command="mention">Link Note <kbd>@</kbd></button>
-      <button data-command="bold">Bold <kbd>⌘B</kbd></button>
-      <button data-command="italic">Italic <kbd>⌘I</kbd></button>
-    </div></details>
-    <details><summary>View</summary><div class="menu">
-      <button data-command="source">Show Markdown Source <kbd>⌘⇧M</kbd></button>
-      <button data-command="rail">Toggle Notes Rail</button>
-      <button data-command="preview">Preview Link <kbd>⌘⌥↵</kbd></button>
-      <button data-command="appearance">Campaign Appearance…</button>
-    </div></details>
-    <details><summary>Go</summary><div class="menu">
-      <button data-command="lookup">Quick Lookup <kbd>⌘⇧K</kbd></button>
-      <button data-command="follow">Follow Link <kbd>⌘↵</kbd></button>
-      <button data-command="back">Return to Draft <kbd>⌘⇧↵</kbd></button>
-    </div></details>
-    <details class="review-menu"><summary>Review</summary><div class="menu">
-      <button data-command="reset">Reset Sample</button>
-      <button data-command="empty">Show Empty Folder</button>
-      <button data-command="folder-error">Show Folder Access Error</button>
-      <button data-command="save-error">Simulate Save Failure</button>
-      <button data-command="external">Simulate External Edit Conflict</button>
-    </div></details>
-  </nav>
-
-  <main class="window" aria-label="Prep Vibe campaign workspace">
-    <header class="titlebar">
-      <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
-      <button class="rail-toggle" data-command="rail" aria-label="Toggle notes rail" aria-controls="rail" title="Toggle notes rail"><span aria-hidden="true"></span></button>
-      <span class="campaign-title" id="campaign-title">The Glass Station Files</span>
-      <span class="view-label" id="view-label" hidden>Markdown source</span>
-    </header>
-
-    <div class="workspace" id="workspace">
-      <aside class="rail" id="rail" aria-label="Campaign notes">
-        <h2>Campaign notes</h2>
-        <div id="tree"></div>
-      </aside>
-
-      <section class="work-area" aria-label="Note editor">
-        <div id="save-error" class="save-error" hidden>
-          <div><strong>Couldn’t save changes</strong><span> The folder is temporarily unwritable. Your draft is still here.</span></div>
-          <button data-command="retry">Retry Save</button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Prep Vibe · Milestone 1 review</title>
+    <link rel="stylesheet" href="theme.css" />
+    <script defer src="sample.js"></script>
+    <script defer src="editor.js"></script>
+  </head>
+  <body>
+    <nav class="menu-bar" aria-label="App menus">
+      <strong>Prep Vibe</strong>
+      <details>
+        <summary>File</summary>
+        <div class="menu">
+          <button data-command="folder">Open Campaign Folder… <kbd>⌘O</kbd></button>
+          <button data-command="new">New Note…</button>
         </div>
-        <div id="document-scroll" class="document-scroll">
-          <div class="writing" id="writing" role="textbox" aria-label="Formatted note" aria-multiline="true"
-               contenteditable="true" spellcheck="false"></div>
-          <textarea class="source" id="source" aria-label="Markdown source" spellcheck="false" hidden></textarea>
-          <div class="empty" id="empty" hidden>
-            <h1 id="empty-title">Open a campaign folder</h1>
-            <p id="empty-detail">Choose the folder containing your Markdown notes.</p>
-            <button id="empty-action" class="primary" data-command="folder">Open Campaign Folder…</button>
+      </details>
+      <details>
+        <summary>Edit</summary>
+        <div class="menu">
+          <button data-command="undo">Undo <kbd>⌘Z</kbd></button>
+          <button data-command="redo">Redo <kbd>⌘⇧Z</kbd></button>
+          <button data-command="mention">Link Note <kbd>@</kbd></button>
+          <button data-command="bold">Bold <kbd>⌘B</kbd></button>
+          <button data-command="italic">Italic <kbd>⌘I</kbd></button>
+        </div>
+      </details>
+      <details>
+        <summary>View</summary>
+        <div class="menu">
+          <button data-command="source">Show Markdown Source <kbd>⌘⇧M</kbd></button>
+          <button data-command="rail">Toggle Notes Rail</button>
+          <button data-command="preview">Preview Link <kbd>⌘⌥↵</kbd></button>
+          <button data-command="appearance">Campaign Appearance…</button>
+        </div>
+      </details>
+      <details>
+        <summary>Go</summary>
+        <div class="menu">
+          <button data-command="lookup">Quick Lookup <kbd>⌘⇧K</kbd></button>
+          <button data-command="follow">Follow Link <kbd>⌘↵</kbd></button>
+          <button data-command="back">Return to Draft <kbd>⌘⇧↵</kbd></button>
+        </div>
+      </details>
+      <details class="review-menu">
+        <summary>Review</summary>
+        <div class="menu">
+          <button data-command="reset">Reset Sample</button>
+          <button data-command="empty">Show Empty Folder</button>
+          <button data-command="folder-error">Show Folder Access Error</button>
+          <button data-command="save-error">Simulate Save Failure</button>
+          <button data-command="external">Simulate External Edit Conflict</button>
+        </div>
+      </details>
+    </nav>
+
+    <main class="window" aria-label="Prep Vibe campaign workspace">
+      <header class="titlebar">
+        <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+        <button
+          class="rail-toggle"
+          data-command="rail"
+          aria-label="Toggle notes rail"
+          aria-controls="rail"
+          title="Toggle notes rail"
+        >
+          <span aria-hidden="true"></span>
+        </button>
+        <span class="campaign-title" id="campaign-title">The Glass Station Files</span>
+        <span class="view-label" id="view-label" hidden>Markdown source</span>
+      </header>
+
+      <div class="workspace" id="workspace">
+        <aside class="rail" id="rail" aria-label="Campaign notes">
+          <h2>Campaign notes</h2>
+          <div id="tree"></div>
+        </aside>
+
+        <section class="work-area" aria-label="Note editor">
+          <div id="save-error" class="save-error" hidden>
+            <div>
+              <strong>Couldn’t save changes</strong
+              ><span> The folder is temporarily unwritable. Your draft is still here.</span>
+            </div>
+            <button data-command="retry">Retry Save</button>
           </div>
-        </div>
-      </section>
+          <div id="document-scroll" class="document-scroll">
+            <div
+              class="writing"
+              id="writing"
+              role="textbox"
+              aria-label="Formatted note"
+              aria-multiline="true"
+              contenteditable="true"
+              spellcheck="false"
+            ></div>
+            <textarea
+              class="source"
+              id="source"
+              aria-label="Markdown source"
+              spellcheck="false"
+              hidden
+            ></textarea>
+            <div class="empty" id="empty" hidden>
+              <h1 id="empty-title">Open a campaign folder</h1>
+              <p id="empty-detail">Choose the folder containing your Markdown notes.</p>
+              <button id="empty-action" class="primary" data-command="folder">
+                Open Campaign Folder…
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <footer
+        class="shortcut-strip"
+        id="shortcuts"
+        aria-label="Available keyboard commands"
+      ></footer>
+      <span class="sr-only" id="announcement" role="status"></span>
+    </main>
+
+    <div id="mention" class="popover" hidden>
+      <div id="mention-options" class="options" role="listbox" aria-label="Link a note"></div>
     </div>
+    <aside id="preview" class="popover preview" aria-label="Linked note preview" hidden></aside>
 
-    <footer class="shortcut-strip" id="shortcuts" aria-label="Available keyboard commands"></footer>
-    <span class="sr-only" id="announcement" role="status"></span>
-  </main>
+    <dialog id="lookup" class="lookup" aria-label="Quick lookup">
+      <label class="sr-only" for="lookup-query">Search notes by title or path</label>
+      <input
+        id="lookup-query"
+        type="text"
+        role="combobox"
+        aria-controls="lookup-results"
+        aria-expanded="true"
+        aria-autocomplete="list"
+        placeholder="Find a note by title or path…"
+        autocomplete="off"
+      />
+      <div class="options" id="lookup-results" role="listbox" aria-label="Notes"></div>
+      <div class="dialog-shortcuts">
+        <span><kbd>↑↓</kbd> Select</span><span><kbd>↵</kbd> Open</span
+        ><span><kbd>Esc</kbd> Dismiss</span>
+      </div>
+    </dialog>
 
-  <div id="mention" class="popover" hidden>
-    <div id="mention-options" class="options" role="listbox" aria-label="Link a note"></div>
-  </div>
-  <aside id="preview" class="popover preview" aria-label="Linked note preview" hidden></aside>
-
-  <dialog id="lookup" class="lookup" aria-label="Quick lookup">
-    <label class="sr-only" for="lookup-query">Search notes by title or path</label>
-    <input id="lookup-query" type="text" role="combobox" aria-controls="lookup-results" aria-expanded="true"
-           aria-autocomplete="list" placeholder="Find a note by title or path…" autocomplete="off">
-    <div class="options" id="lookup-results" role="listbox" aria-label="Notes"></div>
-    <div class="dialog-shortcuts"><span><kbd>↑↓</kbd> Select</span><span><kbd>↵</kbd> Open</span><span><kbd>Esc</kbd> Dismiss</span></div>
-  </dialog>
-
-  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
-    <div class="sheet-content" id="sheet-content"></div>
-  </dialog>
-</body>
+    <dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
+      <div class="sheet-content" id="sheet-content"></div>
+    </dialog>
+  </body>
 </html>

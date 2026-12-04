@@ -41,5 +41,6 @@ const SAMPLE = {
     "The clock falls a minute behind every time the door opens.",
   ].join("\n\n"),
   "Notes/Departure Log.md": "# Departure Log\n\n",
-  "NPCs/Dock Warden.md": "---\ntype: npc\n---\n\n# Warden Log\n\n## Notes\n\nThe warden keeps the last shift’s arrivals by hand.",
+  "NPCs/Dock Warden.md":
+    "---\ntype: npc\n---\n\n# Warden Log\n\n## Notes\n\nThe warden keeps the last shift’s arrivals by hand.",
 };

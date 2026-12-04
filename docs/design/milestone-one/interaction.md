@@ -1,6 +1,6 @@
 # Milestone 1 interaction handoff
 
-Implementation handoff for [approved design r4](README.md) on [issue #28](https://github.com/JohannesKlauss/prep-vibe/issues/28). [Issue #26](https://github.com/JohannesKlauss/prep-vibe/issues/26) defines behavior. The [editable tldraw flow](writing-flow.tldr) follows that contract through the synthetic *Glass Station Files* campaign.
+Implementation handoff for [approved design r4](README.md) on [issue #28](https://github.com/JohannesKlauss/prep-vibe/issues/28). [Issue #26](https://github.com/JohannesKlauss/prep-vibe/issues/26) defines behavior. The [editable tldraw flow](writing-flow.tldr) follows that contract through the synthetic _Glass Station Files_ campaign.
 
 ## Window and commands
 
@@ -8,17 +8,17 @@ Use the native macOS window, menu bar, folder chooser, and conflict sheet. Place
 
 The empty window offers **Open Campaign Folder…**. Open an existing folder in place. If it contains no Markdown, show **No notes in this folder** with **New Note…** available. If access fails, put the reason and **Choose Folder…** beside the empty state. A cancelled chooser leaves the previous window and focus intact.
 
-| Action | Key | Where to find it |
-| --- | --- | --- |
-| Open campaign folder | ⌘O | File menu and empty window |
-| Search notes by title or path | ⌘⇧K | Go menu and contextual footer |
-| Show Markdown or formatted editor | ⌘⇧M | View menu and contextual footer |
-| Link a note while writing | @ | At the insertion point and in Edit → Link Note |
-| Follow the link at the caret | ⌘↵ | Go menu, link context menu, and footer when applicable |
-| Return to the draft position | ⌘⇧↵ | Go menu and footer when history is available |
-| Preview the link at the caret | ⌘⌥↵ | View menu, link context menu, and footer when applicable |
-| Bold, italic, undo and redo | Standard Mac shortcuts | Edit or Format menu and text context menu |
-| Toggle notes rail | View menu command | View menu and a compact sidebar control |
+| Action                            | Key                    | Where to find it                                         |
+| --------------------------------- | ---------------------- | -------------------------------------------------------- |
+| Open campaign folder              | ⌘O                     | File menu and empty window                               |
+| Search notes by title or path     | ⌘⇧K                    | Go menu and contextual footer                            |
+| Show Markdown or formatted editor | ⌘⇧M                    | View menu and contextual footer                          |
+| Link a note while writing         | @                      | At the insertion point and in Edit → Link Note           |
+| Follow the link at the caret      | ⌘↵                     | Go menu, link context menu, and footer when applicable   |
+| Return to the draft position      | ⌘⇧↵                    | Go menu and footer when history is available             |
+| Preview the link at the caret     | ⌘⌥↵                    | View menu, link context menu, and footer when applicable |
+| Bold, italic, undo and redo       | Standard Mac shortcuts | Edit or Format menu and text context menu                |
+| Toggle notes rail                 | View menu command      | View menu and a compact sidebar control                  |
 
 Float the active shortcuts in muted 11 pt text at the bottom right and brighten the group on hover. In the draft show **@ Link Note**, **⌘⇧K Lookup**, and **⌘⇧M Markdown**. Show **⌘↵ Follow** when the caret is in a resolved link. Show **⌘⇧↵ Return** when history is available. While a picker is open, prioritize **↑↓ Select**, **↵ Link** or **↵ Create and Link**, and **Esc Dismiss**. Group key and label as a single unit when the window narrows. Keep all commands discoverable in menus. Show a distinct focus treatment for controls, the active picker option, and the editor caret or selection. Support standard Mac text navigation and input composition.
 
@@ -32,19 +32,19 @@ The **Search notes…** field at the top of the notes rail filters titles and fo
 4. Open quick lookup with **⌘⇧K**. Focus the query and show title and path for results. **No matches** keeps the query editable and Escape available. On selection, open the destination and preserve a return point. On cancellation, restore the previous editor position and focus, with the same history.
 5. Before following a link or choosing a lookup result, record the source note, logical source range and selection direction, view, editor viewport position, and focus. On return, resolve the source range in the appropriate formatted or Markdown view, restore selection or caret, restore scroll after layout and focus are settled, and let the next keystroke edit the draft. Preserve the same range when switching views.
 
-| Linked context | Presentation and behavior |
-| --- | --- |
-| Hover or **⌘⌥↵ Preview Link** | Compact anchored preview from current note content. Show title, type when known, and a short excerpt. For NPC show Role and Wants when present. For Location show First impression. Escape dismisses and restores the initiating focus. Hover leaves editor focus and scroll intact. |
-| Missing or ambiguous link | Retain its label and markup. Use a distinct underline treatment and give the reason and a lookup affordance in the preview and link context menu. Show matching paths when a destination is ambiguous. |
-| Picker or preview at a window edge | Flip above the anchor if needed, then clamp to the editor bounds. Keep the anchor line visible. Use a scrollable response area for long results and one contextual surface at a time. |
+| Linked context                     | Presentation and behavior                                                                                                                                                                                                                                                            |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Hover or **⌘⌥↵ Preview Link**      | Compact anchored preview from current note content. Show title, type when known, and a short excerpt. For NPC show Role and Wants when present. For Location show First impression. Escape dismisses and restores the initiating focus. Hover leaves editor focus and scroll intact. |
+| Missing or ambiguous link          | Retain its label and markup. Use a distinct underline treatment and give the reason and a lookup affordance in the preview and link context menu. Show matching paths when a destination is ambiguous.                                                                               |
+| Picker or preview at a window edge | Flip above the anchor if needed, then clamp to the editor bounds. Keep the anchor line visible. Use a scrollable response area for long results and one contextual surface at a time.                                                                                                |
 
 ## New note anatomy
 
-| Type | Directory | Starter layout |
-| --- | --- | --- |
-| NPC | `NPCs` | Title, **At a glance**, editable **Role** and **Wants**, **Notes** |
-| Location | `Rooms` | Title, **First impression**, **Features**, **Complications** |
-| General note | `Notes` | Title followed by a blank writing paragraph |
+| Type         | Directory | Starter layout                                                     |
+| ------------ | --------- | ------------------------------------------------------------------ |
+| NPC          | `NPCs`    | Title, **At a glance**, editable **Role** and **Wants**, **Notes** |
+| Location     | `Rooms`   | Title, **First impression**, **Features**, **Complications**       |
+| General note | `Notes`   | Title followed by a blank writing paragraph                        |
 
 Use the leading heading as the title when available and the filename otherwise. Recognized type frontmatter selects the NPC or Location layout. Use the standard canvas for other files. Markdown source shows the underlying frontmatter and link syntax. The selected label and surrounding prose remain editable in both views.
 
@@ -54,17 +54,17 @@ Open **Campaign Appearance…** from Settings at the bottom left. Give the first
 
 ## Save and recovery states
 
-| State | Visible UI | Result |
-| --- | --- | --- |
-| Saved | Quiet footer with current keyboard commands | Editing continues. |
-| Saving | Brief status when a write remains pending | The editor remains usable. |
-| Write failed | Persistent **Couldn’t save changes** above the footer with the reason and **Retry** | Retain the pending draft. Retry rechecks the disk version. Announce the first failure without moving focus. |
-| Clean external edit | Update the note and preview when the file refreshes | Keep the current position when it maps to the refreshed content. |
-| Conflict | Document sheet titled **This note changed outside Prep Vibe**. Show the note path and the two versions with source labels. Present **Keep External Change** and **Keep Prep Vibe Change** with no preselected overwrite action. | Keep both versions while the choice is pending. Apply the choice against the current disk revision, refresh the editor and previews, and restore editor focus. If a write fails or the disk changes again, retain both versions and expose recovery. |
+| State               | Visible UI                                                                                                                                                                                                                      | Result                                                                                                                                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Saved               | Quiet footer with current keyboard commands                                                                                                                                                                                     | Editing continues.                                                                                                                                                                                                                                   |
+| Saving              | Brief status when a write remains pending                                                                                                                                                                                       | The editor remains usable.                                                                                                                                                                                                                           |
+| Write failed        | Persistent **Couldn’t save changes** above the footer with the reason and **Retry**                                                                                                                                             | Retain the pending draft. Retry rechecks the disk version. Announce the first failure without moving focus.                                                                                                                                          |
+| Clean external edit | Update the note and preview when the file refreshes                                                                                                                                                                             | Keep the current position when it maps to the refreshed content.                                                                                                                                                                                     |
+| Conflict            | Document sheet titled **This note changed outside Prep Vibe**. Show the note path and the two versions with source labels. Present **Keep External Change** and **Keep Prep Vibe Change** with no preselected overwrite action. | Keep both versions while the choice is pending. Apply the choice against the current disk revision, refresh the editor and previews, and restore editor focus. If a write fails or the disk changes again, retain both versions and expose recovery. |
 
 ## Review script
 
-1. Open *The Glass Station Files*. In **Opening Beat**, type “The recording says their names.” Scroll until the paragraph is below the top of the editor. Link **The Relay Gallery** through `@` and create **Voice Archive** as a Location. Continue writing after each insertion.
+1. Open _The Glass Station Files_. In **Opening Beat**, type “The recording says their names.” Scroll until the paragraph is below the top of the editor. Link **The Relay Gallery** through `@` and create **Voice Archive** as a Location. Continue writing after each insertion.
 2. Select part of a link label, show Markdown, follow the link, and return. Confirm the same note, selection or caret, source view, scroll, and editor focus. Type immediately. Repeat once from formatted view and try the other note types.
 3. Preview **Relay Custodian** and inspect a missing link. Open lookup, try a query with no results and cancel. Exercise the duplicate path state and both recovery actions.
 4. Review the narrow window with the rail hidden or shown by command. Check focus contrast, long note titles and paths, picker placement, and shortcut footer priority.
