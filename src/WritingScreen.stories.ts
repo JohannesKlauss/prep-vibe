@@ -681,3 +681,172 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
   },
 };
+
+export const FollowAndReturn: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080, 430),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = editor.closest<HTMLElement>(".cm-scroller");
+
+    if (!scroller) {
+      throw new Error("Missing editor scroller.");
+    }
+
+    const link = await canvas.findByRole("link", { name: "The Relay Gallery" });
+    link.scrollIntoView({ block: "center" });
+    editor.focus({ preventScroll: true });
+    const text = link.firstChild;
+
+    if (!text) {
+      throw new Error("Missing link text.");
+    }
+
+    getSelection()?.setBaseAndExtent(text, 9, text, 4);
+    await waitFor(() => expect(getSelection()?.toString()).toBe("Relay"));
+    await expect(scroller.scrollTop).toBeGreaterThan(0);
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    await expect(canvas.queryByText("Return", { exact: true })).toBeNull();
+
+    editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+    await expect(editor).toHaveFocus();
+    await expect(canvas.queryByText("Follow", { exact: true })).toBeNull();
+    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    // Let CodeMirror settle scroll and selection after the composition event.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    const top = scroller.scrollTop;
+    await expect(top).toBeGreaterThan(0);
+
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+    await expect(await canvas.findByRole("heading", { name: "The Relay Gallery" })).toBeVisible();
+    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+    const destination = canvas.getByRole("textbox", { name: "Campaign note" });
+    await userEvent.keyboard("{End} @Shift Log");
+    await expect(await canvas.findByRole("listbox")).toBeVisible();
+    await expect(canvas.queryByText("Return", { exact: true })).toBeNull();
+    await userEvent.keyboard(`{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`);
+    await expect(destination).toHaveFocus();
+    await expect(canvas.getByRole("listbox")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+    await userEvent.keyboard(`{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`);
+
+    await waitFor(() => expect(editor).toHaveFocus());
+    await expect(editor).toBeVisible();
+    await expect(getSelection()?.direction).toBe("backward");
+    await expect(getSelection()?.toString()).toBe("Relay");
+    await expect(scroller.scrollTop).toBeCloseTo(top, 0);
+    await expect(canvas.queryByRole("article", { name: "Note preview" })).toBeNull();
+    await expect(canvas.queryByText("Return", { exact: true })).toBeNull();
+    await userEvent.keyboard("New");
+    await expect(editor).toHaveTextContent("See The New Gallery.");
+  },
+};
+
+function delayedLinkRead() {
+  const workspace = glassStationWorkspace();
+  const destination = "Rooms/The Relay Gallery.md";
+  let release: (() => void) | undefined;
+
+  return {
+    workspace: {
+      ...workspace,
+      readNote: fn(async (handle, path) => {
+        if (path === destination) {
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+
+        return workspace.readNote(handle, path);
+      }) satisfies CampaignWorkspace["readNote"],
+      openDraft: workspace.openDraft.bind(workspace),
+    },
+    finish: () => release?.(),
+  };
+}
+
+const mappingWorkspace = delayedLinkRead();
+
+export const ReturnAfterKnownEdit: Story = {
+  args: { workspace: mappingWorkspace.workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const text = (await canvas.findByRole("link", { name: "The Relay Gallery" })).firstChild;
+
+    if (!text) {
+      throw new Error("Missing link text.");
+    }
+
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
+    editor.focus();
+    getSelection()?.setBaseAndExtent(text, 9, text, 4);
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+    await waitFor(() => expect(args.workspace.readNote).toHaveBeenCalledOnce());
+
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}X");
+    await expect(editor).toHaveTextContent("TheX Relay Gallery");
+    mappingWorkspace.finish();
+
+    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+    await userEvent.keyboard(`{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`);
+    await waitFor(() => expect(editor).toHaveFocus());
+    await expect(getSelection()?.direction).toBe("backward");
+    await expect(getSelection()?.toString()).toBe("Relay");
+    await userEvent.keyboard("New");
+    await expect(editor).toHaveTextContent("See TheX New Gallery.");
+  },
+};
+
+const unmappableWorkspace = delayedLinkRead();
+
+export const UnmappableReturn: Story = {
+  args: { workspace: unmappableWorkspace.workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const text = (await canvas.findByRole("link", { name: "The Relay Gallery" })).firstChild;
+
+    if (!text) {
+      throw new Error("Missing link text.");
+    }
+
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
+    editor.focus();
+    getSelection()?.setBaseAndExtent(text, 9, text, 4);
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+    await waitFor(() => expect(args.workspace.readNote).toHaveBeenCalledOnce());
+
+    await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}{Backspace}");
+    await expect(editor).toHaveTextContent("See The Gallery.");
+    unmappableWorkspace.finish();
+
+    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+    const target = canvas.getByRole("textbox", { name: "Campaign note" });
+    await expect(target).toHaveFocus();
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await userEvent.keyboard(`{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`);
+      await expect(await canvas.findByRole("alert")).toHaveTextContent(
+        "Prep Vibe couldn’t restore the draft position.",
+      );
+      await expect(target).toHaveFocus();
+      await expect(target).toBeVisible();
+      await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+    }
+  },
+};

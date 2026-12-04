@@ -5,6 +5,7 @@ import "./station-dark.css";
 import * as v from "valibot";
 import type { DraftChanges } from "./campaign-workspace";
 import { editorMenuAction, type EditorMenuAction } from "./editor-menu";
+import { goCommand, type GoCommand } from "./go-command";
 import WritingScreen from "./WritingScreen.svelte";
 import { createCampaignWorkspace } from "./tauri-workspace";
 
@@ -27,6 +28,18 @@ if (target) {
 
             if (action.success) {
               run(action.output);
+            }
+          },
+          { target: { kind: "WebviewWindow", label: "main" } },
+        ),
+      subscribeToGo: (run: (command: GoCommand) => void) =>
+        listen(
+          "go-command",
+          ({ payload }) => {
+            const command = v.safeParse(goCommand, payload);
+
+            if (command.success) {
+              run(command.output);
             }
           },
           { target: { kind: "WebviewWindow", label: "main" } },

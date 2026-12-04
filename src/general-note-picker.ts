@@ -197,7 +197,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     return { dom, update: render };
   }
 
-  return [
+  const extensions = [
     field,
     Prec.high(
       keymap.of([
@@ -306,4 +306,6 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       },
     }),
   ];
+
+  return { extensions, isActive: (state: EditorState) => !!activePicker(state) };
 }
