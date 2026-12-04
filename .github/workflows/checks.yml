@@ -20,17 +20,18 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           node-version-file: .node-version
-          package-manager-cache: false
-      - run: npm install --global pnpm@12.26.0
-      - run: pnpm install --frozen-lockfile
+          cache: true
+          run-install: |
+            cwd: .
+            args: ["--frozen-lockfile"]
       - run: pnpm exec vp check
       - run: pnpm check:lint-policy
       - run: pnpm exec svelte-check --tsconfig ./tsconfig.json
       - run: pnpm exec vitest run --project unit
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm exec vitest run --project storybook
 
   native:
@@ -38,27 +39,45 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           node-version-file: .node-version
-          package-manager-cache: false
-      - run: npm install --global pnpm@12.26.0
-      - run: pnpm install --frozen-lockfile
+          cache: true
+          run-install: |
+            cwd: .
+            args: ["--frozen-lockfile"]
       - name: Record macOS runner and SDK
+        id: macos
         run: |
+          xcode_version="$(xcodebuild -version)"
+          sdk_version="$(xcrun --show-sdk-version)"
+          sdk_build="$(xcrun --show-sdk-build-version)"
           {
             echo "Runner image: ${ImageOS} ${ImageVersion}"
             uname -m
             sw_vers
-            xcodebuild -version
-            xcrun --show-sdk-version
+            echo "$xcode_version"
+            echo "macOS SDK $sdk_version ($sdk_build)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           test "$(uname -m)" = arm64
           test "$(sw_vers -productVersion | cut -d. -f1)" = 26
-          test "$(xcrun --show-sdk-version | cut -d. -f1)" -ge 26
-      - run: rustup show && rustc --version
+          test "${sdk_version%%.*}" -ge 26
+          toolchain_key="$(printf '%s\n' "$xcode_version" "$sdk_version" "$sdk_build" | shasum -a 256 | cut -d' ' -f1)"
+          echo "toolchain-key=$toolchain_key" >> "$GITHUB_OUTPUT"
+      - name: Set up pinned Rust toolchain
+        run: |
+          # Keep unused image toolchains out of the Cargo cache key.
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup"
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          rustup toolchain install --no-self-update
+          rustc --version
       - run: pnpm check:native
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          key: macos-sdk-${{ steps.macos.outputs.toolchain-key }}
+          cache-bin: false
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build ordinary arm64 app
