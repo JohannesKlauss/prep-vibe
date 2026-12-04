@@ -1024,18 +1024,18 @@ describe("Create and Link in bundled WKWebView", () => {
     await withCreationFixture(async ({ root, source, openFixture, interrupt }) => {
       const title = "Écho [船] #2?";
       const npc = join(root, "NPCs", title + ".md");
+      const folder = "notes";
       renameSync(join(root, "Notes"), join(root, "Staging"));
-      renameSync(join(root, "Staging"), join(root, "notes"));
-      const folder = existsSync(join(root, "Notes")) ? "notes" : "Notes";
+      renameSync(join(root, "Staging"), join(root, folder));
       const target = join(root, folder, title + ".md");
       const targetText = pfmHeader + "# Écho \\[船\\] \\#2?\n\n";
       writeFileSync(npc, pfmHeader + "# " + title);
       const client = await openFixture();
 
       await startCreate(client, title);
-      await client.waitUntil(() => existsSync(target));
       const line = "Record. Écho [船] #2?";
       await client.$(".cm-line=" + line).waitForDisplayed();
+      expect(readdirSync(root)).not.toContain("Notes");
       expect(
         await client.execute(() => document.activeElement?.classList.contains("cm-content")),
       ).toBe(true);

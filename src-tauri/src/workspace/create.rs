@@ -259,7 +259,7 @@ fn resume_intent(
         return Err(interrupted());
     }
 
-    let target_dir = notes_directory(&active.root, intent.phase == Phase::Prepared)?;
+    let target_dir = notes_directory(active, &intent.target, intent.phase == Phase::Prepared)?;
     let target = Path::new(&intent.target.0)
         .file_name()
         .map(Path::new)
@@ -304,42 +304,47 @@ fn interrupted() -> WorkspaceError {
     }
 }
 
-fn notes_directory(root: &Dir, create: bool) -> Result<Dir, WorkspaceError> {
-    if create && make_notes_directory(root)? {
+fn notes_directory(
+    active: &ActiveWorkspace,
+    target: &NotePath,
+    create: bool,
+) -> Result<Dir, WorkspaceError> {
+    let name = Path::new(&target.0)
+        .parent()
+        .and_then(Path::to_str)
+        .filter(|name| name.eq_ignore_ascii_case("Notes"))
+        .ok_or_else(WorkspaceError::invalid_request)?;
+    let root = &active.root;
+    if create && name == active.general_notes_directory && make_notes_directory(root, name)? {
         sync_directory(root)?;
     }
     if !root
-        .symlink_metadata("Notes")
+        .symlink_metadata(name)
         .is_ok_and(|metadata| metadata.is_dir())
     {
         return Err(interrupted());
     }
-    root.open_dir("Notes").map_err(|_| interrupted())
+    root.open_dir(name).map_err(|_| interrupted())
 }
 
 pub(super) fn general_notes_directory(root: &Dir) -> String {
-    let spelling = (|| {
-        let expected = root
-            .symlink_metadata("Notes")
-            .ok()
-            .filter(Metadata::is_dir)?;
-        root.entries()
-            .ok()?
-            .filter_map(Result::ok)
-            .find_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                if !name.eq_ignore_ascii_case("Notes") {
-                    return None;
-                }
-                let actual = root.symlink_metadata(&name).ok()?;
-                (actual.dev() == expected.dev() && actual.ino() == expected.ino()).then_some(name)
-            })
-    })();
-    spelling.unwrap_or_else(|| "Notes".to_owned())
+    root.entries()
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            (name.eq_ignore_ascii_case("Notes")
+                && entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .then_some(name)
+        })
+        .min_by(|left, right| (left != "Notes", left).cmp(&(right != "Notes", right)))
+        .unwrap_or_else(|| "Notes".to_owned())
 }
 
-fn make_notes_directory(root: &Dir) -> Result<bool, WorkspaceError> {
-    match root.create_dir("Notes") {
+fn make_notes_directory(root: &Dir, name: &str) -> Result<bool, WorkspaceError> {
+    match root.create_dir(name) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(_) => Err(draft::write_failed()),
@@ -492,7 +497,7 @@ impl Journal {
         active: &ActiveWorkspace,
         intent: &CreateIntent,
     ) -> Result<(), WorkspaceError> {
-        if let Ok(directory) = notes_directory(&active.root, false) {
+        if let Ok(directory) = notes_directory(active, &intent.target, false) {
             let stage = intent.stage_name();
             if metadata(&directory, &stage)?.is_some_and(|info| info.is_file())
                 && directory
