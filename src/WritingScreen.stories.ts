@@ -854,49 +854,135 @@ export const UnmappableReturn: Story = {
   },
 };
 
-const savingDestination = glassStationWorkspace();
-let finishDestinationSave: (() => void) | undefined;
+function pauseDestinationSave(fail = false) {
+  const workspace = glassStationWorkspace();
 
-export const TypeDuringReturn: Story = {
-  args: {
+  let release: (() => void) | undefined;
+
+  return {
     workspace: {
-      ...savingDestination,
+      ...workspace,
       saveDraft: fn(async (draft) => {
-        if (draft.path === "Rooms/The Relay Gallery.md") {
+        if (draft.path === "Rooms/The Relay Gallery.md" && !release) {
           await new Promise<void>((resolve) => {
-            finishDestinationSave = resolve;
+            release = resolve;
           });
+
+          if (fail) {
+            return Result.fail({ kind: "write-failed", message: "The workspace is unavailable." });
+          }
         }
 
-        return savingDestination.saveDraft(draft);
+        return workspace.saveDraft(draft);
       }),
     },
-  },
+    finish: () => release?.(),
+  };
+}
+
+async function followGallery({
+  canvas,
+  userEvent,
+}: Pick<Parameters<NonNullable<Story["play"]>>[0], "canvas" | "userEvent">) {
+  await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+  const draft = await canvas.findByRole("textbox", { name: "Campaign note" });
+  const text = (await canvas.findByRole("link", { name: "The Relay Gallery" })).firstChild;
+
+  if (!text) {
+    throw new Error("Missing link text.");
+  }
+
+  draft.focus();
+  getSelection()?.setBaseAndExtent(text, 9, text, 4);
+  const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
+  await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+  await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+  await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+
+  return {
+    draft,
+    destination: canvas.getByRole("textbox", { name: "Campaign note" }),
+    returnShortcut: `{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`,
+  };
+}
+
+const pendingReturnSave = pauseDestinationSave();
+
+export const TypeDuringReturn: Story = {
+  args: { workspace: pendingReturnSave.workspace },
   beforeEach: () => setViewport(1080),
   play: async ({ args, canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
-    const draft = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const text = (await canvas.findByRole("link", { name: "The Relay Gallery" })).firstChild;
-
-    if (!text) {
-      throw new Error("Missing link text.");
-    }
-
-    draft.focus();
-    getSelection()?.setBaseAndExtent(text, 9, text, 4);
-    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
-    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
-    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
-    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
-
-    const destination = canvas.getByRole("textbox", { name: "Campaign note" });
-    await userEvent.keyboard(`{End}!{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}X`);
+    const { draft, destination, returnShortcut } = await followGallery({ canvas, userEvent });
+    await userEvent.keyboard(`{End}!${returnShortcut}X`);
     await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
     await expect(destination).toHaveTextContent("The Relay Gallery!");
     await expect(destination).not.toHaveTextContent("The Relay Gallery!X");
-    finishDestinationSave?.();
+    pendingReturnSave.finish();
 
     await waitFor(() => expect(draft).toHaveFocus());
     await expect(draft).toHaveTextContent("See The X Gallery.");
+  },
+};
+
+const failedReturnSave = pauseDestinationSave(true);
+
+export const KeepTypingAfterFailedReturn: Story = {
+  args: { workspace: failedReturnSave.workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    const { draft, destination, returnShortcut } = await followGallery({ canvas, userEvent });
+    await userEvent.keyboard(`{End}!${returnShortcut}X`);
+    await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
+    failedReturnSave.finish();
+
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Couldn’t save changes.");
+    await waitFor(() => expect(destination).toHaveTextContent("The Relay Gallery!X"));
+    await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(canvas.queryByRole("alert")).toBeNull());
+    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+
+    await userEvent.keyboard(returnShortcut);
+    await waitFor(() => expect(draft).toHaveFocus());
+    await expect(getSelection()?.toString()).toBe("Relay");
+    await expect(draft).toHaveTextContent("See The Relay Gallery.");
+  },
+};
+
+const interruptedReturnSave = pauseDestinationSave();
+
+export const EditInterruptsReturn: Story = {
+  args: { workspace: interruptedReturnSave.workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    const { draft, destination, returnShortcut } = await followGallery({ canvas, userEvent });
+    await userEvent.keyboard(`{End}!${returnShortcut}X{Backspace}Y`);
+    await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
+    await expect(destination).toHaveTextContent("The Relay Gallery!Y");
+    interruptedReturnSave.finish();
+
+    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+    await expect(destination).toHaveFocus();
+    await userEvent.keyboard(returnShortcut);
+    await waitFor(() => expect(draft).toHaveFocus());
+    await expect(getSelection()?.toString()).toBe("Relay");
+  },
+};
+
+const protectedReturnSave = pauseDestinationSave(true);
+
+export const KeepTypingWhenDestinationIsProtected: Story = {
+  args: { workspace: protectedReturnSave.workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    const { destination, returnShortcut } = await followGallery({ canvas, userEvent });
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    await userEvent.keyboard(`{End}!{${mod}>}a{/${mod}}${returnShortcut}X`);
+    await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
+    protectedReturnSave.finish();
+
+    const retained = await canvas.findByRole("textbox", { name: "Copy the typing from Return" });
+    await expect(retained).toHaveValue("X");
+    await expect(destination).toHaveTextContent("The Relay Gallery!");
   },
 };

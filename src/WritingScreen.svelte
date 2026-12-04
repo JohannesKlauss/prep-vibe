@@ -50,9 +50,10 @@
     session: EditingSession;
     position: CapturedReturnPoint;
     edits: EditStep[];
-    bufferedText: string;
     recoveryWarning: string;
   };
+
+  type ReturnAttempt = { destination: NoteEditor; text: string };
 
   type Props = {
     workspace: CampaignWorkspace;
@@ -87,7 +88,8 @@
   let returnSession = $state.raw<ReturnSession>();
   let restoringSession = $state.raw<EditingSession>();
   let following: ReturnSession | undefined;
-  let returning: ReturnSession | undefined;
+  let returning: ReturnAttempt | undefined;
+  let retainedReturnText = $state("");
   let going = $state(false);
   let goState = $state.raw<EditorGoState>();
   const editors = new SvelteMap<EditingSession, NoteEditor>();
@@ -185,18 +187,58 @@
     }
 
     following?.edits.push(step);
+    interruptReturn();
+  }
+
+  function settleReturnInput(attempt: ReturnAttempt, target: NoteEditor) {
+    if (returning !== attempt) {
+      return;
+    }
+
+    returning = undefined;
+
+    if (attempt.text) {
+      if (!target.insertTypedText(attempt.text)) {
+        retainedReturnText += attempt.text;
+      } else if (target === attempt.destination) {
+        blockedMessage = "Return stopped. Your typing stayed in this note.";
+      }
+    }
+
+    showDeferredConflict();
+  }
+
+  function interruptReturn() {
+    if (returning) {
+      settleReturnInput(returning, returning.destination);
+    }
+  }
+
+  function handleReturnKey(event: KeyboardEvent) {
+    if (!returning || ["Alt", "AltGraph", "Control", "Meta", "Shift"].includes(event.key)) {
+      return;
+    }
+
+    const typesText =
+      Array.from(event.key).length === 1 &&
+      !event.metaKey &&
+      (!event.ctrlKey || event.getModifierState("AltGraph"));
+
+    if (!typesText) {
+      interruptReturn();
+    }
   }
 
   function bufferReturnInput(event: InputEvent) {
-    if (
-      returning &&
-      event.cancelable &&
-      event.inputType === "insertText" &&
-      !event.isComposing &&
-      event.data
-    ) {
-      returning.bufferedText += event.data;
+    if (!returning) {
+      return;
+    }
+
+    if (event.cancelable && event.inputType === "insertText" && !event.isComposing && event.data) {
+      returning.text += event.data;
       event.preventDefault();
+    } else {
+      interruptReturn();
     }
   }
 
@@ -262,7 +304,7 @@
   }
 
   function showDeferredConflict() {
-    if (deferredConflict && !editor?.isComposing()) {
+    if (deferredConflict && !returning && !editor?.isComposing()) {
       review = { kind: "ready", conflict: deferredConflict, origin: "live" };
       deferredConflict = undefined;
     }
@@ -435,6 +477,12 @@
 
   async function closeApp(discard = false) {
     if (opening || closing || choosing || going || !requestExit || (closeBlocked && !discard)) {
+      return;
+    }
+
+    if (retainedReturnText) {
+      blockedMessage = "Copy or dismiss the retained typing before closing.";
+
       return;
     }
 
@@ -712,6 +760,7 @@
   async function returnToDraft(
     origin: ReturnSession,
     current: EditingSession,
+    destination: NoteEditor,
   ): Result.ResultAsync<void, NavigationError> {
     const mapped = mapReturnPoint(origin.position, origin.edits);
     const originEditor = editors.get(origin.session);
@@ -720,10 +769,12 @@
       return restoreFailed();
     }
 
-    returning = origin;
+    const attempt: ReturnAttempt = { destination, text: "" };
+    let inputEditor = destination;
+    returning = attempt;
 
     try {
-      if (!(await flushBeforeLeaving()) || !activeGoEditor()) {
+      if (!(await flushBeforeLeaving()) || returning !== attempt || !activeGoEditor()) {
         return Result.succeed(undefined);
       }
 
@@ -733,7 +784,7 @@
         return restored ?? restoreFailed();
       }
 
-      if (!activeGoEditor()) {
+      if (returning !== attempt || !activeGoEditor()) {
         return Result.succeed(undefined);
       }
 
@@ -767,15 +818,11 @@
 
       returnSession = undefined;
       restoringSession = undefined;
-      returning = undefined;
-
-      if (origin.bufferedText) {
-        originEditor.insertTypedText(origin.bufferedText);
-      }
+      inputEditor = originEditor;
 
       return restored;
     } finally {
-      returning = undefined;
+      settleReturnInput(attempt, inputEditor);
     }
   }
 
@@ -810,12 +857,11 @@
             session: current,
             position,
             edits: [],
-            bufferedText: "",
             recoveryWarning,
           });
         }
       } else if (command === "return" && origin) {
-        outcome = await returnToDraft(origin, current);
+        outcome = await returnToDraft(origin, current, activeEditor);
       }
 
       if (outcome) {
@@ -909,6 +955,7 @@
 
     const editorMenuSubscription = subscribeToEditorMenu?.((action) => {
       if (!readingDocument && !formatChoice && !overlayVisible && !review && !closeBlocked) {
+        interruptReturn();
         editor?.runMenuAction(action);
       }
     });
@@ -969,7 +1016,7 @@
     {/if}
   {/if}
   <div class="reading-pane" inert={overlayVisible}>
-    {#if campaign && (folderError || noteError || blockedMessage)}
+    {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText)}
       <div class="notices">
         {#if folderError}
           <div class="notice">
@@ -982,6 +1029,21 @@
         {#if noteError}
           <p class="notice" role="alert">{noteError}</p>
         {/if}
+        {#if retainedReturnText}
+          <div class="notice">
+            <label>
+              Copy the typing from Return
+              <textarea readonly value={retainedReturnText}></textarea>
+            </label>
+            <button
+              type="button"
+              onclick={() => {
+                retainedReturnText = "";
+                blockedMessage = "";
+              }}>Dismiss</button
+            >
+          </div>
+        {/if}
         {#if blockedMessage}
           <p class="notice" role="status">{blockedMessage}</p>
         {/if}
@@ -992,6 +1054,11 @@
       tabindex="-1"
       aria-label="Campaign document"
       onbeforeinputcapture={bufferReturnInput}
+      onkeydowncapture={handleReturnKey}
+      oncompositionstartcapture={interruptReturn}
+      onpointerdowncapture={interruptReturn}
+      onpastecapture={interruptReturn}
+      oncutcapture={interruptReturn}
     >
       {#if !campaign}
         <div class="start">
@@ -1082,12 +1149,7 @@
                     }
                   }}
                   canEdit={() =>
-                    opened === session &&
-                    !returning &&
-                    !changingCampaign &&
-                    !exiting &&
-                    !review &&
-                    !closeBlocked}
+                    opened === session && !changingCampaign && !exiting && !review && !closeBlocked}
                 />
               </div>
               {#if active && readingDocument && noteContext}

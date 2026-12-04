@@ -51,7 +51,7 @@
   }
 
   export function insertTypedText(text: string) {
-    editor?.insertTypedText(text);
+    return editor?.insertTypedText(text) ?? false;
   }
 
   export function focus() {

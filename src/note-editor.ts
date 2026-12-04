@@ -562,11 +562,15 @@ export function mountNoteEditor(
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
     focusReturnPoint: (point: ReturnPoint) => focusRestoredPosition(view, point),
     insertTypedText(text: string) {
+      const before = view.state.doc;
+
       view.dispatch({
         ...view.state.replaceSelection(text),
         scrollIntoView: true,
         userEvent: "input.type",
       });
+
+      return view.state.doc !== before;
     },
     focus: () => view.focus(),
     runMenuAction(action: EditorMenuAction) {
