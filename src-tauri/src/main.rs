@@ -10,8 +10,9 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use workspace::{
-    Campaign, ConflictChoice, ConflictId, ConflictResolution, DraftChanges, DraftOpen, NotePath,
-    Outcome, SaveReceipt, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
+    Campaign, ConflictChoice, ConflictId, ConflictResolution, CreateReceipt, CreateRequest,
+    DraftChanges, DraftOpen, NotePath, Outcome, SaveReceipt, Snapshot, WorkspaceError,
+    WorkspaceHandle, WorkspaceStore,
 };
 
 type SharedStore = Arc<WorkspaceStore>;
@@ -151,6 +152,20 @@ async fn save_draft(app: AppHandle, draft: DraftChanges) -> Outcome<SaveReceipt>
 }
 
 #[tauri::command]
+async fn create_and_link(app: AppHandle, request: CreateRequest) -> Outcome<CreateReceipt> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || {
+        #[cfg(feature = "native-test")]
+        if native_test_directory().is_some() {
+            return workspace::create_with_checkpoint(&store, request, pause_native_test_create);
+        }
+
+        workspace::create_and_link(&store, request)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn recover_draft(app: AppHandle, draft: DraftChanges) -> Outcome<()> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
     run_workspace(move || workspace::recover_draft(&store, draft)).await
@@ -190,6 +205,28 @@ async fn close_after_flush(app: AppHandle, discard: Option<DiscardedDraft>) {
 
 #[cfg(feature = "native-test")]
 fn pause_native_test_save() -> Result<(), WorkspaceError> {
+    pause_native_test_at("pause-save", "save-paused")
+}
+
+#[cfg(feature = "native-test")]
+fn pause_native_test_create(checkpoint: workspace::CreateCheckpoint) -> Result<(), WorkspaceError> {
+    use workspace::CreateCheckpoint;
+
+    match checkpoint {
+        CreateCheckpoint::IntentRecorded => {
+            pause_native_test_at("pause-create-intent", "create-intent-paused")
+        }
+        CreateCheckpoint::TargetPublished => {
+            pause_native_test_at("pause-create-target", "create-target-paused")
+        }
+        CreateCheckpoint::SourceWritten => {
+            pause_native_test_at("pause-create-source", "create-source-paused")
+        }
+    }
+}
+
+#[cfg(feature = "native-test")]
+fn pause_native_test_at(pause: &str, marker: &str) -> Result<(), WorkspaceError> {
     use std::{
         fs, thread,
         time::{Duration, Instant},
@@ -198,10 +235,9 @@ fn pause_native_test_save() -> Result<(), WorkspaceError> {
     let Some(directory) = native_test_directory() else {
         return Ok(());
     };
-    let pause = directory.join("pause-save");
+    let pause = directory.join(pause);
     if pause.exists() {
-        fs::write(directory.join("save-paused"), b"")
-            .map_err(|_| WorkspaceError::recovery_needed())?;
+        fs::write(directory.join(marker), b"").map_err(|_| WorkspaceError::recovery_needed())?;
         let deadline = Instant::now() + Duration::from_secs(30);
         while pause.exists() {
             if Instant::now() >= deadline {
@@ -335,6 +371,7 @@ fn main() {
             read_note,
             open_draft,
             save_draft,
+            create_and_link,
             recover_draft,
             apply_conflict_choice,
             close_after_flush

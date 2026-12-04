@@ -133,8 +133,8 @@ async function selection() {
   });
 }
 
-async function paste(flavors) {
-  await browser.execute((representations) => {
+async function paste(flavors, client = browser) {
+  await client.execute((representations) => {
     const data = new DataTransfer();
 
     for (const [mime, text] of Object.entries(representations)) {
@@ -950,3 +950,193 @@ async function launchFixture(fixture) {
     throw error;
   }
 }
+
+async function withCreationFixture(run) {
+  const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-create-"));
+  const root = join(fixture, "Glass Station");
+  const source = join(root, "Sessions", "Link Draft.md");
+  mkdirSync(join(root, "Sessions"), { recursive: true });
+  mkdirSync(join(root, "NPCs"));
+  mkdirSync(join(root, "Notes"));
+  writeFileSync(source, pfmHeader + "# Link Draft\r\n\r\nRecord.");
+  let app;
+
+  async function openFixture() {
+    app = await launchFixture(fixture);
+    const client = app.client;
+    const open = client.$("button=Open Campaign Folder…");
+    const note = client.$("button=Link Draft");
+    await client.waitUntil(
+      async () =>
+        (await note.isExisting()) ||
+        ((await open.isExisting()) && (await open.getAttribute("aria-disabled")) === "false"),
+    );
+
+    if (await open.isExisting()) {
+      await open.click();
+    }
+
+    await note.click();
+
+    return client;
+  }
+
+  async function interrupt() {
+    app.child.kill("SIGKILL");
+    await app.exited;
+    app = undefined;
+  }
+
+  try {
+    await run({ fixture, root, source, openFixture, interrupt });
+  } finally {
+    if (app) {
+      app.child.kill();
+      await app.exited;
+    }
+
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+async function startCreate(client, title) {
+  await selectLines("Record.", 7, "Record.", 7, client);
+  await client.keys([" ", "@"]);
+  await paste({ "text/plain": title }, client);
+  await client.$('[role="option"][aria-selected="true"]').waitForDisplayed();
+  await client.keys([Key.ArrowDown, Key.Enter]);
+}
+
+describe("Create and Link in bundled WKWebView", () => {
+  it("writes exact Unicode PFM and resolves a folder-scoped link after reopen", async () => {
+    await withCreationFixture(async ({ root, source, openFixture, interrupt }) => {
+      const title = "Écho [船] #2?";
+      const npc = join(root, "NPCs", title + ".md");
+      const target = join(root, "Notes", title + ".md");
+      const targetText = pfmHeader + "# Écho \\[船\\] \\#2?\n\n";
+      writeFileSync(npc, pfmHeader + "# " + title);
+      const client = await openFixture();
+
+      await startCreate(client, title);
+      await client.waitUntil(() => existsSync(target));
+      const line = "Record. Écho [船] #2?";
+      await client.$(".cm-line=" + line).waitForDisplayed();
+      expect(
+        await client.execute(() => document.activeElement?.classList.contains("cm-content")),
+      ).toBe(true);
+      await client.keys([" ", "g", "o"]);
+
+      const sourceText =
+        pfmHeader +
+        "# Link Draft\r\n\r\nRecord. [Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>) go";
+
+      await client.waitUntil(() => readFileSync(source, "utf8") === sourceText);
+      expect(readFileSync(target)).toEqual(Buffer.from(targetText));
+      expect(readFileSync(npc, "utf8")).toBe(pfmHeader + "# " + title);
+
+      await interrupt();
+      const reopened = await openFixture();
+      await reopened.$("button=Read").click();
+      await reopened.$('[data-note-path="Notes/Écho [船] #2?.md"]').waitForDisplayed();
+      expect(readFileSync(source)).toEqual(Buffer.from(sourceText));
+      expect(readFileSync(target)).toEqual(Buffer.from(targetText));
+    });
+  });
+
+  it("keeps a raced destination untouched and orders later typing on the editable query", async () => {
+    await withCreationFixture(async ({ fixture, root, source, openFixture }) => {
+      const client = await openFixture();
+      const pause = join(fixture, "pause-create-intent");
+      writeFileSync(pause, "");
+      await startCreate(client, "Claimed");
+      await client.waitUntil(() => existsSync(join(fixture, "create-intent-paused")));
+
+      const target = join(root, "Notes", "Claimed.md");
+      writeFileSync(target, "# Another writer’s note\n");
+      await client.keys("X");
+      unlinkSync(pause);
+      await client.$('p[role="alert"]').waitForDisplayed();
+      await client.waitUntil(() => readFileSync(source, "utf8").endsWith("Record. @ClaimedX"));
+      expect(readFileSync(target, "utf8")).toBe("# Another writer’s note\n");
+      expect(
+        await client.execute(() => document.activeElement?.classList.contains("cm-content")),
+      ).toBe(true);
+      await client.$('[role="option"][aria-selected="true"]').waitForDisplayed();
+      await client.keys(Key.Enter);
+      await client.$(".cm-line=Record. ClaimedX").waitForDisplayed();
+    });
+  });
+
+  for (const stage of ["target", "source"]) {
+    it(`resumes exactly once after interruption after the ${stage} write`, async () => {
+      await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
+        const client = await openFixture();
+        const pause = join(fixture, `pause-create-${stage}`);
+        writeFileSync(pause, "");
+        await startCreate(client, "Archive");
+        await client.waitUntil(() => existsSync(join(fixture, `create-${stage}-paused`)));
+        await interrupt();
+        unlinkSync(pause);
+
+        const reopened = await openFixture();
+        await reopened.$(".cm-line=Record. Archive").waitForDisplayed();
+        expect(readFileSync(source, "utf8")).toBe(
+          pfmHeader + "# Link Draft\r\n\r\nRecord. [Archive](<../Notes/Archive.md>)",
+        );
+        expect(readdirSync(join(root, "Notes"))).toEqual(["Archive.md"]);
+        expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(
+          pfmHeader + "# Archive\n\n",
+        );
+      });
+    });
+  }
+
+  it("offers the retained query if either file changed during an interruption", async () => {
+    await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
+      const client = await openFixture();
+      const pause = join(fixture, "pause-create-target");
+      writeFileSync(pause, "");
+      await startCreate(client, "Archive");
+      await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
+      await interrupt();
+      unlinkSync(pause);
+
+      const target = join(root, "Notes", "Archive.md");
+      const external = pfmHeader + "# Link Draft\n\nExternal source";
+      writeFileSync(source, external);
+      writeFileSync(target, "# External target");
+      const reopened = await openFixture();
+      const review = reopened.$("dialog[open]");
+      await review.waitForDisplayed();
+      expect(await review.getText()).toContain("Review recovered changes");
+      expect(await review.getText()).toContain("Record. @Archive");
+      expect(readFileSync(source, "utf8")).toBe(external);
+      expect(readFileSync(target, "utf8")).toBe("# External target");
+    });
+  });
+
+  it("can restore the retained draft when the source was deleted", async () => {
+    await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
+      const client = await openFixture();
+      const pause = join(fixture, "pause-create-target");
+      writeFileSync(pause, "");
+      await startCreate(client, "Archive");
+      await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
+      await interrupt();
+      unlinkSync(pause);
+      unlinkSync(source);
+
+      const reopened = await openFixture();
+      const review = reopened.$("dialog[open]");
+      await review.waitForDisplayed();
+      expect(await review.getText()).toContain("The original note is missing.");
+      expect(existsSync(source)).toBe(false);
+      await reopened.$("button=Restore Recovered Draft").click();
+      await reopened.$(".cm-line=Record. @Archive").waitForDisplayed();
+      expect(readFileSync(source, "utf8")).toBe(pfmHeader + "# Link Draft\r\n\r\nRecord. @Archive");
+      expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(
+        pfmHeader + "# Archive\n\n",
+      );
+    });
+  });
+});

@@ -40,7 +40,7 @@ pub struct SaveReceipt {
     recovery_warning: Option<&'static str>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub(super) struct Source {
     pub(super) markdown_lf: String,
     pub(super) line_endings: Vec<LineEnding>,
@@ -110,7 +110,18 @@ fn advance(cursor: &mut Offset, source: &str, target: u32) -> Result<(), Workspa
     Ok(())
 }
 
-fn materialize_draft(mut source: Source, steps: &[EditStep]) -> Result<Source, WorkspaceError> {
+pub(super) fn range_text<'a>(source: &'a str, edit: &RangeEdit) -> Result<&'a str, WorkspaceError> {
+    let mut cursor = Offset::default();
+    advance(&mut cursor, source, edit.from_utf16)?;
+    let start = cursor.byte;
+    advance(&mut cursor, source, edit.to_utf16)?;
+    Ok(&source[start..cursor.byte])
+}
+
+pub(super) fn materialize_draft(
+    mut source: Source,
+    steps: &[EditStep],
+) -> Result<Source, WorkspaceError> {
     for step in steps {
         if step.changes.is_empty() {
             return Err(WorkspaceError::invalid_request());
@@ -170,9 +181,8 @@ pub(super) fn current_note(
 pub(super) fn replace_note(
     directory: &Dir,
     name: &Path,
-    base: &[u8],
+    expected: Option<(&[u8], Permissions)>,
     bytes: &[u8],
-    permissions: Permissions,
 ) -> Result<ReplaceNote, WorkspaceError> {
     let temporary = format!(".prep-vibe-{}.tmp", Uuid::new_v4());
     let mut options = OpenOptions::new();
@@ -183,24 +193,34 @@ pub(super) fn replace_note(
 
     let result = (|| {
         file.write_all(bytes).map_err(|_| write_failed())?;
-        file.set_permissions(permissions)
-            .map_err(|_| write_failed())?;
+        if let Some((_, permissions)) = &expected {
+            file.set_permissions(permissions.clone())
+                .map_err(|_| write_failed())?;
+        }
         file.sync_all().map_err(|_| write_failed())?;
 
-        // Check again after preparing the replacement, before overwriting the note.
-        let (_, current) = current_note(directory, name)?;
-        if current != base {
-            return Ok(ReplaceNote::Changed(current));
+        if let Some((base, _)) = expected {
+            // Check again after preparing the replacement, before overwriting the note.
+            let (_, current) = current_note(directory, name)?;
+            if current != base {
+                return Ok(ReplaceNote::Changed(current));
+            }
+            directory
+                .rename(&temporary, directory, name)
+                .map_err(|_| write_failed())?;
+        } else {
+            match directory.hard_link(&temporary, directory, name) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Ok(ReplaceNote::Changed(current_note(directory, name)?.1));
+                }
+                Err(_) => return Err(write_failed()),
+            }
         }
-        directory
-            .rename(&temporary, directory, name)
-            .map_err(|_| write_failed())?;
         Ok(ReplaceNote::Written)
     })();
 
-    if !matches!(result, Ok(ReplaceNote::Written)) {
-        let _ = directory.remove_file(&temporary);
-    }
+    let _ = directory.remove_file(&temporary);
     result
 }
 
@@ -234,6 +254,17 @@ impl DraftChanges {
         disk: Option<&[u8]>,
     ) -> Result<Source, WorkspaceError> {
         if !self.path.is_valid() || !self.base.is_valid() || self.steps.is_empty() {
+            return Err(WorkspaceError::invalid_request());
+        }
+        self.materialize_for_create(active, disk)
+    }
+
+    pub(super) fn materialize_for_create(
+        &self,
+        active: &ActiveWorkspace,
+        disk: Option<&[u8]>,
+    ) -> Result<Source, WorkspaceError> {
+        if !self.path.is_valid() || !self.base.is_valid() {
             return Err(WorkspaceError::invalid_request());
         }
         let source = match active.source_at(&self.path, &self.base) {
@@ -274,7 +305,7 @@ pub fn save_draft(
     let recovery = recovery::RecoveryCommit::prepare(store, active, &draft.path, &bytes)?;
     if bytes != disk
         && let ReplaceNote::Changed(external) =
-            replace_note(&directory, &name, &disk, &bytes, permissions)?
+            replace_note(&directory, &name, Some((&disk, permissions)), &bytes)?
     {
         return Err(WorkspaceError::conflict(
             active.review(draft.path, &external, source),

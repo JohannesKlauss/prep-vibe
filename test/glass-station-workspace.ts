@@ -11,6 +11,7 @@ import {
 } from "../src/campaign-workspace";
 import { leadingTitle } from "../src/note-document";
 import { pfmMarker } from "../src/note-protection";
+import { generalNoteMarkdown } from "../src/general-note";
 import custodian from "./fixtures/glass-station/NPCs/Relay Custodian.md?raw";
 import portability from "./fixtures/glass-station/Notes/Portability Exercise.md?raw";
 import gallery from "./fixtures/glass-station/Rooms/The Relay Gallery.md?raw";
@@ -75,6 +76,24 @@ export function glassStationWorkspace(
     },
     async recoverDraft() {
       return Result.succeed(undefined);
+    },
+    async createAndLink({ draft, plan }) {
+      if (documents.has(plan.target)) {
+        return Result.fail({ kind: "path-taken", path: plan.target });
+      }
+
+      const saved = await this.saveDraft({
+        ...draft,
+        steps: [...draft.steps, { changes: [plan.linkEdit] }],
+      });
+
+      if (Result.isFailure(saved)) {
+        return saved;
+      }
+
+      documents.set(plan.target, generalNoteMarkdown(plan.title));
+
+      return Result.succeed({ path: plan.target, revision: saved.value.revision });
     },
     async applyConflictChoice() {
       return Result.fail({ kind: "invalid-request", message: "That conflict is unavailable." });

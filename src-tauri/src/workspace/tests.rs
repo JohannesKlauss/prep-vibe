@@ -532,3 +532,66 @@ fn a_legacy_recovery_copy_can_still_be_reviewed_and_kept() {
         "Legacy\nDraft"
     );
 }
+
+#[test]
+fn create_and_link_writes_an_encoded_relative_link_and_a_plain_pfm_note() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir_all(root.join("Sessions")).unwrap();
+    fs::create_dir_all(root.join("NPCs")).unwrap();
+    fs::write(root.join("NPCs/Écho [船] #2?.md"), "# An existing NPC").unwrap();
+    let draft = root.join("Sessions/Draft.md");
+    fs::write(&draft, "\u{feff}🛰 @Écho [船] #2?\r\n").unwrap();
+
+    let state = area.path().join("support/last.json");
+    let store = WorkspaceStore::new(state.clone());
+    let campaign = open_campaign(&store, root.clone()).unwrap();
+    let snapshot = editable_snapshot(
+        &store,
+        campaign.workspace.clone(),
+        NotePath("Sessions/Draft.md".into()),
+    );
+    let request = serde_json::json!({
+        "operationId": Uuid::new_v4().to_string(),
+        "draft": {"workspace": campaign.workspace, "path": snapshot.path, "base": snapshot.revision, "steps": []},
+        "plan": {
+            "target": "Notes/Écho [船] #2?.md",
+            "title": "Écho [船] #2?",
+            "destination": "../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md",
+            "linkEdit": {"fromUtf16": 3, "toUtf16": 16, "insertLf": "[Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)", "lineEndings": []}
+        }
+    });
+    let mut invalid = request.clone();
+    invalid["plan"]["destination"] = serde_json::json!("../NPCs/Elsewhere.md");
+    assert!(matches!(
+        create_and_link(&store, serde_json::from_value(invalid).unwrap()),
+        Err(WorkspaceError::InvalidRequest { .. })
+    ));
+    assert_eq!(
+        fs::read(&draft).unwrap(),
+        "\u{feff}🛰 @Écho [船] #2?\r\n".as_bytes()
+    );
+    assert!(!root.join("Notes").exists());
+    let receipt = create_and_link(&store, serde_json::from_value(request).unwrap()).unwrap();
+    let expected =
+        "\u{feff}🛰 [Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)\r\n";
+    assert_eq!(fs::read(&draft).unwrap(), expected.as_bytes());
+    assert_eq!(
+        fs::read(root.join("Notes/Écho [船] #2?.md")).unwrap(),
+        "<!-- prep-vibe: pfm-v1 -->\n\n# Écho \\[船\\] \\#2?\n\n".as_bytes(),
+    );
+    let reopened = WorkspaceStore::new(state);
+    let restored = restore_campaign(&reopened).unwrap().unwrap();
+    assert!(
+        restored
+            .notes
+            .iter()
+            .any(|note| note.path == receipt.path && note.title == "Écho [船] #2?")
+    );
+    let source = editable_snapshot(
+        &reopened,
+        restored.workspace,
+        NotePath("Sessions/Draft.md".into()),
+    );
+    assert_eq!(source.revision, receipt.revision);
+}

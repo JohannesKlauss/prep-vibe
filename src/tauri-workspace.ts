@@ -12,7 +12,10 @@ import {
   conflictId,
   type WorkspaceError,
   lineEnding,
+  markdownDestination,
   notePath,
+  noteTitle,
+  operationId,
   revision,
   workspaceHandle,
 } from "./campaign-workspace";
@@ -64,16 +67,32 @@ const editStep = v.strictObject({
   ),
 });
 
-const draftRequest = v.strictObject({
+const draftFields = {
   workspace: workspaceHandle,
   path: notePath,
   base: revision,
+};
+
+const draftRequest = v.strictObject({
+  ...draftFields,
   steps: v.pipe(v.array(editStep), v.nonEmpty()),
+});
+
+const createRequest = v.strictObject({
+  operationId,
+  draft: v.strictObject({ ...draftFields, steps: v.array(editStep) }),
+  plan: v.strictObject({
+    target: notePath,
+    title: noteTitle,
+    destination: markdownDestination,
+    linkEdit: rangeEdit,
+  }),
 });
 
 const message = v.pipe(v.string(), v.nonEmpty());
 
 const saveReceipt = v.strictObject({ revision, recoveryWarning: v.optional(message) });
+const createReceipt = v.strictObject({ path: notePath, revision });
 
 const snapshot = v.pipe(
   v.strictObject({
@@ -92,11 +111,14 @@ const draftOpen = v.variant("kind", [
   v.strictObject({ kind: v.literal("needs-review"), conflict }),
 ]);
 
-const conflictResolution = v.strictObject({
-  choice: conflictChoice,
-  snapshot,
-  recoveryWarning: v.optional(message),
-});
+const conflictResolution = v.pipe(
+  v.strictObject({
+    choice: conflictChoice,
+    snapshot: v.nullable(snapshot),
+    recoveryWarning: v.optional(message),
+  }),
+  v.check((receipt) => receipt.snapshot !== null || receipt.choice === "external"),
+);
 
 const conflictError = v.strictObject({ kind: v.literal("conflict"), conflict });
 
@@ -110,6 +132,7 @@ const recoveryError = v.union([
 
 const workspaceError = v.union([
   recoveryError,
+  v.strictObject({ kind: v.literal("path-taken"), path: notePath }),
   v.strictObject({ kind: v.picklist(["folder-unavailable", "note-unavailable"]), message }),
 ]);
 
@@ -121,6 +144,7 @@ const replyEnvelope = v.variant("status", [
 type CommandArgs =
   | v.InferOutput<typeof readRequest>
   | v.InferOutput<typeof conflictRequest>
+  | { request: v.InferOutput<typeof createRequest> }
   | { draft: v.InferOutput<typeof draftRequest> };
 
 type InvokeCommand = (command: string, args?: CommandArgs) => ReturnType<typeof invoke>;
@@ -197,6 +221,30 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
   return {
     openLast: () => open("open_last"),
     chooseAndOpen: () => open("choose_and_open"),
+    async createAndLink(input) {
+      const parsed = v.safeParse(createRequest, input);
+
+      if (!parsed.success) {
+        return Result.fail(invalidReply);
+      }
+
+      const result = await call("create_and_link", createReceipt, { request: parsed.output });
+
+      if (Result.isSuccess(result)) {
+        return result.value.path === input.plan.target ? result : Result.fail(invalidReply);
+      }
+
+      const error = result.error;
+
+      if (
+        (error.kind === "path-taken" && error.path !== input.plan.target) ||
+        (error.kind === "conflict" && error.conflict.path !== input.draft.path)
+      ) {
+        return Result.fail(invalidReply);
+      }
+
+      return result;
+    },
     async saveDraft(input) {
       const parsed = v.safeParse(draftRequest, input);
 
