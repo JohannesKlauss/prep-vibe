@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en" data-variant="inline">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glass Station · Block prototype</title>
+<!-- Throwaway prototype for #74. Three block layouts on the PREP writing surface. -->
+<style>
+:root {
+  color-scheme: dark;
+  --chrome: #1c1b20; --rail: #1e1d23; --canvas: #242329;
+  --elevated: #2d2b33; --ink: #efedf1; --muted: #b5afb9;
+  --divider: #49454f; --hover: #37343e; --selection: #3c3547;
+  --accent: #c6b7d8; --focus: #d2c2e5;
+  --system: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --body: Charter, "Bitstream Charter", Georgia, serif;
+  font: 13px var(--system); background: var(--canvas); color: var(--ink);
+  scrollbar-color: var(--divider) var(--canvas);
+}
+:root[data-theme="daylight"] {
+  color-scheme: light; --chrome: #efecef; --rail: #eeebf0; --canvas: #f7f5f8;
+  --elevated: #fdfbfd; --ink: #2b2730; --muted: #61596a;
+  --divider: #ada5b5; --hover: #e2dfe5; --selection: #e8e0ef;
+  --accent: #655077; --focus: #73598b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, a:focus-visible, [contenteditable]:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 4px;
+}
+::selection { color: var(--ink); background: var(--selection); }
+.topbar {
+  position: sticky; inset-block-start: 0; z-index: 3; min-height: 54px;
+  padding: 8px 20px; display: flex; align-items: center; gap: 12px;
+  justify-content: space-between; background: var(--chrome); border-bottom: 1px solid var(--divider);
+}
+.project { display: flex; align-items: center; gap: 11px; font-weight: 600; }
+.project-name { min-width: 0; overflow-wrap: anywhere; }
+.toolbar { display: flex; align-items: center; gap: 12px; }
+.view-modes { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--divider); border-radius: 7px; }
+.mode, .plain-button {
+  background: transparent; border: 0; border-radius: 4px;
+  min-height: 30px; padding: 4px 10px; white-space: nowrap;
+}
+.mode:hover, .plain-button:hover, .nav-item:hover { background: var(--hover); }
+.mode[aria-pressed=true] { background: var(--selection); font-weight: 600; }
+.workspace { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: calc(100dvh - 54px); }
+.notes {
+  border-inline-end: 1px solid var(--divider); background: var(--rail);
+  padding: 27px 12px 40px; position: sticky; top: 54px; height: calc(100dvh - 54px);
+  overflow: auto;
+}
+.notes h2 { margin: 0 0 16px 9px; font: 600 13px var(--system); }
+.notes h3 { margin: 18px 0 4px 9px; font: 600 11px var(--system); color: var(--muted); }
+.nav-item {
+  display: block; width: 100%; text-align: start; border: 0; border-radius: 5px;
+  background: transparent; padding: 7px 9px; line-height: 1.35;
+}
+.nav-item[aria-current=page] { background: var(--selection); color: var(--ink); }
+main { min-width: 0; padding: 45px 48px 112px; }
+.note { max-width: 620px; margin-inline: auto; overflow-wrap: anywhere; }
+.note-path { margin-block-end: 12px; color: var(--muted); font-size: 12px; }
+h1 {
+  margin: 0 0 27px; font: 500 36px/1.17 "Avenir Next", Avenir, var(--system);
+  letter-spacing: -.032em;
+}
+p, li, dd { font: 18px/1.57 var(--body); }
+p { margin: 0; }
+.block { margin-top: 24px; }
+.block h2 { margin: 0 0 7px; font: 600 18px/1.35 var(--system); letter-spacing: -.012em; }
+.block h3 { margin: 14px 0 5px; font: 600 14px/1.35 var(--system); }
+.block ul { margin: 0; padding: 0 0 0 21px; }
+.block li + li { margin-top: 3px; }
+.section + .section { margin-top: 23px; }
+.caption { color: var(--muted); font: 600 12px/1.4 var(--system); }
+.rich .caption { margin: 0 0 8px; }
+.rich h2 + .caption { margin-block-start: -3px; }
+.rich dl { margin: 0; }
+.rich dt { color: var(--muted); font: 600 13px/1.4 var(--system); }
+.rich dd { margin: 0; }
+.stat dd { font-family: var(--system); font-variant-numeric: tabular-nums; }
+.actions { margin-block-start: 12px; }
+.entry { min-width: 0; }
+.lead { display: block; margin-block-start: 6px; color: var(--muted); }
+.editor-link { color: var(--accent); text-decoration: underline; text-underline-offset: .16em; background: none; border: 0; padding: 0; font: inherit; }
+[contenteditable] { caret-color: var(--focus); cursor: text; }
+[contenteditable]:hover { background: color-mix(in srgb, var(--hover) 55%, transparent); }
+[contenteditable]:focus { background: var(--hover); }
+:root[data-variant=inline] .read-aloud { padding: 13px 15px; background: var(--elevated); border-radius: 6px; }
+:root[data-variant=inline] .rich:not(.read-aloud) { padding: 12px 0; border-block: 1px solid var(--divider); }
+:root[data-variant=inline] .entry { display: grid; grid-template-columns: minmax(87px, 126px) 1fr; gap: 13px; align-items: baseline; }
+:root[data-variant=margin] .rich { display: grid; grid-template-columns: minmax(92px, 126px) 1fr; gap: 16px; padding: 11px 0; border-top: 1px solid var(--divider); }
+:root[data-variant=margin] .rich header { align-self: start; padding-top: 3px; }
+:root[data-variant=margin] .rich h2 { font-size: 15px; }
+:root[data-variant=margin] .rich .caption { margin-bottom: 5px; }
+:root[data-variant=margin] .entry { display: grid; grid-template-columns: minmax(74px, .7fr) 1fr; gap: 12px; align-items: baseline; }
+:root[data-variant=cards] .rich { background: var(--elevated); border: 1px solid var(--divider); border-radius: 8px; }
+:root[data-variant=cards] .rich header { padding: 10px 15px 8px; border-bottom: 1px solid var(--divider); display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+:root[data-variant=cards] .rich header h2, :root[data-variant=cards] .rich header .caption { margin: 0; }
+:root[data-variant=cards] .rich .body { padding: 12px 15px; }
+:root[data-variant=cards] .rich dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 9px 16px; }
+:root[data-variant=cards] .rich .entry dt { margin-bottom: 4px; }
+.source {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0;
+  font: 14px/1.6 "SF Mono", Menlo, monospace; color: var(--ink);
+  caret-color: var(--focus);
+}
+.switcher {
+  position: fixed; right: 0; bottom: 14px; left: 0; width: max-content;
+  max-width: calc(100% - 24px); margin-inline: auto; z-index: 2;
+  padding: 4px; border: 1px solid var(--divider); border-radius: 8px;
+  box-shadow: 0 7px 20px #0004; background: var(--chrome);
+  display: flex; align-items: center; gap: 4px;
+}
+.switcher output { min-width: 151px; padding: 0 4px; text-align: center; }
+.switcher .plain-button { font-weight: 600; }
+.notes-toggle { display: none; }
+@media (max-width: 1060px) { .workspace { grid-template-columns: 200px minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .workspace { display: block; }
+  .notes-toggle { display: inline-block; }
+  .notes {
+    position: fixed; inset: 54px auto 0 0; z-index: 2; width: 210px;
+    box-shadow: 9px 0 20px #0004;
+  }
+  .notes:not([data-open]) { display: none; }
+  main { padding-inline: 32px; }
+}
+@media (max-width: 490px) {
+  .topbar { padding: 7px 10px; gap: 5px; }
+  .project { gap: 4px; }
+  .project-name { display: none; }
+  .toolbar { gap: 2px; }
+  .mode, .plain-button { padding-inline: 7px; }
+  main { padding: 29px 16px 95px; }
+  h1 { font-size: 30px; margin-bottom: 20px; }
+  :root[data-variant=margin] .rich { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  :root[data-variant=margin] .rich header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  :root[data-variant=margin] .rich header .caption, :root[data-variant=margin] .rich header h2 { margin: 0; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="project">
+    <button class="plain-button notes-toggle" id="notes-toggle" aria-expanded="false" aria-controls="notes">Notes</button>
+    <span class="project-name">Glass Station</span>
+  </div>
+  <div class="toolbar">
+    <div class="view-modes" role="group" aria-label="Note view">
+      <button class="mode" data-mode="edit" aria-pressed="false">Edit</button>
+      <button class="mode" data-mode="read" aria-pressed="true">Read</button>
+      <button class="mode" data-mode="markdown" aria-pressed="false">Markdown</button>
+    </div>
+    <button class="plain-button" id="theme">Daylight</button>
+  </div>
+</header>
+<div class="workspace">
+  <nav class="notes" id="notes" aria-label="Campaign notes">
+    <h2>Campaign notes</h2>
+    <h3>Sessions</h3>
+    <button class="nav-item" data-note="session" aria-current="page">Signal Under Glass</button>
+    <h3>NPCs</h3>
+    <button class="nav-item" data-note="npc">Relay Custodian</button>
+    <h3>Rooms</h3>
+    <button class="nav-item" data-note="room">The Relay Gallery</button>
+    <h3>Reference</h3>
+    <button class="nav-item" data-note="catalog">Block catalog</button>
+  </nav>
+  <main>
+    <article class="note" id="note"></article>
+  </main>
+</div>
+<nav class="switcher" aria-label="Prototype layout comparison">
+  <button class="plain-button" id="previous" type="button" aria-label="Previous layout">Prev</button>
+  <output id="layout" aria-live="polite"></output>
+  <button class="plain-button" id="next" type="button" aria-label="Next layout">Next</button>
+</nav>
+<script>
+const plain = (title, items) => ({ kind: 'plain', title, items, list: items.length > 1 });
+const readAloud = (title, text) => ({ kind: 'read-aloud', title, text });
+const infoBox = (title, entries) => ({ kind: 'info', title, entries });
+const sheet = () => ({
+  kind: 'stat', title: 'Relay Custodian', entries: [['Combat', '45'], ['Instinct', '65'], ['Hits', '2']],
+  actions: ['Offer the crew access if they agree to witness the last broadcast.', 'Seal the gallery if they try to remove the relay.'],
+});
+const wants = () => plain('Wants and requests', [
+  'Wants someone to witness the last broadcast.',
+  'Asks the crew to leave the relay powered until the message is sent.',
+]);
+const stance = () => plain('Faction stance', ['Distrusts Station Command. Still honors the promises it made to the old crew.']);
+const clue = () => plain('Clue', ['The access log records the archive door opening one minute in the future.']);
+const loot = () => plain('Loot', ['1 brass maintenance key', '2 unused signal cells']);
+const lore = () => plain('Lore', ['The station used the gallery to monitor distress calls from ships passing out of relay range.']);
+const opening = () => readAloud('Entering the gallery', 'Blue status lamps flicker in the observation glass. The clock stops at 03:17. From the speaker, a voice starts reading your names.');
+const access = () => infoBox('Gallery access', [['Deck', '02'], ['Exit', 'Service corridor'], ['Power', 'Emergency only']]);
+const notes = {
+  session: { title: 'Signal Under Glass', path: 'Sessions', intro: 'When the signal goes quiet, the voice comes through the observation glass.', links: [['room', 'The Relay Gallery'], ['npc', 'Relay Custodian']], blocks: [opening(), clue(), sheet(), loot()] },
+  npc: { title: 'Relay Custodian', path: 'NPCs', intro: 'A station caretaker that calls visitors by the names of former crew members.', links: [['room', 'The Relay Gallery']], blocks: [wants(), stance(), sheet(), lore()] },
+  room: { title: 'The Relay Gallery', path: 'Rooms', intro: 'The observation room on Deck 02 looks down into the dead antenna bay.', links: [['npc', 'Relay Custodian']], blocks: [opening(), access(), clue(), loot(), lore()] },
+  catalog: { title: 'Block catalog', path: 'Reference', blocks: [opening(), wants(), stance(), clue(), loot(), sheet(), lore(), access()] },
+};
+const layouts = [
+  { id: 'inline', title: 'A · Inline' },
+  { id: 'margin', title: 'B · Margin labels' },
+  { id: 'cards', title: 'C · Reference cards' },
+];
+const url = new URL(location.href);
+const findLayout = (id) => Math.max(0, layouts.findIndex((entry) => entry.id === id));
+let variant = findLayout(url.searchParams.get('variant'));
+let current = Object.hasOwn(notes, url.searchParams.get('note')) ? url.searchParams.get('note') : 'session';
+let mode = 'read';
+const root = document.documentElement;
+const article = document.querySelector('#note');
+const rail = document.querySelector('#notes');
+const railButton = document.querySelector('#notes-toggle');
+const editableSelector = 'input, textarea, select, [contenteditable]';
+
+function node(tag, className = '', value) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (value !== undefined) element.textContent = value;
+  return element;
+}
+
+function textField(tag, value, update, label) {
+  const element = node(tag, '', value);
+  if (mode === 'edit') {
+    element.contentEditable = 'plaintext-only';
+    element.setAttribute('role', 'textbox');
+    element.setAttribute('aria-label', label);
+    element.setAttribute('aria-multiline', 'true');
+    element.addEventListener('input', () => update(element.innerText));
+  }
+  return element;
+}
+
+function itemContent(block, items, target, label, list = true) {
+  const group = list ? node('ul') : target;
+  items.forEach((value, index) => {
+    const field = textField(list ? 'span' : 'p', value, (text) => { items[index] = text; }, label + ' ' + (index + 1));
+    if (list) {
+      const row = node('li');
+      row.append(field);
+      group.append(row);
+    } else {
+      target.append(field);
+    }
+  });
+  if (list) target.append(group);
+}
+
+function showBlock(block) {
+  const section = node('section', block.kind === 'plain' ? 'block section' : 'block rich ' + block.kind);
+  section.dataset.kind = block.kind;
+  if (block.kind === 'plain') {
+    section.append(node('h2', '', block.title));
+    itemContent(block, block.items, section, block.title, block.list);
+    return section;
+  }
+  const header = node('header');
+  const label = { 'read-aloud': 'Read aloud', stat: 'Stat sheet', info: 'Info box' }[block.kind];
+  header.append(node('h2', '', block.title), node('p', 'caption', label));
+  const body = node('div', 'body');
+  if (block.kind === 'read-aloud') {
+    body.append(textField('p', block.text, (text) => { block.text = text; }, 'Read aloud text'));
+  } else {
+    const fields = node('dl');
+    block.entries.forEach(([key, value], index) => {
+      const row = node('div', 'entry');
+      row.append(node('dt', '', key), textField('dd', value, (text) => { block.entries[index][1] = text; }, key));
+      fields.append(row);
+    });
+    body.append(fields);
+    if (block.actions) {
+      const actions = node('div', 'actions');
+      actions.append(node('h3', '', 'Actions'));
+      itemContent(block, block.actions, actions, 'Action');
+      body.append(actions);
+    }
+  }
+  section.append(header, body);
+  return section;
+}
+
+function markdownFor(note) {
+  const sections = ['# ' + note.title];
+  if (note.intro) sections.push(note.intro);
+  if (note.links) {
+    const locations = { room: '../Rooms/The%20Relay%20Gallery.md', npc: '../NPCs/Relay%20Custodian.md' };
+    sections.push(note.links.map(([key, text]) => '[' + text + '](<' + locations[key] + '>)').join(' · '));
+  }
+  for (const block of note.blocks) {
+    if (block.kind === 'plain') {
+      sections.push('## ' + block.title + '\n\n' + block.items.map((text) => (block.list ? '- ' : '') + text).join('\n'));
+      continue;
+    }
+    const name = { 'read-aloud': 'ReadAloud', stat: 'StatSheet', info: 'InfoBox' }[block.kind];
+    const content = block.entries ? block.entries.map(([key, value]) => '- *' + key + ':* ' + value).join('\n') : block.text;
+    const actions = block.actions ? '\n\n### Actions\n\n' + block.actions.map((text) => '- ' + text).join('\n') : '';
+    sections.push(':::' + name + '[' + block.title + ']\n\n' + content + actions + '\n\n:::');
+  }
+  return sections.join('\n\n');
+}
+
+function renderNote() {
+  const note = notes[current];
+  article.replaceChildren(node('div', 'note-path', note.path), node('h1', '', note.title));
+  if (mode === 'markdown') {
+    article.append(node('pre', 'source', markdownFor(note)));
+    return;
+  }
+  if (note.intro) article.append(textField('p', note.intro, (text) => { note.intro = text; }, 'Opening'));
+  if (note.links) {
+    const links = node('p', 'lead');
+    note.links.forEach(([key, title], index) => {
+      if (index) links.append(' · ');
+      const link = node('button', 'editor-link', title);
+      link.addEventListener('click', () => selectNote(key));
+      links.append(link);
+    });
+    article.append(links);
+  }
+  article.append(...note.blocks.map(showBlock));
+}
+
+function syncUrl() {
+  url.searchParams.set('note', current);
+  url.searchParams.set('variant', layouts[variant].id);
+  history.replaceState(null, '', url.href);
+}
+
+function selectNote(key) {
+  current = key;
+  document.querySelectorAll('[data-note]').forEach((button) => {
+    if (button.dataset.note === key) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
+  rail.removeAttribute('data-open');
+  railButton.setAttribute('aria-expanded', 'false');
+  syncUrl();
+  renderNote();
+  window.scrollTo(0, 0);
+}
+
+function switchLayout(delta) {
+  variant = (variant + delta + layouts.length) % layouts.length;
+  root.dataset.variant = layouts[variant].id;
+  document.querySelector('#layout').textContent = layouts[variant].title;
+  syncUrl();
+}
+
+document.querySelectorAll('[data-note]').forEach((button) => button.addEventListener('click', () => selectNote(button.dataset.note)));
+document.querySelectorAll('[data-mode]').forEach((button) => button.addEventListener('click', () => {
+  mode = button.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach((entry) => entry.setAttribute('aria-pressed', String(entry.dataset.mode === mode)));
+  renderNote();
+}));
+document.querySelector('#theme').addEventListener('click', (event) => {
+  const daylight = root.dataset.theme === 'daylight';
+  root.dataset.theme = daylight ? 'dark' : 'daylight';
+  event.currentTarget.textContent = daylight ? 'Daylight' : 'Dark';
+});
+railButton.addEventListener('click', () => {
+  const open = rail.toggleAttribute('data-open');
+  railButton.setAttribute('aria-expanded', String(open));
+});
+document.querySelector('#next').addEventListener('click', () => switchLayout(1));
+document.querySelector('#previous').addEventListener('click', () => switchLayout(-1));
+document.addEventListener('keydown', (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest(editableSelector)) return;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    switchLayout(event.key === 'ArrowLeft' ? -1 : 1);
+  }
+});
+switchLayout(0);
+selectNote(current);
+</script>
+</body>
+</html>
