@@ -538,7 +538,8 @@ describe("PFM reading and import in WKWebView", () => {
   it("follows an escaped destination and leaves a missing link in the draft", async () => {
     const draft = $("button=Signal Under Glass");
     await draft.click();
-    await expect($(".cm-content")).toBeDisplayed();
+    await expect(draft).toHaveAttribute("aria-current", "true");
+    await expect($(".cm-line=Signal Under Glass")).toBeDisplayed();
 
     const missing = "The station is quiet. Missing log.";
     await selectLines(missing, missing.indexOf("Missing log") + 2);
@@ -647,7 +648,9 @@ describe("PFM reading and import in WKWebView", () => {
     await expect(preview).not.toHaveText(expect.stringContaining("Obsidian-only comment"));
     await expectBytes(note, original);
 
-    await $("button=Draft Fidelity").click();
+    const draft = $("button=Draft Fidelity");
+    await draft.click();
+    await expect(draft).toHaveAttribute("aria-current", "true");
     await expectBytes(note, original);
     await $("button=Portability Exercise").click();
     await $("button=Import Obsidian Markdown").click();
