@@ -13,3 +13,7 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
 Edit the "Label in our tracker" column to match whatever vocabulary you actually use.
+
+## Design readiness
+
+`needs-design` is a repository label for code issues that need a design or owner approval of the current `Design vN` before implementation. `/to-spec` and `/to-tickets` use it on GitHub until the current design is approved. A code issue can receive `ready-for-agent` once its design is approved and all blockers are resolved.

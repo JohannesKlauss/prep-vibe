@@ -18,7 +18,9 @@ Check with the user that these seams match their expectations.
 
 3. Write the spec using the template below, then publish it to the project issue tracker. For a planning spec that will be split into tickets, capture the agreed shared contracts, invariants, and effect ownership in Implementation Decisions so `/to-tickets` can carry them into each affected slice. If the spec is itself a code issue, put the concrete design in its body under `Design vN`. Record any unresolved design decisions in the issue.
 
-4. Apply `ready-for-agent` to a code issue only when the owner has approved the current `Design vN` in a comment on that issue and all blockers are resolved. Keep the design, approval, and implementation handoff on that issue. Link to fixed revisions of referenced design documents. If approved behavior, interfaces, invariants, effects, recovery, or acceptance criteria need to change, explain the change on the issue, update the version, and pause the affected work until the owner approves the new revision. Planning-only specs use the normal `ready-for-agent` label. [Approved workflow](https://github.com/JohannesKlauss/prep-vibe/issues/41#issuecomment-7381801811)
+4. On GitHub, publish a code issue with `needs-design` if its design is missing or the current `Design vN` still needs the owner's approval. Remove `needs-design` once the owner approves the current design in a comment on the issue. Apply `ready-for-agent` only when this approval is recorded and all blockers are resolved. Keep the design, approval, and implementation handoff on that issue. Link to fixed revisions of referenced design documents.
+
+   If approved behavior, interfaces, invariants, effects, recovery, or acceptance criteria need to change, explain the change on the issue, update the version, and pause the affected work until the owner approves the new revision. On GitHub, add `needs-design` and remove `ready-for-agent` if present while the new revision awaits approval. Planning-only specs use the normal `ready-for-agent` label. [Approved workflow](https://github.com/JohannesKlauss/prep-vibe/issues/41#issuecomment-7381801811)
 
 <spec-template>
 
