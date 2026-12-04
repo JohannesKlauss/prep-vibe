@@ -28,11 +28,13 @@ const pfmProjection = StateField.define<PfmProjection>({
     return projectPfm(state.sliceDoc(), requiredContext(state));
   },
   update(value, tr) {
-    return tr.docChanged ? projectPfm(tr.newDoc.toString(), requiredContext(tr.state)) : value;
+    return tr.docChanged || tr.startState.facet(noteContext) !== tr.state.facet(noteContext)
+      ? projectPfm(tr.newDoc.toString(), requiredContext(tr.state))
+      : value;
   },
 });
 
-const noteContext = Facet.define<NoteContext, NoteContext | undefined>({
+export const noteContext = Facet.define<NoteContext, NoteContext | undefined>({
   combine: (values) => values[0],
 });
 
@@ -369,7 +371,7 @@ function directiveVisibilityChanged(tr: Transaction) {
   );
 }
 
-export function formattedNote(context: NoteContext, fallbackTitle: string | undefined) {
+export function formattedNote(fallbackTitle: string | undefined) {
   const projection = StateField.define<DecorationSet>({
     create: (state) => formattedDecorations(state, fallbackTitle),
     update(value, tr) {
@@ -381,7 +383,6 @@ export function formattedNote(context: NoteContext, fallbackTitle: string | unde
   });
 
   return [
-    noteContext.of(context),
     pfmProjection,
     protection,
     projection,

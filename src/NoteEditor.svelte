@@ -1,23 +1,33 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { EditStep, Snapshot } from "./campaign-workspace";
+  import type { CreatePlan, EditStep, Snapshot } from "./campaign-workspace";
   import type { NoteContext } from "./pfm";
   import type { EditorMenuAction } from "./editor-menu";
-  import { mountNoteEditor } from "./note-editor";
+  import { mountNoteEditor, type CreatedLink } from "./note-editor";
 
   type Props = {
     snapshot: Snapshot;
     context: NoteContext;
     title: string | undefined;
     onEdit: (step: EditStep) => void;
+    onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onCompositionSettled: () => void;
     canEdit: () => boolean;
   };
 
-  let { snapshot, context, title, onEdit, onBlockedEdit, onCompositionSettled, canEdit }: Props =
-    $props();
+  let {
+    snapshot,
+    context,
+    title,
+    onEdit,
+    onCreate,
+    onBlockedEdit,
+    onCompositionSettled,
+    canEdit,
+  }: Props = $props();
 
+  const id = $props.id();
   let host: HTMLDivElement;
   let editor: ReturnType<typeof mountNoteEditor> | undefined;
 
@@ -37,9 +47,14 @@
     return editor?.isComposing() ?? false;
   }
 
+  export function isCreating() {
+    return editor?.isCreating() ?? false;
+  }
+
   onMount(() => {
-    editor = mountNoteEditor(host, snapshot, context, title, {
+    editor = mountNoteEditor(host, id, snapshot, context, title, {
       onEdit,
+      onCreate,
       onBlockedEdit,
       onCompositionSettled,
       canEdit,

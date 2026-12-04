@@ -23,12 +23,33 @@ export const workspaceHandle = v.pipe(v.string(), v.uuid(), v.brand("WorkspaceHa
 export const revision = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/), v.brand("Revision"));
 export const conflictId = v.pipe(v.string(), v.uuid());
 export const conflictChoice = v.picklist(["external", "prep-vibe"]);
+export const generalNotesDirectory = v.pipe(v.string(), v.regex(/^notes$/i));
+export const operationId = v.pipe(v.string(), v.uuid());
+
+export const noteTitle = v.pipe(
+  v.string(),
+  v.check(
+    (title) =>
+      title === title.trim() &&
+      title.length > 0 &&
+      !title.startsWith(".") &&
+      !/[\\/\p{Cc}\uD800-\uDFFF]/u.test(title),
+  ),
+  v.brand("NoteTitle"),
+);
+
+export const markdownDestination = v.pipe(
+  v.string(),
+  v.regex(/^(?:\.\.\/)*(?:[\w.~/-]|%[\dA-F]{2})+\.md$/),
+  v.brand("MarkdownDestination"),
+);
 
 export const conflict = v.strictObject({
   id: conflictId,
   path: notePath,
   externalMarkdown: v.string(),
   draftMarkdown: v.string(),
+  externalState: v.optional(v.picklist(["missing", "unavailable"])),
 });
 
 export type Conflict = v.InferOutput<typeof conflict>;
@@ -47,7 +68,11 @@ export type LineEnding = v.InferOutput<typeof lineEnding>;
 
 export type NoteEntry = { path: NotePath; title: string };
 
-export type Campaign = { workspace: WorkspaceHandle; notes: readonly NoteEntry[] };
+export type Campaign = {
+  workspace: WorkspaceHandle;
+  notes: readonly NoteEntry[];
+  generalNotesDirectory?: string;
+};
 
 export type Snapshot = {
   path: NotePath;
@@ -78,9 +103,20 @@ export type DraftChanges = {
 
 export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
 
+export type CreatePlan = {
+  target: NotePath;
+  title: v.InferOutput<typeof noteTitle>;
+  destination: v.InferOutput<typeof markdownDestination>;
+  linkEdit: RangeEdit;
+};
+
+export type CreateRequest = { operationId: string; draft: DraftChanges; plan: CreatePlan };
+
+export type CreateReceipt = { path: NotePath; revision: Revision };
+
 export type ConflictResolution = {
   choice: ConflictChoice;
-  snapshot: Snapshot;
+  snapshot: Snapshot | null;
   recoveryWarning?: string;
 };
 
@@ -92,6 +128,7 @@ export type ConflictChoiceError = RecoveryError | { kind: "unconfirmed"; message
 
 export type WorkspaceError =
   | RecoveryError
+  | { kind: "path-taken"; path: NotePath }
   | { kind: "folder-unavailable" | "note-unavailable"; message: string };
 
 export type SaveOutcome = Result.Result<SaveReceipt, WorkspaceError>;
@@ -104,6 +141,7 @@ export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
+  createAndLink(input: CreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
   recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
   applyConflictChoice(
     workspace: WorkspaceHandle,

@@ -16,8 +16,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod create;
 mod draft;
 mod recovery;
+#[cfg(feature = "native-test")]
+pub use create::{CreateCheckpoint, create_with_checkpoint};
+pub use create::{CreateReceipt, CreateRequest, create_and_link};
 pub use draft::{DraftChanges, SaveReceipt, save_draft};
 use recovery::{Conflict, PendingConflict};
 pub use recovery::{
@@ -93,6 +97,8 @@ pub struct NoteEntry {
 pub struct Campaign {
     workspace: WorkspaceHandle,
     notes: Vec<NoteEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    general_notes_directory: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -143,6 +149,7 @@ pub enum WorkspaceError {
     InvalidRequest { message: &'static str },
     RecoveryNeeded { message: &'static str },
     Conflict { conflict: Conflict },
+    PathTaken { path: NotePath },
     WriteFailed { message: &'static str },
 }
 
@@ -180,6 +187,7 @@ struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
     recovery_key: String,
+    general_notes_directory: String,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     conflicts: HashMap<NotePath, PendingConflict>,
     last_resolution: Option<(ConflictId, ConflictResolution)>,
@@ -235,14 +243,14 @@ pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, Work
     };
     let root =
         serde_json::from_slice::<PathBuf>(&bytes).map_err(|_| WorkspaceError::recovery_needed())?;
-    let (new_workspace, campaign) = load_campaign(&root)?;
+    let (new_workspace, campaign) = load_campaign(store, &root)?;
     *active = Some(new_workspace);
     Ok(Some(campaign))
 }
 
 pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, WorkspaceError> {
     let mut active = store.active()?;
-    let (new_workspace, campaign) = load_campaign(&root)?;
+    let (new_workspace, campaign) = load_campaign(store, &root)?;
     let dir = store
         .last_file
         .parent()
@@ -262,7 +270,10 @@ pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, 
     Ok(campaign)
 }
 
-fn load_campaign(root: &Path) -> Result<(ActiveWorkspace, Campaign), WorkspaceError> {
+fn load_campaign(
+    store: &WorkspaceStore,
+    root: &Path,
+) -> Result<(ActiveWorkspace, Campaign), WorkspaceError> {
     if !root.is_absolute() {
         return Err(WorkspaceError::folder_unavailable());
     }
@@ -271,28 +282,32 @@ fn load_campaign(root: &Path) -> Result<(ActiveWorkspace, Campaign), WorkspaceEr
     let recovery_key = digest(canonical.as_os_str().as_encoded_bytes());
     let root = Dir::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|_| WorkspaceError::folder_unavailable())?;
+    let handle = WorkspaceHandle::new();
+    let active = ActiveWorkspace {
+        handle: handle.clone(),
+        general_notes_directory: create::general_notes_directory(&root),
+        root,
+        recovery_key,
+        sources: HashMap::new(),
+        conflicts: HashMap::new(),
+        last_resolution: None,
+    };
+    create::resume_on_open(store, &active)?;
+
     let mut notes = Vec::new();
-    scan_notes(&root, Path::new("."), &mut notes)
+    scan_notes(&active.root, Path::new("."), &mut notes)
         .map_err(|_| WorkspaceError::folder_unavailable())?;
+    recovery::include_unavailable_create_drafts(store, &active, &mut notes)?;
     notes.sort_by(|left, right| left.path.0.cmp(&right.path.0));
 
-    let handle = WorkspaceHandle::new();
     let campaign = Campaign {
         workspace: handle.clone(),
         notes,
+        general_notes_directory: (active.general_notes_directory != "Notes")
+            .then(|| active.general_notes_directory.clone()),
     };
 
-    Ok((
-        ActiveWorkspace {
-            handle,
-            root,
-            recovery_key,
-            sources: HashMap::new(),
-            conflicts: HashMap::new(),
-            last_resolution: None,
-        },
-        campaign,
-    ))
+    Ok((active, campaign))
 }
 
 fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
@@ -482,12 +497,12 @@ pub fn open_draft(
         .as_mut()
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    let bytes =
-        read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
-    if let Some(conflict) = recovery::review_recovery(store, active, &path, &bytes)? {
+    let bytes = read_markdown(&active.root, &path).ok();
+    if let Some(conflict) = recovery::review_recovery(store, active, &path, bytes.as_deref())? {
         return Ok(DraftOpen::NeedsReview { conflict });
     }
 
+    let bytes = bytes.ok_or_else(WorkspaceError::note_unavailable)?;
     let revision = Revision::of(&bytes);
     let source = active
         .source_at(&path, &revision)

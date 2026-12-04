@@ -17,6 +17,7 @@
     type CampaignWorkspace,
     type Conflict,
     type ConflictChoice,
+    type CreatePlan,
     type DraftChanges,
     type EditStep,
     type NotePath,
@@ -66,6 +67,7 @@
   let folderError = $state("");
   let noteError = $state("");
   let saveError = $state("");
+  let createError = $state("");
   let savingAgain = $state(false);
   let review = $state<ConflictReview>();
   let deferredConflict: Conflict | undefined;
@@ -101,6 +103,7 @@
     importNotices = [];
     draft = undefined;
     saveError = "";
+    createError = "";
     recoveryWarning = "";
     noteError = "";
     blockedMessage = "";
@@ -125,6 +128,12 @@
   }
 
   async function flushBeforeLeaving() {
+    if (editor?.isCreating()) {
+      blockedMessage = "Wait for the new note to finish.";
+
+      return false;
+    }
+
     if (editor?.isComposing()) {
       blockedMessage = "Finish composing text before leaving this note.";
 
@@ -139,11 +148,44 @@
       return false;
     }
 
-    return saved !== false;
+    return saved !== false && !editor?.isCreating();
   }
 
   function errorMessage(error: WorkspaceError) {
-    return error.kind === "conflict" ? "This note changed outside Prep Vibe." : error.message;
+    switch (error.kind) {
+      case "conflict":
+        return "This note changed outside Prep Vibe.";
+      case "path-taken":
+        return `“${error.path}” already exists. Edit the title to try again.`;
+      default:
+        return error.message;
+    }
+  }
+
+  async function onCreateGeneralNote(plan: CreatePlan) {
+    if (!draft || !campaign || !snapshot || opening || closing || review || closeBlocked) {
+      return;
+    }
+
+    createError = "";
+    const result = await draft.createAndLink(plan);
+
+    if (Result.isFailure(result)) {
+      if (result.error.kind !== "conflict") {
+        createError = errorMessage(result.error);
+      }
+
+      return;
+    }
+
+    campaign = {
+      ...campaign,
+      notes: [...campaign.notes, { path: result.value.path, title: plan.title }],
+    };
+    blockedMessage = "";
+    recoveryWarning = "";
+
+    return { plan, context: { campaign, path: snapshot.path } };
   }
 
   function showDeferredConflict() {
@@ -156,7 +198,7 @@
   function handleSaveStatus(status: DraftStatus) {
     const error = status.kind === "failed" ? status.error : undefined;
     deferredConflict = error?.kind === "conflict" ? error.conflict : undefined;
-    saveError = error && error.kind !== "conflict" ? error.message : "";
+    saveError = error && error.kind !== "conflict" ? errorMessage(error) : "";
 
     if (status.kind === "saved") {
       recoveryWarning = status.recoveryWarning ?? "";
@@ -247,7 +289,7 @@
       const resolution = outcome.value;
       const accepted = resolution.snapshot;
 
-      if (accepted.path !== conflict.path) {
+      if (accepted && accepted.path !== conflict.path) {
         review = {
           kind: "ready",
           conflict,
@@ -258,7 +300,18 @@
         return;
       }
 
-      if (resolution.choice === "prep-vibe" && origin === "live" && draft) {
+      if (!accepted) {
+        campaign = {
+          ...campaign,
+          notes: campaign.notes.filter((note) => note.path !== conflict.path),
+        };
+
+        if (snapshot?.path === conflict.path) {
+          snapshot = undefined;
+          draft = undefined;
+          readingDocument = undefined;
+        }
+      } else if (resolution.choice === "prep-vibe" && origin === "live" && draft) {
         draft.accept(accepted.revision);
         readingDocument = undefined;
       } else if (detectNoteFormat(accepted.markdownLf) === "marked-pfm") {
@@ -285,6 +338,8 @@
 
       if (formatChoice) {
         formatHeading?.focus();
+      } else if (!snapshot) {
+        documentPane.focus();
       } else {
         editor?.focus();
       }
@@ -309,6 +364,12 @@
 
   async function closeApp(discard = false) {
     if (opening || closing || choosing || !requestExit || (closeBlocked && !discard)) {
+      return;
+    }
+
+    if (editor?.isCreating()) {
+      blockedMessage = "Wait for the new note to finish.";
+
       return;
     }
 
@@ -411,12 +472,15 @@
     importError = "";
     importNotices = prepared.value.notices;
     recoveryWarning = "";
+    createError = "";
 
     return true;
   }
 
   async function toggleReading() {
-    if (readingDocument) {
+    if (editor?.isCreating()) {
+      blockedMessage = "Wait for the new note to finish.";
+    } else if (readingDocument) {
       readingDocument = undefined;
       await tick();
       editor?.focus();
@@ -702,6 +766,7 @@
                     context={noteContext}
                     {title}
                     onEdit={appendEdit}
+                    onCreate={onCreateGeneralNote}
                     onBlockedEdit={() => {
                       blockedMessage =
                         "This edit would change hidden metadata. Edit that text in the Markdown file.";
@@ -730,6 +795,11 @@
     {#if recoveryWarning}
       <div class="notices save-notice">
         <p class="notice" role="status">{recoveryWarning}</p>
+      </div>
+    {/if}
+    {#if createError}
+      <div class="notices save-notice">
+        <p class="notice" role="alert">{createError}</p>
       </div>
     {/if}
     {#if saveError}

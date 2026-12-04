@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { notePath, workspaceHandle } from "./campaign-workspace";
 import { planFormatting, planPaste } from "./editor-commands";
 import { editorLineEndings, suppliedEndings } from "./editor-line-endings";
-import { formattedNote } from "./editor-projection";
+import { formattedNote, noteContext } from "./editor-projection";
 
 const context = {
   campaign: {
@@ -21,7 +21,8 @@ function editorState(doc: string, anchor: number, head = anchor) {
     doc,
     selection: { anchor, head },
     extensions: [
-      formattedNote(context, undefined),
+      noteContext.of(context),
+      formattedNote(undefined),
       editorLineEndings(Array.from(doc.matchAll(/\n/g), () => "lf")),
     ],
   });

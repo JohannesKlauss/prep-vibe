@@ -67,7 +67,7 @@ export function resolveNoteLink(context: NoteContext, destination: string): Note
   const rawPath = hash < 0 ? destination : destination.slice(0, hash);
   const fragment = hash < 0 ? "" : destination.slice(hash + 1);
 
-  if (/%(?:2f|5c)/i.test(rawPath)) {
+  if (/%(?:2f|5c)|[:?]/i.test(rawPath)) {
     return inert;
   }
 
@@ -79,7 +79,7 @@ export function resolveNoteLink(context: NoteContext, destination: string): Note
     return inert;
   }
 
-  if (/^\s|^\/|[\\:?\p{Cc}]/u.test(decoded) || (decoded === "" && hash < 0)) {
+  if (/^\s|^\/|[\\\p{Cc}]/u.test(decoded) || (decoded === "" && hash < 0)) {
     return inert;
   }
 
@@ -100,7 +100,10 @@ export function resolveNoteLink(context: NoteContext, destination: string): Note
   }
 
   const path = parts.join("/");
-  const entry = context.campaign.notes.find((note) => note.path === path);
+
+  const entry =
+    context.campaign.notes.find((note) => note.path === path) ??
+    context.campaign.notes.find((note) => note.path.normalize() === path.normalize());
 
   return entry ? { kind: "campaign-note", path: entry.path, fragment } : inert;
 }

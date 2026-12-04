@@ -574,3 +574,110 @@ export const FormatReversedSelection: Story = {
     await expect(getSelection()?.direction).toBe("backward");
   },
 };
+
+const createWorkspace = glassStationWorkspace();
+let finishCreate: (() => void) | undefined;
+
+export const CreateGeneralNoteWithKeyboard: Story = {
+  args: {
+    workspace: {
+      ...createWorkspace,
+      createAndLink: fn(async (request) => {
+        await new Promise<void>((resolve) => {
+          finishCreate = resolve;
+        });
+
+        return createWorkspace.createAndLink(request);
+      }),
+    },
+  },
+  beforeEach: () => setViewport(700, 500),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Notes rail" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = canvas.getByRole("main").querySelector(".cm-scroller");
+
+    if (!scroller) {
+      throw new Error("Missing editor scroller.");
+    }
+
+    scroller.scrollTop = scroller.scrollHeight;
+    await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+
+    const lastLine = await waitFor(() => {
+      const line = Array.from(editor.querySelectorAll(".cm-line")).findLast((line) =>
+        line.textContent?.includes("Ask who recorded the transmission."),
+      );
+
+      if (!line) {
+        throw new Error("The end of the draft is still rendering.");
+      }
+
+      return line;
+    });
+
+    await userEvent.click(lastLine);
+    await userEvent.keyboard("{End} @Voice Archive");
+    const picker = await canvas.findByRole("listbox", { name: "Create a note" });
+    const option = canvas.getByRole("option", { name: "Create “Voice Archive” as General note" });
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await expect(editor).toHaveAttribute("aria-activedescendant", option.id);
+
+    await waitFor(async () => {
+      const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
+      const bounds = scroller.getBoundingClientRect();
+      const surface = picker.closest(".general-note-picker")?.getBoundingClientRect();
+
+      if (!caret || !surface) {
+        throw new Error("Missing editor caret or picker.");
+      }
+
+      await expect(surface.left).toBeGreaterThanOrEqual(bounds.left);
+      await expect(surface.right).toBeLessThanOrEqual(bounds.right);
+      await expect(surface.top).toBeGreaterThanOrEqual(bounds.top);
+      await expect(surface.bottom).toBeLessThanOrEqual(bounds.bottom);
+      await expect(
+        Math.min(Math.abs(surface.top - caret.bottom), Math.abs(surface.bottom - caret.top)),
+      ).toBeLessThan(12);
+    });
+
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await expect(editor).toHaveFocus();
+    await expect(editor).toHaveTextContent("@Voice Archive");
+
+    await userEvent.keyboard(" and @Crew Archive{ArrowDown}{Enter}");
+    await waitFor(() => expect(args.workspace.createAndLink).toHaveBeenCalledOnce());
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(editor).toHaveTextContent("@Crew Archive");
+    await userEvent.keyboard(" continues");
+    finishCreate?.();
+    await waitFor(() =>
+      expect(editor).toHaveTextContent("@Voice Archive and Crew Archive continues"),
+    );
+    await expect(editor).toHaveFocus();
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(editor).not.toHaveTextContent("Crew Archive continues");
+    await expect(editor).not.toHaveTextContent("@Crew Archive");
+    await expect(editor).toHaveTextContent("Crew Archive");
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "historyRedo", bubbles: true, cancelable: true }),
+    );
+    await expect(editor).toHaveTextContent("Crew Archive continues");
+
+    await userEvent.keyboard(" alice@example.org");
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await userEvent.keyboard(" @Portability Exercise");
+    await expect(
+      canvas.getByText(/Portability Exercise\.md.*already exists/, {
+        selector: ".general-note-picker [id] > div",
+      }),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("option")).toBeNull();
+    await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
+  },
+};

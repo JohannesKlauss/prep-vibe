@@ -1,6 +1,8 @@
 import { Result } from "@praha/byethrow";
 import type {
   CampaignWorkspace,
+  CreatePlan,
+  CreateReceipt,
   DraftChanges,
   EditStep,
   NotePath,
@@ -73,6 +75,40 @@ export class NoteDraft {
     }
 
     await this.flush();
+  }
+
+  async createAndLink(plan: CreatePlan): Result.ResultAsync<CreateReceipt, WorkspaceError> {
+    if (!(await this.flush())) {
+      return Result.fail(
+        this.state.kind === "blocked"
+          ? this.state.error
+          : { kind: "write-failed", message: "Prep Vibe couldn’t settle the draft’s edits." },
+      );
+    }
+
+    await this.recovery;
+
+    try {
+      const result = await this.workspace.createAndLink({
+        operationId: crypto.randomUUID(),
+        draft: this.changes(),
+        plan,
+      });
+
+      if (Result.isSuccess(result)) {
+        this.accept(result.value.revision);
+      } else if (result.error.kind === "conflict") {
+        this.state = { ...this.state, kind: "blocked", error: result.error };
+        this.onStatus({ kind: "failed", error: result.error });
+      }
+
+      return result;
+    } catch {
+      return Result.fail({
+        kind: "recovery-needed",
+        message: "Prep Vibe couldn’t confirm the new note. Your query is still open.",
+      });
+    }
   }
 
   accept(revision: Revision) {
