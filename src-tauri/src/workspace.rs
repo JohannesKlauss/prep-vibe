@@ -16,13 +16,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod commit;
 mod create;
 mod draft;
 mod recovery;
+pub use commit::{SaveReceipt, save_draft};
 #[cfg(feature = "native-test")]
 pub use create::{CreateCheckpoint, create_with_checkpoint};
 pub use create::{CreateReceipt, CreateRequest, create_and_link};
-pub use draft::{DraftChanges, SaveReceipt, save_draft};
+pub use draft::DraftChanges;
 use recovery::{Conflict, PendingConflict};
 pub use recovery::{
     ConflictChoice, ConflictId, ConflictResolution, apply_conflict_choice, discard_recovery,
@@ -212,6 +214,16 @@ impl ActiveWorkspace {
         // An adjacent CR and LF may have been separate boundaries in the live draft.
         self.sources.insert(path.clone(), vec![(revision, source)]);
     }
+
+    fn acknowledge_snapshot(
+        &mut self,
+        path: NotePath,
+        source: draft::Source,
+        revision: Revision,
+    ) -> Snapshot {
+        self.acknowledge(&path, source.clone(), revision.clone());
+        source.into_snapshot(path, revision)
+    }
 }
 
 pub struct WorkspaceStore {
@@ -324,33 +336,39 @@ fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::R
         };
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            match scan_notes(root, &path, notes) {
-                Ok(()) => {}
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-                    ) => {}
-                Err(error) => return Err(error),
-            }
-        } else if file_type.is_file()
-            && let Some(relative) = path.to_str()
-        {
-            let path = NotePath(relative.to_owned());
-            if !path.is_valid() {
-                continue;
-            }
-
-            let fallback = name.split_at(name.len() - 3).0;
-            let title = read_markdown(root, &path)
-                .ok()
-                .and_then(|bytes| std::str::from_utf8(&bytes).ok().and_then(leading_heading))
-                .unwrap_or_else(|| fallback.to_owned());
-            notes.push(NoteEntry { path, title });
+            scan_subdirectory(root, &path, notes)?;
+        } else if file_type.is_file() {
+            notes.extend(catalog_entry(root, &path, name));
         }
     }
 
     Ok(())
+}
+
+fn scan_subdirectory(root: &Dir, path: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
+    match scan_notes(root, path, notes) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+            ) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+fn catalog_entry(root: &Dir, relative: &Path, name: &str) -> Option<NoteEntry> {
+    let path = NotePath(relative.to_str()?.to_owned());
+    if !path.is_valid() {
+        return None;
+    }
+    let title = read_markdown(root, &path)
+        .ok()
+        .and_then(|bytes| std::str::from_utf8(&bytes).ok().and_then(leading_heading))
+        .unwrap_or_else(|| name[..name.len() - 3].to_owned());
+    Some(NoteEntry { path, title })
 }
 
 fn leading_heading(source: &str) -> Option<String> {
@@ -360,31 +378,9 @@ fn leading_heading(source: &str) -> Option<String> {
     while let Some(event) = parser.next() {
         match event {
             Event::Start(Tag::HtmlBlock) => {
-                if !matches!(parser.next(), Some(Event::Html(html)) if html.trim_start().starts_with("<!--"))
-                {
-                    return None;
-                }
-                for event in parser.by_ref() {
-                    if matches!(event, Event::End(TagEnd::HtmlBlock)) {
-                        break;
-                    }
-                }
+                skip_comment_block(&mut parser)?;
             }
-            Event::Start(Tag::Heading { .. }) => {
-                let mut title = String::new();
-                for event in parser.by_ref() {
-                    match event {
-                        Event::End(TagEnd::Heading(_)) => break,
-                        Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) => {
-                            title.push_str(&text);
-                        }
-                        Event::SoftBreak | Event::HardBreak => title.push(' '),
-                        _ => {}
-                    }
-                }
-                let title = title.trim();
-                return (!title.is_empty()).then(|| title.to_owned());
-            }
+            Event::Start(Tag::Heading { .. }) => return heading_text(parser),
             _ => return None,
         }
     }
@@ -392,18 +388,38 @@ fn leading_heading(source: &str) -> Option<String> {
     None
 }
 
+fn skip_comment_block(parser: &mut Parser<'_>) -> Option<()> {
+    let Event::Html(html) = parser.next()? else {
+        return None;
+    };
+    if !html.trim_start().starts_with("<!--") {
+        return None;
+    }
+    // Keep consuming the block before looking for the heading.
+    parser.find(|event| matches!(event, Event::End(TagEnd::HtmlBlock)));
+    Some(())
+}
+
+fn heading_text(parser: Parser<'_>) -> Option<String> {
+    let mut title = String::new();
+    for event in parser {
+        match event {
+            Event::End(TagEnd::Heading(_)) => break,
+            Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) => {
+                title.push_str(&text)
+            }
+            Event::SoftBreak | Event::HardBreak => title.push(' '),
+            _ => {}
+        }
+    }
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
 // Match the editor's leading frontmatter rules, including blank lines after the opener.
 fn strip_frontmatter(source: &str) -> &str {
-    let mut remaining = source;
-    let opening = loop {
-        let Some((line, next)) = remaining.split_once('\n') else {
-            return source;
-        };
-        remaining = next;
-        let line = line.trim_end_matches([' ', '\t']);
-        if !line.is_empty() {
-            break line;
-        }
+    let Some((opening, content)) = frontmatter_opening(source) else {
+        return source;
     };
     let yaml = match opening {
         "---" => true,
@@ -411,25 +427,37 @@ fn strip_frontmatter(source: &str) -> &str {
         _ => return source,
     };
 
-    let mut has_properties = None;
-    for line in remaining.split_inclusive('\n') {
-        remaining = &remaining[line.len()..];
+    frontmatter_body(content, opening, yaml).unwrap_or(source)
+}
+
+fn frontmatter_body<'a>(content: &'a str, opening: &str, yaml: bool) -> Option<&'a str> {
+    let mut offset = 0;
+    for line in content.split_inclusive('\n') {
         let marker = line.trim_end_matches([' ', '\n']);
-        if marker == opening || (yaml && marker == "...") {
-            return if has_properties == Some(true) {
-                remaining
-            } else {
-                source
-            };
+        let yaml_end = yaml && marker == "...";
+        if marker == opening || yaml_end {
+            let first_property = content[..offset]
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with('#'));
+            return first_property
+                .filter(|property| starts_with_metadata_property(property, yaml))
+                .map(|_| &content[offset + line.len()..]);
         }
-
-        let property = line.trim();
-        if has_properties.is_none() && !property.is_empty() && !property.starts_with('#') {
-            has_properties = Some(starts_with_metadata_property(property, yaml));
-        }
+        offset += line.len();
     }
+    None
+}
 
-    source
+fn frontmatter_opening(mut remaining: &str) -> Option<(&str, &str)> {
+    while let Some((line, next)) = remaining.split_once('\n') {
+        let line = line.trim_end_matches([' ', '\t']);
+        if !line.is_empty() {
+            return Some((line, next));
+        }
+        remaining = next;
+    }
+    None
 }
 
 fn starts_with_metadata_property(line: &str, yaml: bool) -> bool {

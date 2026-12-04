@@ -9,8 +9,10 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, DraftChanges, NoteEntry, NotePath, Revision, Snapshot, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore, digest,
-    draft::{ReplaceNote, Source, current_note, note_directory, replace_note, sync_directory},
+    WorkspaceHandle, WorkspaceStore,
+    commit::{NoteOnDisk, keep_conflict_draft},
+    digest,
+    draft::{Source, current_note, note_directory},
     leading_heading,
 };
 
@@ -70,7 +72,6 @@ pub(super) struct PendingConflict {
     review: Conflict,
     external_revision: Option<Revision>,
     draft: Source,
-    bytes: Vec<u8>,
 }
 
 impl ActiveWorkspace {
@@ -94,7 +95,6 @@ impl ActiveWorkspace {
                 review: conflict.clone(),
                 external_revision: external.map(Revision::of),
                 draft,
-                bytes,
             },
         );
         conflict
@@ -423,6 +423,63 @@ pub fn discard_recovery(
     RecoveryFiles::for_note(store, active, &path)?.clear()
 }
 
+struct ConflictDisk {
+    note: NoteOnDisk,
+    revision: Option<Revision>,
+    status: Option<ExternalState>,
+}
+
+impl ConflictDisk {
+    fn read(active: &ActiveWorkspace, path: &NotePath) -> Self {
+        let file = note_directory(&active.root, path)
+            .and_then(|(directory, name)| current_note(&directory, &name))
+            .ok();
+        let note = NoteOnDisk {
+            path: path.clone(),
+            file,
+        };
+        let bytes = note.bytes();
+        Self {
+            revision: bytes.map(Revision::of),
+            status: external_state(active, path, bytes),
+            note,
+        }
+    }
+
+    fn matches(&self, pending: &PendingConflict) -> bool {
+        self.revision == pending.external_revision && self.status == pending.review.external_state
+    }
+
+    fn keep_external(
+        self,
+        store: &WorkspaceStore,
+        active: &mut ActiveWorkspace,
+    ) -> Result<Option<Snapshot>, WorkspaceError> {
+        let NoteOnDisk { path, file } = self.note;
+        let accepted = file
+            .zip(self.revision)
+            .map(|((_, disk), revision)| Source::from_bytes(&disk).map(|source| (source, revision)))
+            .transpose()?;
+        RecoveryFiles::for_note(store, active, &path)?.clear()?;
+        active.conflicts.remove(&path);
+        Ok(accepted.map(|(source, revision)| active.acknowledge_snapshot(path, source, revision)))
+    }
+
+    fn keep_draft(
+        self,
+        store: &WorkspaceStore,
+        active: &mut ActiveWorkspace,
+        source: Source,
+    ) -> Result<(Snapshot, Option<&'static str>), WorkspaceError> {
+        if self.status == Some(ExternalState::Unavailable) {
+            return Err(WorkspaceError::RecoveryNeeded {
+                message: "Move the unavailable item or make the original Markdown file accessible, then choose again.",
+            });
+        }
+        keep_conflict_draft(store, active, self.note, source)
+    }
+}
+
 pub fn apply_conflict_choice(
     store: &WorkspaceStore,
     workspace: WorkspaceHandle,
@@ -444,85 +501,24 @@ pub fn apply_conflict_choice(
         .iter()
         .find(|(_, pending)| pending.review.id == id)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    let path = path.clone();
-    let expected = note_directory(&active.root, &path)
-        .and_then(|(directory, name)| current_note(&directory, &name))
-        .ok();
-    let disk = expected.as_ref().map(|(_, disk)| disk.as_slice());
-    let external_revision = disk.map(Revision::of);
-    let status = external_state(active, &path, disk);
-    let draft = pending.draft.clone();
-    if external_revision != pending.external_revision || status != pending.review.external_state {
-        return Err(WorkspaceError::conflict(
-            active.review_at(path, disk, draft),
-        ));
+    let external = ConflictDisk::read(active, path);
+    if !external.matches(pending) {
+        let draft = pending.draft.clone();
+        return Err(WorkspaceError::conflict(active.review_at(
+            path.clone(),
+            external.note.bytes(),
+            draft,
+        )));
     }
 
-    let (accepted, recovery_warning) = match choice {
-        ConflictChoice::External => {
-            let accepted = disk
-                .zip(external_revision)
-                .map(|(disk, revision)| Source::from_bytes(disk).map(|source| (source, revision)))
-                .transpose()?;
-            RecoveryFiles::for_note(store, active, &path)?.clear()?;
-            (accepted, None)
-        }
+    let (snapshot, recovery_warning) = match choice {
+        ConflictChoice::External => (external.keep_external(store, active)?, None),
         ConflictChoice::PrepVibe => {
-            if status == Some(ExternalState::Unavailable) {
-                return Err(WorkspaceError::RecoveryNeeded {
-                    message: "Move the unavailable item or make the original Markdown file accessible, then choose again.",
-                });
-            }
-            if disk.is_none()
-                && let Some(parent) = std::path::Path::new(&path.0)
-                    .parent()
-                    .filter(|parent| !parent.as_os_str().is_empty())
-            {
-                active
-                    .root
-                    .create_dir_all(parent)
-                    .map_err(|_| WorkspaceError::recovery_needed())?;
-            }
-            let (directory, name) = note_directory(&active.root, &path)?;
-            let recovery = RecoveryCommit::prepare(store, active, &path, &pending.bytes)?;
-            let expected = expected
-                .as_ref()
-                .map(|(permissions, disk)| (disk.as_slice(), permissions.clone()));
-            if Some(pending.bytes.as_slice()) != disk
-                && let ReplaceNote::Changed(external) =
-                    replace_note(&directory, &name, expected, &pending.bytes)?
-            {
-                return Err(WorkspaceError::conflict(
-                    active.review(path, &external, draft),
-                ));
-            }
-            if disk.is_none() {
-                sync_directory(&directory)?;
-                for ancestor in std::path::Path::new(&path.0).ancestors().skip(2) {
-                    let ancestor = if ancestor.as_os_str().is_empty() {
-                        std::path::Path::new(".")
-                    } else {
-                        ancestor
-                    };
-                    let dir = active
-                        .root
-                        .open_dir(ancestor)
-                        .map_err(|_| WorkspaceError::recovery_needed())?;
-                    sync_directory(&dir)?;
-                }
-            }
-            let revision = Revision::of(&pending.bytes);
-            (
-                Some((draft, revision)),
-                recovery.and_then(RecoveryCommit::finish),
-            )
+            let draft = pending.draft.clone();
+            let (snapshot, warning) = external.keep_draft(store, active, draft)?;
+            (Some(snapshot), warning)
         }
     };
-    active.conflicts.remove(&path);
-    let snapshot = accepted.map(|(source, revision)| {
-        active.acknowledge(&path, source.clone(), revision.clone());
-        source.into_snapshot(path, revision)
-    });
     let receipt = ConflictResolution {
         choice,
         snapshot,

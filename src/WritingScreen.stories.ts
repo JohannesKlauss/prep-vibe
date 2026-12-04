@@ -25,6 +25,28 @@ async function setViewport(width: number, height = 800) {
   }
 }
 
+function primaryModifier() {
+  return navigator.platform.includes("Mac") ? "Meta" : "Control";
+}
+
+function selectNodeText(text: Node | null, anchor: number, focus: number) {
+  if (!text) {
+    throw new Error("Missing selectable text.");
+  }
+
+  getSelection()?.setBaseAndExtent(text, anchor, text, focus);
+}
+
+function editorScroller(editor: HTMLElement) {
+  const scroller = editor.closest<HTMLElement>(".cm-scroller");
+
+  if (!scroller) {
+    throw new Error("Missing editor scroller.");
+  }
+
+  return scroller;
+}
+
 function keyboardCommand(key: string) {
   return async (invokeCommand: () => void) => {
     const shortcut = (event: KeyboardEvent) => {
@@ -560,14 +582,10 @@ export const FormatReversedSelection: Story = {
     const heading = await canvas.findByRole("heading", { name: "Signal at Glass Station" });
     const text = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT).nextNode();
 
-    if (!text) {
-      throw new Error("Missing heading text");
-    }
-
     canvas.getByRole("textbox", { name: "Campaign note" }).focus();
-    getSelection()?.setBaseAndExtent(text, 6, text, 0);
+    selectNodeText(text, 6, 0);
     await waitFor(() => expect(getSelection()?.toString()).toBe("Signal"));
-    const modifier = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+    const modifier = primaryModifier();
     await userEvent.keyboard(`{${modifier}>}b{/${modifier}}`);
     await waitFor(() => expect(heading.querySelector("strong")?.textContent).toBe("Signal"));
     await expect(getSelection()?.toString()).toBe("Signal");
@@ -576,18 +594,75 @@ export const FormatReversedSelection: Story = {
 };
 
 const createWorkspace = glassStationWorkspace();
-let finishCreate: (() => void) | undefined;
+let finishCreate: (() => Promise<void>) | undefined;
+
+function endOfDraftLine(editor: HTMLElement) {
+  return waitFor(() => {
+    const line = Array.from(editor.querySelectorAll(".cm-line")).findLast((line) =>
+      line.textContent?.includes("Ask who recorded the transmission."),
+    );
+
+    if (!line) {
+      throw new Error("The end of the draft is still rendering.");
+    }
+
+    return line;
+  });
+}
+
+async function expectPickerBesideCaret(picker: HTMLElement, scroller: HTMLElement) {
+  await waitFor(async () => {
+    const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
+    const bounds = scroller.getBoundingClientRect();
+    const surface = picker.closest(".general-note-picker")?.getBoundingClientRect();
+
+    if (!caret || !surface) {
+      throw new Error("Missing editor caret or picker.");
+    }
+
+    await expect(surface.left).toBeGreaterThanOrEqual(bounds.left);
+    await expect(surface.right).toBeLessThanOrEqual(bounds.right);
+    await expect(surface.top).toBeGreaterThanOrEqual(bounds.top);
+    await expect(surface.bottom).toBeLessThanOrEqual(bounds.bottom);
+    await expect(
+      Math.min(Math.abs(surface.top - caret.bottom), Math.abs(surface.bottom - caret.top)),
+    ).toBeLessThan(12);
+  });
+}
+
+async function finishCreateDuringComposition(editor: HTMLElement) {
+  const { cdp } = await import("vitest/browser");
+  const text = " continues";
+
+  await cdp().send("Input.imeSetComposition", {
+    text,
+    selectionStart: text.length,
+    selectionEnd: text.length,
+  });
+  await waitFor(() => expect(editor).toHaveTextContent("@Crew Archive continues"));
+  await finishCreate?.();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await expect(editor).toHaveTextContent("@Crew Archive continues");
+  await cdp().send("Input.insertText", { text });
+}
 
 export const CreateGeneralNoteWithKeyboard: Story = {
   args: {
     workspace: {
       ...createWorkspace,
-      createAndLink: fn(async (request) => {
-        await new Promise<void>((resolve) => {
-          finishCreate = resolve;
-        });
+      createAndLink: fn((request) => {
+        let release: (() => void) | undefined;
 
-        return createWorkspace.createAndLink(request);
+        const receipt = new Promise<void>((resolve) => {
+          release = resolve;
+        }).then(() => createWorkspace.createAndLink(request));
+
+        finishCreate = async () => {
+          release?.();
+          await receipt;
+        };
+
+        return receipt;
       }),
     },
   },
@@ -596,26 +671,12 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "Notes rail" }));
     await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const scroller = canvas.getByRole("main").querySelector(".cm-scroller");
-
-    if (!scroller) {
-      throw new Error("Missing editor scroller.");
-    }
+    const scroller = editorScroller(editor);
 
     scroller.scrollTop = scroller.scrollHeight;
     await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
 
-    const lastLine = await waitFor(() => {
-      const line = Array.from(editor.querySelectorAll(".cm-line")).findLast((line) =>
-        line.textContent?.includes("Ask who recorded the transmission."),
-      );
-
-      if (!line) {
-        throw new Error("The end of the draft is still rendering.");
-      }
-
-      return line;
-    });
+    const lastLine = await endOfDraftLine(editor);
 
     await userEvent.click(lastLine);
     await userEvent.keyboard("{End} @Voice Archive");
@@ -624,23 +685,7 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await expect(option).toHaveAttribute("aria-selected", "true");
     await expect(editor).toHaveAttribute("aria-activedescendant", option.id);
 
-    await waitFor(async () => {
-      const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
-      const bounds = scroller.getBoundingClientRect();
-      const surface = picker.closest(".general-note-picker")?.getBoundingClientRect();
-
-      if (!caret || !surface) {
-        throw new Error("Missing editor caret or picker.");
-      }
-
-      await expect(surface.left).toBeGreaterThanOrEqual(bounds.left);
-      await expect(surface.right).toBeLessThanOrEqual(bounds.right);
-      await expect(surface.top).toBeGreaterThanOrEqual(bounds.top);
-      await expect(surface.bottom).toBeLessThanOrEqual(bounds.bottom);
-      await expect(
-        Math.min(Math.abs(surface.top - caret.bottom), Math.abs(surface.bottom - caret.top)),
-      ).toBeLessThan(12);
-    });
+    await expectPickerBesideCaret(picker, scroller);
 
     await userEvent.keyboard("{Escape}");
     await expect(canvas.queryByRole("listbox")).toBeNull();
@@ -649,12 +694,18 @@ export const CreateGeneralNoteWithKeyboard: Story = {
 
     await userEvent.keyboard(" and @Crew Archive{ArrowDown}{Enter}");
     await waitFor(() => expect(args.workspace.createAndLink).toHaveBeenCalledOnce());
-    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    const mod = primaryModifier();
 
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
     await expect(editor).toHaveTextContent("@Crew Archive");
-    await userEvent.keyboard(" continues");
-    finishCreate?.();
+
+    if (import.meta.env.MODE === "test") {
+      await finishCreateDuringComposition(editor);
+    } else {
+      await userEvent.keyboard(" continues");
+      await finishCreate?.();
+    }
+
     await waitFor(() =>
       expect(editor).toHaveTextContent("@Voice Archive and Crew Archive continues"),
     );
@@ -688,25 +739,15 @@ export const FollowAndReturn: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const scroller = editor.closest<HTMLElement>(".cm-scroller");
-
-    if (!scroller) {
-      throw new Error("Missing editor scroller.");
-    }
+    const scroller = editorScroller(editor);
 
     const link = await canvas.findByRole("link", { name: "The Relay Gallery" });
     link.scrollIntoView({ block: "center" });
     editor.focus({ preventScroll: true });
-    const text = link.firstChild;
-
-    if (!text) {
-      throw new Error("Missing link text.");
-    }
-
-    getSelection()?.setBaseAndExtent(text, 9, text, 4);
+    selectNodeText(link.firstChild, 9, 4);
     await waitFor(() => expect(getSelection()?.toString()).toBe("Relay"));
     await expect(scroller.scrollTop).toBeGreaterThan(0);
-    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    const mod = primaryModifier();
 
     await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
     await expect(canvas.queryByText("Return", { exact: true })).toBeNull();
@@ -787,7 +828,7 @@ export const ReturnAfterKnownEdit: Story = {
       throw new Error("Missing link text.");
     }
 
-    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    const mod = primaryModifier();
 
     editor.focus();
     getSelection()?.setBaseAndExtent(text, 9, text, 4);
@@ -826,7 +867,7 @@ export const UnmappableReturn: Story = {
       throw new Error("Missing link text.");
     }
 
-    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    const mod = primaryModifier();
 
     editor.focus();
     getSelection()?.setBaseAndExtent(text, 9, text, 4);
@@ -894,7 +935,7 @@ async function followGallery({
 
   draft.focus();
   getSelection()?.setBaseAndExtent(text, 9, text, 4);
-  const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+  const mod = primaryModifier();
 
   await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
   await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
@@ -976,7 +1017,7 @@ export const KeepTypingWhenDestinationIsProtected: Story = {
   beforeEach: () => setViewport(1080),
   play: async ({ args, canvas, userEvent }) => {
     const { destination, returnShortcut } = await followGallery({ canvas, userEvent });
-    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    const mod = primaryModifier();
     await userEvent.keyboard(`{End}!{${mod}>}a{/${mod}}${returnShortcut}X`);
     await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
     protectedReturnSave.finish();

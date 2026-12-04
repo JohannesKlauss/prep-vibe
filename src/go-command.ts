@@ -83,12 +83,17 @@ export function mapReturnPoint(
     const nextHead = changes.mapPos(head, 1, MapMode.TrackDel);
     const nextLine = changes.mapPos(lineOffset, 1, MapMode.TrackDel);
 
-    if (
-      nextAnchor === null ||
-      nextHead === null ||
-      nextLine === null ||
-      (anchor !== head && nextAnchor === nextHead)
-    ) {
+    const collapsed = anchor !== head && nextAnchor === nextHead;
+
+    if (collapsed) {
+      return Option.none();
+    }
+
+    if (nextAnchor === null || nextHead === null) {
+      return Option.none();
+    }
+
+    if (nextLine === null) {
       return Option.none();
     }
 

@@ -1,0 +1,414 @@
+import { isolateHistory } from "@codemirror/commands";
+import {
+  ChangeSet,
+  Transaction,
+  type ChangeSpec,
+  type Compartment,
+  type EditorState,
+} from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { Result } from "@praha/byethrow";
+import type { CreatePlan, EditStep, RangeEdit } from "./campaign-workspace";
+import { endingState, suppliedEndings } from "./editor-line-endings";
+import {
+  blockedEdit,
+  noteContext,
+  projectEditorChanges,
+  touchesHiddenText,
+} from "./editor-projection";
+import { planGeneralNote, type ActiveQuery } from "./general-note";
+import { clearPicker, pickerMessage, suspendPicker } from "./general-note-picker";
+import type { NoteContext } from "./pfm";
+
+type Composition = {
+  start: EditorState;
+  changes: ChangeSet;
+  committed: boolean;
+};
+
+export type CreatedLink = { plan: CreatePlan; context: NoteContext };
+
+type Creation = {
+  start: EditorState;
+  later: Transaction[];
+  result?: { link: CreatedLink | undefined };
+};
+
+type TransactionCallbacks = {
+  onEdit: (step: EditStep, status: "pending" | "saved") => void;
+  onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
+  onBlockedEdit: () => void;
+  onCompositionSettled: () => void;
+  canEdit: () => boolean;
+  onInputStateChange: (view: EditorView) => void;
+};
+
+function committedComposition(staged: Composition) {
+  const changes: ChangeSpec[] = [];
+
+  if (!staged.committed) {
+    return changes;
+  }
+
+  staged.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
+    if (staged.start.sliceDoc(from, to) !== insert.toString()) {
+      changes.push({ from, to, insert });
+    }
+  });
+
+  return changes;
+}
+
+function replaceEditorState(view: EditorView, state: EditorState) {
+  const { scrollLeft, scrollTop } = view.scrollDOM;
+  view.setState(state);
+  view.scrollDOM.scrollLeft = scrollLeft;
+  view.scrollDOM.scrollTop = scrollTop;
+}
+
+function rendersCreatedLink(state: EditorState, edit: RangeEdit) {
+  const { fromUtf16: from, toUtf16: to, insertLf: insert } = edit;
+  const changes = state.changes({ from, to, insert });
+
+  if (touchesHiddenText(state, changes)) {
+    return false;
+  }
+
+  return projectEditorChanges(state, changes).inline.some(
+    (span) =>
+      span.kind === "link" &&
+      span.range.fromUtf16 === from &&
+      span.range.toUtf16 === from + insert.length,
+  );
+}
+
+function editStep(tr: Transaction) {
+  return tr.docChanged ? tr.state.field(endingState).step : undefined;
+}
+
+function rebaseAfterLink(link: Transaction, later: readonly Transaction[]) {
+  let next = link.state;
+  let patch = link.changes;
+  let firstLaterEdit = true;
+
+  // CodeMirror maps both sides of each change so later input lands after the link.
+  const rebased = later.map((tr) => {
+    const changes = tr.changes.map(patch);
+    patch = patch.map(tr.changes, true);
+
+    const endings = editStep(tr)?.changes.flatMap((change) => change.lineEndings);
+    const isolateFirst = firstLaterEdit && !changes.empty;
+    const isolation = tr.annotation(isolateHistory) ?? (isolateFirst ? "before" : undefined);
+
+    const updated = next.update({
+      changes,
+      selection: tr.newSelection.map(patch, 1),
+      annotations: [
+        ...(endings ? [suppliedEndings.of(endings)] : []),
+        ...(isolation ? [isolateHistory.of(isolation)] : []),
+      ],
+      userEvent: tr.annotation(Transaction.userEvent),
+      filter: false,
+    });
+
+    next = updated.state;
+    firstLaterEdit &&= changes.empty;
+
+    return updated;
+  });
+
+  return { next, rebased };
+}
+
+function isHistoryTransaction(tr: Transaction) {
+  return tr.isUserEvent("undo") || tr.isUserEvent("redo");
+}
+
+function updateTransactions(target: EditorView, transactions: readonly Transaction[]) {
+  const last = transactions.at(-1);
+
+  if (!last?.docChanged || isHistoryTransaction(last)) {
+    target.update(transactions);
+
+    return;
+  }
+
+  if (last.startState.selection.map(last.changes, 1).eq(last.newSelection)) {
+    target.update(transactions);
+
+    return;
+  }
+
+  // History otherwise infers the Redo selection by mapping the pre-edit range.
+  target.update([...transactions, last.state.update({ selection: last.newSelection })]);
+}
+
+function commitComposition(view: EditorView, staged: Composition) {
+  const { selection, doc } = view.state;
+  const changes = committedComposition(staged);
+  const sameDocument = doc.eq(staged.start.doc);
+
+  if (sameDocument && staged.changes.empty) {
+    return;
+  }
+
+  replaceEditorState(view, staged.start);
+
+  if (changes.length && !sameDocument) {
+    view.dispatch({
+      changes,
+      selection,
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.type.compose.start",
+    });
+  }
+}
+
+function recordCompositionTransaction(composition: Composition, tr: Transaction) {
+  if (tr.docChanged) {
+    composition.changes = composition.changes.compose(tr.changes);
+  }
+}
+
+function recordCreationTransaction(creation: Creation, tr: Transaction) {
+  if (tr.docChanged || tr.selection) {
+    creation.later.push(tr);
+  }
+}
+
+export function editorTransactions(
+  initialContext: NoteContext,
+  contextSlot: Compartment,
+  callbacks: TransactionCallbacks,
+) {
+  let composition: Composition | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let creation: Creation | undefined;
+
+  function recordEdit(tr: Transaction) {
+    const step = editStep(tr);
+
+    if (step) {
+      callbacks.onEdit(step, "pending");
+    }
+  }
+
+  function applyCreatedLink(view: EditorView, pending: Creation, link: CreatedLink) {
+    const { start, later } = pending;
+    const { linkEdit } = link.plan;
+    const { fromUtf16: from, toUtf16: to, insertLf: insert } = linkEdit;
+
+    const transaction = start.update({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      effects: [clearPicker.of(null), contextSlot.reconfigure(noteContext.of(link.context))],
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.link",
+      filter: false,
+    });
+
+    const { next, rebased } = rebaseAfterLink(transaction, later);
+
+    replaceEditorState(view, next);
+    view.dispatch({ effects: EditorView.scrollIntoView(next.selection.main) });
+    callbacks.onEdit({ changes: [linkEdit] }, "saved");
+    rebased.forEach(recordEdit);
+  }
+
+  function finishCreation(view: EditorView) {
+    if (!creation?.result || composition) {
+      return;
+    }
+
+    const pending = creation;
+    const { link } = creation.result;
+    creation = undefined;
+
+    if (link) {
+      applyCreatedLink(view, pending, link);
+
+      return;
+    }
+
+    view.dispatch({
+      effects:
+        view.root.activeElement === view.contentDOM
+          ? suspendPicker.of(false)
+          : clearPicker.of(null),
+    });
+    pending.later.forEach(recordEdit);
+  }
+
+  function canFormat(target: EditorView) {
+    return !composition && !target.composing && callbacks.canEdit();
+  }
+
+  function startCreation(view: EditorView, query: ActiveQuery) {
+    if (creation || composition) {
+      return false;
+    }
+
+    if (!callbacks.canEdit()) {
+      return false;
+    }
+
+    const start = view.state;
+    const { campaign, path } = start.facet(noteContext) ?? initialContext;
+
+    const plan = planGeneralNote(
+      { path, markdownLf: start.sliceDoc() },
+      query,
+      campaign.notes,
+      campaign.generalNotesDirectory,
+    );
+
+    if (Result.isFailure(plan)) {
+      return false;
+    }
+
+    if (!rendersCreatedLink(start, plan.value.linkEdit)) {
+      view.dispatch({
+        effects: pickerMessage.of("Choose a place in the note’s prose for this link."),
+      });
+
+      return true;
+    }
+
+    const pending: Creation = { start, later: [] };
+    creation = pending;
+    view.dispatch({ effects: suspendPicker.of(true) });
+    void callbacks.onCreate(plan.value).then((link) => {
+      if (creation === pending) {
+        pending.result = { link };
+        finishCreation(view);
+      }
+    });
+
+    return true;
+  }
+
+  function trackTransaction(tr: Transaction) {
+    if (tr.effects.some((effect) => effect.is(blockedEdit))) {
+      callbacks.onBlockedEdit();
+    }
+
+    if (composition) {
+      recordCompositionTransaction(composition, tr);
+    } else if (creation) {
+      recordCreationTransaction(creation, tr);
+    } else {
+      recordEdit(tr);
+    }
+  }
+
+  function dispatch(transactions: readonly Transaction[], target: EditorView) {
+    // The pending request owns the next history entry. Undo and Redo resume
+    // when the link or retained query is back in the live history.
+    if (creation && transactions.some(isHistoryTransaction)) {
+      return;
+    }
+
+    if (!callbacks.canEdit() && transactions.some((tr) => tr.docChanged)) {
+      return;
+    }
+
+    if (composition) {
+      target.update(transactions);
+    } else {
+      updateTransactions(target, transactions);
+    }
+
+    transactions.forEach(trackTransaction);
+  }
+
+  function settle(view: EditorView) {
+    settleTimer = undefined;
+    const staged = composition;
+    composition = undefined;
+    callbacks.onInputStateChange(view);
+
+    if (!staged) {
+      return;
+    }
+
+    commitComposition(view, staged);
+    finishCreation(view);
+    callbacks.onCompositionSettled();
+  }
+
+  function scheduleSettle(view: EditorView) {
+    clearTimeout(settleTimer);
+    // WebKit can deliver the final DOM mutation after compositionend.
+    settleTimer = setTimeout(() => settle(view));
+  }
+
+  function watchComposition(view: EditorView) {
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    view.contentDOM.addEventListener(
+      "compositionstart",
+      () => {
+        if (settleTimer !== undefined) {
+          clearTimeout(settleTimer);
+          settleTimer = undefined;
+          settle(view);
+        }
+
+        composition = {
+          start: view.state,
+          changes: ChangeSet.empty(view.state.doc.length),
+          committed: false,
+        };
+        callbacks.onInputStateChange(view);
+      },
+      { capture: true, signal },
+    );
+    view.contentDOM.addEventListener(
+      "compositionend",
+      (event) => {
+        if (composition) {
+          composition.committed = event.data !== "";
+          scheduleSettle(view);
+        }
+      },
+      { capture: true, signal },
+    );
+    view.contentDOM.addEventListener(
+      "beforeinput",
+      (event) => {
+        const committedText = !event.isComposing && event.inputType === "insertText";
+
+        if (composition && committedText) {
+          composition.committed = true;
+          scheduleSettle(view);
+        }
+      },
+      { capture: true, signal },
+    );
+    view.contentDOM.addEventListener(
+      "blur",
+      () => {
+        if (composition) {
+          scheduleSettle(view);
+        }
+      },
+      { signal },
+    );
+
+    return () => {
+      listeners.abort();
+      creation = undefined;
+      clearTimeout(settleTimer);
+    };
+  }
+
+  return {
+    dispatch,
+    startCreation,
+    watchComposition,
+    canFormat,
+    acceptsNavigation: (view: EditorView) => !composition && !view.composing && !creation,
+    isComposing: () => composition !== undefined,
+    isCreating: () => creation !== undefined,
+  };
+}

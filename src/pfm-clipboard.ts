@@ -35,12 +35,16 @@ const blocks = new Set([
   "tr",
 ]);
 
+function isVisibleElement(node: Node): node is Element {
+  return node instanceof Element && !omitted.has(node.localName) && !node.hasAttribute("hidden");
+}
+
 function plainText(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
     return node.textContent ?? "";
   }
 
-  if (node instanceof Element && (omitted.has(node.localName) || node.hasAttribute("hidden"))) {
+  if (node instanceof Element && !isVisibleElement(node)) {
     return "";
   }
 
@@ -72,50 +76,61 @@ function escapeBlockStart(source: string, startsInsideLine = false) {
   );
 }
 
-function serializeInline(content: Inline[], before = "", after = ""): string {
-  const text = content.map(visibleText);
+type InlineNeighbors = { before: string; after: string };
 
+function followingText(text: readonly string[], neighbors: InlineNeighbors) {
   const following: string[] = [];
-  let previous = before;
-  let next = after;
+  let next = neighbors.after;
 
   for (let index = text.length - 1; index >= 0; index -= 1) {
     following[index] = next;
     next = text[index] || next;
   }
 
+  return following;
+}
+
+function serializeLink(inline: Extract<Inline, { kind: "link" }>) {
+  const label = serializeInline(inline.children);
+  const trimmed = label.trim();
+
+  return trimmed && !trimmed.includes("\n")
+    ? label.replace(trimmed, () => serializePfmLink(trimmed, inline.destination, "pfm").source)
+    : label;
+}
+
+function serializeRun(inline: Inline, neighbors: InlineNeighbors): string {
+  switch (inline.kind) {
+    case "text":
+      return escapePfmText(inline.text);
+    case "code":
+      return inline.text ? serializePfmInline("inline-code", inline.text).source : "";
+    case "strong":
+    case "emphasis": {
+      const label = serializeInline(inline.children);
+
+      return label ? serializePfmInline(inline.kind, label, "pfm", neighbors).source : "";
+    }
+
+    case "link":
+      return serializeLink(inline);
+  }
+}
+
+function serializeInline(
+  content: Inline[],
+  neighbors: InlineNeighbors = { before: "", after: "" },
+): string {
+  const text = content.map(visibleText);
+  const following = followingText(text, neighbors);
+  let previous = neighbors.before;
+
   return content
     .map((inline, index) => {
-      const left = previous;
-      const right = following[index];
+      const source = serializeRun(inline, { before: previous, after: following[index] });
       previous = text[index] || previous;
 
-      switch (inline.kind) {
-        case "text":
-          return escapePfmText(inline.text);
-        case "code":
-          return inline.text ? serializePfmInline("inline-code", inline.text).source : "";
-        case "strong":
-        case "emphasis": {
-          const label = serializeInline(inline.children);
-
-          return label
-            ? serializePfmInline(inline.kind, label, "pfm", { before: left, after: right }).source
-            : "";
-        }
-
-        case "link": {
-          const label = serializeInline(inline.children);
-          const trimmed = label.trim();
-
-          return trimmed && !trimmed.includes("\n")
-            ? label.replace(
-                trimmed,
-                () => serializePfmLink(trimmed, inline.destination, "pfm").source,
-              )
-            : label;
-        }
-      }
+      return source;
     })
     .join("");
 }
@@ -125,7 +140,7 @@ export function serializeRichInline(
   before: string,
   after: string,
 ) {
-  const source = serializeInline(paste.content, before, after).trim();
+  const source = serializeInline(paste.content, { before, after }).trim();
 
   return escapeBlockStart(source, !!before.trim());
 }
@@ -134,38 +149,32 @@ function collectChildren(node: Node): Part[] {
   return Array.from(node.childNodes, collectNode).flat();
 }
 
+function paragraphSource(inlines: Inline[]) {
+  return escapeBlockStart(serializeInline(inlines).trim());
+}
+
 function blocksFromParts(parts: Part[]) {
   const lines: string[] = [];
   let inlines: Inline[] = [];
 
-  function flush() {
-    const paragraph = escapeBlockStart(serializeInline(inlines).trim());
-
-    if (paragraph) {
-      lines.push(paragraph);
+  function append(source: string) {
+    if (source) {
+      lines.push(source);
     }
-
-    inlines = [];
   }
 
   for (const part of parts) {
     if (part.kind === "inline") {
       inlines.push(...part.content);
-    } else {
-      flush();
-
-      const source =
-        part.kind === "block"
-          ? part.source
-          : escapeBlockStart(serializeInline(part.content).trim());
-
-      if (source) {
-        lines.push(source);
-      }
+      continue;
     }
+
+    append(paragraphSource(inlines));
+    inlines = [];
+    append(part.kind === "block" ? part.source : paragraphSource(part.content));
   }
 
-  flush();
+  append(paragraphSource(inlines));
 
   return lines;
 }
@@ -206,74 +215,58 @@ function renderList(list: Element) {
   return block(items.join("\n").trimEnd());
 }
 
-function inlineForElement(element: Element, inlines: Inline[]) {
-  const name = element.localName;
-  const style = element instanceof HTMLElement ? element.style : undefined;
+type ElementStyle = { name: string; style: CSSStyleDeclaration | undefined };
 
-  const bold =
-    name === "b" || name === "strong" || /^(bold|[6-9]00)$/.test(style?.fontWeight ?? "");
-
+function applyEmphasis({ name, style }: ElementStyle, children: Inline[]): Inline[] {
   const italic = name === "i" || name === "em" || /^(italic|oblique)/.test(style?.fontStyle ?? "");
 
-  let content = inlines;
-
-  if (italic && !content.every(({ kind }) => kind === "emphasis")) {
-    content = [{ kind: "emphasis", children: content }];
-  }
-
-  if (bold && !content.every(({ kind }) => kind === "strong")) {
-    content = [{ kind: "strong", children: content }];
-  }
-
-  const destination = name === "a" ? urlForLink(element.getAttribute("href") ?? "") : undefined;
-
-  return destination ? [{ kind: "link" as const, destination, children: content }] : content;
+  return italic && !children.every(({ kind }) => kind === "emphasis")
+    ? [{ kind: "emphasis", children }]
+    : children;
 }
 
-function collectNode(node: Node): Part[] {
-  if (node.nodeType === Node.TEXT_NODE) {
-    return textPart((node.textContent ?? "").replace(/[\t\n\f\r ]+/g, " "));
-  }
+function applyStrength({ name, style }: ElementStyle, children: Inline[]): Inline[] {
+  const bold = /^(b|strong)$/.test(name) || /^(bold|[6-9]00)$/.test(style?.fontWeight ?? "");
 
-  if (!(node instanceof Element) || omitted.has(node.localName) || node.hasAttribute("hidden")) {
-    return [];
-  }
+  return bold && !children.every(({ kind }) => kind === "strong")
+    ? [{ kind: "strong", children }]
+    : children;
+}
 
-  const name = node.localName;
+function inlineForElement(element: Element, inlines: Inline[]): Inline[] {
+  const name = element.localName;
+  const style = element instanceof HTMLElement ? element.style : undefined;
+  const formatting = { name, style };
+  const content = applyStrength(formatting, applyEmphasis(formatting, inlines));
+  const destination = name === "a" ? urlForLink(element.getAttribute("href") ?? "") : undefined;
 
-  switch (name) {
-    case "br":
-      return textPart("\n");
-    case "ul":
-    case "ol":
-      return renderList(node);
-    case "code":
-      return [
-        {
-          kind: "inline",
-          content: [{ kind: "code", text: plainText(node).replace(/[\r\n]/g, " ") }],
-        },
-      ];
-    case "img":
-      return textPart(node.getAttribute("alt") ?? "");
-  }
+  return destination ? [{ kind: "link", destination, children: content }] : content;
+}
 
-  const children = collectChildren(node);
+function renderHeading(name: string, children: Part[]) {
+  const title = blocksFromParts(children)
+    .join(" ")
+    .replace(/\s*\n\s*/g, " ");
+
+  return title ? block("#".repeat(Number(name[1])) + " " + title) : [];
+}
+
+function collectElementChildren(element: Element): Part[] {
+  const name = element.localName;
+  const children = collectChildren(element);
 
   if (/^h[1-6]$/.test(name)) {
-    const title = blocksFromParts(children)
-      .join(" ")
-      .replace(/\s*\n\s*/g, " ");
-
-    return title ? block("#".repeat(Number(name[1])) + " " + title) : [];
+    return renderHeading(name, children);
   }
 
-  if (name === "p" && children.every((part) => part.kind === "inline")) {
+  const onlyInline = children.every((part) => part.kind === "inline");
+
+  if (name === "p" && onlyInline) {
     return [
       {
         kind: "paragraph",
         content: inlineForElement(
-          node,
+          element,
           children.flatMap((part) => part.content),
         ),
       },
@@ -284,12 +277,12 @@ function collectNode(node: Node): Part[] {
     return block(blocksFromParts(children).join("\n\n"));
   }
 
-  if (children.every((part) => part.kind === "inline")) {
+  if (onlyInline) {
     return [
       {
         kind: "inline",
         content: inlineForElement(
-          node,
+          element,
           children.flatMap((part) => part.content),
         ),
       },
@@ -297,6 +290,35 @@ function collectNode(node: Node): Part[] {
   }
 
   return children;
+}
+
+function collectElement(element: Element): Part[] {
+  switch (element.localName) {
+    case "br":
+      return textPart("\n");
+    case "ul":
+    case "ol":
+      return renderList(element);
+    case "code":
+      return [
+        {
+          kind: "inline",
+          content: [{ kind: "code", text: plainText(element).replace(/[\r\n]/g, " ") }],
+        },
+      ];
+    case "img":
+      return textPart(element.getAttribute("alt") ?? "");
+    default:
+      return collectElementChildren(element);
+  }
+}
+
+function collectNode(node: Node): Part[] {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return textPart((node.textContent ?? "").replace(/[\t\n\f\r ]+/g, " "));
+  }
+
+  return isVisibleElement(node) ? collectElement(node) : [];
 }
 
 export function convertClipboardHtml(document: Document, html: string): RichPaste | undefined {

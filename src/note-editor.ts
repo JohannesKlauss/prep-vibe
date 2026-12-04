@@ -1,24 +1,16 @@
-import { defaultKeymap, history, historyKeymap, isolateHistory } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
-import {
-  ChangeSet,
-  Compartment,
-  EditorState,
-  Transaction,
-  type ChangeSpec,
-} from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type { CreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
-import { editorLineEndings, endingState, suppliedEndings } from "./editor-line-endings";
+import { editorLineEndings } from "./editor-line-endings";
 import {
-  blockedEdit,
   firstVisiblePosition,
   formattedNote,
   noteContext,
-  projectEditorChanges,
+  readPfmDocument,
   readPfmProjection,
-  touchesHiddenText,
 } from "./editor-projection";
 import {
   dispatchEditorChange,
@@ -34,29 +26,12 @@ import {
   restoreSelectionAndViewport,
   type ReturnPoint,
 } from "./go-command";
-import { planGeneralNote, type ActiveQuery } from "./general-note";
-import {
-  clearPicker,
-  generalNotePicker,
-  pickerMessage,
-  suspendPicker,
-} from "./general-note-picker";
+import { generalNotePicker } from "./general-note-picker";
+import { editorTransactions, type CreatedLink } from "./editor-transactions";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
 
-type Composition = {
-  start: EditorState;
-  changes: ChangeSet;
-  committed: boolean;
-};
-
-export type CreatedLink = { plan: CreatePlan; context: NoteContext };
-
-type Creation = {
-  start: EditorState;
-  later: Transaction[];
-  result?: { link: CreatedLink | undefined };
-};
+export type { CreatedLink } from "./editor-transactions";
 
 export type EditorGoState = { available: boolean; target?: NotePath };
 
@@ -129,20 +104,17 @@ const editorTheme = EditorView.theme(
   { dark: true },
 );
 
-function committedComposition(staged: Composition) {
-  const changes: ChangeSpec[] = [];
+function campaignLinkAtCaret(state: EditorState) {
+  const { head } = state.selection.main;
+  const spans = readPfmProjection(state).inline;
+  const links = spans.filter((span) => span.kind === "link");
 
-  if (!staged.committed) {
-    return changes;
-  }
+  // Give a link that starts at the caret priority over one that ends there.
+  const link =
+    links.find(({ range }) => range.fromUtf16 <= head && head < range.toUtf16) ??
+    links.find(({ range }) => range.toUtf16 === head);
 
-  staged.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
-    if (staged.start.sliceDoc(from, to) !== insert.toString()) {
-      changes.push({ from, to, insert });
-    }
-  });
-
-  return changes;
+  return link?.target.kind === "campaign-note" ? link.target.path : undefined;
 }
 
 export function mountNoteEditor(
@@ -153,148 +125,15 @@ export function mountNoteEditor(
   title: string | undefined,
   callbacks: EditorCallbacks,
 ) {
-  let composition: Composition | undefined;
-  let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  let creation: Creation | undefined;
   const contextSlot = new Compartment();
 
-  function recordEdit(tr: Transaction) {
-    if (tr.docChanged) {
-      const step = tr.state.field(endingState).step;
-
-      if (step) {
-        callbacks.onEdit(step, "pending");
-      }
-    }
-  }
-
-  function finishCreation() {
-    if (!creation?.result || composition) {
-      return;
-    }
-
-    const { start, later, result } = creation;
-    creation = undefined;
-
-    if (!result.link) {
-      view.dispatch({
-        effects:
-          view.root.activeElement === view.contentDOM
-            ? suspendPicker.of(false)
-            : clearPicker.of(null),
-      });
-      later.forEach(recordEdit);
-
-      return;
-    }
-
-    const { linkEdit } = result.link.plan;
-    const { fromUtf16: from, toUtf16: to, insertLf: insert } = linkEdit;
-    let patch = start.changes({ from, to, insert });
-
-    let next = start.update({
-      changes: patch,
-      selection: { anchor: from + insert.length },
-      effects: [clearPicker.of(null), contextSlot.reconfigure(noteContext.of(result.link.context))],
-      annotations: isolateHistory.of("full"),
-      userEvent: "input.link",
-      filter: false,
-    }).state;
-
-    const rebased: Transaction[] = [];
-    let firstLaterEdit = true;
-
-    // CodeMirror maps both sides of each change so later input lands after the link.
-    for (const tr of later) {
-      const changes = tr.changes.map(patch);
-      patch = patch.map(tr.changes, true);
-
-      const endings = tr.docChanged
-        ? tr.state.field(endingState).step?.changes.flatMap((change) => change.lineEndings)
-        : undefined;
-
-      const isolation =
-        tr.annotation(isolateHistory) ?? (firstLaterEdit && !changes.empty ? "before" : undefined);
-
-      const updated = next.update({
-        changes,
-        selection: tr.newSelection.map(patch, 1),
-        annotations: [
-          ...(endings ? [suppliedEndings.of(endings)] : []),
-          ...(isolation ? [isolateHistory.of(isolation)] : []),
-        ],
-        userEvent: tr.annotation(Transaction.userEvent),
-        filter: false,
-      });
-
-      rebased.push(updated);
-      next = updated.state;
-      firstLaterEdit &&= changes.empty;
-    }
-
-    const { scrollLeft, scrollTop } = view.scrollDOM;
-    view.setState(next);
-    view.scrollDOM.scrollLeft = scrollLeft;
-    view.scrollDOM.scrollTop = scrollTop;
-    view.dispatch({ effects: EditorView.scrollIntoView(next.selection.main) });
-    callbacks.onEdit({ changes: [linkEdit] }, "saved");
-    rebased.forEach(recordEdit);
-  }
-
-  function startCreation(query: ActiveQuery) {
-    if (creation || composition || !callbacks.canEdit()) {
-      return false;
-    }
-
-    const start = view.state;
-    const { campaign, path } = start.facet(noteContext) ?? context;
-
-    const plan = planGeneralNote(
-      { path, markdownLf: start.sliceDoc() },
-      query,
-      campaign.notes,
-      campaign.generalNotesDirectory,
-    );
-
-    if (Result.isFailure(plan)) {
-      return false;
-    }
-
-    const { fromUtf16: from, toUtf16: to, insertLf: insert } = plan.value.linkEdit;
-    const changes = start.changes({ from, to, insert });
-
-    const rendersLink =
-      !touchesHiddenText(start, changes) &&
-      projectEditorChanges(start, changes).inline.some(
-        (span) =>
-          span.kind === "link" &&
-          span.range.fromUtf16 === from &&
-          span.range.toUtf16 === from + insert.length,
-      );
-
-    if (!rendersLink) {
-      view.dispatch({
-        effects: pickerMessage.of("Choose a place in the note’s prose for this link."),
-      });
-
-      return true;
-    }
-
-    const pending: Creation = { start, later: [] };
-    creation = pending;
-    view.dispatch({ effects: suspendPicker.of(true) });
-    void callbacks.onCreate(plan.value).then((link) => {
-      if (creation === pending) {
-        pending.result = { link };
-        finishCreation();
-      }
-    });
-
-    return true;
-  }
+  const transactions = editorTransactions(context, contextSlot, {
+    ...callbacks,
+    onInputStateChange: (target) => callbacks.onGoState(goState(target)),
+  });
 
   function runFormatting(action: FormattingAction, target: EditorView) {
-    if (composition || target.composing || !callbacks.canEdit()) {
+    if (!transactions.canFormat(target)) {
       return false;
     }
 
@@ -316,7 +155,7 @@ export function mountNoteEditor(
   }
 
   function runPaste(input: ClipboardInput, target: EditorView) {
-    if (composition || target.composing || !callbacks.canEdit()) {
+    if (!transactions.canFormat(target)) {
       return;
     }
 
@@ -330,7 +169,7 @@ export function mountNoteEditor(
   }
 
   function paste(event: ClipboardEvent, target: EditorView) {
-    if (!composition && !target.composing && callbacks.canEdit()) {
+    if (transactions.canFormat(target)) {
       const html = event.clipboardData?.getData("text/html");
 
       runPaste(
@@ -346,33 +185,22 @@ export function mountNoteEditor(
     return true;
   }
 
-  const picker = generalNotePicker(id, startCreation);
+  const picker = generalNotePicker(id, (query) => transactions.startCreation(view, query));
 
   function goState(target: EditorView): EditorGoState | undefined {
     if (target.root.activeElement !== target.contentDOM) {
       return undefined;
     }
 
-    if (composition || target.composing || creation || picker.isActive(target.state)) {
+    if (!transactions.acceptsNavigation(target) || picker.isActive(target.state)) {
       return { available: false };
     }
 
-    const { head } = target.state.selection.main;
-    const spans = readPfmProjection(target.state).inline;
-
-    const link =
-      spans.find(
-        (span) => span.kind === "link" && span.range.fromUtf16 <= head && head < span.range.toUtf16,
-      ) ?? spans.find((span) => span.kind === "link" && span.range.toUtf16 === head);
+    const path = campaignLinkAtCaret(target.state);
 
     return {
       available: true,
-      target:
-        link?.kind === "link" &&
-        link.target.kind === "campaign-note" &&
-        link.target.path !== snapshot.path
-          ? link.target.path
-          : undefined,
+      target: path === snapshot.path ? undefined : path,
     };
   }
 
@@ -416,140 +244,10 @@ export function mountNoteEditor(
   const view = new EditorView({
     state: state.update({ selection: { anchor: firstVisiblePosition(state) } }).state,
     parent,
-    dispatchTransactions(transactions, target) {
-      // The pending request owns the next history entry. Undo and Redo resume
-      // when the link or retained query is back in the live history.
-      if (creation && transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"))) {
-        return;
-      }
-
-      if (!callbacks.canEdit() && transactions.some((tr) => tr.docChanged)) {
-        return;
-      }
-
-      const last = transactions.at(-1);
-
-      const recordSelection =
-        !composition &&
-        last?.docChanged &&
-        !last.isUserEvent("undo") &&
-        !last.isUserEvent("redo") &&
-        !last.startState.selection.map(last.changes, 1).eq(last.newSelection);
-
-      // History otherwise infers the Redo selection by mapping the pre-edit range.
-      target.update(
-        recordSelection
-          ? [...transactions, last.state.update({ selection: last.newSelection })]
-          : transactions,
-      );
-
-      for (const tr of transactions) {
-        if (tr.effects.some((effect) => effect.is(blockedEdit))) {
-          callbacks.onBlockedEdit();
-        }
-
-        if (composition) {
-          if (tr.docChanged) {
-            composition.changes = composition.changes.compose(tr.changes);
-          }
-        } else if (creation) {
-          if (tr.docChanged || tr.selection) {
-            creation.later.push(tr);
-          }
-        } else {
-          recordEdit(tr);
-        }
-      }
-    },
+    dispatchTransactions: transactions.dispatch,
   });
 
-  function settle() {
-    settleTimer = undefined;
-    const staged = composition;
-    composition = undefined;
-    callbacks.onGoState(goState(view));
-
-    if (!staged) {
-      return;
-    }
-
-    const { selection, doc } = view.state;
-    const changes = committedComposition(staged);
-
-    if (doc.eq(staged.start.doc) && staged.changes.empty) {
-      finishCreation();
-      callbacks.onCompositionSettled();
-
-      return;
-    }
-
-    const { scrollTop, scrollLeft } = view.scrollDOM;
-    view.setState(staged.start);
-    view.scrollDOM.scrollTop = scrollTop;
-    view.scrollDOM.scrollLeft = scrollLeft;
-
-    if (changes.length && !doc.eq(staged.start.doc)) {
-      view.dispatch({
-        changes,
-        selection,
-        annotations: isolateHistory.of("full"),
-        userEvent: "input.type.compose.start",
-      });
-    }
-
-    finishCreation();
-    callbacks.onCompositionSettled();
-  }
-
-  function scheduleSettle() {
-    clearTimeout(settleTimer);
-    // WebKit can deliver the final DOM mutation after compositionend.
-    settleTimer = setTimeout(settle);
-  }
-
-  view.contentDOM.addEventListener(
-    "compositionstart",
-    () => {
-      if (settleTimer !== undefined) {
-        clearTimeout(settleTimer);
-        settleTimer = undefined;
-        settle();
-      }
-
-      composition = {
-        start: view.state,
-        changes: ChangeSet.empty(view.state.doc.length),
-        committed: false,
-      };
-      callbacks.onGoState(goState(view));
-    },
-    true,
-  );
-  view.contentDOM.addEventListener(
-    "compositionend",
-    (event) => {
-      if (composition) {
-        composition.committed = event.data !== "";
-        scheduleSettle();
-      }
-    },
-    true,
-  );
-  view.contentDOM.addEventListener(
-    "beforeinput",
-    (event) => {
-      if (composition && !event.isComposing && event.inputType === "insertText") {
-        composition.committed = true;
-        scheduleSettle();
-      }
-    },
-    true,
-  );
-  view.contentDOM.addEventListener("blur", () => {
-    if (composition) {
-      scheduleSettle();
-    }
-  });
+  const stopTransactions = transactions.watchComposition(view);
 
   return {
     goState: () => goState(view),
@@ -587,15 +285,11 @@ export function mountNoteEditor(
         runPaste({ kind: "plain", text: action.text }, view);
       }
     },
-    readDocument: () => ({
-      markdownLf: view.state.sliceDoc(),
-      projection: readPfmProjection(view.state),
-    }),
-    isComposing: () => composition !== undefined,
-    isCreating: () => creation !== undefined,
+    readDocument: () => readPfmDocument(view.state),
+    isComposing: transactions.isComposing,
+    isCreating: transactions.isCreating,
     destroy: () => {
-      creation = undefined;
-      clearTimeout(settleTimer);
+      stopTransactions();
       view.destroy();
     },
   };

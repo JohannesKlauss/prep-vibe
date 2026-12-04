@@ -3,19 +3,15 @@
   import { Option } from "byenull";
   import { flushSync, onMount, tick } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import {
-    mapReturnPoint,
-    restoreFailed,
-    type CapturedReturnPoint,
-    type GoCommand,
-    type NavigationError,
-  } from "./go-command";
+  import type { GoCommand, NavigationError } from "./go-command";
+  import { GoNavigation, keyboardGoCommand, type GoView } from "./go-navigation";
   import type { EditorGoState } from "./note-editor";
   import DraftDialogs from "./DraftDialogs.svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
   import type { EditorMenuAction } from "./editor-menu";
   import { NoteDraft, type DraftStatus } from "./draft";
+  import { draftRecovery, type ConflictReview } from "./draft-recovery";
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";
   import {
@@ -24,7 +20,6 @@
     selectNote,
     type Campaign,
     type CampaignWorkspace,
-    type Conflict,
     type ConflictChoice,
     type CreatePlan,
     type DraftChanges,
@@ -35,25 +30,11 @@
 
   type Subscribe = (openFolder: () => void) => Promise<() => void>;
 
-  type ConflictReview = { conflict: Conflict; origin: "live" | "recovered" } & (
-    | { kind: "ready"; error?: string }
-    | { kind: "choosing" }
-  );
-
   type EditingSession = {
     snapshot: Snapshot;
     draft: NoteDraft;
     importNotices: readonly string[];
   };
-
-  type ReturnSession = {
-    session: EditingSession;
-    position: CapturedReturnPoint;
-    edits: EditStep[];
-    recoveryWarning: string;
-  };
-
-  type ReturnAttempt = { destination: NoteEditor; text: string };
 
   type Props = {
     workspace: CampaignWorkspace;
@@ -85,21 +66,9 @@
   let session = $state.raw<EditingSession>();
   const snapshot = $derived(session?.snapshot);
   const draft = $derived(session?.draft);
-  let returnSession = $state.raw<ReturnSession>();
-  let restoringSession = $state.raw<EditingSession>();
-  let following: ReturnSession | undefined;
-  let returning: ReturnAttempt | undefined;
-  let retainedReturnText = $state("");
-  let going = $state(false);
   let goState = $state.raw<EditorGoState>();
   const editors = new SvelteMap<EditingSession, NoteEditor>();
   const editor = $derived(session && editors.get(session));
-
-  const editorSessions = $derived(
-    [...new Set([session, returnSession?.session, restoringSession])].filter(
-      (opened): opened is EditingSession => opened !== undefined,
-    ),
-  );
 
   let readingDocument = $state.raw<ReturnType<NoteEditor["readDocument"]>>();
   let formatChoice = $state<Snapshot>();
@@ -111,8 +80,12 @@
   let saveError = $state("");
   let createError = $state("");
   let savingAgain = $state(false);
-  let review = $state<ConflictReview>();
-  let deferredConflict: Conflict | undefined;
+  let review = $state.raw<ConflictReview>();
+
+  const recovery = draftRecovery((current) => {
+    review = current;
+  });
+
   let recoveryWarning = $state("");
   const choosing = $derived(review?.kind === "choosing");
   const choiceError = $derived(review?.kind === "ready" ? (review.error ?? "") : "");
@@ -124,6 +97,87 @@
   let noteRequest = 0;
   let railToggle = $state<HTMLButtonElement>();
   let documentPane: HTMLElement;
+
+  const goNavigation = new GoNavigation<EditingSession>({
+    current() {
+      if (!goInteractionAvailable() || !session || !editor || !campaign) {
+        return undefined;
+      }
+
+      const state = editor.goState();
+
+      if (!state?.available) {
+        return undefined;
+      }
+
+      return {
+        session,
+        editor,
+        handle: campaign.workspace,
+        workspace,
+        recoveryWarning,
+        target: state.target,
+      };
+    },
+    findEditor: (parked) => editors.get(parked),
+    flushBeforeLeaving,
+    async showLinkedSnapshot(destination) {
+      noteError = "";
+      blockedMessage = "";
+      session = undefined;
+      openSnapshot(destination);
+      await tick();
+
+      if (formatChoice) {
+        formatHeading?.focus();
+      } else {
+        editor?.focus();
+      }
+    },
+    showSession(next, warning) {
+      flushSync(() => {
+        noteError = "";
+        blockedMessage = "";
+        session = next;
+        recoveryWarning = warning;
+      });
+    },
+    report(event) {
+      switch (event.kind) {
+        case "started":
+          noteRequest += 1;
+          break;
+        case "changed":
+          goView = event.view;
+
+          if (!event.view.running) {
+            goState = editor?.goState();
+          }
+
+          break;
+        case "outcome":
+          noteError = Result.isFailure(event.outcome) ? errorMessage(event.outcome.error) : "";
+          break;
+        case "return-settled":
+          if (event.typingStayed) {
+            blockedMessage = "Return stopped. Your typing stayed in this note.";
+          }
+
+          showDeferredConflict();
+          break;
+      }
+    },
+  });
+
+  let goView = $state.raw<GoView<EditingSession>>(goNavigation.view());
+  const going = $derived(goView.running);
+  const retainedReturnText = $derived(goView.retainedText);
+
+  const editorSessions = $derived(
+    [...new Set([session, ...goView.parkedSessions])].filter(
+      (opened): opened is EditingSession => opened !== undefined,
+    ),
+  );
 
   const overlayVisible = $derived(compact && railOpen);
 
@@ -144,18 +198,15 @@
     );
   }
 
-  function activeGoEditor() {
-    return goInteractionAvailable() && editor?.goState()?.available ? editor : undefined;
-  }
-
   const showGo = $derived(!going && goInteractionAvailable() && goState?.available);
-  const goModifier = /Mac/.test(navigator.platform) ? "⌘" : "Ctrl+";
+  const isMac = /Mac/.test(navigator.platform);
+  const goModifier = isMac ? "⌘" : "Ctrl+";
 
   function setCampaign(opened: Campaign) {
     noteRequest += 1;
     campaign = opened;
     session = undefined;
-    returnSession = undefined;
+    goNavigation.clearReturn();
     readingDocument = undefined;
     formatChoice = undefined;
     importError = "";
@@ -186,60 +237,7 @@
       draft?.append(step);
     }
 
-    following?.edits.push(step);
-    interruptReturn();
-  }
-
-  function settleReturnInput(attempt: ReturnAttempt, target: NoteEditor) {
-    if (returning !== attempt) {
-      return;
-    }
-
-    returning = undefined;
-
-    if (attempt.text) {
-      if (!target.insertTypedText(attempt.text)) {
-        retainedReturnText += attempt.text;
-      } else if (target === attempt.destination) {
-        blockedMessage = "Return stopped. Your typing stayed in this note.";
-      }
-    }
-
-    showDeferredConflict();
-  }
-
-  function interruptReturn() {
-    if (returning) {
-      settleReturnInput(returning, returning.destination);
-    }
-  }
-
-  function handleReturnKey(event: KeyboardEvent) {
-    if (!returning || ["Alt", "AltGraph", "Control", "Meta", "Shift"].includes(event.key)) {
-      return;
-    }
-
-    const typesText =
-      Array.from(event.key).length === 1 &&
-      !event.metaKey &&
-      (!event.ctrlKey || event.getModifierState("AltGraph"));
-
-    if (!typesText) {
-      interruptReturn();
-    }
-  }
-
-  function bufferReturnInput(event: InputEvent) {
-    if (!returning) {
-      return;
-    }
-
-    if (event.cancelable && event.inputType === "insertText" && !event.isComposing && event.data) {
-      returning.text += event.data;
-      event.preventDefault();
-    } else {
-      interruptReturn();
-    }
+    goNavigation.recordEdit(step);
   }
 
   async function flushBeforeLeaving() {
@@ -304,16 +302,14 @@
   }
 
   function showDeferredConflict() {
-    if (deferredConflict && !returning && !editor?.isComposing()) {
-      review = { kind: "ready", conflict: deferredConflict, origin: "live" };
-      deferredConflict = undefined;
+    if (!goNavigation.isReturning() && !editor?.isComposing()) {
+      recovery.revealDeferred();
     }
   }
 
   function handleSaveStatus(status: DraftStatus) {
-    const error = status.kind === "failed" ? status.error : undefined;
-    deferredConflict = error?.kind === "conflict" ? error.conflict : undefined;
-    saveError = error && error.kind !== "conflict" ? errorMessage(error) : "";
+    const error = recovery.trackSave(status);
+    saveError = error ? errorMessage(error) : "";
 
     if (status.kind === "saved") {
       recoveryWarning = status.recoveryWarning ?? "";
@@ -351,102 +347,60 @@
   }
 
   async function chooseConflict(choice: ConflictChoice) {
-    if (!campaign || !review || choosing || closing || closeBlocked) {
+    if (!campaign || closing || closeBlocked) {
       return;
     }
 
-    const pending = review;
-    const { conflict, origin } = pending;
-    review = { kind: "choosing", conflict, origin };
+    const currentCampaign = campaign;
+    const currentSession = session;
 
-    try {
-      const previousRecovery = await draft?.finishRecovery();
-      const outcome = await workspace.applyConflictChoice(campaign.workspace, conflict.id, choice);
+    const accepted = await recovery.choose(
+      choice,
+      {
+        workspace,
+        handle: currentCampaign.workspace,
+        active: currentSession
+          ? { draft: currentSession.draft, path: currentSession.snapshot.path }
+          : undefined,
+      },
+      (resolution) => {
+        switch (resolution.kind) {
+          case "deleted":
+            if (campaign) {
+              campaign = {
+                ...campaign,
+                notes: campaign.notes.filter((note) => note.path !== resolution.path),
+              };
+            }
 
-      if (Result.isFailure(outcome)) {
-        const error = outcome.error;
+            if (snapshot?.path === resolution.path) {
+              session = undefined;
+              readingDocument = undefined;
+            }
 
-        if (error.kind === "unconfirmed") {
-          review = { kind: "ready", conflict, origin, error: error.message };
+            break;
+          case "kept-live":
+            readingDocument = undefined;
+            break;
+          case "open":
+            if (detectNoteFormat(resolution.snapshot.markdownLf) === "marked-pfm") {
+              mountSnapshot(resolution.snapshot, "pfm");
+            } else {
+              session = undefined;
+              readingDocument = undefined;
+              importError = "";
+              formatChoice = resolution.snapshot;
+            }
 
-          return;
+            break;
         }
 
-        const refreshed =
-          error.kind === "conflict" && error.conflict.path === conflict.path
-            ? error.conflict
-            : undefined;
+        recoveryWarning = resolution.warning;
+        blockedMessage = "";
+      },
+    );
 
-        const reason = refreshed
-          ? "The external version changed again. Review it before choosing."
-          : errorMessage(error);
-
-        const recovery =
-          origin === "recovered" || (previousRecovery && Result.isSuccess(previousRecovery))
-            ? previousRecovery
-            : await draft?.recover();
-
-        const recoveryMessage =
-          origin === "recovered" || (recovery && Result.isSuccess(recovery))
-            ? "A local recovery copy is available."
-            : "Prep Vibe couldn’t make a local recovery copy.";
-
-        review = {
-          kind: "ready",
-          conflict: refreshed ?? conflict,
-          origin,
-          error: `${reason} ${recoveryMessage}`,
-        };
-
-        return;
-      }
-
-      const resolution = outcome.value;
-      const accepted = resolution.snapshot;
-
-      if (accepted && accepted.path !== conflict.path) {
-        review = {
-          kind: "ready",
-          conflict,
-          origin,
-          error: "Prep Vibe couldn’t confirm the selected version.",
-        };
-
-        return;
-      }
-
-      if (!accepted) {
-        campaign = {
-          ...campaign,
-          notes: campaign.notes.filter((note) => note.path !== conflict.path),
-        };
-
-        if (snapshot?.path === conflict.path) {
-          session = undefined;
-          readingDocument = undefined;
-        }
-      } else if (resolution.choice === "prep-vibe" && origin === "live" && draft) {
-        draft.accept(accepted.revision);
-        readingDocument = undefined;
-      } else if (detectNoteFormat(accepted.markdownLf) === "marked-pfm") {
-        mountSnapshot(accepted, "pfm");
-      } else {
-        session = undefined;
-        readingDocument = undefined;
-        importError = "";
-        formatChoice = accepted;
-      }
-
-      const acknowledged =
-        resolution.choice !== choice
-          ? resolution.choice === "prep-vibe"
-            ? "Prep Vibe already kept its version."
-            : "Prep Vibe already kept the external version."
-          : "";
-
-      recoveryWarning = [acknowledged, resolution.recoveryWarning].filter(Boolean).join(" ");
-      review = undefined;
-      blockedMessage = "";
+    if (accepted) {
       await tick();
 
       if (formatChoice) {
@@ -456,13 +410,6 @@
       } else {
         editor?.focus();
       }
-    } catch {
-      review = {
-        kind: "ready",
-        conflict,
-        origin,
-        error: "Prep Vibe couldn’t confirm the selected version. Try again.",
-      };
     }
   }
 
@@ -674,14 +621,14 @@
       }
 
       if (saved) {
-        returnSession = undefined;
+        goNavigation.clearReturn();
         noteError = "";
         blockedMessage = "";
         const opened = outcome.value;
 
         if (opened.kind === "needs-review") {
           formatChoice = undefined;
-          review = { kind: "ready", conflict: opened.conflict, origin: "recovered" };
+          recovery.openRecovered(opened.conflict);
         } else {
           openSnapshot(opened.snapshot);
         }
@@ -706,197 +653,23 @@
     }
   }
 
-  async function followLink(
-    target: NotePath,
-    activeCampaign: Campaign,
-    origin: ReturnSession,
-  ): Result.ResultAsync<void, NavigationError> {
-    following = origin;
-    const { workspace: handle } = activeCampaign;
-    const read = await workspace.readNote(handle, target);
-
-    if (Result.isFailure(read)) {
-      return read;
-    }
-
-    // Opening the draft registers the editable revision and checks local recovery.
-    const opened = await workspace.openDraft(handle, read.value.path);
-
-    if (Result.isFailure(opened)) {
-      return opened;
-    }
-
-    if (opened.value.kind === "needs-review") {
-      return Result.fail({
-        kind: "note-unavailable",
-        message: "Open the linked note from the Notes Rail to review its recovered changes.",
-      });
-    }
-
-    if (!activeGoEditor() || !(await flushBeforeLeaving()) || !activeGoEditor()) {
-      return Result.succeed(undefined);
-    }
-
-    const destination = opened.value.snapshot;
-    origin.recoveryWarning = recoveryWarning;
-    following = undefined;
-    noteError = "";
-    blockedMessage = "";
-
-    returnSession = origin;
-    session = undefined;
-    openSnapshot(destination);
-    await tick();
-
-    if (formatChoice) {
-      formatHeading?.focus();
-    } else {
-      editor?.focus();
-    }
-
-    return Result.succeed(undefined);
-  }
-
-  async function returnToDraft(
-    origin: ReturnSession,
-    current: EditingSession,
-    destination: NoteEditor,
-  ): Result.ResultAsync<void, NavigationError> {
-    const mapped = mapReturnPoint(origin.position, origin.edits);
-    const originEditor = editors.get(origin.session);
-
-    if (Option.isNone(mapped) || !originEditor) {
-      return restoreFailed();
-    }
-
-    const attempt: ReturnAttempt = { destination, text: "" };
-    let inputEditor = destination;
-    returning = attempt;
-
-    try {
-      if (!(await flushBeforeLeaving()) || returning !== attempt || !activeGoEditor()) {
-        return Result.succeed(undefined);
-      }
-
-      const restored = await originEditor.restoreReturnPoint(mapped.value);
-
-      if (!restored || Result.isFailure(restored)) {
-        return restored ?? restoreFailed();
-      }
-
-      if (returning !== attempt || !activeGoEditor()) {
-        return Result.succeed(undefined);
-      }
-
-      const previousWarning = recoveryWarning;
-      flushSync(() => {
-        noteError = "";
-        blockedMessage = "";
-        restoringSession = current;
-        session = origin.session;
-        recoveryWarning = origin.recoveryWarning;
-      });
-
-      let focused = false;
-
-      try {
-        focused = originEditor.focusReturnPoint(mapped.value);
-      } finally {
-        if (!focused) {
-          flushSync(() => {
-            session = current;
-            recoveryWarning = previousWarning;
-            restoringSession = undefined;
-          });
-          editor?.focus();
-        }
-      }
-
-      if (!focused) {
-        return restoreFailed();
-      }
-
-      returnSession = undefined;
-      restoringSession = undefined;
-      inputEditor = originEditor;
-
-      return restored;
-    } finally {
-      settleReturnInput(attempt, inputEditor);
-    }
-  }
-
-  async function dispatchGoCommand(command: GoCommand) {
-    const activeEditor = activeGoEditor();
-    const target = activeEditor?.goState()?.target;
-    const current = session;
-    const activeCampaign = campaign;
-    const origin = returnSession;
-
-    if (
-      going ||
-      !activeEditor ||
-      !current ||
-      !activeCampaign ||
-      (command === "follow" ? !target : !origin)
-    ) {
+  function handleGoKey(event: KeyboardEvent) {
+    if (subscribeToGo || !editor?.goState()) {
       return;
     }
 
-    going = true;
-    noteRequest += 1;
+    const command = keyboardGoCommand(event, isMac);
 
-    try {
-      let outcome: Result.Result<void, NavigationError> | undefined;
-
-      if (command === "follow" && target) {
-        const position = activeEditor.captureReturnPoint();
-
-        if (position) {
-          outcome = await followLink(target, activeCampaign, {
-            session: current,
-            position,
-            edits: [],
-            recoveryWarning,
-          });
-        }
-      } else if (command === "return" && origin) {
-        outcome = await returnToDraft(origin, current, activeEditor);
-      }
-
-      if (outcome) {
-        noteError = Result.isFailure(outcome) ? errorMessage(outcome.error) : "";
-      }
-    } catch {
-      noteError =
-        command === "return"
-          ? "Prep Vibe couldn’t restore the draft position. You can try Return again."
-          : "Prep Vibe couldn’t open the linked note.";
-    } finally {
-      following = undefined;
-      going = false;
-      goState = editor?.goState();
+    if (!command) {
+      return;
     }
-  }
 
-  function handleGoKey(event: KeyboardEvent) {
-    if (
-      !subscribeToGo &&
-      !event.isComposing &&
-      event.key === "Enter" &&
-      (/Mac/.test(navigator.platform)
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey) &&
-      !event.altKey &&
-      editor?.goState()
-    ) {
-      if (!event.repeat) {
-        void dispatchGoCommand(event.shiftKey ? "return" : "follow");
-      }
-
-      event.preventDefault();
-      event.stopPropagation();
+    if (!event.repeat) {
+      void goNavigation.run(command);
     }
+
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function railHasFocus() {
@@ -948,14 +721,14 @@
 
     viewport.addEventListener("change", adjust);
     window.addEventListener("keydown", handleGoKey, true);
-    const goSubscription = subscribeToGo?.((command) => void dispatchGoCommand(command));
+    const goSubscription = subscribeToGo?.((command) => void goNavigation.run(command));
     const openSubscription = subscribeToOpenFolder?.(openFolder);
     const railSubscription = subscribeToToggleRail?.(toggleRail);
     const closeSubscription = subscribeToClose?.(() => void closeApp());
 
     const editorMenuSubscription = subscribeToEditorMenu?.((action) => {
       if (!readingDocument && !formatChoice && !overlayVisible && !review && !closeBlocked) {
-        interruptReturn();
+        goNavigation.interruptReturn();
         editor?.runMenuAction(action);
       }
     });
@@ -1038,7 +811,7 @@
             <button
               type="button"
               onclick={() => {
-                retainedReturnText = "";
+                goNavigation.dismissRetainedText();
                 blockedMessage = "";
               }}>Dismiss</button
             >
@@ -1053,12 +826,12 @@
       bind:this={documentPane}
       tabindex="-1"
       aria-label="Campaign document"
-      onbeforeinputcapture={bufferReturnInput}
-      onkeydowncapture={handleReturnKey}
-      oncompositionstartcapture={interruptReturn}
-      onpointerdowncapture={interruptReturn}
-      onpastecapture={interruptReturn}
-      oncutcapture={interruptReturn}
+      onbeforeinputcapture={goNavigation.bufferReturnInput}
+      onkeydowncapture={goNavigation.handleReturnKey}
+      oncompositionstartcapture={goNavigation.interruptReturn}
+      onpointerdowncapture={goNavigation.interruptReturn}
+      onpastecapture={goNavigation.interruptReturn}
+      oncutcapture={goNavigation.interruptReturn}
     >
       {#if !campaign}
         <div class="start">
@@ -1189,10 +962,10 @@
         </div>
       </div>
     {/if}
-    {#if showGo && (goState?.target || returnSession)}
+    {#if showGo && (goState?.target || goView.canReturn)}
       <footer aria-label="Go shortcuts">
         {#if goState?.target}<span><kbd>{goModifier}↵</kbd> Follow</span>{/if}
-        {#if returnSession}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
+        {#if goView.canReturn}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
       </footer>
     {/if}
   </div>

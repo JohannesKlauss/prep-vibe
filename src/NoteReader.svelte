@@ -7,13 +7,13 @@
   import NpcStatBlock from "./NpcStatBlock.svelte";
   import NoteCallout from "./NoteCallout.svelte";
   import NoteTimeline from "./NoteTimeline.svelte";
-  import { prepareReading, type NoteContext, type PfmProjection } from "./pfm";
+  import type { NoteContext, PfmDocument } from "./pfm";
   import { readerContext } from "./reader-context";
 
   type Props = {
     workspace: CampaignWorkspace;
     context: NoteContext;
-    document: { markdownLf: string; projection: PfmProjection };
+    document: PfmDocument;
   };
 
   let { workspace, context, document }: Props = $props();
@@ -27,7 +27,7 @@
     },
   });
 
-  const content = $derived(prepareReading(document.markdownLf, document.projection, context));
+  const content = $derived(document.read());
   const components = { a: ReaderLink, img: ReaderImage };
 
   const directives = Object.assign(Object.create(null), {

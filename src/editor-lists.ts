@@ -4,9 +4,10 @@ import {
   type ChangeSpec,
   type EditorState,
   type Line,
+  type SelectionRange,
 } from "@codemirror/state";
 import { projectEditorChanges, readPfmProjection } from "./editor-projection";
-import type { ListItem } from "./pfm";
+import type { ListItem, PfmProjection } from "./pfm";
 import type { LineEnding } from "./campaign-workspace";
 import { endingState } from "./editor-line-endings";
 
@@ -49,19 +50,108 @@ function emptyListMarker(state: EditorState, items: ListItem[], line: Line) {
   const previous =
     currentItem(items, line.to) ?? items.findLast((item) => item.range.toUtf16 < line.from);
 
-  if (
-    previous &&
-    !state.sliceDoc(Math.min(previous.range.toUtf16, line.from), line.from).trim() &&
-    (column === markerColumn(state, previous) || column === markerColumn(state, previous, true))
-  ) {
-    return marker;
+  if (!previous) {
+    return null;
   }
 
-  return null;
+  const gap = state.sliceDoc(Math.min(previous.range.toUtf16, line.from), line.from);
+
+  if (gap.trim()) {
+    return null;
+  }
+
+  const columns = [markerColumn(state, previous), markerColumn(state, previous, true)];
+
+  return columns.includes(column) ? marker : null;
+}
+
+function continuationPrefix(state: EditorState, item: ListItem, selection: SelectionRange) {
+  const { fromUtf16, toUtf16 } = item.marker;
+  const start = state.doc.lineAt(fromUtf16);
+  const task = /^\[[ xX]\][ \t]+/.exec(state.sliceDoc(toUtf16, start.to));
+
+  if (selection.from < toUtf16 + (task?.[0].length ?? 0)) {
+    return undefined;
+  }
+
+  const indent = state.sliceDoc(start.from, fromUtf16);
+  const marker = state.sliceDoc(fromUtf16, toUtf16);
+  const ordered = /^(\d+)([.)][ \t]+)$/.exec(marker);
+  const next = ordered ? Number(ordered[1]) + 1 + ordered[2] : marker;
+
+  return "\n" + indent + next + (task ? "[ ] " : "");
+}
+
+function visibleListSelection(selection: SelectionRange, inline: PfmProjection["inline"]) {
+  const { from, to } = selection;
+
+  if (from !== to) {
+    return { from, to };
+  }
+
+  let caret = from;
+
+  for (const span of inline) {
+    if (span.content.fromUtf16 === caret) {
+      caret = span.range.fromUtf16;
+    } else if (span.content.toUtf16 === caret) {
+      caret = span.range.toUtf16;
+    }
+  }
+
+  return { from: caret, to: caret };
+}
+
+function continuationWhitespace(
+  state: EditorState,
+  line: Line,
+  range: { from: number; to: number },
+) {
+  const { from, to } = range;
+
+  return {
+    left: /[ \t]*$/.exec(state.sliceDoc(line.from, from))?.[0] ?? "",
+    right: /^[ \t]*/.exec(state.sliceDoc(to, line.to))?.[0] ?? "",
+  };
+}
+
+function insertContinuation(
+  state: EditorState,
+  selection: SelectionRange,
+  line: Line,
+  prefix: string,
+) {
+  const { inline } = readPfmProjection(state);
+  const range = visibleListSelection(selection, inline);
+  const { from, to } = range;
+
+  const crossing = inline.filter(({ content }) => content.fromUtf16 < from && to < content.toUtf16);
+
+  const { left, right } = crossing.length
+    ? continuationWhitespace(state, line, range)
+    : { left: "", right: "" };
+
+  const closer = crossing
+    .toReversed()
+    .map(({ range, content }) => state.sliceDoc(content.toUtf16, range.toUtf16))
+    .join("");
+
+  const opener = crossing
+    .map(({ range, content }) => state.sliceDoc(range.fromUtf16, content.fromUtf16))
+    .join("");
+
+  const insert = closer + left + prefix + right + opener;
+  const caret = from - left.length + insert.length;
+
+  return {
+    changes: { from: from - left.length, to: to + right.length, insert },
+    selection: { anchor: caret, head: caret },
+  };
 }
 
 function continueList(state: EditorState, items: ListItem[]) {
-  const { from, to } = state.selection.main;
+  const selection = state.selection.main;
+  const { from, to } = selection;
   const line = state.doc.lineAt(from);
 
   if (state.doc.lineAt(to).number !== line.number) {
@@ -83,60 +173,9 @@ function continueList(state: EditorState, items: ListItem[]) {
     return undefined;
   }
 
-  const start = state.doc.lineAt(item.marker.fromUtf16);
-  const task = /^\[[ xX]\][ \t]+/.exec(state.sliceDoc(item.marker.toUtf16, start.to));
+  const prefix = continuationPrefix(state, item, selection);
 
-  if (from < item.marker.toUtf16 + (task?.[0].length ?? 0)) {
-    return undefined;
-  }
-
-  const indent = state.sliceDoc(start.from, item.marker.fromUtf16);
-  const marker = state.sliceDoc(item.marker.fromUtf16, item.marker.toUtf16);
-  const ordered = /^(\d+)([.)][ \t]+)$/.exec(marker);
-  const next = ordered ? Number(ordered[1]) + 1 + ordered[2] : marker;
-  const prefix = "\n" + indent + next + (task ? "[ ] " : "");
-  const inline = readPfmProjection(state).inline;
-  let startAt = from;
-  let endAt = to;
-
-  if (from === to) {
-    for (const span of inline) {
-      if (span.content.fromUtf16 === startAt) {
-        startAt = span.range.fromUtf16;
-      } else if (span.content.toUtf16 === startAt) {
-        startAt = span.range.toUtf16;
-      }
-    }
-
-    endAt = startAt;
-  }
-
-  const crossing = inline.filter(
-    ({ content }) => content.fromUtf16 < startAt && endAt < content.toUtf16,
-  );
-
-  const left = crossing.length
-    ? (/[ \t]*$/.exec(state.sliceDoc(line.from, startAt))?.[0] ?? "")
-    : "";
-
-  const right = crossing.length ? (/^[ \t]*/.exec(state.sliceDoc(endAt, line.to))?.[0] ?? "") : "";
-
-  const closer = crossing
-    .toReversed()
-    .map(({ range, content }) => state.sliceDoc(content.toUtf16, range.toUtf16))
-    .join("");
-
-  const opener = crossing
-    .map(({ range, content }) => state.sliceDoc(range.fromUtf16, content.fromUtf16))
-    .join("");
-
-  const insert = closer + left + prefix + right + opener;
-  const caret = startAt - left.length + insert.length;
-
-  return {
-    changes: { from: startAt - left.length, to: endAt + right.length, insert },
-    selection: { anchor: caret, head: caret },
-  };
+  return prefix ? insertContinuation(state, selection, line, prefix) : undefined;
 }
 
 function itemLastLine(state: EditorState, item: ListItem) {
@@ -171,40 +210,53 @@ function indentationChanges(state: EditorState, item: ListItem, offset: number) 
   return changes;
 }
 
+function emptySelectedItem(
+  state: EditorState,
+  line: Line,
+  marker: RegExpExecArray,
+  previous?: ListItem,
+) {
+  const fromUtf16 = line.from + marker[1].length;
+  const indent = countColumn(marker[1], state.tabSize);
+  const sibling = previous && markerColumn(state, previous) === indent;
+
+  return {
+    kind: "list-item",
+    range: { fromUtf16, toUtf16: line.to },
+    marker: { fromUtf16, toUtf16: fromUtf16 + marker[2].length },
+    ordered: /^\d/.test(marker[2]),
+    listFrom: sibling ? previous.listFrom : line.from,
+    parentFrom: previous ? (sibling ? previous.parentFrom : previous.range.fromUtf16) : null,
+  } satisfies ListItem;
+}
+
+function selectedItemWithoutMarker(state: EditorState, items: ListItem[], first: Line, last: Line) {
+  const current = currentItem(items, state.selection.main.from);
+  const empty = emptyListMarker(state, items, first);
+
+  if (!empty || first.number !== last.number) {
+    return current;
+  }
+
+  const previous =
+    current ??
+    items.findLast(
+      (item) =>
+        item.range.toUtf16 < first.from && !state.sliceDoc(item.range.toUtf16, first.from).trim(),
+    );
+
+  return emptySelectedItem(state, first, empty, previous);
+}
+
 function selectedItems(state: EditorState, items: ListItem[], first: Line, last: Line) {
   const selected = items.filter(
     ({ marker }) => first.from <= marker.fromUtf16 && marker.fromUtf16 <= last.to,
   );
 
   if (!selected.length) {
-    const current = currentItem(items, state.selection.main.from);
-    const empty = emptyListMarker(state, items, first);
+    const item = selectedItemWithoutMarker(state, items, first, last);
 
-    if (empty && first.number === last.number) {
-      const fromUtf16 = first.from + empty[1].length;
-
-      const previous =
-        current ??
-        items.findLast(
-          (item) =>
-            item.range.toUtf16 < first.from &&
-            !state.sliceDoc(item.range.toUtf16, first.from).trim(),
-        );
-
-      const sibling =
-        previous && markerColumn(state, previous) === countColumn(empty[1], state.tabSize);
-
-      selected.push({
-        kind: "list-item",
-        range: { fromUtf16, toUtf16: first.to },
-        marker: { fromUtf16, toUtf16: fromUtf16 + empty[2].length },
-        ordered: /^\d/.test(empty[2]),
-        listFrom: sibling ? previous.listFrom : first.from,
-        parentFrom: previous ? (sibling ? previous.parentFrom : previous.range.fromUtf16) : null,
-      });
-    } else if (current) {
-      selected.push(current);
-    }
+    return item ? [item] : [];
   }
 
   return selected.filter(
@@ -297,17 +349,9 @@ function relocateOutdentedItems(
   };
 }
 
-function outdentItems(state: EditorState, items: ListItem[], selected: ListItem[]) {
-  if (!selected.length) {
-    return undefined;
-  }
+type FindParent = (item: ListItem) => ListItem | undefined;
 
-  const byStart = new Map(items.map((item) => [item.range.fromUtf16, item]));
-
-  const parentOf = (item: ListItem) =>
-    item.parentFrom === null ? undefined : byStart.get(item.parentFrom);
-
-  const moves = new Map<number, number | null>();
+function shiftOutdentedItems(state: EditorState, selected: ListItem[], parentOf: FindParent) {
   const edits: ChangeSpec[] = [];
 
   for (const item of selected) {
@@ -320,73 +364,135 @@ function outdentItems(state: EditorState, items: ListItem[], selected: ListItem[
     }
 
     edits.push(...shifted);
-    moves.set(item.range.fromUtf16, parent?.parentFrom ?? null);
   }
 
-  const shift = state.changes(edits);
-  const parent = parentOf(selected[0]);
+  return state.changes(edits);
+}
 
+function outdentNeedsRelocation(state: EditorState, selected: ListItem[], parentOf: FindParent) {
   const lastSelected = new Map(
     selected.map((item) => [item.parentFrom, itemLastLine(state, item).number]),
   );
 
-  const needsRelocation = selected.some((item) => {
-    const ancestor = parentOf(item);
+  return selected.some((item) => {
+    const parent = parentOf(item);
 
-    return (
-      ancestor && itemLastLine(state, ancestor).number > (lastSelected.get(item.parentFrom) ?? 0)
-    );
+    return parent && itemLastLine(state, parent).number > (lastSelected.get(item.parentFrom) ?? 0);
   });
+}
 
-  // Moving an item past its parent keeps later siblings attached to that parent.
-  // Leave mixed selections alone when they cannot move as one contiguous group.
-  if (
-    needsRelocation &&
-    (!parent ||
-      selected.some(
-        (item, index) =>
-          parentOf(item) !== parent ||
-          (index > 0 &&
-            state.sliceDoc(selected[index - 1].range.toUtf16, item.range.fromUtf16).trim()),
-      ))
-  ) {
-    return undefined;
-  }
+function isContiguousSiblingGroup(
+  state: EditorState,
+  selected: ListItem[],
+  parentOf: FindParent,
+  parent: ListItem,
+) {
+  return selected.every((item, index) => {
+    if (parentOf(item) !== parent) {
+      return false;
+    }
 
-  const relocated =
-    needsRelocation && parent ? relocateOutdentedItems(state, selected, shift, parent) : undefined;
+    const previous = selected[index - 1];
 
-  const changes = relocated?.changes ?? shift;
-  const mapPosition = relocated?.mapPosition ?? ((position: number) => changes.mapPos(position, 1));
+    return !previous || !state.sliceDoc(previous.range.toUtf16, item.range.fromUtf16).trim();
+  });
+}
 
-  const projected = projectEditorChanges(state, changes).blocks.filter(
-    (block) => block.kind === "list-item",
-  );
-
+function preservesListParents(
+  items: ListItem[],
+  projected: ListItem[],
+  parentOf: FindParent,
+  mapPosition: (position: number) => number,
+) {
   const byMarker = new Map(projected.map((item) => [item.marker.fromUtf16, item]));
 
   const parentMarkers = new Map(
     projected.map((item) => [item.range.fromUtf16, item.marker.fromUtf16]),
   );
 
-  for (const item of items) {
+  return items.every((item) => {
     const next = byMarker.get(mapPosition(item.marker.fromUtf16));
 
-    const expectedParent = moves.has(item.range.fromUtf16)
-      ? moves.get(item.range.fromUtf16)
-      : item.parentFrom;
-
-    const originalParent = expectedParent == null ? undefined : byStart.get(expectedParent);
-
-    const expectedMarker = originalParent && mapPosition(originalParent.marker.fromUtf16);
-    const actualMarker = next?.parentFrom == null ? undefined : parentMarkers.get(next.parentFrom);
-
-    if (!next || expectedMarker !== actualMarker) {
-      return undefined;
+    if (!next) {
+      return false;
     }
+
+    const expectedParent = parentOf(item);
+    const expectedMarker = expectedParent && mapPosition(expectedParent.marker.fromUtf16);
+    const actualMarker = next.parentFrom === null ? undefined : parentMarkers.get(next.parentFrom);
+
+    return expectedMarker === actualMarker;
+  });
+}
+
+function outdentPlacement(
+  state: EditorState,
+  selected: ListItem[],
+  parentOf: FindParent,
+  shift: ChangeSet,
+) {
+  if (!outdentNeedsRelocation(state, selected, parentOf)) {
+    return { changes: shift, mapPosition: (position: number) => shift.mapPos(position, 1) };
   }
 
-  return relocated ?? { changes };
+  // Moving an item past its parent keeps later siblings attached to that parent.
+  // Leave mixed selections alone when they cannot move as one contiguous group.
+  const parent = parentOf(selected[0]);
+
+  if (!parent || !isContiguousSiblingGroup(state, selected, parentOf, parent)) {
+    return undefined;
+  }
+
+  return relocateOutdentedItems(state, selected, shift, parent);
+}
+
+function projectedOutdentParents(selected: ListItem[], parentOf: FindParent): FindParent {
+  const moved = new Set(selected.map((item) => item.range.fromUtf16));
+
+  return (item) => {
+    const parent = parentOf(item);
+
+    return moved.has(item.range.fromUtf16) && parent ? parentOf(parent) : parent;
+  };
+}
+
+function outdentItems(
+  state: EditorState,
+  items: ListItem[],
+  selected: ListItem[],
+): ListChange | undefined {
+  if (!selected.length) {
+    return undefined;
+  }
+
+  const byStart = new Map(items.map((item) => [item.range.fromUtf16, item]));
+
+  const parentOf: FindParent = (item) =>
+    item.parentFrom === null ? undefined : byStart.get(item.parentFrom);
+
+  const shift = shiftOutdentedItems(state, selected, parentOf);
+
+  if (!shift) {
+    return undefined;
+  }
+
+  const placement = outdentPlacement(state, selected, parentOf, shift);
+
+  if (!placement) {
+    return undefined;
+  }
+
+  const { changes, mapPosition } = placement;
+
+  const projected = projectEditorChanges(state, changes).blocks.filter(
+    (block) => block.kind === "list-item",
+  );
+
+  const expectedParent = projectedOutdentParents(selected, parentOf);
+
+  return preservesListParents(items, projected, expectedParent, mapPosition)
+    ? placement
+    : undefined;
 }
 
 export function planListChanges(

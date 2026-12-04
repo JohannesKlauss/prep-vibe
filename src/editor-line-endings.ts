@@ -27,31 +27,47 @@ function changesEndings(tr: Transaction) {
   return structural;
 }
 
-function nearestEnding(
-  doc: Text,
-  endings: readonly LineEnding[],
-  removed: ReadonlySet<number>,
-  from: number,
-  to: number,
-): LineEnding {
-  let left = doc.lineAt(from).number - 2;
-  let right = doc.lineAt(to).number - 1;
+type ChangeRange = { from: number; to: number; fromAfter: number; toAfter: number };
 
-  while (left >= 0 && removed.has(left)) {
-    left -= 1;
+function removedEndings(doc: Text, ranges: readonly ChangeRange[]) {
+  const removed = new Set<number>();
+
+  for (const { from, to } of ranges) {
+    const end = doc.lineAt(to).number - 1;
+
+    for (let index = doc.lineAt(from).number - 1; index < end; index += 1) {
+      removed.add(index);
+    }
   }
 
-  while (right < endings.length && removed.has(right)) {
-    right += 1;
-  }
-
-  const before = left < 0 ? Infinity : from - doc.line(left + 1).to - 1;
-  const after = right >= endings.length ? Infinity : doc.line(right + 1).to - to;
-
-  return (before <= after ? endings[left] : endings[right]) ?? "lf";
+  return removed;
 }
 
-type ChangeRange = { from: number; to: number; fromAfter: number; toAfter: number };
+function inheritedEndings(
+  doc: Text,
+  endings: readonly LineEnding[],
+  ranges: readonly ChangeRange[],
+) {
+  const removed = removedEndings(doc, ranges);
+
+  return function nearestEnding({ from, to }: ChangeRange): LineEnding {
+    let left = doc.lineAt(from).number - 2;
+    let right = doc.lineAt(to).number - 1;
+
+    while (left >= 0 && removed.has(left)) {
+      left -= 1;
+    }
+
+    while (right < endings.length && removed.has(right)) {
+      right += 1;
+    }
+
+    const before = left < 0 ? Infinity : from - doc.line(left + 1).to - 1;
+    const after = right >= endings.length ? Infinity : doc.line(right + 1).to - to;
+
+    return (before <= after ? endings[left] : endings[right]) ?? "lf";
+  };
+}
 
 function splitsSurrogate(doc: Text, offset: number) {
   return (
@@ -91,46 +107,70 @@ function sourceChanges(tr: Transaction) {
   return ranges;
 }
 
+function suppliedEndingReader(endings: readonly LineEnding[]) {
+  let index = 0;
+
+  return (count: number) => {
+    const next = index + count;
+    const lineEndings = endings.slice(index, next);
+    index = next;
+
+    return lineEndings;
+  };
+}
+
+function editEndingReader(
+  tr: Transaction,
+  inherited: () => (range: ChangeRange) => LineEnding,
+  restored?: readonly LineEnding[],
+) {
+  if (restored) {
+    return (count: number, range: ChangeRange) => {
+      const first = tr.newDoc.lineAt(range.fromAfter).number - 1;
+
+      return restored.slice(first, first + count);
+    };
+  }
+
+  const supplied = tr.annotation(suppliedEndings);
+
+  if (supplied) {
+    return suppliedEndingReader(supplied);
+  }
+
+  const nearest = inherited();
+
+  return (count: number, range: ChangeRange) => {
+    if (!count) {
+      return [];
+    }
+
+    const ending = nearest(range);
+
+    return Array.from({ length: count }, () => ending);
+  };
+}
+
 function toEditStep(
   tr: Transaction,
   endingsBefore: readonly LineEnding[],
   restored?: readonly LineEnding[],
 ): EditStep {
-  const doc = tr.startState.doc;
-  const removed = new Set<number>();
-  const supplied = tr.annotation(suppliedEndings);
-  let suppliedCount = 0;
-
   const ranges = sourceChanges(tr);
 
-  for (const { from, to } of ranges) {
-    const end = doc.lineAt(to).number - 1;
+  const endingReader = editEndingReader(
+    tr,
+    () => inheritedEndings(tr.startState.doc, endingsBefore, ranges),
+    restored,
+  );
 
-    for (let index = doc.lineAt(from).number - 1; index < end; index += 1) {
-      removed.add(index);
-    }
-  }
-
-  const changes: RangeEdit[] = [];
-
-  for (const { from: fromUtf16, to: toUtf16, fromAfter, toAfter } of ranges) {
+  const changes = ranges.map((range): RangeEdit => {
+    const { from: fromUtf16, to: toUtf16, fromAfter, toAfter } = range;
     const insertLf = tr.newDoc.sliceString(fromAfter, toAfter);
     const count = tr.newDoc.lineAt(toAfter).number - tr.newDoc.lineAt(fromAfter).number;
-    let lineEndings: readonly LineEnding[] = [];
 
-    if (count && restored) {
-      const first = tr.newDoc.lineAt(fromAfter).number - 1;
-      lineEndings = restored.slice(first, first + count);
-    } else if (count && supplied) {
-      lineEndings = supplied.slice(suppliedCount, suppliedCount + count);
-      suppliedCount += count;
-    } else if (count) {
-      const ending = nearestEnding(doc, endingsBefore, removed, fromUtf16, toUtf16);
-      lineEndings = Array.from({ length: count }, () => ending);
-    }
-
-    changes.push({ fromUtf16, toUtf16, insertLf, lineEndings });
-  }
+    return { fromUtf16, toUtf16, insertLf, lineEndings: endingReader(count, range) };
+  });
 
   return { changes };
 }

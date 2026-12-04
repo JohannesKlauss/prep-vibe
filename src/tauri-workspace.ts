@@ -6,6 +6,7 @@ import * as v from "valibot";
 import {
   type CampaignWorkspace,
   type ConflictChoiceError,
+  type NotePath,
   type RecoveryError,
   conflict,
   conflictChoice,
@@ -161,6 +162,10 @@ const unconfirmedChoice = {
   message: "Prep Vibe couldn’t confirm the choice. Choose again to check which version was kept.",
 } satisfies ConflictChoiceError;
 
+function hasMismatchedConflict(error: WorkspaceError, path: NotePath) {
+  return error.kind === "conflict" && error.conflict.path !== path;
+}
+
 export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): CampaignWorkspace {
   async function call<T extends v.GenericSchema, E = WorkspaceError>(
     command: string,
@@ -238,10 +243,11 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
 
       const error = result.error;
 
-      if (
-        (error.kind === "path-taken" && error.path !== input.plan.target) ||
-        (error.kind === "conflict" && error.conflict.path !== input.draft.path)
-      ) {
+      if (error.kind === "path-taken") {
+        return error.path === input.plan.target ? result : Result.fail(invalidReply);
+      }
+
+      if (hasMismatchedConflict(error, input.draft.path)) {
         return Result.fail(invalidReply);
       }
 
@@ -259,11 +265,7 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
 
       const result = await call("save_draft", saveReceipt, { draft: parsed.output });
 
-      if (
-        Result.isFailure(result) &&
-        result.error.kind === "conflict" &&
-        result.error.conflict.path !== input.path
-      ) {
+      if (Result.isFailure(result) && hasMismatchedConflict(result.error, input.path)) {
         return Result.fail(invalidReply);
       }
 

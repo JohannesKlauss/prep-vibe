@@ -1,6 +1,13 @@
 use super::draft::{EditStep, RangeEdit};
 use super::*;
 
+fn temporary_campaign(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join(name);
+    fs::create_dir(&root).unwrap();
+    (area, root)
+}
+
 fn editable_snapshot(
     store: &WorkspaceStore,
     workspace: WorkspaceHandle,
@@ -14,8 +21,7 @@ fn editable_snapshot(
 
 #[test]
 fn a_new_store_restores_a_campaign_from_markdown_and_reports_lost_access() {
-    let area = tempfile::tempdir().unwrap();
-    let campaign_root = area.path().join("Glass Station");
+    let (area, campaign_root) = temporary_campaign("Glass Station");
     let store_path = area.path().join("data").join("last.json");
     std::fs::create_dir_all(campaign_root.join("Sessions")).unwrap();
     std::fs::write(
@@ -85,10 +91,8 @@ fn a_new_store_restores_a_campaign_from_markdown_and_reports_lost_access() {
 #[cfg(unix)]
 #[test]
 fn an_outside_symlink_is_unavailable_even_when_it_replaces_a_catalogued_note() {
-    let area = tempfile::tempdir().unwrap();
-    let campaign_root = area.path().join("Campaign");
+    let (area, campaign_root) = temporary_campaign("Campaign");
     let outside = area.path().join("Private.md");
-    std::fs::create_dir(&campaign_root).unwrap();
     std::fs::write(&outside, "Private content").unwrap();
     std::fs::write(campaign_root.join("Session.md"), "# Session").unwrap();
 
@@ -116,9 +120,7 @@ fn the_catalog_distinguishes_frontmatter_from_thematic_breaks() {
 
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("../../../test/fixtures/frontmatter.json")).unwrap();
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
 
     for case in &cases {
         fs::write(root.join(format!("{}.md", case.name)), &case.source).unwrap();
@@ -140,9 +142,7 @@ fn the_catalog_distinguishes_frontmatter_from_thematic_breaks() {
 
 #[test]
 fn an_ordered_draft_preserves_the_bom_and_unedited_bytes() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
     let note = root.join("Session.md");
     let sibling = root.join("Sibling.md");
     fs::write(&note, "\u{feff}🛰a\r\nb\rc\n[link](<Odd%20Name.md>)").unwrap();
@@ -203,9 +203,7 @@ fn an_ordered_draft_preserves_the_bom_and_unedited_bytes() {
 
 #[test]
 fn invalid_ranges_and_stale_revisions_leave_the_file_untouched() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
     let note = root.join("Session.md");
     let original = "🛰\r\nOutside";
     fs::write(&note, original).unwrap();
@@ -258,9 +256,7 @@ fn invalid_ranges_and_stale_revisions_leave_the_file_untouched() {
 
 #[test]
 fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
     let note = root.join("Session.md");
     fs::write(&note, b"a\rX\nb").unwrap();
     let store = WorkspaceStore::new(area.path().join("last.json"));
@@ -296,9 +292,7 @@ fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
 
 #[test]
 fn a_recovered_draft_is_reviewable_against_unreadable_external_bytes() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");
     let path = NotePath("Session.md".into());
     fs::write(&file, "\u{feff}Draft\r\nNext\r").unwrap();
@@ -357,10 +351,65 @@ fn a_recovered_draft_is_reviewable_against_unreadable_external_bytes() {
 }
 
 #[test]
+fn keeping_a_recovered_draft_recreates_deleted_parent_directories() {
+    let (area, root) = temporary_campaign("Campaign");
+    let path = NotePath("Sessions/Archive/Session.md".into());
+    let file = root.join(&path.0);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "\u{feff}Opening\r\nNext\r").unwrap();
+
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root.clone()).unwrap();
+    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    recover_draft(
+        &store,
+        DraftChanges {
+            workspace: campaign.workspace.clone(),
+            path: path.clone(),
+            base: base.revision,
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 7,
+                    to_utf16: 7,
+                    insert_lf: "!".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    )
+    .unwrap();
+    fs::remove_dir_all(root.join("Sessions")).unwrap();
+
+    let DraftOpen::NeedsReview { conflict } =
+        open_draft(&store, campaign.workspace.clone(), path.clone()).unwrap()
+    else {
+        panic!("expected a recovered draft");
+    };
+    let review = serde_json::to_value(conflict).unwrap();
+    assert_eq!(review["externalState"], "missing");
+    let id = serde_json::from_value(review["id"].clone()).unwrap();
+    apply_conflict_choice(
+        &store,
+        campaign.workspace.clone(),
+        id,
+        ConflictChoice::PrepVibe,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        "\u{feff}Opening!\r\nNext\r".as_bytes()
+    );
+
+    fs::write(&file, b"Later external edit").unwrap();
+    assert_eq!(
+        editable_snapshot(&store, campaign.workspace, path).markdown_lf,
+        "Later external edit"
+    );
+}
+
+#[test]
 fn a_preview_read_leaves_retry_free_to_save_an_unchanged_note() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");
     let path = NotePath("Session.md".into());
     fs::write(&file, b"Opening").unwrap();
@@ -392,10 +441,8 @@ fn a_preview_read_leaves_retry_free_to_save_an_unchanged_note() {
 fn a_committed_recovery_copy_stays_retired_after_an_external_edit() {
     use std::os::unix::fs::PermissionsExt;
 
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
+    let (area, root) = temporary_campaign("Campaign");
     let state = area.path().join("state");
-    fs::create_dir(&root).unwrap();
     let file = root.join("Session.md");
     let path = NotePath("Session.md".into());
     fs::write(&file, b"Opening").unwrap();
@@ -437,9 +484,7 @@ fn a_committed_recovery_copy_stays_retired_after_an_external_edit() {
 
 #[test]
 fn a_repeated_choice_acknowledges_the_original_resolution_without_rewriting() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");
     let path = NotePath("Session.md".into());
     fs::write(&file, b"Opening").unwrap();
@@ -489,9 +534,7 @@ fn a_repeated_choice_acknowledges_the_original_resolution_without_rewriting() {
 
 #[test]
 fn a_legacy_recovery_copy_can_still_be_reviewed_and_kept() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
-    fs::create_dir(&root).unwrap();
+    let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");
     let path = NotePath("Session.md".into());
     fs::write(&file, b"External").unwrap();
@@ -535,8 +578,7 @@ fn a_legacy_recovery_copy_can_still_be_reviewed_and_kept() {
 
 #[test]
 fn create_and_link_writes_an_encoded_relative_link_and_a_plain_pfm_note() {
-    let area = tempfile::tempdir().unwrap();
-    let root = area.path().join("Campaign");
+    let (area, root) = temporary_campaign("Campaign");
     fs::create_dir_all(root.join("Sessions")).unwrap();
     fs::create_dir_all(root.join("NPCs")).unwrap();
     fs::write(root.join("NPCs/Écho [船] #2?.md"), "# An existing NPC").unwrap();
