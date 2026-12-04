@@ -26,7 +26,7 @@ pnpm install --frozen-lockfile
 pnpm check:native:all
 ```
 
-Check hook installation with `pnpm exec vp hooks status`; if another hooks directory is configured, Vite+ preserves it and you must resolve that conflict and enable the hook with `pnpm exec vp hooks enable`. The hook requires an Apple Silicon Mac with macOS 26 and SDK 26 or newer, and checks the current working tree, so commit the changes you intend to push and keep it clean. Git hooks can be bypassed and do not run for server-side changes; native checks are no longer enforced by CI. The Linux CI job continues to check the Cargo dependency cooldown.
+Check hook installation with `pnpm exec vp hooks status`; if another hooks directory is configured, Vite+ preserves it and you must resolve that conflict and enable the hook with `pnpm exec vp hooks enable`. The hook requires an Apple Silicon Mac with macOS 26 and SDK 26 or newer, and checks the current working tree, so commit the changes you intend to push and keep it clean. Git hooks can be bypassed and do not run for server-side changes. PR CI checks the Cargo dependency cooldown on Linux. Release CI runs the native suite before packaging.
 
 The seven-day cooldown applies to the complete npm and Cargo dependency graphs. The Cargo lockfile check must pass before compilation. The pinned Storybook release declares an optional Vite+ peer range that excludes Vite+ 1.8.0. The scoped override adds that exact version for Storybook 10.6.9. Chromium Storybook tests exercise the combination.
 
@@ -45,3 +45,9 @@ Copy `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe.app` 
 5. Record the commit, app and macOS builds, Mac chip, SDK, fixture revision, and each outcome in the PR.
 
 The separately bundled WKWebView test target uses a fresh Markdown fixture and isolated app data. The ordinary bundle uses the native folder chooser and has the embedded driver and fixture controls disabled.
+
+## GitHub Releases
+
+The maintainer chooses a `vMAJOR.MINOR.PATCH` tag and pushes it on a commit from `main` that contains the release workflow and has passed **Checks**. The release workflow checks the tagged commit, runs the native suite, and publishes one Apple Silicon DMG. The tag supplies the bundled app version. The release notes record the commit, runner image, and macOS SDK.
+
+For the first release, download the DMG from its GitHub Release in a browser. Mount it and drag **Prep Vibe** to Applications. With the dev server stopped and networking disabled, open the installed app from Finder. If macOS blocks the first launch, use **Open Anyway** under **System Settings → Privacy & Security**, then repeat the launch offline. Record the release asset link, app version, macOS version and build, any first-launch approval, and the launch result in [#57](https://github.com/JohannesKlauss/prep-vibe/issues/57).
