@@ -21,11 +21,11 @@ git tag v1.2 "$main_commit"
 cat > gh <<'EOF'
 #!/bin/sh
 case "$*" in
-  *"repos/prep-vibe/fixture/actions/workflows/checks.yml/runs"*"head_sha=$main_commit"*'branch=main'*'event=push'*)
+  *"repos/prep-vibe/fixture/actions/workflows/checks.yml/runs"*"head_sha=$main_commit"*'branch=main'*'event=push'*'.conclusion == "success"'*)
     if [ "$checks" = missing ]; then exit 0; fi
     printf '123/attempts/1\n'
     ;;
-  *"repos/prep-vibe/fixture/actions/runs/123/attempts/1/jobs"*)
+  *"repos/prep-vibe/fixture/actions/runs/123/attempts/1/jobs"*'.name == "Frontend (Linux)" and .conclusion == "success"'*)
     if [ "$checks" = passed ]; then printf 'https://example.com/check\n'; fi
     ;;
   *)

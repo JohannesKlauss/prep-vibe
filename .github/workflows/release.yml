@@ -39,6 +39,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     outputs:
+      asset_name: ${{ steps.dmg.outputs.asset_name }}
       runner_image: ${{ steps.machine.outputs.runner_image }}
       sdk: ${{ steps.machine.outputs.sdk }}
     steps:
@@ -64,7 +65,8 @@ jobs:
         run: |
           rustup toolchain install --no-self-update --target aarch64-apple-darwin
           pnpm check:native:all
-      - name: Build and verify the ordinary DMG
+      - id: dmg
+        name: Build and verify the ordinary DMG
         env:
           APPLE_SIGNING_IDENTITY: "-"
           RELEASE_TAG: ${{ github.ref_name }}
@@ -79,12 +81,14 @@ jobs:
             exit 1
           fi
           sh tools/check-release-dmg.sh "$1" "$version" >> "$GITHUB_STEP_SUMMARY"
+          asset_name="Prep-Vibe-$RELEASE_TAG-arm64.dmg"
           mkdir "$RUNNER_TEMP/release"
-          mv "$1" "$RUNNER_TEMP/release/Prep-Vibe-$RELEASE_TAG-arm64.dmg"
+          mv "$1" "$RUNNER_TEMP/release/$asset_name"
+          printf 'asset_name=%s\n' "$asset_name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: prep-vibe-arm64-dmg
-          path: ${{ runner.temp }}/release/*.dmg
+          path: ${{ runner.temp }}/release/${{ steps.dmg.outputs.asset_name }}
           if-no-files-found: error
 
   publish:
@@ -99,29 +103,42 @@ jobs:
           name: prep-vibe-arm64-dmg
           path: release
       - name: Publish the verified DMG
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+          ASSET_NAME: ${{ needs.build.outputs.asset_name }}
           RUNNER_IMAGE: ${{ needs.build.outputs.runner_image }}
           MACOS_SDK: ${{ needs.build.outputs.sdk }}
         run: |
-          live_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$RELEASE_TAG" --jq .sha)
-          if [ "$live_sha" != "$RELEASE_SHA" ]; then
-            echo "Tag no longer points at the verified commit." >&2
-            exit 1
-          fi
+          require_verified_tag() {
+            live_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$RELEASE_TAG" --jq .sha)
+            if [ "$live_sha" != "$RELEASE_SHA" ]; then
+              echo "Tag no longer points at the verified commit." >&2
+              exit 1
+            fi
+          }
 
-          asset="release/Prep-Vibe-$RELEASE_TAG-arm64.dmg"
-          test -f "$asset"
-          cat > build-evidence.md <<EOF
-          - Version: $RELEASE_TAG
-          - Commit: `$RELEASE_SHA`
-          - Runner image: `$RUNNER_IMAGE`
-          - macOS SDK: `$MACOS_SDK`
-          - [Build and verification run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
-          EOF
-          url=$(gh release create "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "Prep Vibe $RELEASE_TAG" --generate-notes --notes-file build-evidence.md)
-          printf '[Release](%s) · [Download arm64 DMG](%s/download/%s/%s)\n' \
-            "$url" "${url%/tag/*}" "$RELEASE_TAG" "${asset##*/}" >> "$GITHUB_STEP_SUMMARY"
+          asset="release/$ASSET_NAME"
+          test -s "$asset"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          printf -- '- Version: %s\n- Commit: `%s`\n- Runner image: `%s`\n- macOS SDK: `%s`\n- [Build and verification run](%s)\n' \
+            "$RELEASE_TAG" "$RELEASE_SHA" "$RUNNER_IMAGE" "$MACOS_SDK" "$run_url" > build-evidence.md
+
+          require_verified_tag
+          releases="repos/$GITHUB_REPOSITORY/releases"
+          draft=$(gh api --method POST "$releases" -f tag_name="$RELEASE_TAG" \
+            -f target_commitish="$RELEASE_SHA" -f name="Prep Vibe $RELEASE_TAG" \
+            -F draft=true -F generate_release_notes=true -F body=@build-evidence.md)
+          draft_id=$(jq -er '.id' <<< "$draft")
+          upload_url=$(jq -er '.upload_url | split("{")[0]' <<< "$draft")
+          curl --fail-with-body --silent --show-error \
+            --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/octet-stream' \
+            --data-binary "@$asset" "$upload_url?name=$ASSET_NAME" > /dev/null
+
+          require_verified_tag
+          published=$(gh api --method PATCH "$releases/$draft_id" -F draft=false)
+          url=$(jq -er '.html_url' <<< "$published")
+          download_url=$(jq -er '.assets[0].browser_download_url' <<< "$published")
+          printf '[Release](%s) · [Download arm64 DMG](%s)\n' "$url" "$download_url" >> "$GITHUB_STEP_SUMMARY"
