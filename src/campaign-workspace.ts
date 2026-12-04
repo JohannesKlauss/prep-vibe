@@ -103,21 +103,21 @@ export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>
 export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
-  saveDraft(input: DraftChanges): Promise<SaveOutcome>;
-  recoverDraft(input: DraftChanges): Promise<Result.Result<void, RecoveryError>>;
+  saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
+  recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
   applyConflictChoice(
     workspace: WorkspaceHandle,
     conflictId: string,
     choice: ConflictChoice,
-  ): Promise<Result.Result<ConflictResolution, ConflictChoiceError>>;
+  ): Result.ResultAsync<ConflictResolution, ConflictChoiceError>;
   openDraft(
     workspace: WorkspaceHandle,
     path: NotePath,
-  ): Promise<Result.Result<DraftOpen, WorkspaceError>>;
+  ): Result.ResultAsync<DraftOpen, WorkspaceError>;
   readNote(
     workspace: WorkspaceHandle,
     path: NotePath,
-  ): Promise<Result.Result<Snapshot, WorkspaceError>>;
+  ): Result.ResultAsync<Snapshot, WorkspaceError>;
 }
 
 export function restoreLastCampaign(workspace: CampaignWorkspace): Promise<OpenOutcome> {
@@ -132,7 +132,7 @@ export function selectNote(
   workspace: CampaignWorkspace,
   campaign: Campaign,
   path: NotePath,
-): Promise<Result.Result<DraftOpen, WorkspaceError>> {
+): Result.ResultAsync<DraftOpen, WorkspaceError> {
   if (!campaign.notes.some((note) => note.path === path)) {
     return Promise.resolve(
       Result.fail({

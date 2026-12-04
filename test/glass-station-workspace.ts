@@ -83,7 +83,7 @@ export function glassStationWorkspace(
       return restore;
     },
     async chooseAndOpen() {
-      return Option.isSome(Result.unwrap(restore, Option.none()))
+      return Result.isSuccess(restore) && Option.isSome(restore.value)
         ? Result.succeed(Option.none())
         : Result.succeed(Option.some(campaign));
     },

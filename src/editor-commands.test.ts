@@ -28,16 +28,16 @@ function editorState(doc: string, anchor: number, head = anchor) {
 }
 
 function applyPlan(state: EditorState, result: ReturnType<typeof planFormatting>) {
-  const planned = Result.unwrap(result);
-
-  if (Option.isNone(planned)) {
+  if (Result.isFailure(result) || Option.isNone(result.value)) {
     throw new Error("Expected an editor change");
   }
 
+  const change = result.value.value;
+
   return state.update({
-    changes: planned.value.changes,
-    selection: planned.value.selection,
-    annotations: planned.value.endings && suppliedEndings.of(planned.value.endings),
+    changes: change.changes,
+    selection: change.selection,
+    annotations: change.endings && suppliedEndings.of(change.endings),
   }).state;
 }
 
@@ -45,7 +45,9 @@ it("blocks a heading command that would put a prefix on a hidden comment line", 
   const doc = "First\n<!-- hidden -->\nLast";
   const result = planFormatting(editorState(doc, doc.length, 0), "heading");
 
-  expect(Result.isFailure(result) && result.error).toBe("protected-metadata");
+  expect(result).toBeFailure((error) => {
+    expect(error).toBe("protected-metadata");
+  });
 });
 
 it("applies a level-two heading to an existing heading and retains the backward selection", () => {

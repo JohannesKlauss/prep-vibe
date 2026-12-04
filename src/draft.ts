@@ -39,7 +39,7 @@ const saveDelayMs = 250;
 export class NoteDraft {
   private state: DraftState;
   private timer?: ReturnType<typeof setTimeout>;
-  private recovery?: Promise<Result.Result<void, RecoveryError>>;
+  private recovery?: Result.ResultAsync<void, RecoveryError>;
   private closing = false;
 
   constructor(

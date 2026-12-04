@@ -236,6 +236,12 @@ importers:
         specifier: 1.5.0
         version: 1.5.0(typescript@5.9.3)
     devDependencies:
+      '@praha/byethrow-oxlint':
+        specifier: 0.13.0
+        version: 0.13.0(@praha/byethrow@0.13.0(typescript@5.9.3))(oxlint@1.94.0(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)))
+      '@praha/byethrow-testing':
+        specifier: 0.13.0
+        version: 0.13.0(@praha/byethrow@0.13.0(typescript@5.9.3))
       '@storybook/addon-vitest':
         specifier: 10.6.9
         version: 10.6.9(@vitest/browser-playwright@5.1.1)(@vitest/browser@5.1.1(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1))(vitest@5.1.1))(react@19.3.1)(storybook@10.6.9(react@19.3.1)(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)))(vitest@5.1.1)
@@ -272,6 +278,15 @@ importers:
       '@wdio/tauri-service':
         specifier: 1.5.1
         version: 1.5.1(expect-webdriverio@6.1.0)(supports-color@8.1.1)(tsx@4.23.15)(webdriverio@9.31.9(bare-buffer@3.7.3)(supports-color@8.1.1))
+      byenull-oxlint:
+        specifier: 0.1.0
+        version: 0.1.0(byenull@0.1.0(@praha/byethrow@0.13.0(typescript@5.9.3)))(oxlint@1.94.0(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)))
+      byenull-testing:
+        specifier: 0.1.0
+        version: 0.1.0(byenull@0.1.0(@praha/byethrow@0.13.0(typescript@5.9.3)))
+      oxlint:
+        specifier: 1.94.0
+        version: 1.94.0(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1))
       playwright:
         specifier: 1.65.1
         version: 1.65.1
@@ -1247,6 +1262,17 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
+  '@praha/byethrow-oxlint@0.13.0':
+    resolution: {integrity: sha512-cXbTuQsrC/DVRn6mj7xYTXpIQCCdCBTKabBGU2vPMle2fe+WV1z+GcBKZorJSS3T8h6Q82or4D96JvPYRH0faw==}
+    peerDependencies:
+      '@praha/byethrow': 0.13.0
+      oxlint: ^1.0.0
+
+  '@praha/byethrow-testing@0.13.0':
+    resolution: {integrity: sha512-VlkbqEbX5QFCurzXj0+5sJL7DtPfAy00NPAs2g7KCPauu5T2gffbv6iba0eRjVFdP7Nkw/xtptJWBgkT1RPMLA==}
+    peerDependencies:
+      '@praha/byethrow': 0.13.0
+
   '@praha/byethrow@0.13.0':
     resolution: {integrity: sha512-YbmTlWzvtwiaK1ZhUOzXleJFju6XvBILxkL3AmvHona7zalABaQsPIGwc6YkugirpwG3n4Sc2iKGSwnTEv/hsQ==}
     peerDependencies:
@@ -2193,6 +2219,17 @@ packages:
   bundle-name@4.1.1:
     resolution: {integrity: sha512-DdH81/zPLVS11EUgWq3tEu/xn+EzljlMYooDNdzWEnFha3R3NBMpMV1UqYIpjYHV/SgpFKMIX1Oh7o06SjM/oA==}
     engines: {node: '>=18'}
+
+  byenull-oxlint@0.1.0:
+    resolution: {integrity: sha512-LUnqFbumvGDuNT9YzrCo0MHpEwkRJtR7p9CpN68gXLUL1vqOHwBTIz7Kx8udC66emp0aqFSpk/nxzxHvTVoU5Q==}
+    peerDependencies:
+      byenull: ^0.1.0
+      oxlint: ^1.0.0
+
+  byenull-testing@0.1.0:
+    resolution: {integrity: sha512-HN2J+u8U7N7E148GgwgCwPUGH7O82nYj22C9hfbH0XcDcW/oq/9DBEcrjitSaGa+TxNl+p3yzJxhF/4CoWqQxA==}
+    peerDependencies:
+      byenull: ^0.1.0
 
   byenull@0.1.0:
     resolution: {integrity: sha512-6LtZBVx0TUxAtDaa1Y5BSt6JeiM9xf9yitei6QD6O9Mx8yf+VXll2w5NhLMpEuKkKeVB7mRbEofVqI53jTsv3g==}
@@ -4882,6 +4919,16 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
+  '@praha/byethrow-oxlint@0.13.0(@praha/byethrow@0.13.0(typescript@5.9.3))(oxlint@1.94.0(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)))':
+    dependencies:
+      '@oxlint/plugins': 1.94.0
+      '@praha/byethrow': 0.13.0(typescript@5.9.3)
+      oxlint: 1.94.0(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1))
+
+  '@praha/byethrow-testing@0.13.0(@praha/byethrow@0.13.0(typescript@5.9.3))':
+    dependencies:
+      '@praha/byethrow': 0.13.0(typescript@5.9.3)
+
   '@praha/byethrow@0.13.0(typescript@5.9.3)':
     dependencies:
       '@standard-schema/spec': 1.1.0
@@ -5884,6 +5931,16 @@ snapshots:
   bundle-name@4.1.1:
     dependencies:
       run-applescript: 7.1.0
+
+  byenull-oxlint@0.1.0(byenull@0.1.0(@praha/byethrow@0.13.0(typescript@5.9.3)))(oxlint@1.94.0(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1))):
+    dependencies:
+      '@oxlint/plugins': 1.94.0
+      byenull: 0.1.0(@praha/byethrow@0.13.0(typescript@5.9.3))
+      oxlint: 1.94.0(vite-plus@1.8.0(@types/node@26.6.11)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(esbuild@0.28.2)(jiti@2.7.0)(playwright@1.65.1)(svelte@5.59.2)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1))
+
+  byenull-testing@0.1.0(byenull@0.1.0(@praha/byethrow@0.13.0(typescript@5.9.3))):
+    dependencies:
+      byenull: 0.1.0(@praha/byethrow@0.13.0(typescript@5.9.3))
 
   byenull@0.1.0(@praha/byethrow@0.13.0(typescript@5.9.3)):
     dependencies:
