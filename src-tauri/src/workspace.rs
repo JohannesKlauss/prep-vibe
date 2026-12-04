@@ -20,7 +20,9 @@ mod draft;
 mod recovery;
 pub use draft::{DraftChanges, SaveReceipt, save_draft};
 use recovery::{Conflict, PendingConflict};
-pub use recovery::{ConflictChoice, ConflictId, apply_conflict_choice, recover_draft};
+pub use recovery::{
+    ConflictChoice, ConflictId, apply_conflict_choice, discard_recovery, recover_draft,
+};
 
 #[cfg(test)]
 mod tests;
@@ -59,11 +61,7 @@ struct Revision(String);
 
 impl Revision {
     fn of(bytes: &[u8]) -> Self {
-        let mut digest = String::with_capacity(64);
-        for byte in Sha256::digest(bytes) {
-            write!(&mut digest, "{byte:02x}").expect("writing to a string cannot fail");
-        }
-        Self(digest)
+        Self(digest(bytes))
     }
 
     fn is_valid(&self) -> bool {
@@ -73,6 +71,14 @@ impl Revision {
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    let mut digest = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(&mut digest, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    digest
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
@@ -192,7 +198,7 @@ impl WorkspaceError {
 struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
-    recovery_key: Revision,
+    recovery_key: String,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     conflicts: HashMap<NotePath, PendingConflict>,
 }
@@ -280,7 +286,7 @@ fn load_campaign(root: &Path) -> Result<(ActiveWorkspace, Campaign), WorkspaceEr
     }
 
     let canonical = fs::canonicalize(root).map_err(|_| WorkspaceError::folder_unavailable())?;
-    let recovery_key = Revision::of(canonical.as_os_str().as_encoded_bytes());
+    let recovery_key = digest(canonical.as_os_str().as_encoded_bytes());
     let root = Dir::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|_| WorkspaceError::folder_unavailable())?;
     let mut notes = Vec::new();
@@ -476,14 +482,30 @@ pub fn read_note(
     let bytes =
         read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
     let revision = Revision::of(&bytes);
+    let recovery = recovery::review_recovery(store, active, &path, &bytes)?;
     let source = active
         .source_at(&path, &revision)
         .cloned()
-        .map_or_else(|| draft::Source::from_bytes(&bytes), Ok)?;
-    active.remember_source(&path, source.clone(), revision.clone());
-    let recovery = recovery::review_recovery(store, active, &path, &bytes)?;
-
-    Ok(source.into_snapshot(path, revision, recovery))
+        .map_or_else(|| draft::Source::from_bytes(&bytes), Ok);
+    match source {
+        Ok(source) => {
+            active.remember_source(&path, source.clone(), revision.clone());
+            Ok(source.into_snapshot(path, revision, recovery))
+        }
+        Err(_) if recovery.is_some() => {
+            // Unreadable external bytes can be reviewed and replaced from the recovery copy.
+            let (markdown_lf, line_endings) =
+                normalize_line_endings(&String::from_utf8_lossy(&bytes));
+            Ok(Snapshot {
+                path,
+                revision,
+                markdown_lf,
+                line_endings,
+                recovery,
+            })
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn normalize_line_endings(source: &str) -> (String, Vec<LineEnding>) {

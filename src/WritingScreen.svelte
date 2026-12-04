@@ -17,6 +17,7 @@
     type CampaignWorkspace,
     type Conflict,
     type ConflictChoice,
+    type DraftChanges,
     type EditStep,
     type NotePath,
     type WorkspaceError,
@@ -31,7 +32,7 @@
     subscribeToToggleRail?: Subscribe;
     subscribeToClose?: Subscribe;
     subscribeToEditorMenu?: (run: (action: EditorMenuAction) => void) => Promise<() => void>;
-    requestExit?: () => Promise<void>;
+    requestExit?: (discard?: Pick<DraftChanges, "workspace" | "path">) => Promise<void>;
   };
 
   let {
@@ -221,14 +222,25 @@
       if (choice === "prep-vibe" && !recovered && draft) {
         draft.accept(outcome.value.revision);
         readingDocument = undefined;
-      } else {
+      } else if (detectNoteFormat(outcome.value.markdownLf) === "marked-pfm") {
         mountSnapshot(outcome.value, "pfm");
+      } else {
+        draft = undefined;
+        snapshot = undefined;
+        readingDocument = undefined;
+        importError = "";
+        formatChoice = outcome.value;
       }
 
       review = undefined;
       blockedMessage = "";
       await tick();
-      editor?.focus();
+
+      if (formatChoice) {
+        formatHeading?.focus();
+      } else {
+        editor?.focus();
+      }
     } catch {
       choiceError = "Prep Vibe couldn’t confirm the selected version. Try again.";
     } finally {
@@ -261,7 +273,9 @@
     noteRequest += 1;
 
     try {
-      if (discard || (await draft?.recoverBeforeClose()) !== "keep-open") {
+      if (discard && campaign && snapshot) {
+        await requestExit({ workspace: campaign.workspace, path: snapshot.path });
+      } else if (discard || (await draft?.recoverBeforeClose()) !== "keep-open") {
         await requestExit();
       } else {
         closeBlocked = true;

@@ -124,7 +124,12 @@
   }
 
   .conflict-sheet {
-    width: min(840px, calc(100% - 32px));
+    border-radius: 0 0 10px 10px;
+    inset: 0 0 auto;
+    margin: 0 auto;
+    max-height: calc(100dvh - 24px);
+    position: fixed;
+    width: min(648px, calc(100% - 48px));
   }
 
   .close-sheet {
@@ -163,7 +168,7 @@
   }
 
   pre {
-    font: 13px/1.5 var(--source-family);
+    font: 14px/1.6 var(--source-family);
     margin: 0;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
@@ -197,15 +202,5 @@
 
   .error {
     color: var(--danger);
-  }
-
-  @media (width < 560px) {
-    .versions {
-      grid-template-columns: 1fr;
-    }
-
-    .version {
-      height: clamp(75px, 21vh, 250px);
-    }
   }
 </style>

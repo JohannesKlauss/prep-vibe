@@ -158,8 +158,23 @@ async fn apply_conflict_choice(
         .await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscardedDraft {
+    workspace: WorkspaceHandle,
+    path: NotePath,
+}
+
 #[tauri::command]
-fn close_after_flush(app: AppHandle) {
+async fn close_after_flush(app: AppHandle, discard: Option<DiscardedDraft>) {
+    if let Some(discard) = discard {
+        let store = Arc::clone(app.state::<SharedStore>().inner());
+        // Explicit discard allows exit even when app support storage is unavailable.
+        let _ = run_workspace(move || {
+            workspace::discard_recovery(&store, discard.workspace, discard.path)
+        })
+        .await;
+    }
     app.exit(0);
 }
 

@@ -276,3 +276,68 @@ fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
     save(joined.revision, 2, 2, "X");
     assert_eq!(fs::read(&note).unwrap(), b"a\rX\nb");
 }
+
+#[test]
+fn a_recovered_draft_is_reviewable_against_unreadable_external_bytes() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Session.md");
+    let path = NotePath("Session.md".into());
+    fs::write(&file, "\u{feff}Draft\r\nNext\r").unwrap();
+    let state = area.path().join("last.json");
+    let store = WorkspaceStore::new(state.clone());
+    let campaign = open_campaign(&store, root).unwrap();
+    let base = read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
+    recover_draft(
+        &store,
+        DraftChanges {
+            workspace: campaign.workspace.clone(),
+            path: path.clone(),
+            base: base.revision,
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 5,
+                    to_utf16: 5,
+                    insert_lf: "!".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    )
+    .unwrap();
+    fs::write(&file, b"External\xff").unwrap();
+
+    let reopened = WorkspaceStore::new(state);
+    let restored = restore_campaign(&reopened).unwrap().unwrap();
+    let snapshot = read_note(&reopened, restored.workspace.clone(), path.clone()).unwrap();
+    let conflict = serde_json::to_value(snapshot.recovery.unwrap()).unwrap();
+    assert_eq!(conflict["externalMarkdown"], "External\u{fffd}");
+    assert_eq!(conflict["draftMarkdown"], "\u{feff}Draft!\r\nNext\r");
+    let id = serde_json::from_value(conflict["id"].clone()).unwrap();
+    assert_eq!(
+        apply_conflict_choice(&reopened, campaign.workspace, id, ConflictChoice::PrepVibe)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidRequest
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"External\xff");
+
+    apply_conflict_choice(
+        &reopened,
+        restored.workspace.clone(),
+        id,
+        ConflictChoice::PrepVibe,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        "\u{feff}Draft!\r\nNext\r".as_bytes()
+    );
+    assert!(
+        read_note(&reopened, restored.workspace, path)
+            .unwrap()
+            .recovery
+            .is_none()
+    );
+}

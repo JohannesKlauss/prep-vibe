@@ -650,7 +650,9 @@ describe("PFM reading and import in WKWebView", () => {
     await expect(sheet).toHaveText(expect.stringContaining("External update"));
     await expectBytes(conflicted, "# External update");
     await $("button=Keep External Change").click();
+    await $("button=Open as PFM").click();
     await expect($(".cm-line=External update")).toBeDisplayed();
+    await expectBytes(conflicted, "# External update");
   });
 });
 

@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, DraftChanges, ErrorKind, NotePath, Revision, Snapshot, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore,
+    WorkspaceHandle, WorkspaceStore, digest,
     draft::{ReplaceNote, Source, current_note, note_directory, replace_note},
 };
 
@@ -72,11 +72,11 @@ fn recovery_path(
         .last_file
         .parent()
         .ok_or_else(WorkspaceError::recovery_needed)?;
-    let note_key = Revision::of(path.0.as_bytes());
+    let note_key = digest(path.0.as_bytes());
     Ok(state_dir
         .join("recovery")
-        .join(&active.recovery_key.0)
-        .join(format!("{}.md", note_key.0)))
+        .join(&active.recovery_key)
+        .join(format!("{note_key}.md")))
 }
 
 fn recovery_failed() -> WorkspaceError {
@@ -115,15 +115,21 @@ fn clear_recovery(
 ) -> Result<(), WorkspaceError> {
     match fs::remove_file(recovery_path(store, active, path)?) {
         Ok(()) => Ok(()),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(())
-        }
+        Err(error) if recovery_missing(&error) => Ok(()),
         Err(_) => Err(WorkspaceError::recovery_needed()),
+    }
+}
+
+pub(super) fn update_existing_recovery(
+    store: &WorkspaceStore,
+    active: &ActiveWorkspace,
+    path: &NotePath,
+    bytes: &[u8],
+) -> Result<(), WorkspaceError> {
+    // If cleanup fails after a commit, reopening can ignore a copy that matches the saved note.
+    match read_recovery(store, active, path)? {
+        Some(existing) if existing != bytes => persist_recovery(store, active, path, bytes),
+        _ => Ok(()),
     }
 }
 
@@ -145,26 +151,37 @@ pub(super) fn review_recovery(
     if let Some(pending) = active.conflicts.get(path) {
         return Ok(Some(pending.review.clone()));
     }
-    match fs::read(recovery_path(store, active, path)?) {
-        Ok(bytes) if bytes != disk => Ok(Some(active.review(
+    match read_recovery(store, active, path)? {
+        Some(bytes) if bytes != disk => Ok(Some(active.review(
             path.clone(),
             disk,
             Source::from_bytes(&bytes)?,
         ))),
-        Ok(_) => {
+        Some(_) => {
             remove_saved_recovery(store, active, path);
             Ok(None)
         }
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) =>
-        {
-            Ok(None)
-        }
+        None => Ok(None),
+    }
+}
+
+fn read_recovery(
+    store: &WorkspaceStore,
+    active: &ActiveWorkspace,
+    path: &NotePath,
+) -> Result<Option<Vec<u8>>, WorkspaceError> {
+    match fs::read(recovery_path(store, active, path)?) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if recovery_missing(&error) => Ok(None),
         Err(_) => Err(WorkspaceError::recovery_needed()),
     }
+}
+
+fn recovery_missing(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 pub fn recover_draft(store: &WorkspaceStore, draft: DraftChanges) -> Result<(), WorkspaceError> {
@@ -175,6 +192,22 @@ pub fn recover_draft(store: &WorkspaceStore, draft: DraftChanges) -> Result<(), 
         .ok_or_else(WorkspaceError::invalid_request)?;
     let source = draft.materialize(active, None)?;
     persist_recovery(store, active, &draft.path, &source.to_bytes())
+}
+
+pub fn discard_recovery(
+    store: &WorkspaceStore,
+    workspace: WorkspaceHandle,
+    path: NotePath,
+) -> Result<(), WorkspaceError> {
+    if !path.is_valid() {
+        return Err(WorkspaceError::invalid_request());
+    }
+    let active = store.active()?;
+    let active = active
+        .as_ref()
+        .filter(|active| active.handle == workspace)
+        .ok_or_else(WorkspaceError::invalid_request)?;
+    clear_recovery(store, active, &path)
 }
 
 pub fn apply_conflict_choice(
@@ -212,6 +245,7 @@ pub fn apply_conflict_choice(
             (source, external_revision)
         }
         ConflictChoice::PrepVibe => {
+            update_existing_recovery(store, active, &path, &pending.bytes)?;
             if pending.bytes != disk
                 && let ReplaceNote::Changed(external) =
                     replace_note(&directory, &name, &disk, &pending.bytes, permissions).map_err(

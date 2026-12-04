@@ -276,6 +276,7 @@ pub fn save_draft(
         ));
     }
 
+    recovery::update_existing_recovery(store, active, &draft.path, &bytes)?;
     if bytes != disk
         && let ReplaceNote::Changed(external) =
             replace_note(&directory, &name, &disk, &bytes, permissions)?
