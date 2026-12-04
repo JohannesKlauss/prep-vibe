@@ -909,7 +909,7 @@ async function launchFixture(fixture) {
   const socket = createServer().listen(0, "127.0.0.1");
   await once(socket, "listening");
   const { port } = socket.address();
-  socket.close();
+  await new Promise((resolve) => socket.close(resolve));
 
   const child = spawn(application, {
     env: {
@@ -918,21 +918,33 @@ async function launchFixture(fixture) {
       TAURI_WEBDRIVER_PORT: String(port),
       WDIO_EMBEDDED_SERVER: "true",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "inherit"],
   });
 
   const exited = once(child, "exit");
 
   try {
-    await browser.waitUntil(async () => {
-      try {
-        const response = await fetch(`http://127.0.0.1:${port}/status`);
+    await Promise.race([
+      browser.waitUntil(
+        async () => {
+          try {
+            const response = await fetch(`http://127.0.0.1:${port}/status`, {
+              signal: AbortSignal.timeout(1_000),
+            });
 
-        return (await response.json()).value.ready;
-      } catch {
-        return false;
-      }
-    });
+            return (await response.json()).value.ready;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 15_000, timeoutMsg: "The fixture's WebDriver server did not start." },
+      ),
+      exited.then(([code, signal]) => {
+        throw new Error(
+          `Fixture app exited before WebDriver was ready (code ${code}, signal ${signal}).`,
+        );
+      }),
+    ]);
 
     const client = await remote({
       port,
@@ -947,6 +959,7 @@ async function launchFixture(fixture) {
     return { client, child, exited };
   } catch (error) {
     child.kill();
+    await exited.catch(() => undefined);
     throw error;
   }
 }
@@ -961,21 +974,20 @@ async function withCreationFixture(run) {
   writeFileSync(source, pfmHeader + "# Link Draft\r\n\r\nRecord.");
   let app;
 
-  async function openFixture() {
+  async function openFixture(mode = "choose") {
     app = await launchFixture(fixture);
     const client = app.client;
-    const open = client.$("button=Open Campaign Folder…");
-    const note = client.$("button=Link Draft");
-    await client.waitUntil(
-      async () =>
-        (await note.isExisting()) ||
-        ((await open.isExisting()) && (await open.getAttribute("aria-disabled")) === "false"),
-    );
 
-    if (await open.isExisting()) {
+    // On relaunch the startup button disappears as the remembered campaign loads.
+    // Wait for that campaign rather than racing the chooser against restoration.
+    if (mode === "choose") {
+      const open = client.$('.start button[aria-disabled="false"]');
+      await open.waitForDisplayed({ timeout: 15_000 });
       await open.click();
     }
 
+    const note = client.$("button=Link Draft");
+    await note.waitForDisplayed({ timeout: 15_000 });
     await note.click();
 
     return client;
@@ -1038,7 +1050,7 @@ describe("Create and Link in bundled WKWebView", () => {
       expect(readFileSync(npc, "utf8")).toBe(pfmHeader + "# " + title);
 
       await interrupt();
-      const reopened = await openFixture();
+      const reopened = await openFixture("restore");
       await reopened.$("button=Read").click();
       await reopened.$(`[data-note-path="${folder}/Écho [船] #2?.md"]`).waitForDisplayed();
       expect(readFileSync(source)).toEqual(Buffer.from(sourceText));
@@ -1081,7 +1093,7 @@ describe("Create and Link in bundled WKWebView", () => {
         await interrupt();
         unlinkSync(pause);
 
-        const reopened = await openFixture();
+        const reopened = await openFixture("restore");
         await reopened.$(".cm-line=Record. Archive").waitForDisplayed();
         expect(readFileSync(source, "utf8")).toBe(
           pfmHeader + "# Link Draft\r\n\r\nRecord. [Archive](<../Notes/Archive.md>)",
@@ -1108,7 +1120,7 @@ describe("Create and Link in bundled WKWebView", () => {
       const external = pfmHeader + "# Link Draft\n\nExternal source";
       writeFileSync(source, external);
       writeFileSync(target, "# External target");
-      const reopened = await openFixture();
+      const reopened = await openFixture("restore");
       const review = reopened.$("dialog[open]");
       await review.waitForDisplayed();
       expect(await review.getText()).toContain("Review recovered changes");
@@ -1129,7 +1141,7 @@ describe("Create and Link in bundled WKWebView", () => {
       unlinkSync(pause);
       unlinkSync(source);
 
-      const reopened = await openFixture();
+      const reopened = await openFixture("restore");
       const review = reopened.$("dialog[open]");
       await review.waitForDisplayed();
       expect(await review.getText()).toContain("The original note is missing.");
@@ -1156,7 +1168,7 @@ describe("Create and Link in bundled WKWebView", () => {
       mkdirSync(source);
       writeFileSync(join(source, "External.md"), "Keep this file");
 
-      const reopened = await openFixture();
+      const reopened = await openFixture("restore");
       const review = reopened.$("dialog[open]");
       await review.waitForDisplayed();
       expect(await review.getText()).toContain("The original note is unavailable.");
