@@ -28,7 +28,12 @@ import {
   type FormattingAction,
 } from "./editor-commands";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
-import { captureReturnPoint, restoreSelectionAndViewport, type ReturnPoint } from "./go-command";
+import {
+  captureReturnPoint,
+  focusRestoredPosition,
+  restoreSelectionAndViewport,
+  type ReturnPoint,
+} from "./go-command";
 import { planGeneralNote, type ActiveQuery } from "./general-note";
 import {
   clearPicker,
@@ -56,7 +61,7 @@ type Creation = {
 export type EditorGoState = { available: boolean; target?: NotePath };
 
 type EditorCallbacks = {
-  onEdit: (step: EditStep) => void;
+  onEdit: (step: EditStep, status: "pending" | "saved") => void;
   onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onCompositionSettled: () => void;
@@ -158,7 +163,7 @@ export function mountNoteEditor(
       const step = tr.state.field(endingState).step;
 
       if (step) {
-        callbacks.onEdit(step);
+        callbacks.onEdit(step, "pending");
       }
     }
   }
@@ -232,6 +237,7 @@ export function mountNoteEditor(
     view.scrollDOM.scrollLeft = scrollLeft;
     view.scrollDOM.scrollTop = scrollTop;
     view.dispatch({ effects: EditorView.scrollIntoView(next.selection.main) });
+    callbacks.onEdit({ changes: [linkEdit] }, "saved");
     rebased.forEach(recordEdit);
   }
 
@@ -352,9 +358,11 @@ export function mountNoteEditor(
     }
 
     const { head } = target.state.selection.main;
-    const link = readPfmProjection(target.state).inline.find(
-      (span) => span.kind === "link" && span.range.fromUtf16 <= head && head <= span.range.toUtf16,
-    );
+    const spans = readPfmProjection(target.state).inline;
+    const link =
+      spans.find(
+        (span) => span.kind === "link" && span.range.fromUtf16 <= head && head < span.range.toUtf16,
+      ) ?? spans.find((span) => span.kind === "link" && span.range.toUtf16 === head);
 
     return {
       available: true,
@@ -549,11 +557,16 @@ export function mountNoteEditor(
         view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
       }
     },
-    captureReturnPoint: () => ({
-      point: captureReturnPoint(view, snapshot.path),
-      sourceLength: view.state.doc.length,
-    }),
+    captureReturnPoint: () => captureReturnPoint(view, snapshot.path),
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
+    focusReturnPoint: (point: ReturnPoint) => focusRestoredPosition(view, point),
+    insertTypedText(text: string) {
+      view.dispatch({
+        ...view.state.replaceSelection(text),
+        scrollIntoView: true,
+        userEvent: "input.type",
+      });
+    },
     focus: () => view.focus(),
     runMenuAction(action: EditorMenuAction) {
       if (view.root.activeElement !== view.contentDOM) {

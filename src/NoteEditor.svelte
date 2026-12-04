@@ -10,7 +10,7 @@
     snapshot: Snapshot;
     context: NoteContext;
     title: string | undefined;
-    onEdit: (step: EditStep) => void;
+    onEdit: (step: EditStep, status: "pending" | "saved") => void;
     onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onCompositionSettled: () => void;
@@ -44,6 +44,14 @@
 
   export function restoreReturnPoint(point: ReturnPoint) {
     return editor?.restoreReturnPoint(point);
+  }
+
+  export function focusReturnPoint(point: ReturnPoint) {
+    return editor?.focusReturnPoint(point) ?? false;
+  }
+
+  export function insertTypedText(text: string) {
+    editor?.insertTypedText(text);
   }
 
   export function focus() {

@@ -797,6 +797,9 @@ export const ReturnAfterKnownEdit: Story = {
 
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}X");
     await expect(editor).toHaveTextContent("TheX Relay Gallery");
+    await userEvent.click(canvas.getByText(/Mara repeats the call sign/));
+    await userEvent.keyboard("{End} @Return Study{Enter}");
+    await expect(await canvas.findByRole("link", { name: "Return Study" })).toBeVisible();
     mappingWorkspace.finish();
 
     await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
@@ -848,5 +851,52 @@ export const UnmappableReturn: Story = {
       await expect(target).toBeVisible();
       await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
     }
+  },
+};
+
+const savingDestination = glassStationWorkspace();
+let finishDestinationSave: (() => void) | undefined;
+
+export const TypeDuringReturn: Story = {
+  args: {
+    workspace: {
+      ...savingDestination,
+      saveDraft: fn(async (draft) => {
+        if (draft.path === "Rooms/The Relay Gallery.md") {
+          await new Promise<void>((resolve) => {
+            finishDestinationSave = resolve;
+          });
+        }
+
+        return savingDestination.saveDraft(draft);
+      }),
+    },
+  },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const draft = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const text = (await canvas.findByRole("link", { name: "The Relay Gallery" })).firstChild;
+
+    if (!text) {
+      throw new Error("Missing link text.");
+    }
+
+    draft.focus();
+    getSelection()?.setBaseAndExtent(text, 9, text, 4);
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+    await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
+
+    const destination = canvas.getByRole("textbox", { name: "Campaign note" });
+    await userEvent.keyboard(`{End}!{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}X`);
+    await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
+    await expect(destination).toHaveTextContent("The Relay Gallery!");
+    await expect(destination).not.toHaveTextContent("The Relay Gallery!X");
+    finishDestinationSave?.();
+
+    await waitFor(() => expect(draft).toHaveFocus());
+    await expect(draft).toHaveTextContent("See The X Gallery.");
   },
 };

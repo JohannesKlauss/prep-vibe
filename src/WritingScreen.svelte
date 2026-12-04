@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Result } from "@praha/byethrow";
   import { Option } from "byenull";
-  import { onMount, tick } from "svelte";
+  import { flushSync, onMount, tick } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import {
     mapReturnPoint,
     restoreFailed,
+    type CapturedReturnPoint,
     type GoCommand,
     type NavigationError,
   } from "./go-command";
@@ -47,8 +48,9 @@
 
   type ReturnSession = {
     session: EditingSession;
-    position: NonNullable<ReturnType<NoteEditor["captureReturnPoint"]>>;
+    position: CapturedReturnPoint;
     edits: EditStep[];
+    bufferedText: string;
     recoveryWarning: string;
   };
 
@@ -85,6 +87,7 @@
   let returnSession = $state.raw<ReturnSession>();
   let restoringSession = $state.raw<EditingSession>();
   let following: ReturnSession | undefined;
+  let returning: ReturnSession | undefined;
   let going = $state(false);
   let goState = $state.raw<EditorGoState>();
   const editors = new SvelteMap<EditingSession, NoteEditor>();
@@ -172,10 +175,27 @@
     opening = false;
   }
 
-  function appendEdit(step: EditStep) {
+  function appendEdit(step: EditStep, status: "pending" | "saved") {
     blockedMessage = "";
-    draft?.append(step);
+
+    if (status === "pending") {
+      draft?.append(step);
+    }
+
     following?.edits.push(step);
+  }
+
+  function bufferReturnInput(event: InputEvent) {
+    if (
+      returning &&
+      event.cancelable &&
+      event.inputType === "insertText" &&
+      !event.isComposing &&
+      event.data
+    ) {
+      returning.bufferedText += event.data;
+      event.preventDefault();
+    }
   }
 
   async function flushBeforeLeaving() {
@@ -528,6 +548,15 @@
     return true;
   }
 
+  function openSnapshot(opened: Snapshot) {
+    if (detectNoteFormat(opened.markdownLf) === "marked-pfm") {
+      mountSnapshot(opened, "pfm");
+    } else {
+      formatChoice = opened;
+      importError = "";
+    }
+  }
+
   async function toggleReading() {
     if (going) {
       return;
@@ -603,11 +632,8 @@
         if (opened.kind === "needs-review") {
           formatChoice = undefined;
           review = { kind: "ready", conflict: opened.conflict, origin: "recovered" };
-        } else if (detectNoteFormat(opened.snapshot.markdownLf) === "marked-pfm") {
-          mountSnapshot(opened.snapshot, "pfm");
         } else {
-          formatChoice = opened.snapshot;
-          importError = "";
+          openSnapshot(opened.snapshot);
         }
       }
     }
@@ -667,18 +693,15 @@
     noteError = "";
     blockedMessage = "";
 
-    if (detectNoteFormat(destination.markdownLf) === "marked-pfm") {
-      mountSnapshot(destination, "pfm");
-      returnSession = origin;
-      await tick();
-      editor?.focus();
-    } else {
-      returnSession = origin;
-      session = undefined;
-      formatChoice = destination;
-      importError = "";
-      await tick();
+    returnSession = origin;
+    session = undefined;
+    openSnapshot(destination);
+    await tick();
+
+    if (formatChoice) {
       formatHeading?.focus();
+    } else {
+      editor?.focus();
     }
 
     return Result.succeed(undefined);
@@ -688,47 +711,70 @@
     origin: ReturnSession,
     current: EditingSession,
   ): Result.ResultAsync<void, NavigationError> {
-    const { point, sourceLength } = origin.position;
-    const mapped = mapReturnPoint(point, sourceLength, origin.edits);
+    const mapped = mapReturnPoint(origin.position, origin.edits);
+    const originEditor = editors.get(origin.session);
 
-    if (Option.isNone(mapped)) {
+    if (Option.isNone(mapped) || !originEditor) {
       return restoreFailed();
     }
 
-    if (!(await flushBeforeLeaving()) || !activeGoEditor()) {
-      return Result.succeed(undefined);
-    }
-
-    const previousWarning = recoveryWarning;
-    noteError = "";
-    blockedMessage = "";
-    restoringSession = current;
-    session = origin.session;
-    recoveryWarning = origin.recoveryWarning;
-    await tick();
-
-    let restored: Result.Result<void, NavigationError> = restoreFailed();
+    returning = origin;
 
     try {
-      restored = (await editor?.restoreReturnPoint(mapped.value)) ?? restored;
-    } catch {
-      // Restore the destination below if the editor cannot settle its layout.
-    }
+      if (!(await flushBeforeLeaving()) || !activeGoEditor()) {
+        return Result.succeed(undefined);
+      }
 
-    if (Result.isFailure(restored)) {
-      session = current;
-      recoveryWarning = previousWarning;
+      const restored = await originEditor.restoreReturnPoint(mapped.value);
+
+      if (!restored || Result.isFailure(restored)) {
+        return restored ?? restoreFailed();
+      }
+
+      if (!activeGoEditor()) {
+        return Result.succeed(undefined);
+      }
+
+      const previousWarning = recoveryWarning;
+      flushSync(() => {
+        noteError = "";
+        blockedMessage = "";
+        restoringSession = current;
+        session = origin.session;
+        recoveryWarning = origin.recoveryWarning;
+      });
+
+      let focused = false;
+
+      try {
+        focused = originEditor.focusReturnPoint(mapped.value);
+      } finally {
+        if (!focused) {
+          flushSync(() => {
+            session = current;
+            recoveryWarning = previousWarning;
+            restoringSession = undefined;
+          });
+          editor?.focus();
+        }
+      }
+
+      if (!focused) {
+        return restoreFailed();
+      }
+
+      returnSession = undefined;
       restoringSession = undefined;
-      await tick();
-      editor?.focus();
+      returning = undefined;
+
+      if (origin.bufferedText) {
+        originEditor.insertTypedText(origin.bufferedText);
+      }
 
       return restored;
+    } finally {
+      returning = undefined;
     }
-
-    returnSession = undefined;
-    restoringSession = undefined;
-
-    return restored;
   }
 
   async function dispatchGoCommand(command: GoCommand) {
@@ -761,6 +807,7 @@
             session: current,
             position,
             edits: [],
+            bufferedText: "",
             recoveryWarning,
           });
         }
@@ -772,7 +819,10 @@
         noteError = Result.isFailure(outcome) ? errorMessage(outcome.error) : "";
       }
     } catch {
-      noteError = "Prep Vibe couldn’t open the linked note.";
+      noteError =
+        command === "return"
+          ? "Prep Vibe couldn’t restore the draft position. You can try Return again."
+          : "Prep Vibe couldn’t open the linked note.";
     } finally {
       following = undefined;
       going = false;
@@ -934,7 +984,12 @@
         {/if}
       </div>
     {/if}
-    <main bind:this={documentPane} tabindex="-1" aria-label="Campaign document">
+    <main
+      bind:this={documentPane}
+      tabindex="-1"
+      aria-label="Campaign document"
+      onbeforeinputcapture={bufferReturnInput}
+    >
       {#if !campaign}
         <div class="start">
           <h1>Prep Vibe</h1>
@@ -1025,7 +1080,7 @@
                   }}
                   canEdit={() =>
                     opened === session &&
-                    !restoringSession &&
+                    !returning &&
                     !changingCampaign &&
                     !exiting &&
                     !review &&
@@ -1048,13 +1103,13 @@
           </div>
         {/if}
       {/if}
+      {#if showGo && (goState?.target || returnSession)}
+        <footer aria-label="Go shortcuts">
+          {#if goState?.target}<span><kbd>{goModifier}↵</kbd> Follow</span>{/if}
+          {#if returnSession}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
+        </footer>
+      {/if}
     </main>
-    {#if showGo && (goState?.target || returnSession)}
-      <footer aria-label="Go shortcuts">
-        {#if goState?.target}<span><kbd>{goModifier}↵</kbd> Follow</span>{/if}
-        {#if returnSession}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
-      </footer>
-    {/if}
     {#if recoveryWarning}
       <div class="notices save-notice">
         <p class="notice" role="status">{recoveryWarning}</p>
@@ -1249,11 +1304,18 @@
 
   footer span {
     background: var(--canvas);
+    pointer-events: auto;
     white-space: nowrap;
+  }
+
+  footer span:hover,
+  kbd {
+    color: var(--ink);
   }
 
   kbd {
     font: inherit;
+    font-weight: 600;
   }
 
   .editor-session[hidden] {

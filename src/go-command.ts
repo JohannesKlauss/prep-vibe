@@ -18,6 +18,8 @@ export type ReturnPoint = {
   focus: "editor";
 };
 
+export type CapturedReturnPoint = { point: ReturnPoint; sourceLength: number };
+
 export type NavigationError = WorkspaceError | { kind: "restore-failed"; message: string };
 
 export function restoreFailed(): Result.Result<never, NavigationError> {
@@ -31,7 +33,7 @@ function viewportTop(view: EditorView) {
   return view.scrollDOM.getBoundingClientRect().top + view.scrollDOM.clientTop;
 }
 
-export function captureReturnPoint(view: EditorView, path: NotePath): ReturnPoint {
+export function captureReturnPoint(view: EditorView, path: NotePath): CapturedReturnPoint {
   // Measure before reading the final scroll position. CodeMirror can adjust
   // its scroll anchor while updating the height map for a pending viewport.
   const height = () => viewportTop(view) - view.documentTop;
@@ -42,23 +44,27 @@ export function captureReturnPoint(view: EditorView, path: NotePath): ReturnPoin
   const { anchor, head } = view.state.selection.main;
 
   return {
-    path,
-    selection: { anchor, head },
-    view: "formatted",
-    viewport: {
-      lineOffset: line.from,
-      topInset: top - line.top,
-      scrollLeft: view.scrollDOM.scrollLeft,
+    point: {
+      path,
+      selection: { anchor, head },
+      view: "formatted",
+      viewport: {
+        lineOffset: line.from,
+        topInset: top - line.top,
+        scrollLeft: view.scrollDOM.scrollLeft,
+      },
+      focus: "editor",
     },
-    focus: "editor",
+    sourceLength: view.state.doc.length,
   };
 }
 
 export function mapReturnPoint(
-  point: ReturnPoint,
-  sourceLength: number,
+  captured: CapturedReturnPoint,
   knownEdits: readonly EditStep[],
 ): Option.Option<ReturnPoint> {
+  const { point } = captured;
+  let { sourceLength } = captured;
   let { anchor, head } = point.selection;
   let { lineOffset } = point.viewport;
 
@@ -97,52 +103,58 @@ export function mapReturnPoint(
   });
 }
 
+function verticalDisplacement(view: EditorView, { lineOffset, topInset }: ReturnPoint["viewport"]) {
+  return view.documentTop + view.lineBlockAt(lineOffset).top + topInset - viewportTop(view);
+}
+
+function applyViewport(view: EditorView, viewport: ReturnPoint["viewport"]) {
+  view.scrollDOM.scrollTop += verticalDisplacement(view, viewport);
+  view.scrollDOM.scrollLeft = viewport.scrollLeft;
+}
+
+function positionMatches(view: EditorView, point: ReturnPoint) {
+  const { anchor, head } = view.state.selection.main;
+
+  return (
+    anchor === point.selection.anchor &&
+    head === point.selection.head &&
+    Math.abs(verticalDisplacement(view, point.viewport)) <= 1 &&
+    Math.abs(view.scrollDOM.scrollLeft - point.viewport.scrollLeft) <= 1
+  );
+}
+
 export async function restoreSelectionAndViewport(
   view: EditorView,
   point: ReturnPoint,
 ): Result.ResultAsync<void, NavigationError> {
   const { anchor, head } = point.selection;
-  const { lineOffset, topInset, scrollLeft } = point.viewport;
 
-  if (Math.max(anchor, head, lineOffset) > view.state.doc.length) {
+  if (Math.max(anchor, head, point.viewport.lineOffset) > view.state.doc.length) {
     return restoreFailed();
   }
 
   view.dispatch({ selection: { anchor, head } });
 
-  const { scrollDOM } = view;
-  const targetTop = () => view.documentTop + view.lineBlockAt(lineOffset).top + topInset;
-
-  // Allow CodeMirror to measure the visible editor after the session is revealed.
-  // A scroll can itself trigger a viewport remeasure when the note wraps.
+  // The parked editor still has layout. Settle its viewport while the current
+  // note stays visible and focused. Scrolling may trigger a wrap remeasure.
   const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-
-  function applyViewport() {
-    scrollDOM.scrollTop += targetTop() - viewportTop(view);
-    scrollDOM.scrollLeft = scrollLeft;
-  }
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await frame();
-    applyViewport();
+    applyViewport(view, point.viewport);
     await frame();
 
-    const selection = view.state.selection.main;
-
-    if (
-      selection.anchor === anchor &&
-      selection.head === head &&
-      Math.abs(targetTop() - viewportTop(view)) <= 1 &&
-      Math.abs(scrollDOM.scrollLeft - scrollLeft) <= 1
-    ) {
-      view.focus();
-      applyViewport();
-
-      if (view.root.activeElement === view.contentDOM) {
-        return Result.succeed(undefined);
-      }
+    if (positionMatches(view, point)) {
+      return Result.succeed(undefined);
     }
   }
 
   return restoreFailed();
+}
+
+export function focusRestoredPosition(view: EditorView, point: ReturnPoint) {
+  view.focus();
+  applyViewport(view, point.viewport);
+
+  return view.root.activeElement === view.contentDOM && positionMatches(view, point);
 }
