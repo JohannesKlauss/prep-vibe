@@ -19,20 +19,14 @@ pnpm exec playwright install --with-deps chromium
 pnpm exec vitest run --project storybook
 ```
 
-On macOS, run these from the repository root after installing the same pinned Node and pnpm.
+On macOS, install dependencies to enable the Vite+ pre-push hook. Every push runs the native checks, including both app builds and the WKWebView tests. Run the same checks manually with:
 
 ```sh
 pnpm install --frozen-lockfile
-sw_vers
-xcrun --show-sdk-version
-pnpm check:native
-cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets
-cargo test --manifest-path src-tauri/Cargo.toml --locked
-APPLE_SIGNING_IDENTITY=- pnpm exec tauri build --target aarch64-apple-darwin --bundles app -- --locked
-APPLE_SIGNING_IDENTITY=- pnpm exec tauri build --target aarch64-apple-darwin --bundles app --config src-tauri/tauri.native-test.conf.json --features native-test -- --locked
-pnpm test:native
+pnpm check:native:all
 ```
+
+Check hook installation with `pnpm exec vp hooks status`; if another hooks directory is configured, Vite+ preserves it and you must resolve that conflict and enable the hook with `pnpm exec vp hooks enable`. The hook requires an Apple Silicon Mac with macOS 26 and SDK 26 or newer, and checks the current working tree, so commit the changes you intend to push and keep it clean. Git hooks can be bypassed and do not run for server-side changes; native checks are no longer enforced by CI. The Linux CI job continues to check the Cargo dependency cooldown.
 
 The seven-day cooldown applies to the complete npm and Cargo dependency graphs. The Cargo lockfile check must pass before compilation. The pinned Storybook release declares an optional Vite+ peer range that excludes Vite+ 1.8.0. The scoped override adds that exact version for Storybook 10.6.9. Chromium Storybook tests exercise the combination.
 
@@ -48,6 +42,6 @@ Copy `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe.app` 
 2. With the note focused, use **File → Open Campaign Folder…** and cancel. Check the same note, window and keyboard focus.
 3. Quit with **⌘Q** and relaunch from Finder. Check that the Notes Rail lists the last campaign.
 4. Quit and move the remembered folder to a different path. Relaunch and use **Choose Folder…** to open the second copy.
-5. Record the commit, app and macOS builds, Mac chip, SDK, fixture revision, and each outcome in the PR. The hosted runner image and SDK are recorded directly in the native CI job summary.
+5. Record the commit, app and macOS builds, Mac chip, SDK, fixture revision, and each outcome in the PR.
 
 The separately bundled WKWebView test target uses a fresh Markdown fixture and isolated app data. The ordinary bundle uses the native folder chooser and has the embedded driver and fixture controls disabled.
