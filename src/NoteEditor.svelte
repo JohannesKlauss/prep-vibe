@@ -1,19 +1,21 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { CreatePlan, EditStep, Snapshot } from "./campaign-workspace";
   import type { NoteContext } from "./pfm";
   import type { EditorMenuAction } from "./editor-menu";
-  import { mountNoteEditor, type CreatedLink } from "./note-editor";
+  import type { ReturnPoint } from "./go-command";
+  import { mountNoteEditor, type CreatedLink, type EditorGoState } from "./note-editor";
 
   type Props = {
     snapshot: Snapshot;
     context: NoteContext;
     title: string | undefined;
-    onEdit: (step: EditStep) => void;
+    onEdit: (step: EditStep, status: "pending" | "saved") => void;
     onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onCompositionSettled: () => void;
     canEdit: () => boolean;
+    onGoState: (state: EditorGoState | undefined) => void;
   };
 
   let {
@@ -25,11 +27,32 @@
     onBlockedEdit,
     onCompositionSettled,
     canEdit,
+    onGoState,
   }: Props = $props();
 
   const id = $props.id();
   let host: HTMLDivElement;
-  let editor: ReturnType<typeof mountNoteEditor> | undefined;
+  let editor = $state.raw<ReturnType<typeof mountNoteEditor>>();
+
+  export function goState() {
+    return editor?.goState();
+  }
+
+  export function captureReturnPoint() {
+    return editor?.captureReturnPoint();
+  }
+
+  export function restoreReturnPoint(point: ReturnPoint) {
+    return editor?.restoreReturnPoint(point);
+  }
+
+  export function focusReturnPoint(point: ReturnPoint) {
+    return editor?.focusReturnPoint(point) ?? false;
+  }
+
+  export function insertTypedText(text: string) {
+    return editor?.insertTypedText(text) ?? false;
+  }
 
   export function focus() {
     editor?.focus();
@@ -51,6 +74,12 @@
     return editor?.isCreating() ?? false;
   }
 
+  $effect(() => {
+    const currentEditor = editor;
+    const currentContext = context;
+    untrack(() => currentEditor?.updateContext(currentContext));
+  });
+
   onMount(() => {
     editor = mountNoteEditor(host, id, snapshot, context, title, {
       onEdit,
@@ -58,6 +87,7 @@
       onBlockedEdit,
       onCompositionSettled,
       canEdit,
+      onGoState,
     });
 
     return () => editor?.destroy();

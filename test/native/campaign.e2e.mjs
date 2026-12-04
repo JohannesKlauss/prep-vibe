@@ -526,7 +526,54 @@ describe("writing commands and clipboard in WKWebView", () => {
   });
 });
 
+async function emitGoCommand(command) {
+  // The embedded WebDriver synthesizes DOM key events, so enter at the native menu's event seam.
+  await browser.execute(
+    (command) => window.__TAURI_INTERNALS__.invoke("emit_test_go_command", { command }),
+    command,
+  );
+}
+
 describe("PFM reading and import in WKWebView", () => {
+  it("follows an escaped destination and leaves a missing link in the draft", async () => {
+    const draft = $("button=Signal Under Glass");
+    await draft.click();
+    await expect(draft).toHaveAttribute("aria-current", "true");
+    await expect($(".cm-line=Signal Under Glass")).toBeDisplayed();
+
+    const missing = "The station is quiet. Missing log.";
+    await selectLines(missing, missing.indexOf("Missing log") + 2);
+    await emitGoCommand("follow");
+    await expect(draft).toHaveAttribute("aria-current", "true");
+    await expect($("footer=⌘↵ Follow")).not.toExist();
+    await expect($(".cm-line=" + missing)).toBeDisplayed();
+
+    const original = "See The Relay Gallery.";
+    const head = original.indexOf("Relay");
+    await selectLines(original, head + 5, original, head);
+    const before = await selection();
+    await expect($('footer[aria-label="Go shortcuts"]')).toHaveText("⌘↵ Follow");
+    await emitGoCommand("follow");
+
+    // The target is an existing unmarked Markdown note, so the regular format chooser applies.
+    await expect($("button=The Relay Gallery")).toHaveAttribute("aria-current", "true");
+    await expect($("h1=Choose note format")).toBeDisplayed();
+    await $("button=Open as PFM").click();
+    await expect($(".cm-line=The Relay Gallery")).toBeDisplayed();
+    await expect($('footer[aria-label="Go shortcuts"]')).toHaveText("⌘⇧↵ Return");
+
+    await emitGoCommand("return");
+    await expect(draft).toHaveAttribute("aria-current", "true");
+    await browser.waitUntil(async () => (await selection()).headOffset === before.headOffset);
+    await expect(await selection()).toEqual(before);
+    await expect($(".cm-content")).toBeFocused();
+    const path = join(fixtureDirectory(), "Glass Station", "Sessions", sceneFilename);
+    await browser.keys("X");
+    await expectBytes(path, sceneSource.replace("[The Relay Gallery]", "[The X Gallery]"));
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(path, sceneSource);
+  });
+
   it("reads and edits three directives from the same BOM and mixed-ending note", async () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", sceneFilename);
     await $("button=Signal Under Glass").click();
@@ -601,7 +648,9 @@ describe("PFM reading and import in WKWebView", () => {
     await expect(preview).not.toHaveText(expect.stringContaining("Obsidian-only comment"));
     await expectBytes(note, original);
 
-    await $("button=Draft Fidelity").click();
+    const draft = $("button=Draft Fidelity");
+    await draft.click();
+    await expect(draft).toHaveAttribute("aria-current", "true");
     await expectBytes(note, original);
     await $("button=Portability Exercise").click();
     await $("button=Import Obsidian Markdown").click();
