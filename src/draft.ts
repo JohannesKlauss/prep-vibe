@@ -18,7 +18,8 @@ type DraftState =
   | { kind: "blocked"; base: Revision; pending: readonly EditStep[]; error: WorkspaceError };
 
 export type DraftStatus =
-  | { kind: "ready"; recoveryWarning?: string }
+  | { kind: "ready" }
+  | { kind: "saved"; recoveryWarning?: string }
   | { kind: "failed"; error: WorkspaceError };
 
 function acknowledgeBatch(
@@ -177,7 +178,7 @@ export class NoteDraft {
 
       if (Result.isSuccess(outcome)) {
         this.state = acknowledgeBatch(batch, this.state.pending, outcome.value);
-        this.onStatus({ kind: "ready", recoveryWarning: outcome.value.recoveryWarning });
+        this.onStatus({ kind: "saved", recoveryWarning: outcome.value.recoveryWarning });
 
         return;
       }

@@ -158,8 +158,8 @@
     deferredConflict = error?.kind === "conflict" ? error.conflict : undefined;
     saveError = error && error.kind !== "conflict" ? error.message : "";
 
-    if (status.kind === "ready" && status.recoveryWarning) {
-      recoveryWarning = status.recoveryWarning;
+    if (status.kind === "saved") {
+      recoveryWarning = status.recoveryWarning ?? "";
     }
 
     showDeferredConflict();

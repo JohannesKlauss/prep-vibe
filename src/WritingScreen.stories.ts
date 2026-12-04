@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, waitFor } from "storybook/test";
+import { expect, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import { revision, type CampaignWorkspace } from "./campaign-workspace";
@@ -213,6 +213,31 @@ export const DraftAndReopen: Story = {
     await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
       "Draft Signal at Glass Station",
     );
+  },
+};
+
+const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its recovery copy.";
+
+export const RecoveryWarningClearsAfterSave: Story = {
+  args: {
+    workspace: { ...glassStationWorkspace(), saveDraft: fn() },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    mocked(args.workspace.saveDraft)
+      .mockResolvedValueOnce(
+        Result.succeed({ revision: v.parse(revision, "a".repeat(64)), recoveryWarning }),
+      )
+      .mockResolvedValue(Result.succeed({ revision: v.parse(revision, "b".repeat(64)) }));
+
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+    await expect(await canvas.findByText(recoveryWarning)).toBeVisible();
+
+    await userEvent.keyboard("update ");
+    await waitFor(() => expect(canvas.queryByText(recoveryWarning)).toBeNull());
   },
 };
 
