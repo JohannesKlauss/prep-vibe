@@ -6,7 +6,7 @@
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
   import type { EditorMenuAction } from "./editor-menu";
-  import { NoteDraft } from "./draft";
+  import { NoteDraft, type DraftStatus } from "./draft";
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";
   import {
@@ -25,6 +25,11 @@
   } from "./campaign-workspace";
 
   type Subscribe = (openFolder: () => void) => Promise<() => void>;
+
+  type ConflictReview = { conflict: Conflict; origin: "live" | "recovered" } & (
+    | { kind: "ready"; error?: string }
+    | { kind: "choosing" }
+  );
 
   type Props = {
     workspace: CampaignWorkspace;
@@ -62,10 +67,11 @@
   let noteError = $state("");
   let saveError = $state("");
   let savingAgain = $state(false);
-  let review = $state<{ conflict: Conflict; recovered: boolean }>();
+  let review = $state<ConflictReview>();
   let deferredConflict: Conflict | undefined;
-  let choiceError = $state("");
-  let choosing = $state(false);
+  let recoveryWarning = $state("");
+  const choosing = $derived(review?.kind === "choosing");
+  const choiceError = $derived(review?.kind === "ready" ? (review.error ?? "") : "");
   let closeBlocked = $state(false);
   let blockedMessage = $state("");
   let changingCampaign = false;
@@ -95,6 +101,7 @@
     importNotices = [];
     draft = undefined;
     saveError = "";
+    recoveryWarning = "";
     noteError = "";
     blockedMessage = "";
     railOpen = !compact;
@@ -141,15 +148,20 @@
 
   function showDeferredConflict() {
     if (deferredConflict && !editor?.isComposing()) {
-      review = { conflict: deferredConflict, recovered: false };
+      review = { kind: "ready", conflict: deferredConflict, origin: "live" };
       deferredConflict = undefined;
-      choiceError = "";
     }
   }
 
-  function handleSaveStatus(error?: WorkspaceError) {
+  function handleSaveStatus(status: DraftStatus) {
+    const error = status.kind === "failed" ? status.error : undefined;
     deferredConflict = error?.kind === "conflict" ? error.conflict : undefined;
     saveError = error && error.kind !== "conflict" ? error.message : "";
+
+    if (status.kind === "ready" && status.recoveryWarning) {
+      recoveryWarning = status.recoveryWarning;
+    }
+
     showDeferredConflict();
   }
 
@@ -186,52 +198,87 @@
       return;
     }
 
-    const { conflict, recovered } = review;
-    choosing = true;
-    choiceError = "";
+    const pending = review;
+    const { conflict, origin } = pending;
+    review = { kind: "choosing", conflict, origin };
 
     try {
-      await draft?.finishRecovery();
+      const previousRecovery = await draft?.finishRecovery();
       const outcome = await workspace.applyConflictChoice(campaign.workspace, conflict.id, choice);
 
       if (Result.isFailure(outcome)) {
-        if (outcome.error.kind === "conflict" && outcome.error.conflict.path === conflict.path) {
-          review = { conflict: outcome.error.conflict, recovered };
-          choiceError = "The external version changed again. Review it before choosing.";
-        } else {
-          choiceError = errorMessage(outcome.error);
+        const error = outcome.error;
+
+        if (error.kind === "unconfirmed") {
+          review = { kind: "ready", conflict, origin, error: error.message };
+
+          return;
         }
 
-        const recovery = recovered ? undefined : await draft?.recover();
+        const refreshed =
+          error.kind === "conflict" && error.conflict.path === conflict.path
+            ? error.conflict
+            : undefined;
 
-        if (recovered || (recovery && Result.isSuccess(recovery))) {
-          choiceError += " A local recovery copy is available.";
-        } else {
-          choiceError += " Prep Vibe couldn’t make a local recovery copy.";
-        }
+        const reason = refreshed
+          ? "The external version changed again. Review it before choosing."
+          : errorMessage(error);
+
+        const recovery =
+          origin === "recovered" || (previousRecovery && Result.isSuccess(previousRecovery))
+            ? previousRecovery
+            : await draft?.recover();
+
+        const recoveryMessage =
+          origin === "recovered" || (recovery && Result.isSuccess(recovery))
+            ? "A local recovery copy is available."
+            : "Prep Vibe couldn’t make a local recovery copy.";
+
+        review = {
+          kind: "ready",
+          conflict: refreshed ?? conflict,
+          origin,
+          error: `${reason} ${recoveryMessage}`,
+        };
 
         return;
       }
 
-      if (outcome.value.path !== conflict.path || outcome.value.recovery) {
-        choiceError = "Prep Vibe couldn’t confirm the selected version.";
+      const resolution = outcome.value;
+      const accepted = resolution.snapshot;
+
+      if (accepted.path !== conflict.path) {
+        review = {
+          kind: "ready",
+          conflict,
+          origin,
+          error: "Prep Vibe couldn’t confirm the selected version.",
+        };
 
         return;
       }
 
-      if (choice === "prep-vibe" && !recovered && draft) {
-        draft.accept(outcome.value.revision);
+      if (resolution.choice === "prep-vibe" && origin === "live" && draft) {
+        draft.accept(accepted.revision);
         readingDocument = undefined;
-      } else if (detectNoteFormat(outcome.value.markdownLf) === "marked-pfm") {
-        mountSnapshot(outcome.value, "pfm");
+      } else if (detectNoteFormat(accepted.markdownLf) === "marked-pfm") {
+        mountSnapshot(accepted, "pfm");
       } else {
         draft = undefined;
         snapshot = undefined;
         readingDocument = undefined;
         importError = "";
-        formatChoice = outcome.value;
+        formatChoice = accepted;
       }
 
+      const acknowledged =
+        resolution.choice !== choice
+          ? resolution.choice === "prep-vibe"
+            ? "Prep Vibe already kept its version."
+            : "Prep Vibe already kept the external version."
+          : "";
+
+      recoveryWarning = [acknowledged, resolution.recoveryWarning].filter(Boolean).join(" ");
       review = undefined;
       blockedMessage = "";
       await tick();
@@ -242,9 +289,12 @@
         editor?.focus();
       }
     } catch {
-      choiceError = "Prep Vibe couldn’t confirm the selected version. Try again.";
-    } finally {
-      choosing = false;
+      review = {
+        kind: "ready",
+        conflict,
+        origin,
+        error: "Prep Vibe couldn’t confirm the selected version. Try again.",
+      };
     }
   }
 
@@ -360,6 +410,7 @@
     formatChoice = undefined;
     importError = "";
     importNotices = prepared.value.notices;
+    recoveryWarning = "";
 
     return true;
   }
@@ -429,14 +480,13 @@
         blockedMessage = "";
         const opened = outcome.value;
 
-        if (opened.recovery) {
+        if (opened.kind === "needs-review") {
           formatChoice = undefined;
-          choiceError = "";
-          review = { conflict: opened.recovery, recovered: true };
-        } else if (detectNoteFormat(opened.markdownLf) === "marked-pfm") {
-          mountSnapshot(opened, "pfm");
+          review = { kind: "ready", conflict: opened.conflict, origin: "recovered" };
+        } else if (detectNoteFormat(opened.snapshot.markdownLf) === "marked-pfm") {
+          mountSnapshot(opened.snapshot, "pfm");
         } else {
-          formatChoice = opened;
+          formatChoice = opened.snapshot;
           importError = "";
         }
       }
@@ -677,6 +727,11 @@
         {/if}
       {/if}
     </main>
+    {#if recoveryWarning}
+      <div class="notices save-notice">
+        <p class="notice" role="status">{recoveryWarning}</p>
+      </div>
+    {/if}
     {#if saveError}
       <div class="notices save-notice">
         <div class="notice">
@@ -692,7 +747,7 @@
 
 <DraftDialogs
   conflict={review?.conflict}
-  recovered={review?.recovered ?? false}
+  recovered={review?.origin === "recovered"}
   {choiceError}
   {choosing}
   {closeBlocked}

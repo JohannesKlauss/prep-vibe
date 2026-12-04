@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import { selectNote, type CampaignWorkspace } from "./campaign-workspace";
+import type { CampaignWorkspace } from "./campaign-workspace";
 import { resolveNoteLink, type NoteContext } from "./pfm";
 
 export const readerContext = Symbol();
@@ -15,7 +15,7 @@ export async function readNpcBlock(context: ReaderContext, destination: string) 
   }
 
   try {
-    const source = await selectNote(context.workspace, context.note.campaign, target.path);
+    const source = await context.workspace.readNote(context.note.campaign.workspace, target.path);
 
     if (Result.isSuccess(source)) {
       return {

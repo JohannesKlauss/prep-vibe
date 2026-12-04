@@ -120,10 +120,10 @@ export const ReadErrorWhileScrolled: Story = {
   args: {
     workspace: {
       ...readableWorkspace,
-      async readNote(workspace, path) {
+      async openDraft(workspace, path) {
         return path === "Rooms/The Relay Gallery.md"
           ? Result.fail({ kind: "note-unavailable", message: noteUnavailable })
-          : readableWorkspace.readNote(workspace, path);
+          : readableWorkspace.openDraft(workspace, path);
       },
     } satisfies CampaignWorkspace,
   },
@@ -266,14 +266,17 @@ export const ComposedUnicode: Story = {
   args: {
     workspace: {
       ...compositionWorkspace,
-      async readNote(handle, path) {
+      async openDraft(handle, path) {
         const opened = await compositionWorkspace.readNote(handle, path);
 
         return Result.isSuccess(opened)
           ? Result.succeed({
-              ...opened.value,
-              markdownLf: testMarker + "# A😀B",
-              lineEndings: ["lf", "lf"],
+              kind: "ready",
+              snapshot: {
+                ...opened.value,
+                markdownLf: testMarker + "# A😀B",
+                lineEndings: ["lf", "lf"],
+              },
             })
           : opened;
       },
@@ -356,22 +359,23 @@ export const GeneratedLineEndings: Story = {
   args: {
     workspace: {
       ...endingWorkspace,
-      async readNote(handle, path) {
+      async openDraft(handle, path) {
         const opened = await endingWorkspace.readNote(handle, path);
 
         if (Result.isFailure(opened)) {
           return opened;
         }
 
-        return Result.succeed(
-          path.startsWith("Sessions/")
+        return Result.succeed({
+          kind: "ready",
+          snapshot: path.startsWith("Sessions/")
             ? {
                 ...opened.value,
                 markdownLf: testMarker + "Prior\nBeforeAfter!\nNext",
                 lineEndings: ["lf", "lf", "cr", "lf"],
               }
             : { ...opened.value, markdownLf: testMarker + "Unbroken", lineEndings: ["lf", "lf"] },
-        );
+        });
       },
       saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
     } satisfies CampaignWorkspace,

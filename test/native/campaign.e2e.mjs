@@ -773,6 +773,75 @@ describe("save recovery and external edits in bundled WKWebView", () => {
     await expectBytes(note, expected);
   });
 
+  it("can read a self-reference during a failed save without creating a conflict on Retry", async () => {
+    const path = join(sessions(), "Self Preview.md");
+    const before = readFileSync(path, "utf8");
+    await $("button=Self Preview").click();
+    await selectLines("Opening", 7);
+    chmodSync(sessions(), 0o555);
+
+    try {
+      await browser.keys("X");
+      await $("button=Retry").waitForDisplayed();
+      const recovery = join(fixtureDirectory(), "isolated-state", "recovery");
+      await browser.waitUntil(
+        () =>
+          existsSync(recovery) &&
+          readdirSync(recovery, { recursive: true, withFileTypes: true }).some((entry) =>
+            entry.isFile(),
+          ),
+      );
+      await $("button=Read").click();
+      await $("p=Guard · Resolve 3").waitForDisplayed();
+    } finally {
+      chmodSync(sessions(), 0o755);
+    }
+
+    await $("button=Retry").click();
+    await expectBytes(path, before.replace("Opening", "OpeningX"));
+    await expect($("dialog[open]")).not.toBeDisplayed();
+  });
+
+  it("reconciles an unconfirmed choice with the already committed version", async () => {
+    const relative = "Sessions/Unconfirmed Choice.md";
+    const path = join(fixtureDirectory(), "Glass Station", relative);
+    await $("button=Unconfirmed Choice").click();
+    await selectLines("Opening", 7);
+    writeFileSync(path, original.replace("Opening", "External revision"));
+    await browser.keys("X");
+    await $("button=Keep Prep Vibe Change").waitForDisplayed();
+
+    await browser.execute((path) => {
+      // Leave the native operation intact and corrupt only its first successful acknowledgement.
+      const callbacks = window.__TAURI_INTERNALS__.callbacks;
+      const register = callbacks.set;
+      callbacks.set = (id, callback) =>
+        register.call(callbacks, id, (reply) => {
+          if (
+            reply?.status === "ok" &&
+            (reply.value?.snapshot?.path ?? reply.value?.path) === path
+          ) {
+            callbacks.set = register;
+            callback({});
+          } else {
+            callback(reply);
+          }
+        });
+    }, relative);
+    await $("button=Keep Prep Vibe Change").click();
+    await expect($("dialog[open]")).toHaveText(
+      expect.stringContaining("couldn’t confirm the choice"),
+    );
+    const accepted = original.replace("Opening", "OpeningX");
+    await expectBytes(path, accepted);
+
+    await $("button=Keep External Change").click();
+    await $("dialog[open]").waitForDisplayed({ reverse: true });
+    await $(".cm-line=OpeningX").waitForDisplayed();
+    await expect($("p=Prep Vibe already kept its version.")).toBeDisplayed();
+    await expectBytes(path, accepted);
+  });
+
   it("relaunches with a recovered draft and blocks close when a fresh recovery copy fails", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-close-"));
     const root = join(fixture, "Glass Station");

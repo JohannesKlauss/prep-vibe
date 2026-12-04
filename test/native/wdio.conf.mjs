@@ -55,13 +55,22 @@ export const config = {
       "# Import Conflict\n\n**Original**",
     );
 
-    for (const name of ["Retry Draft", "External Choice", "Prep Vibe Choice"]) {
+    for (const name of [
+      "Retry Draft",
+      "External Choice",
+      "Prep Vibe Choice",
+      "Unconfirmed Choice",
+    ]) {
       writeFileSync(
         join(campaign, "Sessions", `${name}.md`),
         `\uFEFF${pfmHeader}Opening\r\nSecond\rThird`,
       );
     }
 
+    writeFileSync(
+      join(campaign, "Sessions", "Self Preview.md"),
+      `${pfmHeader}Opening\n\n::NpcStatBlock[Self card](note="Self%20Preview.md")`,
+    );
     writeFileSync(outside, "# Outside campaign");
     symlinkSync(outside, join(campaign, "Escaping note.md"));
     process.env.PREP_VIBE_NATIVE_TEST_DIR = fixture;

@@ -5,6 +5,7 @@ import * as v from "valibot";
 
 import {
   type CampaignWorkspace,
+  type ConflictChoiceError,
   type RecoveryError,
   conflict,
   conflictChoice,
@@ -70,7 +71,9 @@ const draftRequest = v.strictObject({
   steps: v.pipe(v.array(editStep), v.nonEmpty()),
 });
 
-const saveReceipt = v.strictObject({ revision });
+const message = v.pipe(v.string(), v.nonEmpty());
+
+const saveReceipt = v.strictObject({ revision, recoveryWarning: v.optional(message) });
 
 const snapshot = v.pipe(
   v.strictObject({
@@ -78,16 +81,23 @@ const snapshot = v.pipe(
     revision,
     markdownLf: normalizedMarkdown,
     lineEndings: v.array(lineEnding),
-    recovery: v.optional(conflict),
   }),
   v.check(
-    ({ path, markdownLf, lineEndings, recovery }) =>
-      markdownLf.split("\n").length - 1 === lineEndings.length &&
-      (!recovery || path === recovery.path),
+    ({ markdownLf, lineEndings }) => markdownLf.split("\n").length - 1 === lineEndings.length,
   ),
 );
 
-const message = v.pipe(v.string(), v.nonEmpty());
+const draftOpen = v.variant("kind", [
+  v.strictObject({ kind: v.literal("ready"), snapshot }),
+  v.strictObject({ kind: v.literal("needs-review"), conflict }),
+]);
+
+const conflictResolution = v.strictObject({
+  choice: conflictChoice,
+  snapshot,
+  recoveryWarning: v.optional(message),
+});
+
 const conflictError = v.strictObject({ kind: v.literal("conflict"), conflict });
 
 const recoveryError = v.union([
@@ -120,17 +130,23 @@ const invalidReply: RecoveryError = {
   message: "Prep Vibe received an invalid response from its local workspace.",
 };
 
+const unconfirmedChoice = {
+  kind: "unconfirmed",
+  message: "Prep Vibe couldn’t confirm the choice. Choose again to check which version was kept.",
+} satisfies ConflictChoiceError;
+
 export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): CampaignWorkspace {
-  async function call<T extends v.GenericSchema>(
+  async function call<T extends v.GenericSchema, E = WorkspaceError>(
     command: string,
     value: T,
     args?: CommandArgs,
-  ): Promise<Result.Result<v.InferOutput<T>, WorkspaceError>> {
+    unconfirmed?: E,
+  ): Promise<Result.Result<v.InferOutput<T>, WorkspaceError | E>> {
     try {
       const reply = v.safeParse(replyEnvelope, await invokeCommand(command, args));
 
       if (!reply.success) {
-        return Result.fail(invalidReply);
+        return Result.fail(unconfirmed ?? invalidReply);
       }
 
       if (reply.output.status === "error") {
@@ -139,12 +155,16 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
 
       const parsed = v.safeParse(value, reply.output.value);
 
-      return parsed.success ? Result.succeed(parsed.output) : Result.fail(invalidReply);
+      return parsed.success
+        ? Result.succeed(parsed.output)
+        : Result.fail(unconfirmed ?? invalidReply);
     } catch {
-      return Result.fail({
-        kind: "recovery-needed",
-        message: "Prep Vibe couldn’t reach its local workspace. Try again.",
-      });
+      return Result.fail(
+        unconfirmed ?? {
+          kind: "recovery-needed",
+          message: "Prep Vibe couldn’t reach its local workspace. Try again.",
+        },
+      );
     }
   }
 
@@ -213,9 +233,44 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
     async applyConflictChoice(workspace, conflictId, choice) {
       const parsed = v.safeParse(conflictRequest, { workspace, conflictId, choice });
 
-      return parsed.success
-        ? recoveryCall("apply_conflict_choice", snapshot, parsed.output)
-        : Result.fail(invalidReply);
+      if (!parsed.success) {
+        return Result.fail(invalidReply);
+      }
+
+      const result = await call(
+        "apply_conflict_choice",
+        conflictResolution,
+        parsed.output,
+        unconfirmedChoice,
+      );
+
+      if (Result.isSuccess(result)) {
+        return result;
+      }
+
+      const error = v.safeParse(recoveryError, result.error);
+
+      return Result.fail(error.success ? error.output : unconfirmedChoice);
+    },
+    async openDraft(workspace, path) {
+      const parsed = v.safeParse(readRequest, { workspace, path });
+
+      if (!parsed.success) {
+        return Result.fail(invalidReply);
+      }
+
+      const result = await call("open_draft", draftOpen, parsed.output);
+
+      if (Result.isSuccess(result)) {
+        const opened =
+          result.value.kind === "ready" ? result.value.snapshot : result.value.conflict;
+
+        if (opened.path !== path) {
+          return Result.fail(invalidReply);
+        }
+      }
+
+      return result;
     },
     async readNote(workspace, path) {
       const parsed = v.safeParse(readRequest, { workspace, path });

@@ -54,8 +54,11 @@ export type Snapshot = {
   revision: Revision;
   markdownLf: string;
   lineEndings: readonly LineEnding[];
-  recovery?: Conflict;
 };
+
+export type DraftOpen =
+  | { kind: "ready"; snapshot: Snapshot }
+  | { kind: "needs-review"; conflict: Conflict };
 
 export type RangeEdit = {
   fromUtf16: number;
@@ -73,11 +76,19 @@ export type DraftChanges = {
   steps: readonly EditStep[];
 };
 
-export type SaveReceipt = { revision: Revision };
+export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
+
+export type ConflictResolution = {
+  choice: ConflictChoice;
+  snapshot: Snapshot;
+  recoveryWarning?: string;
+};
 
 export type RecoveryError =
   | { kind: "invalid-request" | "recovery-needed" | "write-failed"; message: string }
   | { kind: "conflict"; conflict: Conflict };
+
+export type ConflictChoiceError = RecoveryError | { kind: "unconfirmed"; message: string };
 
 export type WorkspaceError =
   | RecoveryError
@@ -98,7 +109,11 @@ export interface CampaignWorkspace {
     workspace: WorkspaceHandle,
     conflictId: string,
     choice: ConflictChoice,
-  ): Promise<Result.Result<Snapshot, RecoveryError>>;
+  ): Promise<Result.Result<ConflictResolution, ConflictChoiceError>>;
+  openDraft(
+    workspace: WorkspaceHandle,
+    path: NotePath,
+  ): Promise<Result.Result<DraftOpen, WorkspaceError>>;
   readNote(
     workspace: WorkspaceHandle,
     path: NotePath,
@@ -117,7 +132,7 @@ export function selectNote(
   workspace: CampaignWorkspace,
   campaign: Campaign,
   path: NotePath,
-): Promise<Result.Result<Snapshot, WorkspaceError>> {
+): Promise<Result.Result<DraftOpen, WorkspaceError>> {
   if (!campaign.notes.some((note) => note.path === path)) {
     return Promise.resolve(
       Result.fail({
@@ -127,7 +142,7 @@ export function selectNote(
     );
   }
 
-  return workspace.readNote(campaign.workspace, path);
+  return workspace.openDraft(campaign.workspace, path);
 }
 
 const collator = new Intl.Collator("en", { numeric: true });

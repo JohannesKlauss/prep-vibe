@@ -87,6 +87,13 @@ export function glassStationWorkspace(
         ? Result.succeed(Option.none())
         : Result.succeed(Option.some(campaign));
     },
+    async openDraft(workspace, path) {
+      const result = await this.readNote(workspace, path);
+
+      return Result.isSuccess(result)
+        ? Result.succeed({ kind: "ready", snapshot: result.value })
+        : result;
+    },
     async readNote(workspace, path) {
       const markdownLf = documents.get(path);
 

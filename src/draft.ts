@@ -7,6 +7,7 @@ import type {
   RecoveryError,
   Revision,
   SaveOutcome,
+  SaveReceipt,
   WorkspaceError,
   WorkspaceHandle,
 } from "./campaign-workspace";
@@ -15,6 +16,22 @@ type DraftState =
   | { kind: "ready"; base: Revision; pending: readonly EditStep[] }
   | { kind: "saving"; base: Revision; pending: readonly EditStep[]; completion: Promise<void> }
   | { kind: "blocked"; base: Revision; pending: readonly EditStep[]; error: WorkspaceError };
+
+export type DraftStatus =
+  | { kind: "ready"; recoveryWarning?: string }
+  | { kind: "failed"; error: WorkspaceError };
+
+function acknowledgeBatch(
+  batch: DraftChanges,
+  pending: readonly EditStep[],
+  receipt: SaveReceipt,
+): DraftState {
+  return {
+    kind: "ready",
+    base: receipt.revision,
+    pending: pending.slice(batch.steps.length),
+  };
+}
 
 const saveDelayMs = 250;
 
@@ -29,7 +46,7 @@ export class NoteDraft {
     private readonly handle: WorkspaceHandle,
     private readonly path: NotePath,
     base: Revision,
-    private readonly onStatus: (error?: WorkspaceError) => void,
+    private readonly onStatus: (status: DraftStatus) => void,
     private preparation?: EditStep,
   ) {
     this.state = { kind: "ready", base, pending: [] };
@@ -42,7 +59,7 @@ export class NoteDraft {
 
     if (this.state.kind === "blocked" && this.state.error.kind === "conflict") {
       // A composition can commit after the save reports a conflict. Review the committed text too.
-      this.onStatus();
+      this.onStatus({ kind: "ready" });
       void this.retry();
     } else if (this.state.kind === "ready" && this.timer === undefined) {
       this.timer = setTimeout(() => void this.flush(), saveDelayMs);
@@ -54,9 +71,7 @@ export class NoteDraft {
       this.state = { kind: "ready", base: this.state.base, pending: this.state.pending };
     }
 
-    if (await this.flush()) {
-      this.onStatus();
-    }
+    await this.flush();
   }
 
   accept(revision: Revision) {
@@ -161,11 +176,8 @@ export class NoteDraft {
       }
 
       if (Result.isSuccess(outcome)) {
-        this.state = {
-          kind: "ready",
-          base: outcome.value.revision,
-          pending: this.state.pending.slice(batch.steps.length),
-        };
+        this.state = acknowledgeBatch(batch, this.state.pending, outcome.value);
+        this.onStatus({ kind: "ready", recoveryWarning: outcome.value.recoveryWarning });
 
         return;
       }
@@ -182,7 +194,7 @@ export class NoteDraft {
         error: outcome.error,
       };
       void this.recover();
-      this.onStatus(outcome.error);
+      this.onStatus({ kind: "failed", error: outcome.error });
 
       return;
     }

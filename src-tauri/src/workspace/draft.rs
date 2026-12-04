@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ActiveWorkspace, Conflict, ErrorKind, LineEnding, NotePath, Revision, Snapshot, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore, normalize_line_endings, open_markdown, recovery,
+    ActiveWorkspace, LineEnding, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle,
+    WorkspaceStore, normalize_line_endings, open_markdown, recovery,
 };
 
 #[derive(Deserialize)]
@@ -36,6 +36,8 @@ pub struct DraftChanges {
 #[derive(Debug, Serialize)]
 pub struct SaveReceipt {
     pub(super) revision: Revision,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "recoveryWarning")]
+    recovery_warning: Option<&'static str>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -74,18 +76,12 @@ impl Source {
         bytes
     }
 
-    pub(super) fn into_snapshot(
-        self,
-        path: NotePath,
-        revision: Revision,
-        recovery: Option<Conflict>,
-    ) -> Snapshot {
+    pub(super) fn into_snapshot(self, path: NotePath, revision: Revision) -> Snapshot {
         Snapshot {
             path,
             revision,
             markdown_lf: self.markdown_lf,
             line_endings: self.line_endings,
-            recovery,
         }
     }
 }
@@ -150,10 +146,9 @@ fn materialize_draft(mut source: Source, steps: &[EditStep]) -> Result<Source, W
 }
 
 pub(super) fn write_failed() -> WorkspaceError {
-    WorkspaceError::message(
-        ErrorKind::WriteFailed,
-        "Prep Vibe couldn’t save this note. Your edits are still open.",
-    )
+    WorkspaceError::WriteFailed {
+        message: "Prep Vibe couldn’t save this note. Your edits are still open.",
+    }
 }
 
 pub(super) fn current_note(
@@ -276,7 +271,7 @@ pub fn save_draft(
         ));
     }
 
-    recovery::update_existing_recovery(store, active, &draft.path, &bytes)?;
+    let recovery = recovery::RecoveryCommit::prepare(store, active, &draft.path, &bytes)?;
     if bytes != disk
         && let ReplaceNote::Changed(external) =
             replace_note(&directory, &name, &disk, &bytes, permissions)?
@@ -288,6 +283,9 @@ pub fn save_draft(
 
     let revision = Revision::of(&bytes);
     active.acknowledge(&draft.path, source, revision.clone());
-    recovery::remove_saved_recovery(store, active, &draft.path);
-    Ok(SaveReceipt { revision })
+    let recovery_warning = recovery.and_then(recovery::RecoveryCommit::finish);
+    Ok(SaveReceipt {
+        revision,
+        recovery_warning,
+    })
 }
