@@ -63,9 +63,11 @@
         <h3 id={`${id}-external`}>{recovered ? "On-Disk Version" : "External Change"}</h3>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling for Markdown source) -->
         <div class="version" role="region" tabindex="0" aria-labelledby={`${id}-external`}>
-          <pre>{conflict.externalMissing
+          <pre>{conflict.externalState === "missing"
               ? "The original note is missing."
-              : conflict.externalMarkdown}</pre>
+              : conflict.externalState === "unavailable"
+                ? "The original note is unavailable."
+                : conflict.externalMarkdown}</pre>
         </div>
       </section>
       <section>
@@ -81,10 +83,10 @@
     {/if}
     <div class="actions">
       <button type="button" aria-disabled={choosing} onclick={() => onChoose("external")}>
-        {conflict.externalMissing ? "Keep Note Deleted" : "Keep External Change"}
+        {conflict.externalState === "missing" ? "Keep Note Deleted" : "Keep External Change"}
       </button>
       <button type="button" aria-disabled={choosing} onclick={() => onChoose("prep-vibe")}>
-        {conflict.externalMissing ? "Restore Recovered Draft" : "Keep Prep Vibe Change"}
+        {conflict.externalState === "missing" ? "Restore Recovered Draft" : "Keep Prep Vibe Change"}
       </button>
     </div>
   </dialog>

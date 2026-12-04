@@ -1012,7 +1012,10 @@ describe("Create and Link in bundled WKWebView", () => {
     await withCreationFixture(async ({ root, source, openFixture, interrupt }) => {
       const title = "Écho [船] #2?";
       const npc = join(root, "NPCs", title + ".md");
-      const target = join(root, "Notes", title + ".md");
+      renameSync(join(root, "Notes"), join(root, "Staging"));
+      renameSync(join(root, "Staging"), join(root, "notes"));
+      const folder = existsSync(join(root, "Notes")) ? "notes" : "Notes";
+      const target = join(root, folder, title + ".md");
       const targetText = pfmHeader + "# Écho \\[船\\] \\#2?\n\n";
       writeFileSync(npc, pfmHeader + "# " + title);
       const client = await openFixture();
@@ -1028,7 +1031,7 @@ describe("Create and Link in bundled WKWebView", () => {
 
       const sourceText =
         pfmHeader +
-        "# Link Draft\r\n\r\nRecord. [Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>) go";
+        `# Link Draft\r\n\r\nRecord. [Écho \\[船\\] #2?](<../${folder}/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>) go`;
 
       await client.waitUntil(() => readFileSync(source, "utf8") === sourceText);
       expect(readFileSync(target)).toEqual(Buffer.from(targetText));
@@ -1037,7 +1040,7 @@ describe("Create and Link in bundled WKWebView", () => {
       await interrupt();
       const reopened = await openFixture();
       await reopened.$("button=Read").click();
-      await reopened.$('[data-note-path="Notes/Écho [船] #2?.md"]').waitForDisplayed();
+      await reopened.$(`[data-note-path="${folder}/Écho [船] #2?.md"]`).waitForDisplayed();
       expect(readFileSync(source)).toEqual(Buffer.from(sourceText));
       expect(readFileSync(target)).toEqual(Buffer.from(targetText));
     });
@@ -1137,6 +1140,30 @@ describe("Create and Link in bundled WKWebView", () => {
       expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(
         pfmHeader + "# Archive\n\n",
       );
+    });
+  });
+
+  it("offers the retained draft when the source path is occupied by a directory", async () => {
+    await withCreationFixture(async ({ fixture, source, openFixture, interrupt }) => {
+      const client = await openFixture();
+      const pause = join(fixture, "pause-create-target");
+      writeFileSync(pause, "");
+      await startCreate(client, "Archive");
+      await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
+      await interrupt();
+      unlinkSync(pause);
+      unlinkSync(source);
+      mkdirSync(source);
+      writeFileSync(join(source, "External.md"), "Keep this file");
+
+      const reopened = await openFixture();
+      const review = reopened.$("dialog[open]");
+      await review.waitForDisplayed();
+      expect(await review.getText()).toContain("The original note is unavailable.");
+      expect(await review.getText()).toContain("Record. @Archive");
+      await reopened.$("button=Keep External Change").click();
+      await review.waitForDisplayed({ reverse: true });
+      expect(readFileSync(join(source, "External.md"), "utf8")).toBe("Keep this file");
     });
   });
 });

@@ -1,4 +1,4 @@
-import { Prec, StateEffect, StateField } from "@codemirror/state";
+import { Prec, StateEffect, StateField, type EditorState } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -7,14 +7,16 @@ import {
   ViewPlugin,
   type TooltipView,
 } from "@codemirror/view";
-import { touchesHiddenText } from "./editor-projection";
-import type { ActiveQuery } from "./general-note";
+import { Result } from "@praha/byethrow";
+import { noteContext } from "./editor-projection";
+import { proposeGeneralNote, type ActiveQuery } from "./general-note";
 
-type Picker = { query: ActiveQuery; dismissed: boolean } | null;
+type Picker = { query: ActiveQuery; dismissed: boolean; message?: string } | null;
 
 const dismiss = StateEffect.define<null>();
 export const suspendPicker = StateEffect.define<boolean>();
 export const clearPicker = StateEffect.define<null>();
+export const pickerMessage = StateEffect.define<string>();
 
 export function generalNotePicker(id: string, submit: (query: ActiveQuery) => boolean) {
   const listId = `${id}-note-picker`;
@@ -37,6 +39,12 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
         return { picker: { ...value.picker, dismissed: true }, suspended: false };
       }
 
+      const message = tr.effects.find((effect) => effect.is(pickerMessage));
+
+      if (value.picker && message) {
+        return { ...value, picker: { ...value.picker, message: message.value } };
+      }
+
       if (!tr.docChanged && !tr.selection && !suspend) {
         return value;
       }
@@ -46,7 +54,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       const toUtf16 = main.head;
       const line = tr.newDoc.lineAt(toUtf16);
 
-      if (!main.empty) {
+      if (!main.empty || tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
         return { picker: null, suspended };
       }
 
@@ -65,10 +73,14 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
         tr.changes.iterChangedRanges((_from, _to, fromAfter, toAfter) => {
           const begin = Math.max(line.from, fromAfter);
           const end = Math.min(toUtf16, toAfter);
-          const marker = tr.newDoc.sliceString(begin, end).lastIndexOf("@");
 
-          if (marker >= 0) {
-            fromUtf16 = begin + marker;
+          for (const match of tr.newDoc.sliceString(begin, end).matchAll(/@/g)) {
+            const marker = begin + match.index;
+            const before = tr.newDoc.sliceString(Math.max(line.from, marker - 1), marker);
+
+            if (marker === line.from || /[\s([{“"‘']/u.test(before)) {
+              fromUtf16 = marker;
+            }
           }
         });
       }
@@ -85,20 +97,42 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     },
   });
 
-  function query(view: EditorView) {
-    const { picker, suspended } = view.state.field(field);
+  function activePicker(state: EditorState) {
+    const { picker, suspended } = state.field(field);
 
-    return suspended || picker?.dismissed ? undefined : picker?.query;
+    return suspended || picker?.dismissed ? undefined : picker;
   }
 
-  function optionLabel(active: ActiveQuery | undefined) {
-    const title = active?.title.trim();
+  function presentation(state: EditorState) {
+    const active = activePicker(state);
 
-    return title ? `Create “${title}” as General note` : "";
+    if (!active) {
+      return undefined;
+    }
+
+    if (active.message || !active.query.title.trim()) {
+      return { label: active.message ?? "Type a note title", canCreate: false };
+    }
+
+    const campaign = state.facet(noteContext)?.campaign;
+    const directory = campaign?.generalNotesDirectory ?? "Notes";
+    const proposed = proposeGeneralNote(active.query.title, campaign?.notes ?? [], directory);
+
+    if (Result.isFailure(proposed)) {
+      return {
+        label:
+          proposed.error === "path-taken"
+            ? `“${directory}/${active.query.title.trim()}.md” already exists. Edit the title to try again.`
+            : "Use a visible note title without slashes or control characters.",
+        canCreate: false,
+      };
+    }
+
+    return { label: `Create “${proposed.value.title}” as General note`, canCreate: true };
   }
 
   function close(view: EditorView) {
-    if (!query(view)) {
+    if (!activePicker(view.state)) {
       return false;
     }
 
@@ -108,50 +142,56 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
   }
 
   function enter(view: EditorView) {
-    const active = query(view);
+    const active = activePicker(view.state);
 
     if (!active || view.composing) {
       return false;
     }
 
-    if (!optionLabel(active)) {
-      return close(view);
+    if (!presentation(view.state)?.canCreate) {
+      close(view);
+
+      return false;
     }
 
-    const range = view.state.changes({
-      from: active.fromUtf16,
-      to: active.toUtf16,
-    });
-
-    return !touchesHiddenText(view.state, range) && submit(active);
+    return submit(active.query);
   }
 
   function makeTooltip(view: EditorView): TooltipView {
     const document = view.dom.ownerDocument;
     const dom = document.createElement("div");
+    const list = document.createElement("div");
     const option = document.createElement("div");
+    const hints = document.createElement("div");
     dom.className = "general-note-picker";
-    dom.id = listId;
-    dom.setAttribute("role", "listbox");
-    dom.setAttribute("aria-label", "Create a note");
+    list.id = listId;
+    list.setAttribute("aria-label", "Create a note");
     option.id = optionId;
-    dom.append(option);
+    hints.className = "general-note-keys";
+    hints.setAttribute("aria-hidden", "true");
+    list.append(option);
+    dom.append(list, hints);
 
     function render() {
-      const label = optionLabel(query(view));
-      option.textContent = label || "Type a note title";
+      const current = presentation(view.state);
+      option.textContent = current?.label ?? "";
+      hints.textContent = current?.canCreate
+        ? "↑↓ Select    ↵ Create and Link    Esc Dismiss"
+        : "Esc Dismiss";
 
-      if (label) {
+      if (current?.canCreate) {
+        list.setAttribute("role", "listbox");
         option.setAttribute("role", "option");
         option.setAttribute("aria-selected", "true");
       } else {
+        list.removeAttribute("role");
         option.removeAttribute("role");
         option.removeAttribute("aria-selected");
       }
     }
 
     dom.addEventListener("mousedown", (event) => event.preventDefault());
-    dom.addEventListener("click", () => enter(view));
+    option.addEventListener("click", () => enter(view));
     render();
 
     return { dom, update: render };
@@ -163,8 +203,11 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       keymap.of([
         { key: "Escape", run: close },
         { key: "Enter", run: enter },
-        { key: "ArrowUp", run: (view) => !!query(view) && !view.composing },
-        { key: "ArrowDown", run: (view) => !!query(view) && !view.composing },
+        { key: "ArrowUp", run: (view) => !!presentation(view.state)?.canCreate && !view.composing },
+        {
+          key: "ArrowDown",
+          run: (view) => !!presentation(view.state)?.canCreate && !view.composing,
+        },
       ]),
     ),
     EditorView.domEventHandlers({
@@ -205,7 +248,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
         "aria-autocomplete": "list",
       };
 
-      if (optionLabel(picker.query)) {
+      if (presentation(state)?.canCreate) {
         Object.assign(attributes, { "aria-activedescendant": optionId });
       }
 
@@ -219,7 +262,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
 
       return {
         update() {
-          const label = optionLabel(query(view));
+          const label = presentation(view.state)?.label ?? "";
 
           if (status.textContent !== label) {
             status.textContent = label;
@@ -241,7 +284,13 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
         overflowWrap: "anywhere",
         padding: "12px",
       },
-      ".general-note-picker > div": { padding: "5px 8px" },
+      ".general-note-picker [id] > div": { padding: "5px 8px" },
+      ".general-note-keys": {
+        color: "var(--secondary)",
+        fontSize: "11px",
+        padding: "8px 8px 0",
+        whiteSpace: "pre-wrap",
+      },
       ".general-note-picker [aria-selected=true]": {
         background: "var(--selection)",
         borderRadius: "6px",

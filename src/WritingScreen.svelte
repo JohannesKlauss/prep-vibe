@@ -7,7 +7,6 @@
   import NoteReader from "./NoteReader.svelte";
   import type { EditorMenuAction } from "./editor-menu";
   import { NoteDraft, type DraftStatus } from "./draft";
-  import { planGeneralNote, type ActiveQuery } from "./general-note";
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";
   import {
@@ -18,6 +17,7 @@
     type CampaignWorkspace,
     type Conflict,
     type ConflictChoice,
+    type CreatePlan,
     type DraftChanges,
     type EditStep,
     type NotePath,
@@ -162,31 +162,13 @@
     }
   }
 
-  async function onCreateGeneralNote(query: ActiveQuery, markdownLf: string) {
+  async function onCreateGeneralNote(plan: CreatePlan) {
     if (!draft || !campaign || !snapshot || opening || closing || review || closeBlocked) {
       return;
     }
 
     createError = "";
-    const plan = planGeneralNote({ path: snapshot.path, markdownLf }, query, campaign.notes);
-
-    if (Result.isFailure(plan)) {
-      switch (plan.error) {
-        case "path-taken":
-          createError = `“Notes/${query.title.trim()}.md” already exists. Edit the title to try again.`;
-          break;
-        case "invalid-title":
-          createError = "Use a visible note title without slashes or control characters.";
-          break;
-        case "invalid-query-range":
-          createError = "The query changed. Type @ again to create a note.";
-          break;
-      }
-
-      return;
-    }
-
-    const result = await draft.createAndLink(plan.value);
+    const result = await draft.createAndLink(plan);
 
     if (Result.isFailure(result)) {
       if (result.error.kind !== "conflict") {
@@ -198,12 +180,12 @@
 
     campaign = {
       ...campaign,
-      notes: [...campaign.notes, { path: result.value.path, title: plan.value.title }],
+      notes: [...campaign.notes, { path: result.value.path, title: plan.title }],
     };
     blockedMessage = "";
     recoveryWarning = "";
 
-    return { plan: plan.value, context: { campaign, path: snapshot.path } };
+    return { plan, context: { campaign, path: snapshot.path } };
   }
 
   function showDeferredConflict() {

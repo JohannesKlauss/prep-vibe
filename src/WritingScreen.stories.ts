@@ -627,10 +627,10 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await waitFor(async () => {
       const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
       const bounds = scroller.getBoundingClientRect();
-      const surface = picker.getBoundingClientRect();
+      const surface = picker.closest(".general-note-picker")?.getBoundingClientRect();
 
-      if (!caret) {
-        throw new Error("Missing editor caret.");
+      if (!caret || !surface) {
+        throw new Error("Missing editor caret or picker.");
       }
 
       await expect(surface.left).toBeGreaterThanOrEqual(bounds.left);
@@ -649,6 +649,10 @@ export const CreateGeneralNoteWithKeyboard: Story = {
 
     await userEvent.keyboard(" and @Crew Archive{ArrowDown}{Enter}");
     await waitFor(() => expect(args.workspace.createAndLink).toHaveBeenCalledOnce());
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(editor).toHaveTextContent("@Crew Archive");
     await userEvent.keyboard(" continues");
     finishCreate?.();
     await waitFor(() =>
@@ -656,5 +660,24 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     );
     await expect(editor).toHaveFocus();
     await expect(canvas.queryByRole("listbox")).toBeNull();
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(editor).not.toHaveTextContent("Crew Archive continues");
+    await expect(editor).not.toHaveTextContent("@Crew Archive");
+    await expect(editor).toHaveTextContent("Crew Archive");
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "historyRedo", bubbles: true, cancelable: true }),
+    );
+    await expect(editor).toHaveTextContent("Crew Archive continues");
+
+    await userEvent.keyboard(" alice@example.org");
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await userEvent.keyboard(" @Portability Exercise");
+    await expect(
+      canvas.getByText(/Portability Exercise\.md.*already exists/, {
+        selector: ".general-note-picker [id] > div",
+      }),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("option")).toBeNull();
+    await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
   },
 };

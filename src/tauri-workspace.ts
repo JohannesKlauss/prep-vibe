@@ -10,6 +10,7 @@ import {
   conflict,
   conflictChoice,
   conflictId,
+  generalNotesDirectory,
   type WorkspaceError,
   lineEnding,
   markdownDestination,
@@ -24,6 +25,7 @@ const catalog = v.nullable(
   v.strictObject({
     workspace: workspaceHandle,
     notes: v.array(v.strictObject({ path: notePath, title: v.pipe(v.string(), v.nonEmpty()) })),
+    generalNotesDirectory: v.optional(generalNotesDirectory),
   }),
 );
 

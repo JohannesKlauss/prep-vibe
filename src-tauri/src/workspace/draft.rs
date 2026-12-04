@@ -162,6 +162,13 @@ pub(super) fn write_failed() -> WorkspaceError {
     }
 }
 
+pub(super) fn sync_directory(directory: &Dir) -> Result<(), WorkspaceError> {
+    directory
+        .open(".")
+        .and_then(|file| file.sync_all())
+        .map_err(|_| write_failed())
+}
+
 pub(super) fn current_note(
     directory: &Dir,
     name: &Path,

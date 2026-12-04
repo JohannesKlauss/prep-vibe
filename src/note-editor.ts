@@ -16,7 +16,9 @@ import {
   firstVisiblePosition,
   formattedNote,
   noteContext,
+  projectEditorChanges,
   readPfmProjection,
+  touchesHiddenText,
 } from "./editor-projection";
 import {
   dispatchEditorChange,
@@ -26,8 +28,13 @@ import {
   type FormattingAction,
 } from "./editor-commands";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
-import type { ActiveQuery } from "./general-note";
-import { clearPicker, generalNotePicker, suspendPicker } from "./general-note-picker";
+import { planGeneralNote, type ActiveQuery } from "./general-note";
+import {
+  clearPicker,
+  generalNotePicker,
+  pickerMessage,
+  suspendPicker,
+} from "./general-note-picker";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
 
@@ -47,7 +54,7 @@ type Creation = {
 
 type EditorCallbacks = {
   onEdit: (step: EditStep) => void;
-  onCreate: (query: ActiveQuery, markdownLf: string) => Promise<CreatedLink | undefined>;
+  onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
@@ -186,6 +193,7 @@ export function mountNoteEditor(
     }).state;
 
     const rebased: Transaction[] = [];
+    let firstLaterEdit = true;
 
     // CodeMirror maps both sides of each change so later input lands after the link.
     for (const tr of later) {
@@ -196,12 +204,15 @@ export function mountNoteEditor(
         ? tr.state.field(endingState).step?.changes.flatMap((change) => change.lineEndings)
         : undefined;
 
+      const isolation =
+        tr.annotation(isolateHistory) ?? (firstLaterEdit && !changes.empty ? "before" : undefined);
+
       const updated = next.update({
         changes,
         selection: tr.newSelection.map(patch, 1),
         annotations: [
           ...(endings ? [suppliedEndings.of(endings)] : []),
-          ...(tr.annotation(isolateHistory) ? [isolateHistory.of("full")] : []),
+          ...(isolation ? [isolateHistory.of(isolation)] : []),
         ],
         userEvent: tr.annotation(Transaction.userEvent),
         filter: false,
@@ -209,6 +220,7 @@ export function mountNoteEditor(
 
       rebased.push(updated);
       next = updated.state;
+      firstLaterEdit &&= changes.empty;
     }
 
     const { scrollLeft, scrollTop } = view.scrollDOM;
@@ -224,10 +236,44 @@ export function mountNoteEditor(
       return false;
     }
 
-    const pending: Creation = { start: view.state, later: [] };
+    const start = view.state;
+    const { campaign, path } = start.facet(noteContext) ?? context;
+
+    const plan = planGeneralNote(
+      { path, markdownLf: start.sliceDoc() },
+      query,
+      campaign.notes,
+      campaign.generalNotesDirectory,
+    );
+
+    if (Result.isFailure(plan)) {
+      return false;
+    }
+
+    const { fromUtf16: from, toUtf16: to, insertLf: insert } = plan.value.linkEdit;
+    const changes = start.changes({ from, to, insert });
+
+    const rendersLink =
+      !touchesHiddenText(start, changes) &&
+      projectEditorChanges(start, changes).inline.some(
+        (span) =>
+          span.kind === "link" &&
+          span.range.fromUtf16 === from &&
+          span.range.toUtf16 === from + insert.length,
+      );
+
+    if (!rendersLink) {
+      view.dispatch({
+        effects: pickerMessage.of("Choose a place in the note’s prose for this link."),
+      });
+
+      return true;
+    }
+
+    const pending: Creation = { start, later: [] };
     creation = pending;
     view.dispatch({ effects: suspendPicker.of(true) });
-    void callbacks.onCreate(query, pending.start.sliceDoc()).then((link) => {
+    void callbacks.onCreate(plan.value).then((link) => {
       if (creation === pending) {
         pending.result = { link };
         finishCreation();
@@ -326,6 +372,12 @@ export function mountNoteEditor(
     state: state.update({ selection: { anchor: firstVisiblePosition(state) } }).state,
     parent,
     dispatchTransactions(transactions, target) {
+      // The pending request owns the next history entry. Undo and Redo resume
+      // when the link or retained query is back in the live history.
+      if (creation && transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"))) {
+        return;
+      }
+
       if (!callbacks.canEdit() && transactions.some((tr) => tr.docChanged)) {
         return;
       }

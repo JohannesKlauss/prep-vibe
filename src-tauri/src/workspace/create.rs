@@ -11,7 +11,7 @@ use uuid::{Uuid, Version};
 
 use super::{
     ActiveWorkspace, DraftChanges, NotePath, Revision, WorkspaceError, WorkspaceStore,
-    draft::{self, EditStep, RangeEdit, ReplaceNote, Source},
+    draft::{self, EditStep, RangeEdit, ReplaceNote, Source, sync_directory},
     recovery,
 };
 
@@ -126,7 +126,12 @@ fn record_intent(
     let (directory, name) = draft::note_directory(&active.root, &draft.path)?;
     let (_, disk) = draft::current_note(&directory, &name)?;
     let pending = draft.materialize_for_create(active, Some(&disk))?;
-    validate_plan(&draft.path, &pending, &plan)?;
+    validate_plan(
+        &draft.path,
+        &pending,
+        &plan,
+        &active.general_notes_directory,
+    )?;
     if Revision::of(&disk) != draft.base || active.conflicts.contains_key(&draft.path) {
         recovery::retain_interrupted_create(store, active, &draft.path, &pending)?;
         return Err(WorkspaceError::conflict(
@@ -164,6 +169,7 @@ fn validate_plan(
     path: &NotePath,
     pending: &Source,
     plan: &CreatePlan,
+    general_directory: &str,
 ) -> Result<(), WorkspaceError> {
     let invalid = WorkspaceError::invalid_request;
     let query = draft::range_text(&pending.markdown_lf, &plan.link_edit)?
@@ -176,7 +182,7 @@ fn validate_plan(
             .chars()
             .any(|c| matches!(c, '/' | '\\') || c.is_control())
         || title != plan.title.0
-        || plan.target.0 != format!("Notes/{title}.md")
+        || plan.target.0 != format!("{general_directory}/{title}.md")
         || plan.target == *path
     {
         return Err(invalid());
@@ -311,19 +317,33 @@ fn notes_directory(root: &Dir, create: bool) -> Result<Dir, WorkspaceError> {
     root.open_dir("Notes").map_err(|_| interrupted())
 }
 
+pub(super) fn general_notes_directory(root: &Dir) -> String {
+    let spelling = (|| {
+        let expected = root
+            .symlink_metadata("Notes")
+            .ok()
+            .filter(Metadata::is_dir)?;
+        root.entries()
+            .ok()?
+            .filter_map(Result::ok)
+            .find_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                if !name.eq_ignore_ascii_case("Notes") {
+                    return None;
+                }
+                let actual = root.symlink_metadata(&name).ok()?;
+                (actual.dev() == expected.dev() && actual.ino() == expected.ino()).then_some(name)
+            })
+    })();
+    spelling.unwrap_or_else(|| "Notes".to_owned())
+}
+
 fn make_notes_directory(root: &Dir) -> Result<bool, WorkspaceError> {
     match root.create_dir("Notes") {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(_) => Err(draft::write_failed()),
     }
-}
-
-fn sync_directory(directory: &Dir) -> Result<(), WorkspaceError> {
-    directory
-        .open(".")
-        .and_then(|file| file.sync_all())
-        .map_err(|_| draft::write_failed())
 }
 
 fn metadata(directory: &Dir, name: &Path) -> Result<Option<Metadata>, WorkspaceError> {
@@ -372,29 +392,39 @@ fn publish_target(
         };
     }
 
-    match metadata(directory, stage)? {
-        Some(info)
-            if info.is_file()
-                && directory
-                    .read(stage)
-                    .is_ok_and(|bytes| bytes == intent.target_markdown.as_bytes()) => {}
-        Some(_) => return Err(interrupted()),
-        None => {
-            let mut options = OpenOptions::new();
-            options.write(true).create_new(true).mode(0o644);
-            let mut file = directory
-                .open_with(stage, &options)
-                .map_err(|_| draft::write_failed())?;
-            file.write_all(intent.target_markdown.as_bytes())
-                .map_err(|_| draft::write_failed())?;
-            file.sync_all().map_err(|_| draft::write_failed())?;
-        }
-    }
+    stage_target(directory, stage, intent.target_markdown.as_bytes())?;
     match directory.hard_link(stage, directory, target) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(taken()),
         Err(_) => Err(draft::write_failed()),
     }
+}
+
+fn stage_target(directory: &Dir, stage: &Path, expected: &[u8]) -> Result<(), WorkspaceError> {
+    let failed = draft::write_failed;
+    if let Some(info) = metadata(directory, stage)? {
+        if !info.is_file() {
+            return Err(interrupted());
+        }
+        let bytes = directory.read(stage).map_err(|_| failed())?;
+        if bytes == expected {
+            return directory
+                .open(stage)
+                .and_then(|file| file.sync_all())
+                .map_err(|_| failed());
+        }
+        // Only the operation's own partial stage can be restarted.
+        if !expected.starts_with(&bytes) {
+            return Err(interrupted());
+        }
+        directory.remove_file(stage).map_err(|_| failed())?;
+    }
+
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o644);
+    let mut file = directory.open_with(stage, &options).map_err(|_| failed())?;
+    file.write_all(expected).map_err(|_| failed())?;
+    file.sync_all().map_err(|_| failed())
 }
 
 impl CreateIntent {

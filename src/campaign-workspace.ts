@@ -23,6 +23,7 @@ export const workspaceHandle = v.pipe(v.string(), v.uuid(), v.brand("WorkspaceHa
 export const revision = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/), v.brand("Revision"));
 export const conflictId = v.pipe(v.string(), v.uuid());
 export const conflictChoice = v.picklist(["external", "prep-vibe"]);
+export const generalNotesDirectory = v.pipe(v.string(), v.regex(/^notes$/i));
 export const operationId = v.pipe(v.string(), v.uuid());
 
 export const noteTitle = v.pipe(
@@ -48,7 +49,7 @@ export const conflict = v.strictObject({
   path: notePath,
   externalMarkdown: v.string(),
   draftMarkdown: v.string(),
-  externalMissing: v.optional(v.literal(true)),
+  externalState: v.optional(v.picklist(["missing", "unavailable"])),
 });
 
 export type Conflict = v.InferOutput<typeof conflict>;
@@ -67,7 +68,11 @@ export type LineEnding = v.InferOutput<typeof lineEnding>;
 
 export type NoteEntry = { path: NotePath; title: string };
 
-export type Campaign = { workspace: WorkspaceHandle; notes: readonly NoteEntry[] };
+export type Campaign = {
+  workspace: WorkspaceHandle;
+  notes: readonly NoteEntry[];
+  generalNotesDirectory?: string;
+};
 
 export type Snapshot = {
   path: NotePath;

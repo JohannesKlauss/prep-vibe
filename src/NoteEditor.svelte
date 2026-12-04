@@ -1,9 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { EditStep, Snapshot } from "./campaign-workspace";
+  import type { CreatePlan, EditStep, Snapshot } from "./campaign-workspace";
   import type { NoteContext } from "./pfm";
   import type { EditorMenuAction } from "./editor-menu";
-  import type { ActiveQuery } from "./general-note";
   import { mountNoteEditor, type CreatedLink } from "./note-editor";
 
   type Props = {
@@ -11,7 +10,7 @@
     context: NoteContext;
     title: string | undefined;
     onEdit: (step: EditStep) => void;
-    onCreate: (query: ActiveQuery, markdownLf: string) => Promise<CreatedLink | undefined>;
+    onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onCompositionSettled: () => void;
     canEdit: () => boolean;

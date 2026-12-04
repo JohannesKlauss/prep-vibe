@@ -28,10 +28,31 @@ export function generalNoteMarkdown(title: CreatePlan["title"]) {
   return `${pfmMarker}\n\n# ${heading}\n\n`;
 }
 
+export function proposeGeneralNote(
+  queryTitle: string,
+  notes: readonly NoteEntry[],
+  directory = "Notes",
+): Result.Result<Pick<CreatePlan, "target" | "title">, "invalid-title" | "path-taken"> {
+  const title = v.safeParse(noteTitle, queryTitle.trim());
+
+  if (!title.success || /\p{Cc}/u.test(queryTitle)) {
+    return Result.fail("invalid-title");
+  }
+
+  const target = v.parse(notePath, `${directory}/${title.output}.md`);
+
+  if (notes.some((note) => note.path.normalize() === target.normalize())) {
+    return Result.fail("path-taken");
+  }
+
+  return Result.succeed({ title: title.output, target });
+}
+
 export function planGeneralNote(
   source: Pick<Snapshot, "path" | "markdownLf">,
   query: ActiveQuery,
   notes: readonly NoteEntry[],
+  directory?: string,
 ): Result.Result<CreatePlan, PlanError> {
   const { fromUtf16, toUtf16 } = query;
 
@@ -45,18 +66,13 @@ export function planGeneralNote(
     return Result.fail("invalid-query-range");
   }
 
-  const title = v.safeParse(noteTitle, query.title.trim());
+  const proposal = proposeGeneralNote(query.title, notes, directory);
 
-  if (!title.success || /\p{Cc}/u.test(query.title)) {
-    return Result.fail("invalid-title");
+  if (Result.isFailure(proposal)) {
+    return proposal;
   }
 
-  const target = v.parse(notePath, `Notes/${title.output}.md`);
-
-  if (notes.some((note) => note.path.normalize() === target.normalize())) {
-    return Result.fail("path-taken");
-  }
-
+  const { target, title } = proposal.value;
   const from = source.path.split("/").slice(0, -1);
   const to = target.split("/");
   let common = 0;
@@ -71,13 +87,13 @@ export function planGeneralNote(
   const destination = v.parse(markdownDestination, relative);
 
   return Result.succeed({
-    title: title.output,
+    title,
     target,
     destination,
     linkEdit: {
       fromUtf16,
       toUtf16,
-      insertLf: serializePfmLink(title.output, destination).source,
+      insertLf: serializePfmLink(title, destination).source,
       lineEndings: [],
     },
   });

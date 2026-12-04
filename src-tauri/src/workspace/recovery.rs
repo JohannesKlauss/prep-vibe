@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::{
     ActiveWorkspace, DraftChanges, NoteEntry, NotePath, Revision, Snapshot, WorkspaceError,
     WorkspaceHandle, WorkspaceStore, digest,
-    draft::{ReplaceNote, Source, current_note, note_directory, replace_note},
+    draft::{ReplaceNote, Source, current_note, note_directory, replace_note, sync_directory},
     leading_heading,
 };
 
@@ -42,7 +42,28 @@ pub struct Conflict {
     external_markdown: String,
     draft_markdown: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    external_missing: Option<bool>,
+    external_state: Option<ExternalState>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum ExternalState {
+    Missing,
+    Unavailable,
+}
+
+fn external_state(
+    active: &ActiveWorkspace,
+    path: &NotePath,
+    disk: Option<&[u8]>,
+) -> Option<ExternalState> {
+    disk.is_none().then(|| {
+        if is_missing(active, path) {
+            ExternalState::Missing
+        } else {
+            ExternalState::Unavailable
+        }
+    })
 }
 
 pub(super) struct PendingConflict {
@@ -65,7 +86,7 @@ impl ActiveWorkspace {
             path: path.clone(),
             external_markdown: String::from_utf8_lossy(external.unwrap_or_default()).into_owned(),
             draft_markdown: String::from_utf8_lossy(&bytes).into_owned(),
-            external_missing: external.is_none().then_some(true),
+            external_state: external_state(self, &path, external),
         };
         self.conflicts.insert(
             path,
@@ -321,19 +342,22 @@ pub(super) fn retain_interrupted_create(
 ) -> Result<(), WorkspaceError> {
     let files = RecoveryFiles::for_note(store, active, path)?;
     // A later failure may already have preserved more recent edits.
-    if matches!(
-        files.read()?,
-        RecoveryRecord::Missing | RecoveryRecord::Retired
-    ) {
-        let mut bytes = path.0.as_bytes().to_vec();
-        bytes.push(b'\n');
-        bytes.extend(draft.to_bytes());
-        files.persist_record(CREATE_INTERRUPTED, &bytes)?;
-    }
-    Ok(())
+    let retained = match files.read()? {
+        RecoveryRecord::Missing | RecoveryRecord::Retired => draft.to_bytes(),
+        RecoveryRecord::Pending(bytes) | RecoveryRecord::Legacy(bytes)
+            if is_missing(active, path) =>
+        {
+            bytes
+        }
+        _ => return Ok(()),
+    };
+    let mut bytes = path.0.as_bytes().to_vec();
+    bytes.push(b'\n');
+    bytes.extend(retained);
+    files.persist_record(CREATE_INTERRUPTED, &bytes)
 }
 
-pub(super) fn include_missing_create_drafts(
+pub(super) fn include_unavailable_create_drafts(
     store: &WorkspaceStore,
     active: &ActiveWorkspace,
     notes: &mut Vec<NoteEntry>,
@@ -353,7 +377,7 @@ pub(super) fn include_missing_create_drafts(
             record,
         };
         if let Ok(RecoveryRecord::CreateInterrupted { path, bytes }) = files.read()
-            && is_missing(active, &path)
+            && !notes.iter().any(|note| note.path == path)
         {
             let source = Source::from_bytes(&bytes)?;
             let title = leading_heading(&source.markdown_lf).unwrap_or_else(|| {
@@ -421,16 +445,14 @@ pub fn apply_conflict_choice(
         .find(|(_, pending)| pending.review.id == id)
         .ok_or_else(WorkspaceError::invalid_request)?;
     let path = path.clone();
-    let expected = if is_missing(active, &path) {
-        None
-    } else {
-        let (directory, name) = note_directory(&active.root, &path)?;
-        Some(current_note(&directory, &name)?)
-    };
+    let expected = note_directory(&active.root, &path)
+        .and_then(|(directory, name)| current_note(&directory, &name))
+        .ok();
     let disk = expected.as_ref().map(|(_, disk)| disk.as_slice());
     let external_revision = disk.map(Revision::of);
+    let status = external_state(active, &path, disk);
     let draft = pending.draft.clone();
-    if external_revision != pending.external_revision {
+    if external_revision != pending.external_revision || status != pending.review.external_state {
         return Err(WorkspaceError::conflict(
             active.review_at(path, disk, draft),
         ));
@@ -446,6 +468,11 @@ pub fn apply_conflict_choice(
             (accepted, None)
         }
         ConflictChoice::PrepVibe => {
+            if status == Some(ExternalState::Unavailable) {
+                return Err(WorkspaceError::RecoveryNeeded {
+                    message: "Move the unavailable item or make the original Markdown file accessible, then choose again.",
+                });
+            }
             if disk.is_none()
                 && let Some(parent) = std::path::Path::new(&path.0)
                     .parent()
@@ -468,6 +495,21 @@ pub fn apply_conflict_choice(
                 return Err(WorkspaceError::conflict(
                     active.review(path, &external, draft),
                 ));
+            }
+            if disk.is_none() {
+                sync_directory(&directory)?;
+                for ancestor in std::path::Path::new(&path.0).ancestors().skip(2) {
+                    let ancestor = if ancestor.as_os_str().is_empty() {
+                        std::path::Path::new(".")
+                    } else {
+                        ancestor
+                    };
+                    let dir = active
+                        .root
+                        .open_dir(ancestor)
+                        .map_err(|_| WorkspaceError::recovery_needed())?;
+                    sync_directory(&dir)?;
+                }
             }
             let revision = Revision::of(&pending.bytes);
             (

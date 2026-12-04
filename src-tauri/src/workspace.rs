@@ -97,6 +97,8 @@ pub struct NoteEntry {
 pub struct Campaign {
     workspace: WorkspaceHandle,
     notes: Vec<NoteEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    general_notes_directory: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -185,6 +187,7 @@ struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
     recovery_key: String,
+    general_notes_directory: String,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     conflicts: HashMap<NotePath, PendingConflict>,
     last_resolution: Option<(ConflictId, ConflictResolution)>,
@@ -282,6 +285,7 @@ fn load_campaign(
     let handle = WorkspaceHandle::new();
     let active = ActiveWorkspace {
         handle: handle.clone(),
+        general_notes_directory: create::general_notes_directory(&root),
         root,
         recovery_key,
         sources: HashMap::new(),
@@ -293,12 +297,14 @@ fn load_campaign(
     let mut notes = Vec::new();
     scan_notes(&active.root, Path::new("."), &mut notes)
         .map_err(|_| WorkspaceError::folder_unavailable())?;
-    recovery::include_missing_create_drafts(store, &active, &mut notes)?;
+    recovery::include_unavailable_create_drafts(store, &active, &mut notes)?;
     notes.sort_by(|left, right| left.path.0.cmp(&right.path.0));
 
     let campaign = Campaign {
         workspace: handle.clone(),
         notes,
+        general_notes_directory: (active.general_notes_directory != "Notes")
+            .then(|| active.general_notes_directory.clone()),
     };
 
     Ok((active, campaign))
@@ -491,11 +497,7 @@ pub fn open_draft(
         .as_mut()
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    let bytes = match read_markdown(&active.root, &path) {
-        Ok(bytes) => Some(bytes),
-        Err(_) if recovery::is_missing(active, &path) => None,
-        Err(_) => return Err(WorkspaceError::note_unavailable()),
-    };
+    let bytes = read_markdown(&active.root, &path).ok();
     if let Some(conflict) = recovery::review_recovery(store, active, &path, bytes.as_deref())? {
         return Ok(DraftOpen::NeedsReview { conflict });
     }
