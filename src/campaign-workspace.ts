@@ -78,11 +78,11 @@ export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>
 export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
-  saveDraft(input: DraftChanges): Promise<Result.Result<SaveReceipt, WorkspaceError>>;
+  saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
   readNote(
     workspace: WorkspaceHandle,
     path: NotePath,
-  ): Promise<Result.Result<Snapshot, WorkspaceError>>;
+  ): Result.ResultAsync<Snapshot, WorkspaceError>;
 }
 
 export function restoreLastCampaign(workspace: CampaignWorkspace): Promise<OpenOutcome> {
@@ -97,7 +97,7 @@ export function selectNote(
   workspace: CampaignWorkspace,
   campaign: Campaign,
   path: NotePath,
-): Promise<Result.Result<Snapshot, WorkspaceError>> {
+): Result.ResultAsync<Snapshot, WorkspaceError> {
   if (!campaign.notes.some((note) => note.path === path)) {
     return Promise.resolve(
       Result.fail({

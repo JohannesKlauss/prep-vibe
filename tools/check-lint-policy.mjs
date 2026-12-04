@@ -36,6 +36,36 @@ try {
     }
   }
 
+  const outcomes = join(scratch, "outcomes.test.ts");
+  writeFileSync(
+    outcomes,
+    [
+      'import { Result } from "@praha/byethrow";',
+      'import { Option } from "byenull";',
+      'import { expect } from "vitest";',
+      "",
+      "export type PendingResult = Promise<Result.Result<number, Error>>;",
+      "",
+      "export type PendingOption = Promise<Option.Option<number>>;",
+      "",
+      "expect(Result.isSuccess(Result.succeed(42))).toBe(true);",
+      "expect(Option.isNone(Option.none())).toBe(true);",
+      "",
+    ].join("\n"),
+  );
+  const outcomeLint = vp("lint", outcomes);
+
+  for (const rule of [
+    "byethrow(prefer-result-async)",
+    "byethrow(prefer-result-matchers)",
+    "byenull(prefer-option-async)",
+    "byenull(prefer-option-matchers)",
+  ]) {
+    if (outcomeLint.status !== 1 || !outcomeLint.output.includes(rule)) {
+      throw new Error(`The linter did not report ${rule}.\n${outcomeLint.output}`);
+    }
+  }
+
   const file = join(scratch, "spacing.ts");
 
   const input = [
@@ -67,4 +97,4 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-console.log("Verified anti-slop Vitest imports and spacing convergence.");
+console.log("Verified anti-slop, Byethrow, and Byenull lint rules and spacing convergence.");

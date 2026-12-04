@@ -53,13 +53,13 @@ describe("campaign workspace", () => {
       throw new Error("Unrecognized workspace request");
     });
 
-    const restored = Result.unwrap(await restoreLastCampaign(workspace));
+    const restored = await restoreLastCampaign(workspace);
 
-    if (Option.isNone(restored)) {
+    if (Result.isFailure(restored) || Option.isNone(restored.value)) {
       throw new Error("Expected a remembered campaign");
     }
 
-    const campaign = restored.value;
+    const campaign = restored.value.value;
     expect(groupNotes(campaign.notes).map((group) => group.label)).toEqual([
       "Campaign",
       "Notes",
@@ -70,14 +70,21 @@ describe("campaign workspace", () => {
     expect(session).toBeDefined();
 
     if (session) {
-      expect(Result.unwrap(await selectNote(workspace, campaign, session.path))).toEqual(snapshot);
+      expect(await selectNote(workspace, campaign, session.path)).toBeSuccess((value) => {
+        expect(value).toEqual(snapshot);
+      });
     }
   });
 
   it("represents a missing last campaign and a cancelled chooser as successful absence", async () => {
     const workspace = createCampaignWorkspace(async () => ({ status: "ok", value: null }));
-    expect(Option.isNone(Result.unwrap(await restoreLastCampaign(workspace)))).toBe(true);
-    expect(Option.isNone(Result.unwrap(await chooseCampaign(workspace)))).toBe(true);
+
+    expect(await restoreLastCampaign(workspace)).toBeSuccess((campaign) => {
+      expect(campaign).toBeNone();
+    });
+    expect(await chooseCampaign(workspace)).toBeSuccess((campaign) => {
+      expect(campaign).toBeNone();
+    });
   });
 
   it("rejects malformed catalog paths received over IPC before using them", async () => {
@@ -86,8 +93,8 @@ describe("campaign workspace", () => {
       value: { ...catalog, notes: [{ path: "/outside.md", title: "Outside" }] },
     }));
 
-    expect(Result.unwrapError(await restoreLastCampaign(workspace))).toMatchObject({
-      kind: "invalid-request",
+    expect(await restoreLastCampaign(workspace)).toBeFailure((error) => {
+      expect(error.kind).toBe("invalid-request");
     });
   });
 });
@@ -110,15 +117,17 @@ it("validates range edits before IPC and accepts only a valid revision receipt",
     ],
   };
 
-  expect(
-    Result.unwrapError(
-      await workspace.saveDraft({
-        ...input,
-        steps: [{ changes: [{ ...input.steps[0].changes[0], lineEndings: [] }] }],
-      }),
-    ).kind,
-  ).toBe("invalid-request");
+  const invalid = await workspace.saveDraft({
+    ...input,
+    steps: [{ changes: [{ ...input.steps[0].changes[0], lineEndings: [] }] }],
+  });
+
+  expect(invalid).toBeFailure((error) => {
+    expect(error.kind).toBe("invalid-request");
+  });
   expect(calls).toEqual([]);
-  expect(Result.unwrap(await workspace.saveDraft(input))).toEqual({ revision: "b".repeat(64) });
+  expect(await workspace.saveDraft(input)).toBeSuccess((receipt) => {
+    expect(receipt).toEqual({ revision: "b".repeat(64) });
+  });
   expect(calls).toEqual(["save_draft"]);
 });

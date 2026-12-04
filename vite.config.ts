@@ -1,4 +1,6 @@
+import byethrow from "@praha/byethrow-oxlint";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import byenull from "byenull-oxlint";
 import { defineConfig } from "vite-plus";
 
 const ignores = [
@@ -17,6 +19,7 @@ export default defineConfig({
   server: { host: "localhost", port: 1420, strictPort: true },
   fmt: { svelte: true, ignorePatterns: [...ignores, "DESIGN.md", "test/fixtures/**"] },
   lint: {
+    extends: [byethrow.recommended, byenull.recommended],
     ignorePatterns: ignores,
     jsPlugins: [{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" }],
     options: { typeAware: true, typeCheck: true },
