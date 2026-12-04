@@ -132,6 +132,14 @@ jobs:
             -f target_commitish="$RELEASE_SHA" -f name="Prep Vibe $RELEASE_TAG" \
             -F draft=true -F generate_release_notes=true -F body=@build-evidence.md)
           draft_id=$(jq -er '.id' <<< "$draft")
+          cleanup_draft() {
+            # A failed response can arrive after GitHub has published the release.
+            if [ "$(gh api "$releases/$draft_id" --jq .draft)" = true ]; then
+              gh api --method DELETE --silent "$releases/$draft_id"
+            fi
+          }
+          trap cleanup_draft EXIT
+
           upload_url=$(jq -er '.upload_url | split("{")[0]' <<< "$draft")
           curl --fail-with-body --silent --show-error \
             --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/octet-stream' \
@@ -139,6 +147,7 @@ jobs:
 
           require_verified_tag
           published=$(gh api --method PATCH "$releases/$draft_id" -F draft=false)
+          trap - EXIT
           url=$(jq -er '.html_url' <<< "$published")
           download_url=$(jq -er '.assets[0].browser_download_url' <<< "$published")
           printf '[Release](%s) · [Download arm64 DMG](%s)\n' "$url" "$download_url" >> "$GITHUB_STEP_SUMMARY"
