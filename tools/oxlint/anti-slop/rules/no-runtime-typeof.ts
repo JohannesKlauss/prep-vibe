@@ -32,6 +32,12 @@ function isExistenceProbe(node: ESTree.UnaryExpression): boolean {
 	return other.type === "Literal" && other.value === "undefined";
 }
 
+function allowsTypeGuards(option: unknown): boolean {
+	if (typeof option !== "object" || option === null) return false;
+	if (Array.isArray(option) || !("allowInTypeGuards" in option)) return false;
+	return option.allowInTypeGuards === true;
+}
+
 /** Disallow runtime typeof checks that narrow unparsed values instead of decoding them. */
 export const noRuntimeTypeofRule = defineRule({
 	meta: {
@@ -58,19 +64,9 @@ export const noRuntimeTypeofRule = defineRule({
 	createOnce(context) {
 		return {
 			UnaryExpression(node) {
-				const option = context.options?.[0];
-				const allowInTypeGuards =
-					typeof option === "object" &&
-					option !== null &&
-					!Array.isArray(option) &&
-					option.allowInTypeGuards === true;
-				if (
-					node.operator === "typeof" &&
-					!isExistenceProbe(node) &&
-					(!allowInTypeGuards || !isInsideTypeGuard(node))
-				) {
-					context.report({ node, messageId: "runtimeTypeof" });
-				}
+				if (node.operator !== "typeof" || isExistenceProbe(node)) return;
+				if (allowsTypeGuards(context.options?.[0]) && isInsideTypeGuard(node)) return;
+				context.report({ node, messageId: "runtimeTypeof" });
 			},
 		};
 	},

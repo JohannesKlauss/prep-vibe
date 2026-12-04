@@ -9,6 +9,14 @@ markdown.renderer.rules.link_close = () => "</span>";
 
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
+function hasFrontmatterProperties(line: string, yaml: boolean) {
+  if (yaml) {
+    return line.search(/:(?=[ \t]|$)/) > 0;
+  }
+
+  return line.indexOf("=") > 0 || (line.startsWith("[") && line.endsWith("]"));
+}
+
 export function frontmatterEnd(source: string): number {
   const opening = /^(?:[ \t]*\n)*(---|\+\+\+)[ \t]*\n/.exec(source);
 
@@ -31,15 +39,9 @@ export function frontmatterEnd(source: string): number {
     .map((line) => line.trim())
     .find((line) => line !== "" && !line.startsWith("#"));
 
-  if (!first) {
-    return 0;
-  }
-
-  const hasProperties = yaml
-    ? first.search(/:(?=[ \t]|$)/) > 0
-    : first.indexOf("=") > 0 || (first.startsWith("[") && first.endsWith("]"));
-
-  return hasProperties ? opening[0].length + closing.index + closing[0].length : 0;
+  return first && hasFrontmatterProperties(first, yaml)
+    ? opening[0].length + closing.index + closing[0].length
+    : 0;
 }
 
 function noteBody(source: string): string {
@@ -47,6 +49,8 @@ function noteBody(source: string): string {
 
   return normalized.slice(frontmatterEnd(normalized)).replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
 }
+
+const headingBreaks = new Set(["softbreak", "hardbreak"]);
 
 export function leadingTitle(source: string): string | undefined {
   const [opening, inline] = markdown.parse(noteBody(source), {});
@@ -57,9 +61,7 @@ export function leadingTitle(source: string): string | undefined {
 
   return (
     inline.children
-      ?.map((token) =>
-        token.type === "softbreak" || token.type === "hardbreak" ? " " : token.content,
-      )
+      ?.map((token) => (headingBreaks.has(token.type) ? " " : token.content))
       .join("")
       .trim() || undefined
   );

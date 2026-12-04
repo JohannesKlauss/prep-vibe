@@ -20,7 +20,9 @@ export function markerEnd(source: string): number {
 
 const notes = markdown({ pasteURLAsLink: false });
 
-function escaped(source: string, offset: number) {
+type NoteBody = { source: string; start: number };
+
+function escaped({ source }: NoteBody, offset: number) {
   let index = offset;
 
   while (source[index - 1] === "\\") {
@@ -30,42 +32,52 @@ function escaped(source: string, offset: number) {
   return (offset - index) % 2 !== 0;
 }
 
-export function protectedComments(source: string): HiddenRange[] {
-  const ranges: HiddenRange[] = [];
+const htmlCommentNodes = new Set(["Comment", "CommentBlock"]);
+const literalNodes = new Set(["FencedCode", "CodeBlock", "InlineCode", "HTMLBlock", "HTMLTag"]);
+
+function markdownRanges({ source, start: offset }: NoteBody) {
+  const comments: HiddenRange[] = [];
   const literal: HiddenRange[] = [];
-  const after = markerEnd(source) || metadataEnd(source);
 
-  notes.language.parser.parse(source.slice(after)).iterate({
+  notes.language.parser.parse(source.slice(offset)).iterate({
     enter({ name, from, to }) {
-      if (name === "Comment" || name === "CommentBlock") {
-        const match = /^<!--[\s\S]*?-->/.exec(source.slice(after + from, after + to));
+      const start = offset + from;
+      const end = offset + to;
 
-        if (match) {
-          ranges.push({ from: after + from, to: after + from + match[0].length });
-        }
-      }
-
-      if (["FencedCode", "CodeBlock", "InlineCode", "HTMLBlock", "HTMLTag"].includes(name)) {
-        literal.push({ from: after + from, to: after + to });
+      if (literalNodes.has(name)) {
+        literal.push({ from: start, to: end });
 
         return false;
+      }
+
+      if (htmlCommentNodes.has(name)) {
+        const match = /^<!--[\s\S]*?-->/.exec(source.slice(start, end));
+
+        if (match) {
+          comments.push({ from: start, to: start + match[0].length });
+        }
       }
     },
   });
 
+  return { comments, literal };
+}
+
+function percentComments(body: NoteBody, ignored: HiddenRange[]) {
+  const { source, start } = body;
+  const ranges: HiddenRange[] = [];
   // Comments can span paragraphs. Pair delimiters outside code and HTML.
-  const ignored = [...ranges, ...literal].sort((a, b) => a.from - b.from);
   let index = 0;
   let opening: number | undefined;
 
-  for (const match of source.slice(after).matchAll(/%%/g)) {
-    const pos = after + match.index;
+  for (const match of source.slice(start).matchAll(/%%/g)) {
+    const pos = start + match.index;
 
     while (ignored[index]?.to <= pos) {
       index += 1;
     }
 
-    if (ignored[index]?.from <= pos || escaped(source, pos)) {
+    if (ignored[index]?.from <= pos || escaped(body, pos)) {
       continue;
     }
 
@@ -77,18 +89,29 @@ export function protectedComments(source: string): HiddenRange[] {
     }
   }
 
-  ranges.sort((a, b) => a.from - b.from || b.to - a.to);
+  return ranges;
+}
 
-  // A multiline comment can contain an HTML comment. The outer span owns it.
+// The outer range owns any overlapping inner syntax.
+export function disjointRanges(ranges: HiddenRange[], start: number) {
+  ranges.sort((a, b) => a.from - b.from || b.to - a.to);
   const distinct: HiddenRange[] = [];
 
   for (const item of ranges) {
-    if (item.from >= (distinct.at(-1)?.to ?? 0)) {
+    if (item.from >= (distinct.at(-1)?.to ?? start)) {
       distinct.push(item);
     }
   }
 
   return distinct;
+}
+
+export function protectedComments(source: string): HiddenRange[] {
+  const body = { source, start: markerEnd(source) || metadataEnd(source) };
+  const { comments, literal } = markdownRanges(body);
+  const ignored = [...comments, ...literal].sort((a, b) => a.from - b.from);
+
+  return disjointRanges([...comments, ...percentComments(body, ignored)], 0);
 }
 
 export function wholeCommentLine(source: string, range: HiddenRange): HiddenRange {

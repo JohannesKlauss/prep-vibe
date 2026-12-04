@@ -1,5 +1,5 @@
 import { defineRule } from "vite-plus/lint/plugins";
-import type { ESTree, SourceCode, Variable } from "vite-plus/lint/plugins";
+import type { ESTree, SourceCode } from "vite-plus/lint/plugins";
 
 import {
   arrayMethodTarget,
@@ -7,61 +7,62 @@ import {
   resolveArrayBinding,
   unwrapArrayExpression,
 } from "../shared/array-method.ts";
+import { enclosingAccumulator, type ReducerAccumulator } from "../shared/reducer-callback.ts";
 
-function enclosingReducer(node: ESTree.Node) {
-  let parent = node.parent;
-  while (parent !== null) {
-    if (parent.type === "FunctionDeclaration") return null;
-    if (parent.type === "ArrowFunctionExpression" || parent.type === "FunctionExpression") {
-      const callback = parent;
-      let owner: ESTree.Node | null = callback.parent;
-      while (owner !== null && unwrapArrayExpression(owner) === callback) owner = owner.parent;
-      if (owner?.type !== "CallExpression") return null;
-      const method = arrayMethodTarget(owner.callee);
-      const firstArgument = owner.arguments[0];
-      if (
-        method === null || (method.name !== "reduce" && method.name !== "reduceRight") ||
-        owner.arguments.length > 2 || firstArgument === undefined ||
-        unwrapArrayExpression(firstArgument) !== callback
-      ) return null;
-      const firstParameter = callback.params[0];
-      const accumulator = firstParameter?.type === "AssignmentPattern" ? firstParameter.left : firstParameter;
-      if (accumulator?.type !== "Identifier") return null;
-      return { callback, accumulator, initialValue: owner.arguments[1] };
-    }
-    parent = parent.parent;
-  }
-  return null;
-}
-
-function referencesAccumulator(
-  sourceCode: SourceCode,
-  node: ESTree.Node,
-  accumulator: Variable,
-  visited = new Set<Variable>(),
-): boolean {
-  const variable = resolveArrayBinding(sourceCode, node);
-  if (variable === null || visited.has(variable)) return false;
-  if (variable === accumulator) return true;
-  visited.add(variable);
-  if (variable.references.some(reference => reference.isWrite() && !reference.init)) return false;
-  for (const definition of variable.defs) {
-    if (
-      definition.type === "Variable" && definition.node.type === "VariableDeclarator" &&
-      definition.node.id.type === "Identifier" && definition.node.init !== null &&
-      definition.node.parent.type === "VariableDeclaration" && definition.node.parent.kind === "const"
-    ) {
-      return referencesAccumulator(sourceCode, definition.node.init, accumulator, visited);
-    }
-  }
-  return false;
-}
+const arrayCopyMethods = new Set(["concat", "slice", "toSpliced", "toSorted", "toReversed", "with"]);
 
 function isGlobalCopyOwner(sourceCode: SourceCode, node: ESTree.Node, name: string): boolean {
   node = unwrapArrayExpression(node);
   if (node.type !== "Identifier" || node.name !== name) return false;
   const variable = resolveArrayBinding(sourceCode, node);
   return variable === null || variable.defs.length === 0;
+}
+
+function assignsAccumulator(
+  sourceCode: SourceCode,
+  node: ESTree.CallExpression,
+  owner: ESTree.Node,
+  isAccumulator: (expression: ESTree.Node) => boolean,
+): boolean {
+  if (!isGlobalCopyOwner(sourceCode, owner, "Object")) return false;
+  const target = node.arguments[0];
+  if (target === undefined || unwrapArrayExpression(target).type !== "ObjectExpression") return false;
+  return node.arguments.slice(1).some(isAccumulator);
+}
+
+function arrayFromAccumulator(
+  sourceCode: SourceCode,
+  node: ESTree.CallExpression,
+  owner: ESTree.Node,
+  isAccumulator: (expression: ESTree.Node) => boolean,
+): boolean {
+  const [source] = node.arguments;
+  return isGlobalCopyOwner(sourceCode, owner, "Array") &&
+    source !== undefined && isAccumulator(source);
+}
+
+function copiesArrayAccumulator(
+  sourceCode: SourceCode,
+  object: ESTree.Node,
+  initialValue: ESTree.Node | undefined,
+  isAccumulator: (expression: ESTree.Node) => boolean,
+): boolean {
+  return initialValue !== undefined &&
+    isKnownArrayExpression(sourceCode, initialValue) &&
+    isAccumulator(object);
+}
+
+function copiesAccumulator(
+  sourceCode: SourceCode,
+  node: ESTree.CallExpression,
+  method: NonNullable<ReturnType<typeof arrayMethodTarget>>,
+  accumulator: ReducerAccumulator,
+): boolean {
+
+  if (method.name === "assign") return assignsAccumulator(sourceCode, node, method.object, accumulator.contains);
+  if (method.name === "from") return arrayFromAccumulator(sourceCode, node, method.object, accumulator.contains);
+  return arrayCopyMethods.has(method.name) &&
+    copiesArrayAccumulator(sourceCode, method.object, accumulator.initialValue, accumulator.contains);
 }
 
 /** Reject non-spread copies of reducer accumulators; pair with oxc/no-accumulating-spread. */
@@ -78,31 +79,11 @@ export const noReduceAccumulatorCopyRule = defineRule({
       CallExpression(node) {
         const method = arrayMethodTarget(node.callee);
         if (method === null) return;
-        const reducer = enclosingReducer(node);
-        if (reducer === null) return;
-        const accumulator = context.sourceCode.getDeclaredVariables(reducer.callback).find(variable =>
-          variable.identifiers.some(identifier => identifier.start === reducer.accumulator.start),
-        );
-        if (accumulator === undefined) return;
-        const isAccumulator = (expression: ESTree.Node) =>
-          referencesAccumulator(context.sourceCode, expression, accumulator);
-        let copiesAccumulator = false;
-        if (method.name === "assign" && isGlobalCopyOwner(context.sourceCode, method.object, "Object")) {
-          const target = node.arguments[0];
-          copiesAccumulator = (
-            target !== undefined && unwrapArrayExpression(target).type === "ObjectExpression" &&
-            node.arguments.slice(1).some(isAccumulator)
-          );
-        } else if (method.name === "from" && isGlobalCopyOwner(context.sourceCode, method.object, "Array")) {
-          const source = node.arguments[0];
-          copiesAccumulator = source !== undefined && isAccumulator(source);
-        } else if (["concat", "slice", "toSpliced", "toSorted", "toReversed", "with"].includes(method.name)) {
-          const initialValue = reducer.initialValue;
-          const arrayAccumulator = initialValue !== undefined &&
-            isKnownArrayExpression(context.sourceCode, initialValue);
-          copiesAccumulator = arrayAccumulator && isAccumulator(method.object);
+        const accumulator = enclosingAccumulator(context.sourceCode, node);
+        if (accumulator === null) return;
+        if (copiesAccumulator(context.sourceCode, node, method, accumulator)) {
+          context.report({ node, messageId: "accumulatorCopy" });
         }
-        if (copiesAccumulator) context.report({ node, messageId: "accumulatorCopy" });
       },
     };
   },

@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { expect, it } from "vitest";
 import { notePath, revision, workspaceHandle } from "./campaign-workspace";
 import { prepareNote } from "./note-import";
-import { prepareReading, projectPfm } from "./pfm";
+import { projectPfm } from "./pfm";
 
 it("preserves literal HTML and multiline Obsidian comments during preparation", () => {
   const path = v.parse(notePath, "Notes/Import.md");
@@ -46,11 +46,7 @@ it("preserves literal HTML and multiline Obsidian comments during preparation", 
       path,
     };
 
-    const rendered = prepareReading(
-      snapshot.markdownLf,
-      projectPfm(snapshot.markdownLf, context),
-      context,
-    );
+    const rendered = projectPfm(snapshot.markdownLf, context).read();
 
     expect(rendered.kind).toBe("pfm");
     expect(JSON.stringify(rendered)).not.toContain("Secret");

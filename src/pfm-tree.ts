@@ -1,0 +1,124 @@
+import { parse_markdown_svelte } from "@mdsvex/parse";
+import { Cursor } from "@mdsvex/parse/cursor";
+import { kind_to_string } from "@mdsvex/parse/utils";
+import type { Option } from "byenull";
+import type { Campaign, NotePath } from "./campaign-workspace";
+
+export type SourceRange = { readonly fromUtf16: number; readonly toUtf16: number };
+
+export type NoteContext = { campaign: Campaign; path: NotePath };
+
+export type NoteLink =
+  | { kind: "campaign-note"; path: NotePath; fragment: string }
+  | { kind: "inert"; destination: string };
+
+export type InlineSpan =
+  | { kind: "strong" | "emphasis" | "code"; range: SourceRange; content: SourceRange }
+  | { kind: "link"; range: SourceRange; content: SourceRange; target: NoteLink };
+
+export type ListItem = {
+  kind: "list-item";
+  range: SourceRange;
+  marker: SourceRange;
+  ordered: boolean;
+  listFrom: number;
+  parentFrom: number | null;
+};
+
+export type BlockSpan =
+  | { kind: "heading"; range: SourceRange; content: SourceRange; level: number }
+  | ListItem;
+
+export type Directive =
+  | { kind: "npc-stat-block"; label: string; note: NoteLink }
+  | { kind: "callout"; label: string; tone: "info" | "warning" }
+  | { kind: "timeline"; label: string };
+
+export type DirectiveSpan = {
+  value: Directive;
+  range: SourceRange;
+  opening: SourceRange;
+  body: Option.Option<SourceRange>;
+  closing: Option.Option<SourceRange>;
+};
+
+export type PfmProjection = Readonly<{
+  inline: readonly InlineSpan[];
+  blocks: readonly BlockSpan[];
+  directives: readonly DirectiveSpan[];
+  protected: readonly SourceRange[];
+  literal: readonly SourceRange[];
+  verbatim: readonly SourceRange[];
+  escapes: readonly SourceRange[];
+  failed: boolean;
+}>;
+
+export function range(fromUtf16: number, toUtf16: number): SourceRange {
+  return { fromUtf16, toUtf16 };
+}
+
+export function intersects(first: SourceRange, second: SourceRange) {
+  return first.fromUtf16 < second.toUtf16 && second.fromUtf16 < first.toUtf16;
+}
+
+type SourceReplacement = { span: SourceRange; replace: (value: string) => string };
+
+export function replaceRanges(source: string, replacements: readonly SourceReplacement[]) {
+  let result = "";
+  let offset = 0;
+
+  for (const { span, replace } of replacements) {
+    const { fromUtf16: from, toUtf16: to } = span;
+
+    if (from < offset || to > source.length) {
+      return undefined;
+    }
+
+    if (from > to) {
+      return undefined;
+    }
+
+    result += source.slice(offset, from) + replace(source.slice(from, to));
+    offset = to;
+  }
+
+  return result + source.slice(offset);
+}
+
+type PfmParent = { kind: string; start: number; end: number };
+
+export function walk(
+  cursor: Cursor,
+  visit: (kind: string, cursor: Cursor, parent: PfmParent) => boolean,
+) {
+  const parent = { kind: kind_to_string(cursor.kind), start: cursor.start, end: cursor.end };
+
+  if (!cursor.goto_first_child()) {
+    return;
+  }
+
+  do {
+    if (visit(kind_to_string(cursor.kind), cursor, parent)) {
+      walk(cursor, visit);
+    }
+  } while (cursor.goto_next_sibling());
+
+  cursor.goto_parent();
+}
+
+export function rawHtmlRanges(markdownLf: string, start: number) {
+  const { nodes, source } = parse_markdown_svelte(markdownLf.slice(start));
+  const html: SourceRange[] = [];
+
+  walk(new Cursor(nodes, source), (kind, cursor) => {
+    if (kind === "html" || kind === "html_comment") {
+      html.push(range(start + cursor.start, start + cursor.end));
+
+      return false;
+    }
+
+    return true;
+  });
+
+  return html;
+}

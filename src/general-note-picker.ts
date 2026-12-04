@@ -1,4 +1,11 @@
-import { Prec, StateEffect, StateField, type EditorState } from "@codemirror/state";
+import {
+  Prec,
+  StateEffect,
+  StateField,
+  type EditorState,
+  type Line,
+  type Transaction,
+} from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -18,83 +25,140 @@ export const suspendPicker = StateEffect.define<boolean>();
 export const clearPicker = StateEffect.define<null>();
 export const pickerMessage = StateEffect.define<string>();
 
+type PickerState = { picker: Picker; suspended: boolean };
+
+function applyPickerEffects(value: PickerState, tr: Transaction, suspend?: StateEffect<boolean>) {
+  if (tr.effects.some((effect) => effect.is(clearPicker))) {
+    return { picker: null, suspended: false };
+  }
+
+  if (suspend?.value) {
+    return { ...value, suspended: true };
+  }
+
+  if (!value.picker) {
+    return undefined;
+  }
+
+  if (tr.effects.some((effect) => effect.is(dismiss))) {
+    return { picker: { ...value.picker, dismissed: true }, suspended: false };
+  }
+
+  const message = tr.effects.find((effect) => effect.is(pickerMessage));
+
+  return message ? { ...value, picker: { ...value.picker, message: message.value } } : undefined;
+}
+
+function previousMarker(tr: Transaction, picker: Picker, line: Line) {
+  if (!picker) {
+    return undefined;
+  }
+
+  const start = tr.changes.mapPos(picker.query.fromUtf16, 1);
+
+  if (start < line.from || start >= tr.newSelection.main.head) {
+    return undefined;
+  }
+
+  return tr.newDoc.sliceString(start, start + 1) === "@" ? start : undefined;
+}
+
+function findNewMarker(tr: Transaction, line: Line, previousStart?: number) {
+  if (!tr.docChanged) {
+    return previousStart;
+  }
+
+  let start = previousStart;
+
+  tr.changes.iterChangedRanges((_from, _to, fromAfter, toAfter) => {
+    const begin = Math.max(line.from, fromAfter);
+    const end = Math.min(tr.newSelection.main.head, toAfter);
+
+    for (const match of tr.newDoc.sliceString(begin, end).matchAll(/@/g)) {
+      const marker = begin + match.index;
+      const before = tr.newDoc.sliceString(Math.max(line.from, marker - 1), marker);
+
+      if (marker === line.from || /[\s([{“"‘']/u.test(before)) {
+        start = marker;
+      }
+    }
+  });
+
+  return start;
+}
+
+function canUpdateQuery(tr: Transaction) {
+  return tr.newSelection.main.empty && !tr.isUserEvent("undo") && !tr.isUserEvent("redo");
+}
+
+function readPicker(previous: Picker, tr: Transaction): Picker {
+  if (!canUpdateQuery(tr)) {
+    return null;
+  }
+
+  const toUtf16 = tr.newSelection.main.head;
+  const line = tr.newDoc.lineAt(toUtf16);
+  const oldStart = previousMarker(tr, previous, line);
+  const lookForNew = oldStart === undefined || previous?.dismissed;
+  const fromUtf16 = lookForNew ? findNewMarker(tr, line, oldStart) : oldStart;
+
+  if (fromUtf16 === undefined) {
+    return null;
+  }
+
+  const title = tr.newDoc.sliceString(fromUtf16 + 1, toUtf16);
+  const sameMarker = oldStart === fromUtf16;
+
+  return {
+    query: { fromUtf16, toUtf16, title },
+    dismissed: sameMarker && !!previous?.dismissed,
+  };
+}
+
+function updatePicker(value: PickerState, tr: Transaction): PickerState {
+  const suspend = tr.effects.find((effect) => effect.is(suspendPicker));
+  const effected = applyPickerEffects(value, tr, suspend);
+
+  if (effected) {
+    return effected;
+  }
+
+  const changed = tr.docChanged || tr.selection;
+
+  if (!changed && !suspend) {
+    return value;
+  }
+
+  return {
+    picker: readPicker(value.picker, tr),
+    suspended: suspend?.value ?? value.suspended,
+  };
+}
+
+function proposedPresentation(state: EditorState, title: string) {
+  const campaign = state.facet(noteContext)?.campaign;
+  const directory = campaign?.generalNotesDirectory ?? "Notes";
+  const proposed = proposeGeneralNote(title, campaign?.notes ?? [], directory);
+
+  if (Result.isSuccess(proposed)) {
+    return { label: `Create “${proposed.value.title}” as General note`, canCreate: true };
+  }
+
+  const label =
+    proposed.error === "path-taken"
+      ? `“${directory}/${title.trim()}.md” already exists. Edit the title to try again.`
+      : "Use a visible note title without slashes or control characters.";
+
+  return { label, canCreate: false };
+}
+
 export function generalNotePicker(id: string, submit: (query: ActiveQuery) => boolean) {
   const listId = `${id}-note-picker`;
   const optionId = `${id}-general-note`;
 
-  const field = StateField.define<{ picker: Picker; suspended: boolean }>({
+  const field = StateField.define<PickerState>({
     create: () => ({ picker: null, suspended: false }),
-    update(value, tr) {
-      if (tr.effects.some((effect) => effect.is(clearPicker))) {
-        return { picker: null, suspended: false };
-      }
-
-      const suspend = tr.effects.find((effect) => effect.is(suspendPicker));
-
-      if (suspend?.value) {
-        return { ...value, suspended: true };
-      }
-
-      if (value.picker && tr.effects.some((effect) => effect.is(dismiss))) {
-        return { picker: { ...value.picker, dismissed: true }, suspended: false };
-      }
-
-      const message = tr.effects.find((effect) => effect.is(pickerMessage));
-
-      if (value.picker && message) {
-        return { ...value, picker: { ...value.picker, message: message.value } };
-      }
-
-      if (!tr.docChanged && !tr.selection && !suspend) {
-        return value;
-      }
-
-      const { main } = tr.newSelection;
-      const suspended = suspend?.value ?? value.suspended;
-      const toUtf16 = main.head;
-      const line = tr.newDoc.lineAt(toUtf16);
-
-      if (!main.empty || tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
-        return { picker: null, suspended };
-      }
-
-      const previous = value.picker;
-      const previousStart = previous && tr.changes.mapPos(previous.query.fromUtf16, 1);
-
-      const hasPrevious =
-        previousStart !== null &&
-        line.from <= previousStart &&
-        previousStart < toUtf16 &&
-        tr.newDoc.sliceString(previousStart, previousStart + 1) === "@";
-
-      let fromUtf16 = hasPrevious ? previousStart : -1;
-
-      if ((!hasPrevious || previous?.dismissed) && tr.docChanged) {
-        tr.changes.iterChangedRanges((_from, _to, fromAfter, toAfter) => {
-          const begin = Math.max(line.from, fromAfter);
-          const end = Math.min(toUtf16, toAfter);
-
-          for (const match of tr.newDoc.sliceString(begin, end).matchAll(/@/g)) {
-            const marker = begin + match.index;
-            const before = tr.newDoc.sliceString(Math.max(line.from, marker - 1), marker);
-
-            if (marker === line.from || /[\s([{“"‘']/u.test(before)) {
-              fromUtf16 = marker;
-            }
-          }
-        });
-      }
-
-      if (fromUtf16 < 0) {
-        return { picker: null, suspended };
-      }
-
-      const title = tr.newDoc.sliceString(fromUtf16 + 1, toUtf16);
-      const sameMarker = previousStart === fromUtf16;
-      const dismissed = sameMarker && !!previous?.dismissed;
-
-      return { picker: { query: { fromUtf16, toUtf16, title }, dismissed }, suspended };
-    },
+    update: updatePicker,
   });
 
   function activePicker(state: EditorState) {
@@ -114,21 +178,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       return { label: active.message ?? "Type a note title", canCreate: false };
     }
 
-    const campaign = state.facet(noteContext)?.campaign;
-    const directory = campaign?.generalNotesDirectory ?? "Notes";
-    const proposed = proposeGeneralNote(active.query.title, campaign?.notes ?? [], directory);
-
-    if (Result.isFailure(proposed)) {
-      return {
-        label:
-          proposed.error === "path-taken"
-            ? `“${directory}/${active.query.title.trim()}.md” already exists. Edit the title to try again.`
-            : "Use a visible note title without slashes or control characters.",
-        canCreate: false,
-      };
-    }
-
-    return { label: `Create “${proposed.value.title}” as General note`, canCreate: true };
+    return proposedPresentation(state, active.query.title);
   }
 
   function close(view: EditorView) {
@@ -197,17 +247,18 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     return { dom, update: render };
   }
 
+  function canNavigateOptions(view: EditorView) {
+    return !view.composing && !!presentation(view.state)?.canCreate;
+  }
+
   const extensions = [
     field,
     Prec.high(
       keymap.of([
         { key: "Escape", run: close },
         { key: "Enter", run: enter },
-        { key: "ArrowUp", run: (view) => !!presentation(view.state)?.canCreate && !view.composing },
-        {
-          key: "ArrowDown",
-          run: (view) => !!presentation(view.state)?.canCreate && !view.composing,
-        },
+        { key: "ArrowUp", run: canNavigateOptions },
+        { key: "ArrowDown", run: canNavigateOptions },
       ]),
     ),
     EditorView.domEventHandlers({
@@ -216,11 +267,9 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       },
     }),
     showTooltip.compute([field], (state) => {
-      const { picker, suspended } = state.field(field);
+      const active = activePicker(state);
 
-      return !suspended && picker && !picker.dismissed
-        ? { pos: picker.query.toUtf16, create: makeTooltip }
-        : null;
+      return active ? { pos: active.query.toUtf16, create: makeTooltip } : null;
     }),
     tooltips({
       position: "absolute",
@@ -237,9 +286,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       },
     }),
     EditorView.contentAttributes.compute([field], (state) => () => {
-      const { picker, suspended } = state.field(field);
-
-      if (suspended || !picker || picker.dismissed) {
+      if (!activePicker(state)) {
         return null;
       }
 

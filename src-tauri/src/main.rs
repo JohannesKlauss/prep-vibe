@@ -63,10 +63,9 @@ fn register_go_shortcuts(app: AppHandle) {
         let modifiers =
             key.modifierFlags() & (Flags::Command | Flags::Control | Flags::Option | Flags::Shift);
 
-        if !matches!(key.keyCode(), RETURN_KEY | KEYPAD_ENTER_KEY)
-            || !modifiers.contains(Flags::Command)
-            || modifiers.intersects(Flags::Control | Flags::Option)
-        {
+        let command_enter = matches!(key.keyCode(), RETURN_KEY | KEYPAD_ENTER_KEY)
+            && modifiers.contains(Flags::Command);
+        if !command_enter || modifiers.intersects(Flags::Control | Flags::Option) {
             return event.as_ptr();
         }
 
@@ -413,6 +412,45 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Ok(menu)
 }
 
+fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
+    match command {
+        OPEN_FOLDER | TOGGLE_RAIL => app.emit(command, ()),
+        GO_FOLLOW => emit_go_command(app, GoCommand::Follow),
+        GO_RETURN => emit_go_command(app, GoCommand::Return),
+        #[cfg(target_os = "macos")]
+        PASTE_PLAIN => paste_plain(app),
+        _ => {
+            if let Some(action) = FormatAction::from_menu_id(command) {
+                app.emit_to(
+                    tauri::EventTarget::webview_window("main"),
+                    EDITOR_MENU,
+                    EditorMenuAction::Format { action },
+                )?;
+            }
+            Ok(())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn paste_plain(app: &AppHandle) -> tauri::Result<()> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+
+    // AppKit provides this immutable singleton pasteboard type.
+    if let Some(text) =
+        NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString })
+    {
+        app.emit_to(
+            tauri::EventTarget::webview_window("main"),
+            EDITOR_MENU,
+            EditorMenuAction::PastePlain {
+                text: text.to_string(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
 fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
 
@@ -422,37 +460,7 @@ fn main() {
     builder
         .menu(app_menu)
         .on_menu_event(|app, event| {
-            let command = event.id().as_ref();
-            if matches!(command, OPEN_FOLDER | TOGGLE_RAIL) {
-                let _ = app.emit(command, ());
-            } else if command == GO_FOLLOW {
-                let _ = emit_go_command(app, GoCommand::Follow);
-            } else if command == GO_RETURN {
-                let _ = emit_go_command(app, GoCommand::Return);
-            } else if let Some(action) = FormatAction::from_menu_id(command) {
-                let _ = app.emit_to(
-                    tauri::EventTarget::webview_window("main"),
-                    EDITOR_MENU,
-                    EditorMenuAction::Format { action },
-                );
-            }
-            #[cfg(target_os = "macos")]
-            if command == PASTE_PLAIN {
-                use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
-
-                // AppKit provides this immutable singleton pasteboard type.
-                if let Some(text) = NSPasteboard::generalPasteboard()
-                    .stringForType(unsafe { NSPasteboardTypeString })
-                {
-                    let _ = app.emit_to(
-                        tauri::EventTarget::webview_window("main"),
-                        EDITOR_MENU,
-                        EditorMenuAction::PastePlain {
-                            text: text.to_string(),
-                        },
-                    );
-                }
-            }
+            let _ = dispatch_menu_command(app, event.id().as_ref());
         })
         .setup(|app| {
             app.manage(Arc::new(workspace_store(app.handle())?));

@@ -1,12 +1,12 @@
 use std::{io::Write, path::Path};
 
-use cap_std::fs::{Dir, OpenOptions, OpenOptionsExt, Permissions};
+use cap_std::fs::{Dir, File, OpenOptions, OpenOptionsExt, Permissions};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, LineEnding, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle,
-    WorkspaceStore, normalize_line_endings, open_markdown, recovery,
+    normalize_line_endings, open_markdown,
 };
 
 #[derive(Deserialize)]
@@ -16,6 +16,16 @@ pub struct RangeEdit {
     pub(super) to_utf16: u32,
     pub(super) insert_lf: String,
     pub(super) line_endings: Vec<LineEnding>,
+}
+
+impl RangeEdit {
+    fn validate_insertion(&self) -> Result<(), WorkspaceError> {
+        let line_breaks = self.insert_lf.bytes().filter(|byte| *byte == b'\n').count();
+        if self.insert_lf.contains('\r') || line_breaks != self.line_endings.len() {
+            return Err(WorkspaceError::invalid_request());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -31,13 +41,6 @@ pub struct DraftChanges {
     pub(super) path: NotePath,
     pub(super) base: Revision,
     pub(super) steps: Vec<EditStep>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SaveReceipt {
-    pub(super) revision: Revision,
-    #[serde(skip_serializing_if = "Option::is_none", rename = "recoveryWarning")]
-    recovery_warning: Option<&'static str>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
@@ -123,37 +126,33 @@ pub(super) fn materialize_draft(
     steps: &[EditStep],
 ) -> Result<Source, WorkspaceError> {
     for step in steps {
-        if step.changes.is_empty() {
-            return Err(WorkspaceError::invalid_request());
-        }
-        let mut markdown_lf = String::with_capacity(source.markdown_lf.len());
-        let mut line_endings = Vec::with_capacity(source.line_endings.len());
-        let mut cursor = Offset::default();
-        for change in &step.changes {
-            if change.insert_lf.contains('\r')
-                || change
-                    .insert_lf
-                    .bytes()
-                    .filter(|byte| *byte == b'\n')
-                    .count()
-                    != change.line_endings.len()
-            {
-                return Err(WorkspaceError::invalid_request());
-            }
-            let previous = cursor;
-            advance(&mut cursor, &source.markdown_lf, change.from_utf16)?;
-            markdown_lf.push_str(&source.markdown_lf[previous.byte..cursor.byte]);
-            line_endings.extend_from_slice(&source.line_endings[previous.ending..cursor.ending]);
-            markdown_lf.push_str(&change.insert_lf);
-            line_endings.extend_from_slice(&change.line_endings);
-            advance(&mut cursor, &source.markdown_lf, change.to_utf16)?;
-        }
-        markdown_lf.push_str(&source.markdown_lf[cursor.byte..]);
-        line_endings.extend_from_slice(&source.line_endings[cursor.ending..]);
-        source.markdown_lf = markdown_lf;
-        source.line_endings = line_endings;
+        apply_edit_step(&mut source, step)?;
     }
     Ok(source)
+}
+
+fn apply_edit_step(source: &mut Source, step: &EditStep) -> Result<(), WorkspaceError> {
+    if step.changes.is_empty() {
+        return Err(WorkspaceError::invalid_request());
+    }
+    let mut markdown_lf = String::with_capacity(source.markdown_lf.len());
+    let mut line_endings = Vec::with_capacity(source.line_endings.len());
+    let mut cursor = Offset::default();
+    for change in &step.changes {
+        change.validate_insertion()?;
+        let previous = cursor;
+        advance(&mut cursor, &source.markdown_lf, change.from_utf16)?;
+        markdown_lf.push_str(&source.markdown_lf[previous.byte..cursor.byte]);
+        line_endings.extend_from_slice(&source.line_endings[previous.ending..cursor.ending]);
+        markdown_lf.push_str(&change.insert_lf);
+        line_endings.extend_from_slice(&change.line_endings);
+        advance(&mut cursor, &source.markdown_lf, change.to_utf16)?;
+    }
+    markdown_lf.push_str(&source.markdown_lf[cursor.byte..]);
+    line_endings.extend_from_slice(&source.line_endings[cursor.ending..]);
+    source.markdown_lf = markdown_lf;
+    source.line_endings = line_endings;
+    Ok(())
 }
 
 pub(super) fn write_failed() -> WorkspaceError {
@@ -194,41 +193,55 @@ pub(super) fn replace_note(
     let temporary = format!(".prep-vibe-{}.tmp", Uuid::new_v4());
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
-    let mut file = directory
+    let file = directory
         .open_with(&temporary, &options)
         .map_err(|_| write_failed())?;
 
-    let result = (|| {
-        file.write_all(bytes).map_err(|_| write_failed())?;
-        if let Some((_, permissions)) = &expected {
-            file.set_permissions(permissions.clone())
-                .map_err(|_| write_failed())?;
-        }
-        file.sync_all().map_err(|_| write_failed())?;
-
-        if let Some((base, _)) = expected {
-            // Check again after preparing the replacement, before overwriting the note.
-            let (_, current) = current_note(directory, name)?;
-            if current != base {
-                return Ok(ReplaceNote::Changed(current));
-            }
-            directory
-                .rename(&temporary, directory, name)
-                .map_err(|_| write_failed())?;
-        } else {
-            match directory.hard_link(&temporary, directory, name) {
-                Ok(()) => (),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    return Ok(ReplaceNote::Changed(current_note(directory, name)?.1));
-                }
-                Err(_) => return Err(write_failed()),
-            }
-        }
-        Ok(ReplaceNote::Written)
-    })();
-
+    let (base, permissions) = expected.unzip();
+    let result = write_replacement(&file, bytes, permissions)
+        .and_then(|()| publish_replacement(directory, Path::new(&temporary), name, base));
     let _ = directory.remove_file(&temporary);
     result
+}
+
+fn write_replacement(
+    mut file: &File,
+    bytes: &[u8],
+    permissions: Option<Permissions>,
+) -> Result<(), WorkspaceError> {
+    file.write_all(bytes).map_err(|_| write_failed())?;
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions)
+            .map_err(|_| write_failed())?;
+    }
+    file.sync_all().map_err(|_| write_failed())
+}
+
+fn publish_replacement(
+    directory: &Dir,
+    temporary: &Path,
+    name: &Path,
+    base: Option<&[u8]>,
+) -> Result<ReplaceNote, WorkspaceError> {
+    let Some(base) = base else {
+        return match directory.hard_link(temporary, directory, name) {
+            Ok(()) => Ok(ReplaceNote::Written),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Ok(ReplaceNote::Changed(current_note(directory, name)?.1))
+            }
+            Err(_) => Err(write_failed()),
+        };
+    };
+
+    // Check again after preparing the replacement, before overwriting the note.
+    let (_, current) = current_note(directory, name)?;
+    if current != base {
+        return Ok(ReplaceNote::Changed(current));
+    }
+    directory
+        .rename(temporary, directory, name)
+        .map_err(|_| write_failed())?;
+    Ok(ReplaceNote::Written)
 }
 
 pub(super) enum ReplaceNote {
@@ -260,7 +273,7 @@ impl DraftChanges {
         active: &ActiveWorkspace,
         disk: Option<&[u8]>,
     ) -> Result<Source, WorkspaceError> {
-        if !self.path.is_valid() || !self.base.is_valid() || self.steps.is_empty() {
+        if self.steps.is_empty() {
             return Err(WorkspaceError::invalid_request());
         }
         self.materialize_for_create(active, disk)
@@ -285,45 +298,4 @@ impl DraftChanges {
         };
         materialize_draft(source, &self.steps)
     }
-}
-
-pub fn save_draft(
-    store: &WorkspaceStore,
-    draft: DraftChanges,
-) -> Result<SaveReceipt, WorkspaceError> {
-    if !draft.path.is_valid() {
-        return Err(WorkspaceError::invalid_request());
-    }
-    let mut active = store.active()?;
-    let active = active
-        .as_mut()
-        .filter(|active| active.handle == draft.workspace)
-        .ok_or_else(WorkspaceError::invalid_request)?;
-    let (directory, name) = note_directory(&active.root, &draft.path)?;
-    let (permissions, disk) = current_note(&directory, &name)?;
-    let source = draft.materialize(active, Some(&disk))?;
-    let bytes = source.to_bytes();
-    if Revision::of(&disk) != draft.base || active.conflicts.contains_key(&draft.path) {
-        return Err(WorkspaceError::conflict(
-            active.review(draft.path, &disk, source),
-        ));
-    }
-
-    let recovery = recovery::RecoveryCommit::prepare(store, active, &draft.path, &bytes)?;
-    if bytes != disk
-        && let ReplaceNote::Changed(external) =
-            replace_note(&directory, &name, Some((&disk, permissions)), &bytes)?
-    {
-        return Err(WorkspaceError::conflict(
-            active.review(draft.path, &external, source),
-        ));
-    }
-
-    let revision = Revision::of(&bytes);
-    active.acknowledge(&draft.path, source, revision.clone());
-    let recovery_warning = recovery.and_then(recovery::RecoveryCommit::finish);
-    Ok(SaveReceipt {
-        revision,
-        recovery_warning,
-    })
 }

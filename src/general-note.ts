@@ -48,6 +48,20 @@ export function proposeGeneralNote(
   return Result.succeed({ title: title.output, target });
 }
 
+function matchesQuery(source: Pick<Snapshot, "markdownLf">, query: ActiveQuery) {
+  const { fromUtf16, toUtf16, title } = query;
+
+  if (![fromUtf16, toUtf16].every(Number.isInteger)) {
+    return false;
+  }
+
+  if (fromUtf16 < 0 || toUtf16 > source.markdownLf.length) {
+    return false;
+  }
+
+  return source.markdownLf.slice(fromUtf16, toUtf16) === "@" + title;
+}
+
 export function planGeneralNote(
   source: Pick<Snapshot, "path" | "markdownLf">,
   query: ActiveQuery,
@@ -56,13 +70,7 @@ export function planGeneralNote(
 ): Result.Result<CreatePlan, PlanError> {
   const { fromUtf16, toUtf16 } = query;
 
-  if (
-    !Number.isInteger(fromUtf16) ||
-    !Number.isInteger(toUtf16) ||
-    fromUtf16 < 0 ||
-    toUtf16 > source.markdownLf.length ||
-    source.markdownLf.slice(fromUtf16, toUtf16) !== "@" + query.title
-  ) {
+  if (!matchesQuery(source, query)) {
     return Result.fail("invalid-query-range");
   }
 

@@ -3,6 +3,7 @@ import {
   type ChangeSet,
   type ChangeSpec,
   type EditorState,
+  type Line,
   type SelectionRange,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -13,7 +14,7 @@ import { suppliedEndings } from "./editor-line-endings";
 import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-projection";
 import { planListChanges } from "./editor-lists";
 import type { MenuFormatting } from "./editor-menu";
-import type { SourceRange } from "./pfm";
+import type { PfmProjection, SourceRange } from "./pfm";
 import { serializeRichInline, type RichPaste } from "./pfm-clipboard";
 import { escapePfmText, serializePfmInline, serializePfmLink } from "./pfm-serialization";
 
@@ -71,35 +72,49 @@ export function dispatchEditorChange(
   });
 }
 
-function overlaps(from: number, to: number, span: SourceRange) {
-  return from < span.toUtf16 && to > span.fromUtf16;
+function overlaps(range: SourceRange, span: SourceRange) {
+  return range.fromUtf16 < span.toUtf16 && range.toUtf16 > span.fromUtf16;
 }
 
-function contains(from: number, to: number, span: SourceRange) {
-  return span.fromUtf16 <= from && to <= span.toUtf16;
+function contains(outer: SourceRange, inner: SourceRange) {
+  return outer.fromUtf16 <= inner.fromUtf16 && inner.toUtf16 <= outer.toUtf16;
 }
 
-function canFormat(state: EditorState, from: number, to: number) {
+function sameRange(left: SourceRange, right: SourceRange) {
+  return left.fromUtf16 === right.fromUtf16 && left.toUtf16 === right.toUtf16;
+}
+
+function offsetRange(range: SourceRange, offset: number): SourceRange {
+  return { fromUtf16: range.fromUtf16 + offset, toUtf16: range.toUtf16 + offset };
+}
+
+function canFormat(state: EditorState, range: SourceRange) {
   const { failed, literal, verbatim, directives } = readPfmProjection(state);
+  const { fromUtf16, toUtf16 } = range;
 
   const touches = (span: SourceRange) =>
-    from === to ? span.fromUtf16 <= from && from < span.toUtf16 : overlaps(from, to, span);
+    fromUtf16 === toUtf16
+      ? span.fromUtf16 <= fromUtf16 && fromUtf16 < span.toUtf16
+      : overlaps(range, span);
 
-  return (
-    !failed &&
-    !literal.some(touches) &&
-    !verbatim.some(touches) &&
-    !directives.some(
-      ({ opening, closing }) =>
-        touches(opening) || (Option.isSome(closing) && touches(closing.value)),
-    )
+  if (failed || literal.some(touches)) {
+    return false;
+  }
+
+  if (verbatim.some(touches)) {
+    return false;
+  }
+
+  return !directives.some(
+    ({ opening, closing }) =>
+      touches(opening) || (Option.isSome(closing) && touches(closing.value)),
   );
 }
 
-function direction(selection: SelectionRange, from: number, to: number) {
+function direction(selection: SelectionRange, { fromUtf16, toUtf16 }: SourceRange) {
   return selection.anchor <= selection.head
-    ? { anchor: from, head: to }
-    : { anchor: to, head: from };
+    ? { anchor: fromUtf16, head: toUtf16 }
+    : { anchor: toUtf16, head: fromUtf16 };
 }
 
 function selectedLines(state: EditorState) {
@@ -110,53 +125,24 @@ function selectedLines(state: EditorState) {
   return { first, last };
 }
 
-function planBlock(state: EditorState, action: "heading" | "paragraph"): EditorPlan {
-  const { first, last } = selectedLines(state);
-  const projection = readPfmProjection(state);
+function canAddHeading(state: EditorState, line: Line) {
+  const range = { fromUtf16: line.from, toUtf16: line.to };
 
-  const headings = new Map(
-    projection.blocks.flatMap((block) =>
-      block.kind === "heading"
-        ? [[state.doc.lineAt(block.range.fromUtf16).number, block] as const]
-        : [],
-    ),
-  );
-
-  const changes = [];
-
-  for (let number = first.number; number <= last.number; number += 1) {
-    const line = state.doc.line(number);
-
-    const heading = headings.get(number);
-
-    if (action === "paragraph" && heading) {
-      changes.push({ from: heading.range.fromUtf16, to: heading.content.fromUtf16 });
-    } else if (action === "heading" && heading && heading.level !== 2) {
-      const start = heading.range.fromUtf16;
-      changes.push({ from: start, to: start + heading.level, insert: "##" });
-    } else if (action === "heading" && !heading) {
-      if (
-        !canFormat(state, line.from, line.to) ||
-        projection.blocks.some(
-          (span) => span.kind === "list-item" && overlaps(line.from, line.to, span.range),
-        ) ||
-        /^[ \t]*(?:>|#{1,6}(?:[ \t]|$)|(?:[-+*]|\d+[.)])[ \t])/.test(line.text)
-      ) {
-        return Result.succeed(Option.none());
-      }
-
-      const indent = /^[ \t]*/.exec(line.text)?.[0].length ?? 0;
-      const start = line.from + indent;
-
-      if (projection.protected.some((span) => span.fromUtf16 <= start && start < span.toUtf16)) {
-        return Result.fail("protected-metadata");
-      }
-
-      changes.push({ from: start, insert: "## " });
-    }
+  if (!canFormat(state, range)) {
+    return false;
   }
 
-  const changeSet = state.changes(changes);
+  if (/^[ \t]*(?:>|#{1,6}(?:[ \t]|$)|(?:[-+*]|\d+[.)])[ \t])/.test(line.text)) {
+    return false;
+  }
+
+  return !readPfmProjection(state).blocks.some(
+    (span) => span.kind === "list-item" && overlaps(range, span.range),
+  );
+}
+
+function planBlockChanges(state: EditorState, edits: ChangeSpec): EditorPlan {
+  const changeSet = state.changes(edits);
   const { anchor, head } = state.selection.main;
 
   return planChange(state, changeSet, {
@@ -165,35 +151,98 @@ function planBlock(state: EditorState, action: "heading" | "paragraph"): EditorP
   });
 }
 
+function selectedHeadings(state: EditorState, first: Line, last: Line) {
+  const headings = readPfmProjection(state).blocks.filter((block) => block.kind === "heading");
+
+  const indexed = new Map(
+    headings.map((block) => [state.doc.lineAt(block.range.fromUtf16).number, block]),
+  );
+
+  return Array.from({ length: last.number - first.number + 1 }, (_line, index) =>
+    indexed.get(first.number + index),
+  );
+}
+
+function planParagraph(state: EditorState): EditorPlan {
+  const { first, last } = selectedLines(state);
+
+  const changes = selectedHeadings(state, first, last).flatMap((heading) =>
+    heading ? [{ from: heading.range.fromUtf16, to: heading.content.fromUtf16 }] : [],
+  );
+
+  return planBlockChanges(state, changes);
+}
+
+function planHeading(state: EditorState): EditorPlan {
+  const { first, last } = selectedLines(state);
+  const headings = selectedHeadings(state, first, last);
+
+  const changes: ChangeSpec[] = [];
+
+  for (let number = first.number; number <= last.number; number += 1) {
+    const heading = headings[number - first.number];
+
+    if (heading) {
+      if (heading.level !== 2) {
+        const from = heading.range.fromUtf16;
+        changes.push({ from, to: from + heading.level, insert: "##" });
+      }
+
+      continue;
+    }
+
+    const line = state.doc.line(number);
+
+    if (!canAddHeading(state, line)) {
+      return Result.succeed(Option.none());
+    }
+
+    const indent = /^[ \t]*/.exec(line.text)?.[0].length ?? 0;
+    const start = line.from + indent;
+
+    if (
+      readPfmProjection(state).protected.some(
+        (span) => span.fromUtf16 <= start && start < span.toUtf16,
+      )
+    ) {
+      return Result.fail("protected-metadata");
+    }
+
+    changes.push({ from: start, insert: "## " });
+  }
+
+  return planBlockChanges(state, changes);
+}
+
 const inlineActions = {
   bold: { kind: "strong", action: "strong" },
   italic: { kind: "emphasis", action: "emphasis" },
   "inline-code": { kind: "code", action: "inline-code" },
 } as const;
 
-function preservesInlineSpans(
-  state: EditorState,
-  from: number,
-  to: number,
-  kind: "strong" | "emphasis" | "code" | "link",
+function preservesInlineSpan(
+  span: PfmProjection["inline"][number],
+  range: SourceRange,
+  kind: InlineKind,
 ) {
-  return readPfmProjection(state).inline.every((span) => {
-    if (!overlaps(from, to, span.range)) {
-      return true;
-    }
+  const wholeSpan = contains(range, span.range);
 
-    return (
-      (span.kind !== "code" ||
-        (kind === "link" && from <= span.range.fromUtf16 && span.range.toUtf16 <= to)) &&
-      kind !== "code" &&
-      (kind !== "link" || span.kind !== "link") &&
-      (contains(from, to, span.content) ||
-        contains(span.range.fromUtf16, span.range.toUtf16, {
-          fromUtf16: from,
-          toUtf16: to,
-        }))
-    );
-  });
+  if (span.kind === "code") {
+    return kind === "link" && wholeSpan;
+  }
+
+  if (kind === "link" && span.kind === "link") {
+    return false;
+  }
+
+  return wholeSpan || contains(span.content, range);
+}
+
+function preservesInlineSpans(projection: PfmProjection, range: SourceRange, kind: InlineKind) {
+  return projection.inline.every(
+    (span) =>
+      !overlaps(range, span.range) || (kind !== "code" && preservesInlineSpan(span, range, kind)),
+  );
 }
 
 function planInline(state: EditorState, action: keyof typeof inlineActions): EditorPlan {
@@ -201,23 +250,18 @@ function planInline(state: EditorState, action: keyof typeof inlineActions): Edi
   const { from, to, empty } = selected;
   const projection = readPfmProjection(state);
   const { kind, action: inlineAction } = inlineActions[action];
+  const range = { fromUtf16: from, toUtf16: to };
 
-  if (projection.protected.some((span) => overlaps(from, to, span))) {
+  if (projection.protected.some((span) => overlaps(range, span))) {
     return Result.fail("protected-metadata");
   }
 
-  if (
-    !canFormat(state, from, to) ||
-    state.doc.lineAt(from).number !== state.doc.lineAt(to).number
-  ) {
+  if (!canFormat(state, range) || state.doc.lineAt(from).number !== state.doc.lineAt(to).number) {
     return Result.succeed(Option.none());
   }
 
   const existing = projection.inline.find(
-    (span) =>
-      span.kind === kind &&
-      ((span.range.fromUtf16 === from && span.range.toUtf16 === to) ||
-        contains(from, to, span.content)),
+    (span) => span.kind === kind && (sameRange(span.range, range) || contains(span.content, range)),
   );
 
   if (existing) {
@@ -236,7 +280,7 @@ function planInline(state: EditorState, action: keyof typeof inlineActions): Edi
 
   const text = state.sliceDoc(from, to);
 
-  if ((!empty && !text.trim()) || !preservesInlineSpans(state, from, to, kind)) {
+  if ((!empty && !text.trim()) || !preservesInlineSpans(projection, range, kind)) {
     return Result.succeed(Option.none());
   }
 
@@ -256,34 +300,34 @@ function planInline(state: EditorState, action: keyof typeof inlineActions): Edi
     }
   }
 
-  if (!empty) {
-    const projection = projectEditorChanges(state, state.changes(changes));
-    const content = formatted.content;
+  const content = offsetRange(formatted.content, from);
 
-    if (
-      !projection.inline.some(
-        (span) =>
-          span.kind === kind &&
-          span.content.fromUtf16 === from + content.fromUtf16 &&
-          span.content.toUtf16 === from + content.toUtf16,
-      )
-    ) {
-      return Result.succeed(Option.none());
-    }
+  if (!empty && !rendersInlineContent(state, changes, kind, content)) {
+    return Result.succeed(Option.none());
   }
 
-  return planChange(
-    state,
-    changes,
-    direction(selected, from + formatted.content.fromUtf16, from + formatted.content.toUtf16),
+  return planChange(state, changes, direction(selected, content));
+}
+
+type InsertChange = { from: number; to: number; insert: string };
+
+function rendersInlineContent(
+  state: EditorState,
+  changes: InsertChange,
+  kind: InlineKind,
+  content: SourceRange,
+) {
+  return projectEditorChanges(state, state.changes(changes)).inline.some(
+    (span) => span.kind === kind && sameRange(span.content, content),
   );
 }
 
 export function planFormatting(state: EditorState, action: FormattingAction): EditorPlan {
   switch (action) {
     case "heading":
+      return planHeading(state);
     case "paragraph":
-      return planBlock(state, action);
+      return planParagraph(state);
     case "bold":
     case "italic":
     case "inline-code":
@@ -291,7 +335,7 @@ export function planFormatting(state: EditorState, action: FormattingAction): Ed
     default: {
       const { first, last } = selectedLines(state);
 
-      if (!canFormat(state, first.from, last.to)) {
+      if (!canFormat(state, { fromUtf16: first.from, toUtf16: last.to })) {
         return Result.succeed(Option.none());
       }
 
@@ -304,66 +348,46 @@ export function planFormatting(state: EditorState, action: FormattingAction): Ed
   }
 }
 
+type InlineKind = PfmProjection["inline"][number]["kind"];
+
 function webUrl(text: string | undefined) {
   const url = text?.trim();
 
-  if (!url || !/^https?:\/\/[^\s]+$/i.test(url) || !URL.canParse(url)) {
+  if (!url || !/^https?:\/\/[^\s]+$/i.test(url)) {
     return undefined;
   }
 
-  return url;
+  return URL.canParse(url) ? url : undefined;
 }
 
-function pastedLink(state: EditorState, url: string) {
-  const { empty } = state.selection.main;
-  let { from, to } = state.selection.main;
-  const selected = state.sliceDoc(from, to);
+// The caret can sit on either side of a concealed delimiter at a visible edge.
+function includeLinkLabelDelimiters(projection: PfmProjection, selected: SourceRange) {
+  let range = selected;
 
-  if (empty || !selected.trim() || selected.includes("\n") || !canFormat(state, from, to)) {
-    return undefined;
-  }
-
-  const { inline, escapes } = readPfmProjection(state);
-
-  // The caret can sit on either side of a concealed delimiter at a visible edge.
-  for (const { kind, range, content } of inline) {
-    if (kind === "link" || contains(from, to, content)) {
+  for (const span of projection.inline) {
+    if (span.kind === "link" || contains(span.content, range)) {
       continue;
     }
 
-    if (range.fromUtf16 < from && from <= content.fromUtf16 && content.toUtf16 <= to) {
-      from = range.fromUtf16;
-    }
-
-    if (from <= content.fromUtf16 && content.toUtf16 <= to && to < range.toUtf16) {
-      to = range.toUtf16;
+    if (contains(range, span.content)) {
+      range = {
+        fromUtf16: Math.min(range.fromUtf16, span.range.fromUtf16),
+        toUtf16: Math.max(range.toUtf16, span.range.toUtf16),
+      };
     }
   }
 
-  const existing = inline.find(
-    ({ kind, range, content }) =>
-      (kind === "link" || kind === "code") &&
-      range.fromUtf16 <= from &&
-      from <= content.fromUtf16 &&
-      content.toUtf16 <= to &&
-      to <= range.toUtf16,
-  );
+  return range;
+}
 
-  if (!existing && !preservesInlineSpans(state, from, to, "link")) {
-    return undefined;
-  }
-
-  const labelRange = existing?.kind === "link" ? existing.content : existing?.range;
-  const labelFrom = labelRange?.fromUtf16 ?? from;
-  const labelTo = labelRange?.toUtf16 ?? to;
-
-  const syntax: SourceRange[] = escapes.map((escape) => ({
+function linkLabelSyntax(projection: PfmProjection, label: SourceRange) {
+  const syntax: SourceRange[] = projection.escapes.map((escape) => ({
     ...escape,
     toUtf16: escape.toUtf16 + 1,
   }));
 
-  for (const span of inline) {
-    if (span.kind === "link" || span.range.fromUtf16 < labelFrom || labelTo < span.range.toUtf16) {
+  for (const span of projection.inline) {
+    if (span.kind === "link" || !contains(label, span.range)) {
       continue;
     }
 
@@ -377,37 +401,86 @@ function pastedLink(state: EditorState, url: string) {
     }
   }
 
-  syntax.sort((a, b) => a.fromUtf16 - b.fromUtf16 || b.toUtf16 - a.toUtf16);
-  let label = "";
-  let cursor = labelFrom;
+  return syntax.sort((a, b) => a.fromUtf16 - b.fromUtf16 || b.toUtf16 - a.toUtf16);
+}
 
-  for (const span of syntax) {
-    if (cursor <= span.fromUtf16 && span.toUtf16 <= labelTo) {
+function escapedLinkLabel(state: EditorState, projection: PfmProjection, range: SourceRange) {
+  let label = "";
+  let cursor = range.fromUtf16;
+
+  for (const span of linkLabelSyntax(projection, range)) {
+    if (cursor <= span.fromUtf16 && span.toUtf16 <= range.toUtf16) {
       label += escapePfmText(state.sliceDoc(cursor, span.fromUtf16));
       label += state.sliceDoc(span.fromUtf16, span.toUtf16);
       cursor = span.toUtf16;
     }
   }
 
-  label += escapePfmText(state.sliceDoc(cursor, labelTo));
-  const link = serializePfmLink(label, url, "pfm");
-  const start = existing?.range.fromUtf16 ?? from;
-  const end = existing?.range.toUtf16 ?? to;
-  const changes = { from: start, to: end, insert: link.source };
-
-  return projectEditorChanges(state, state.changes(changes)).inline.some(
-    (span) =>
-      span.kind === "link" &&
-      span.range.fromUtf16 === start &&
-      span.range.toUtf16 === start + link.source.length &&
-      span.content.fromUtf16 === start + link.content.fromUtf16 &&
-      span.content.toUtf16 === start + link.content.toUtf16,
-  )
-    ? changes
-    : undefined;
+  return label + escapePfmText(state.sliceDoc(cursor, range.toUtf16));
 }
 
-function richInsertion(state: EditorState, rich: RichPaste, from: number, to: number) {
+function existingLinkLabel(projection: PfmProjection, range: SourceRange) {
+  return projection.inline.find((span) => {
+    if (span.kind !== "link" && span.kind !== "code") {
+      return false;
+    }
+
+    return contains(span.range, range) && contains(range, span.content);
+  });
+}
+
+function rendersPastedLink(state: EditorState, changes: InsertChange, label: SourceRange) {
+  const projection = projectEditorChanges(state, state.changes(changes));
+  const { from, insert } = changes;
+  const range = { fromUtf16: from, toUtf16: from + insert.length };
+  const content = offsetRange(label, from);
+
+  return projection.inline.some(
+    (span) =>
+      span.kind === "link" && sameRange(span.range, range) && sameRange(span.content, content),
+  );
+}
+
+function selectedLinkText(state: EditorState, range: SourceRange) {
+  const selected = state.sliceDoc(range.fromUtf16, range.toUtf16);
+
+  return selected.trim() && !selected.includes("\n") && canFormat(state, range);
+}
+
+function pastedLink(state: EditorState, url: string) {
+  const { from, to } = state.selection.main;
+  const selection = { fromUtf16: from, toUtf16: to };
+
+  if (!selectedLinkText(state, selection)) {
+    return undefined;
+  }
+
+  const projection = readPfmProjection(state);
+  const range = includeLinkLabelDelimiters(projection, selection);
+  const existing = existingLinkLabel(projection, range);
+
+  if (!existing && !preservesInlineSpans(projection, range, "link")) {
+    return undefined;
+  }
+
+  const replacement = existing?.range ?? range;
+  const labelRange = existing?.kind === "link" ? existing.content : replacement;
+  const link = serializePfmLink(escapedLinkLabel(state, projection, labelRange), url, "pfm");
+  const changes = { from: replacement.fromUtf16, to: replacement.toUtf16, insert: link.source };
+
+  return rendersPastedLink(state, changes, link.content) ? changes : undefined;
+}
+
+function blockGap(text: string, adjacent?: Line) {
+  if (text.trim()) {
+    return "\n\n";
+  }
+
+  return adjacent?.text.trim() ? "\n" : "";
+}
+
+function richInsertion(state: EditorState, rich: RichPaste) {
+  const { from, to } = state.selection.main;
   const first = state.doc.lineAt(from);
   const last = state.doc.lineAt(to);
   const left = state.sliceDoc(first.from, from);
@@ -417,29 +490,46 @@ function richInsertion(state: EditorState, rich: RichPaste, from: number, to: nu
     return { insert: serializeRichInline(rich, left, right), trailing: 0 };
   }
 
-  const before = left.trim()
-    ? "\n\n"
-    : first.number > 1 && state.doc.line(first.number - 1).text.trim()
-      ? "\n"
-      : "";
-
-  const after = right.trim()
-    ? "\n\n"
-    : last.number < state.doc.lines && state.doc.line(last.number + 1).text.trim()
-      ? "\n"
-      : "";
+  const previous = first.number > 1 ? state.doc.line(first.number - 1) : undefined;
+  const next = last.number < state.doc.lines ? state.doc.line(last.number + 1) : undefined;
+  const before = blockGap(left, previous);
+  const after = blockGap(right, next);
 
   return { insert: before + rich.source + after, trailing: after.length };
 }
 
-export function planPaste(state: EditorState, input: ClipboardInput): EditorPlan {
-  const plain = input.kind === "plain" ? input.text : input.plain;
-  const { from, to } = state.selection.main;
-  const url = input.kind === "clipboard" ? webUrl(plain) : undefined;
-  const link = url && pastedLink(state, url);
+function plainInsertion(text: string) {
   const endings: LineEnding[] = [];
-  let insert: string | undefined;
-  let trailing = 0;
+
+  const insert = text.replace(/\r\n|\r|\n/g, (ending) => {
+    endings.push(ending === "\r\n" ? "crlf" : ending === "\r" ? "cr" : "lf");
+
+    return "\n";
+  });
+
+  return { insert, trailing: 0, endings };
+}
+
+function pasteInsertion(state: EditorState, input: ClipboardInput, url?: string) {
+  if (input.kind === "plain") {
+    return plainInsertion(input.text);
+  }
+
+  if (!url && input.rich) {
+    const rich = richInsertion(state, input.rich);
+
+    if (rich.insert) {
+      return { ...rich, endings: [] };
+    }
+  }
+
+  return plainInsertion(input.plain ?? "");
+}
+
+export function planPaste(state: EditorState, input: ClipboardInput): EditorPlan {
+  const { from, to } = state.selection.main;
+  const url = input.kind === "clipboard" ? webUrl(input.plain) : undefined;
+  const link = url && pastedLink(state, url);
 
   if (link) {
     const caret = link.from + link.insert.length;
@@ -447,17 +537,7 @@ export function planPaste(state: EditorState, input: ClipboardInput): EditorPlan
     return planChange(state, link, { anchor: caret, head: caret });
   }
 
-  if (input.kind === "clipboard" && !url && input.rich) {
-    ({ insert, trailing } = richInsertion(state, input.rich, from, to));
-  }
-
-  if (!insert && plain) {
-    insert = plain.replace(/\r\n|\r|\n/g, (ending) => {
-      endings.push(ending === "\r\n" ? "crlf" : ending === "\r" ? "cr" : "lf");
-
-      return "\n";
-    });
-  }
+  const { insert, trailing, endings } = pasteInsertion(state, input, url);
 
   if (!insert) {
     return Result.succeed(Option.none());

@@ -6,7 +6,8 @@ import { expect, it } from "vitest";
 import { notePath, workspaceHandle } from "./campaign-workspace";
 import { planFormatting, planPaste } from "./editor-commands";
 import { editorLineEndings, suppliedEndings } from "./editor-line-endings";
-import { formattedNote, noteContext } from "./editor-projection";
+import { formattedNote, noteContext, readPfmDocument } from "./editor-projection";
+import { pfmMarker } from "./note-protection";
 
 const context = {
   campaign: {
@@ -101,4 +102,17 @@ it("retains existing escapes when constructing a link label", () => {
   );
 
   expect(next.sliceDoc()).toBe("[Literal \\[A\\]](<https://example.test/>)");
+});
+
+it("keeps the reader and protection paired with the projected source revision", () => {
+  const end = pfmMarker.length;
+  const initial = editorState(pfmMarker, end);
+  const markerOnly = readPfmDocument(initial);
+
+  const blocked = initial.update({ changes: { from: end, insert: "# Scene" } });
+  expect(blocked.docChanged).toBe(false);
+
+  const next = initial.update({ changes: { from: end, insert: "\n# Scene" } }).state;
+  expect(readPfmDocument(next).read()).toEqual({ kind: "pfm", safeSource: "# Scene" });
+  expect(markerOnly.read()).toEqual({ kind: "pfm", safeSource: "" });
 });

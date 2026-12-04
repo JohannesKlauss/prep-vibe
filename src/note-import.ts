@@ -4,11 +4,13 @@ import { diffChars } from "diff";
 import type { Snapshot } from "./campaign-workspace";
 import { stageSourceChanges } from "./editor-line-endings";
 import {
+  disjointRanges,
   markerEnd,
   metadataEnd,
   pfmMarker,
   protectedComments,
   wholeCommentLine,
+  type HiddenRange,
 } from "./note-protection";
 import { rawHtmlRanges } from "./pfm";
 
@@ -20,28 +22,35 @@ export function detectNoteFormat(source: string) {
   return markerEnd(source) ? "marked-pfm" : "needs-choice";
 }
 
-function diffSource(before: string, after: string, offset: number, changes: SourceChange[]) {
+function diffSource(
+  source: string,
+  range: HiddenRange,
+  replacement: string,
+  changes: SourceChange[],
+) {
   // Bound the effort on divergent documents such as large legacy tables.
-  const chunks = diffChars(before, after, { maxEditLength: 10_000 });
+  const chunks = diffChars(source.slice(range.from, range.to), replacement, {
+    maxEditLength: 10_000,
+  });
 
   if (!chunks) {
     throw new Error("Markdown conversion exceeded the diff limit.");
   }
 
+  let offset = range.from;
   let pending: SourceChange | undefined;
 
   for (const chunk of chunks) {
     if (!chunk.added && !chunk.removed) {
-      if (pending) {
-        changes.push(pending);
-        pending = undefined;
-      }
-
+      pending = undefined;
       offset += chunk.value.length;
       continue;
     }
 
-    pending ??= { from: offset, to: offset, insert: "" };
+    if (!pending) {
+      pending = { from: offset, to: offset, insert: "" };
+      changes.push(pending);
+    }
 
     if (chunk.added) {
       pending.insert += chunk.value;
@@ -50,66 +59,70 @@ function diffSource(before: string, after: string, offset: number, changes: Sour
       pending.to = offset;
     }
   }
-
-  if (pending) {
-    changes.push(pending);
-  }
 }
 
-function importSource(source: string, start: number, prefix: string) {
-  const protectedRanges = [
-    ...protectedComments(source),
-    ...rawHtmlRanges(source, start).map(({ fromUtf16, toUtf16 }) => ({
-      from: fromUtf16,
-      to: toUtf16,
-    })),
-  ].sort((a, b) => a.from - b.from || b.to - a.to);
-
-  const anchors: typeof protectedRanges = [];
-
-  for (const item of protectedRanges) {
-    if (item.from >= (anchors.at(-1)?.to ?? start)) {
-      anchors.push(item);
-    }
-  }
-
+function placeholderPrefix(source: string) {
   let name = "prepVibeProtectedComment";
 
   while (source.includes(name)) {
     name += "X";
   }
 
+  return name;
+}
+
+type ImportAnchor = HiddenRange & { token: string };
+
+type ObsidianImport = { source: string; start: number; marker: string };
+
+function protectImport({ source, start }: ObsidianImport) {
+  const ranges = disjointRanges(
+    [
+      ...protectedComments(source),
+      ...rawHtmlRanges(source, start).map(({ fromUtf16, toUtf16 }) => ({
+        from: fromUtf16,
+        to: toUtf16,
+      })),
+    ],
+    start,
+  );
+
+  const name = placeholderPrefix(source);
   let masked = "";
   let offset = start;
 
-  const placeholders = anchors.map((range, index) => {
+  const anchors = ranges.map((range, index) => {
     const inline = `${name}${index}End`;
     const whole = wholeCommentLine(source, range);
     const token = whole === range ? inline : `<!-- ${inline} -->`;
     masked += source.slice(offset, range.from) + token;
     offset = range.to;
 
-    return token;
+    return { ...range, token };
   });
 
-  const result = migrate_document(masked + source.slice(offset));
+  return { anchors, masked: masked + source.slice(offset) };
+}
+
+function migratedChanges(note: ObsidianImport, anchors: ImportAnchor[], output: string) {
+  const { source } = note;
   const changes: SourceChange[] = [];
-  let previousSource = start;
+  let previousSource = note.start;
   let previousOutput = 0;
-  let insert = prefix;
+  let insert = note.marker;
 
-  for (const [index, anchor] of anchors.entries()) {
-    const token = placeholders[index];
-    const pos = result.code.indexOf(token);
+  for (const anchor of anchors) {
+    const { token } = anchor;
+    const pos = output.indexOf(token);
 
-    if (pos < previousOutput || result.code.indexOf(token, pos + token.length) >= 0) {
+    if (pos < previousOutput || output.indexOf(token, pos + token.length) >= 0) {
       throw new Error("Markdown conversion moved or duplicated a protected comment.");
     }
 
     diffSource(
-      source.slice(previousSource, anchor.from),
-      insert + result.code.slice(previousOutput, pos),
-      previousSource,
+      source,
+      { from: previousSource, to: anchor.from },
+      insert + output.slice(previousOutput, pos),
       changes,
     );
     previousSource = anchor.to;
@@ -118,11 +131,19 @@ function importSource(source: string, start: number, prefix: string) {
   }
 
   diffSource(
-    source.slice(previousSource),
-    insert + result.code.slice(previousOutput),
-    previousSource,
+    source,
+    { from: previousSource, to: source.length },
+    insert + output.slice(previousOutput),
     changes,
   );
+
+  return changes;
+}
+
+function importSource(note: ObsidianImport) {
+  const { anchors, masked } = protectImport(note);
+  const result = migrate_document(masked);
+  const changes = migratedChanges(note, anchors, result.code);
 
   return { changes, notices: result.notes.map(({ message }) => message) };
 }
@@ -140,7 +161,7 @@ export function prepareNote(snapshot: Snapshot, format: NoteFormat) {
   try {
     const { changes, notices } =
       format === "obsidian"
-        ? importSource(source, start, marker)
+        ? importSource({ source, start, marker })
         : { changes: [{ from: start, to: start, insert: marker }], notices: [] };
 
     const { markdownLf, lineEndings, step } = stageSourceChanges(snapshot, changes);

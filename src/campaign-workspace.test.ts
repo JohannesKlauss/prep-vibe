@@ -26,43 +26,56 @@ const catalog = {
   ],
 };
 
-describe("campaign workspace", () => {
-  it("restores and groups the relative note catalog and reads a normalized snapshot", async () => {
-    const snapshot = {
-      path: sessionPath,
-      revision: "a".repeat(64),
-      markdownLf: "# Signal at Glass Station\nSecond line\n",
-      lineEndings: ["crlf", "cr"],
-    };
+const snapshot = {
+  path: sessionPath,
+  revision: "a".repeat(64),
+  markdownLf: "# Signal at Glass Station\nSecond line\n",
+  lineEndings: ["crlf", "cr"],
+};
 
-    const workspace = createCampaignWorkspace(async (command, args) => {
-      if (
-        (command === "read_note" || command === "open_draft") &&
-        args &&
-        "path" in args &&
-        args.workspace === workspaceId &&
-        args.path === sessionPath
-      ) {
-        return {
-          status: "ok",
-          value: command === "read_note" ? snapshot : { kind: "ready", snapshot },
-        };
-      }
+type WorkspaceRequest = Parameters<NonNullable<Parameters<typeof createCampaignWorkspace>[0]>>[1];
 
-      if (command === "open_last") {
-        return { status: "ok", value: catalog };
-      }
+function isSessionRequest(args: WorkspaceRequest) {
+  if (!args || !("path" in args)) {
+    return false;
+  }
 
-      throw new Error("Unrecognized workspace request");
-    });
+  return args.workspace === workspaceId && args.path === sessionPath;
+}
 
-    const restored = await restoreLastCampaign(workspace);
-
-    if (Result.isFailure(restored) || Option.isNone(restored.value)) {
-      throw new Error("Expected a remembered campaign");
+function rememberedWorkspace() {
+  return createCampaignWorkspace(async (command, args) => {
+    if (command === "open_last") {
+      return { status: "ok", value: catalog };
     }
 
-    const campaign = restored.value.value;
+    if (isSessionRequest(args)) {
+      switch (command) {
+        case "read_note":
+          return { status: "ok", value: snapshot };
+        case "open_draft":
+          return { status: "ok", value: { kind: "ready", snapshot } };
+      }
+    }
+
+    throw new Error("Unrecognized workspace request");
+  });
+}
+
+async function restoreRememberedCampaign(workspace: ReturnType<typeof rememberedWorkspace>) {
+  const restored = await restoreLastCampaign(workspace);
+
+  if (Result.isFailure(restored) || Option.isNone(restored.value)) {
+    throw new Error("Expected a remembered campaign");
+  }
+
+  return restored.value.value;
+}
+
+describe("campaign workspace", () => {
+  it("restores and groups the relative note catalog and reads a normalized snapshot", async () => {
+    const workspace = rememberedWorkspace();
+    const campaign = await restoreRememberedCampaign(workspace);
     expect(groupNotes(campaign.notes).map((group) => group.label)).toEqual([
       "Campaign",
       "Notes",
@@ -70,16 +83,14 @@ describe("campaign workspace", () => {
       "Sessions",
     ]);
     const session = campaign.notes.find((note) => note.path === sessionPath);
-    expect(session).toBeDefined();
+    expect.assert(session, "Expected the session note in the restored campaign");
 
-    if (session) {
-      expect(await workspace.readNote(campaign.workspace, session.path)).toBeSuccess((value) => {
-        expect(value).toEqual(snapshot);
-      });
-      expect(await selectNote(workspace, campaign, session.path)).toBeSuccess((value) => {
-        expect(value).toEqual({ kind: "ready", snapshot });
-      });
-    }
+    expect(await workspace.readNote(campaign.workspace, session.path)).toBeSuccess((value) => {
+      expect(value).toEqual(snapshot);
+    });
+    expect(await selectNote(workspace, campaign, session.path)).toBeSuccess((value) => {
+      expect(value).toEqual({ kind: "ready", snapshot });
+    });
   });
 
   it("represents a missing last campaign and a cancelled chooser as successful absence", async () => {

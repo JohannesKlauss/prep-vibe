@@ -65,7 +65,7 @@ async function fetchRegistry(url) {
 
 const indexRequests = new Map();
 
-async function verify(name, version) {
+async function indexedRelease(name, version) {
   let index = indexRequests.get(name);
 
   if (!index) {
@@ -85,14 +85,29 @@ async function verify(name, version) {
     throw new Error("Version missing from the crates.io index.");
   }
 
-  let published = release.pubtime;
+  return release;
+}
 
-  if (!published) {
-    const reply = await fetchRegistry(`https://crates.io/api/v1/crates/${name}/${version}`);
-    const exact = await reply.json();
-    published = exact.version?.created_at;
-  }
+async function publicationTime(name, version, release) {
+  if (release.pubtime) return release.pubtime;
+  const reply = await fetchRegistry(`https://crates.io/api/v1/crates/${name}/${version}`);
+  const exact = await reply.json();
 
+  return exact.version?.created_at;
+}
+
+function hasCooldownException(name, version, timestamp, release) {
+  // Owner-approved for #51 because crates.io yanked the older compatible releases.
+  const exception = name === "pin-project-lite" && version === "0.2.19";
+
+  if (!exception || release.yanked !== false) return false;
+
+  return timestamp === Date.parse("2026-12-02T16:29:14Z");
+}
+
+async function verify(name, version) {
+  const release = await indexedRelease(name, version);
+  const published = await publicationTime(name, version, release);
   const timestamp = Date.parse(published);
 
   if (!Number.isFinite(timestamp)) {
@@ -103,14 +118,7 @@ async function verify(name, version) {
     return;
   }
 
-  // Owner-approved for #51 because crates.io yanked the older compatible releases.
-  // The normal age check above takes precedence once this release reaches seven days.
-  if (
-    name === "pin-project-lite" &&
-    version === "0.2.19" &&
-    timestamp === Date.parse("2026-12-02T16:29:14Z") &&
-    release.yanked === false
-  ) {
+  if (hasCooldownException(name, version, timestamp, release)) {
     console.warn("Temporary Cargo cooldown exception for pin-project-lite@0.2.19 (#51).");
   } else {
     throw new Error(

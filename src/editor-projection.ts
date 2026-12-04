@@ -17,13 +17,16 @@ import {
   layer,
   type DecorationSet,
 } from "@codemirror/view";
-import { markerEnd, metadataEnd } from "./note-protection";
-import { projectPfm, type NoteContext, type PfmProjection, type SourceRange } from "./pfm";
+import {
+  projectPfm,
+  type NoteContext,
+  type PfmDocument,
+  type PfmProjection,
+  type SourceRange,
+} from "./pfm";
 import { Option } from "byenull";
 
-type Protection = { metadataEnd: number; ranges: readonly SourceRange[] };
-
-const pfmProjection = StateField.define<PfmProjection>({
+const pfmDocument = StateField.define<PfmDocument>({
   create(state) {
     return projectPfm(state.sliceDoc(), requiredContext(state));
   },
@@ -48,12 +51,16 @@ function requiredContext(state: EditorState) {
   return context;
 }
 
+export function readPfmDocument(state: EditorState) {
+  return state.field(pfmDocument);
+}
+
 export function readPfmProjection(state: EditorState) {
-  return state.field(pfmProjection);
+  return readPfmDocument(state).projection;
 }
 
 export function projectEditorChanges(state: EditorState, changes: ChangeSet) {
-  return projectPfm(changes.apply(state.doc).toString(), requiredContext(state));
+  return projectPfm(changes.apply(state.doc).toString(), requiredContext(state)).projection;
 }
 
 export const blockedEdit = StateEffect.define<null>();
@@ -76,55 +83,15 @@ class NoteTitle extends WidgetType {
   }
 }
 
-function readProtection(state: EditorState): Protection {
-  const source = state.sliceDoc();
-
-  return {
-    metadataEnd: markerEnd(source) || metadataEnd(source),
-    ranges: readPfmProjection(state).protected,
-  };
-}
-
-const protection = StateField.define<Protection>({
-  create: readProtection,
-  update(value, tr) {
-    return tr.docChanged ? readProtection(tr.state) : value;
-  },
-});
-
 export function touchesHiddenText(state: EditorState, changes: ChangeSet) {
-  const { metadataEnd, ranges } = state.field(protection);
-  const doc = state.doc;
-
-  const needsDelimiterBreak =
-    metadataEnd > 0 && metadataEnd === doc.length && doc.sliceString(doc.length - 1) !== "\n";
-
+  const { protection } = readPfmDocument(state);
   let blocked = false;
 
   changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
-    blocked ||= ranges.some(
-      (hidden) =>
-        from < hidden.toUtf16 &&
-        (to > hidden.fromUtf16 || (from === to && from === 0 && hidden.fromUtf16 === 0)),
-    );
-    blocked ||= needsDelimiterBreak && from === metadataEnd && insert.line(1).length > 0;
+    blocked ||= protection.blocksEdit({ fromUtf16: from, toUtf16: to }, insert.line(1).length > 0);
   });
 
   return blocked;
-}
-
-function visibleStart(ranges: readonly SourceRange[]) {
-  let position = 0;
-
-  for (const { fromUtf16, toUtf16 } of ranges) {
-    if (fromUtf16 !== position) {
-      break;
-    }
-
-    position = toUtf16;
-  }
-
-  return position;
 }
 
 function hide(state: EditorState, from: number, to: number) {
@@ -168,26 +135,31 @@ function touchesSelection(selection: SelectionRange, range: SourceRange) {
   return selection.from <= range.toUtf16 && selection.to >= range.fromUtf16;
 }
 
-function formattedDecorations(state: EditorState, fallbackTitle: string | undefined) {
-  const projection = readPfmProjection(state);
-  const hidden = projection.protected;
-  const decorations: Range<Decoration>[] = [];
-
+function hasLeadingHeading(state: EditorState, projection: PfmProjection) {
   const firstHeading = projection.blocks.find((block) => block.kind === "heading");
-  const titleStart = firstHeading?.range.fromUtf16 ?? 0;
 
-  const beforeTitle = hidden.reduce(
+  if (!firstHeading) {
+    return false;
+  }
+
+  const titleStart = firstHeading.range.fromUtf16;
+
+  const beforeTitle = projection.protected.reduce(
     (offset, { fromUtf16, toUtf16 }) =>
       fromUtf16 < titleStart && !state.sliceDoc(offset, fromUtf16).trim() ? toUtf16 : offset,
     0,
   );
 
-  const hasLeadingHeading = firstHeading && !state.sliceDoc(beforeTitle, titleStart).trim();
+  return !state.sliceDoc(beforeTitle, titleStart).trim();
+}
 
-  if (fallbackTitle && !hasLeadingHeading) {
+function blockDecorations(state: EditorState, projection: PfmProjection, fallbackTitle?: string) {
+  const decorations: Range<Decoration>[] = [];
+
+  if (fallbackTitle && !hasLeadingHeading(state, projection)) {
     decorations.push(
       Decoration.widget({ widget: new NoteTitle(fallbackTitle), block: true, side: -1 }).range(
-        visibleStart(hidden),
+        readPfmDocument(state).protection.visibleStart,
       ),
     );
   }
@@ -218,44 +190,93 @@ function formattedDecorations(state: EditorState, fallbackTitle: string | undefi
     }
   }
 
-  const styles = {
-    strong: { class: "note-bold", tagName: "strong" },
-    emphasis: { class: "note-italic", tagName: "em" },
-    code: { class: "note-code", tagName: "code" },
-    link: { class: "note-link", attributes: { role: "link", "aria-disabled": "true" } },
-  };
+  return decorations;
+}
 
-  for (const span of projection.inline) {
+const inlineStyles = {
+  strong: { class: "note-bold", tagName: "strong" },
+  emphasis: { class: "note-italic", tagName: "em" },
+  code: { class: "note-code", tagName: "code" },
+  link: { class: "note-link", attributes: { role: "link", "aria-disabled": "true" } },
+};
+
+function inlineDecorations(state: EditorState, projection: PfmProjection) {
+  return projection.inline.flatMap(({ kind, range, content }) => [
+    Decoration.mark(inlineStyles[kind]).range(content.fromUtf16, content.toUtf16),
+    hide(state, range.fromUtf16, content.fromUtf16),
+    hide(state, content.toUtf16, range.toUtf16),
+  ]);
+}
+
+function directiveDecorations(
+  state: EditorState,
+  { opening, closing, body, value }: PfmProjection["directives"][number],
+) {
+  const decorations: Range<Decoration>[] = [];
+  const selection = state.selection.main;
+  const label = value.kind === "npc-stat-block" ? `NPC · ${value.label}` : value.label;
+  const openLine = state.doc.lineAt(opening.fromUtf16);
+
+  const endLine = state.doc.lineAt(
+    Option.isSome(closing) ? closing.value.fromUtf16 : opening.fromUtf16,
+  );
+
+  for (let number = openLine.number; number <= endLine.number; number += 1) {
     decorations.push(
-      Decoration.mark(styles[span.kind]).range(span.content.fromUtf16, span.content.toUtf16),
-      hide(state, span.range.fromUtf16, span.content.fromUtf16),
-      hide(state, span.content.toUtf16, span.range.toUtf16),
+      Decoration.line({ class: `note-directive note-directive-${value.kind}` }).range(
+        state.doc.line(number).from,
+      ),
     );
   }
 
-  for (const escape of projection.escapes) {
-    decorations.push(hide(state, escape.fromUtf16, escape.toUtf16));
+  if (!touchesSelection(selection, opening)) {
+    decorations.push(
+      Decoration.replace({ widget: new DirectiveLabel(label) }).range(
+        opening.fromUtf16,
+        opening.toUtf16,
+      ),
+    );
   }
+
+  const hasBody = Option.isSome(body);
+
+  if (hasBody && Option.isSome(closing)) {
+    const { fromUtf16, toUtf16 } = closing.value;
+
+    if (!touchesSelection(selection, closing.value)) {
+      decorations.push(hide(state, fromUtf16, toUtf16));
+    }
+  }
+
+  return decorations;
+}
+
+function formattedDecorations(state: EditorState, fallbackTitle: string | undefined) {
+  const projection = readPfmProjection(state);
+  const hidden = projection.protected;
+
+  const decorations = [
+    ...blockDecorations(state, projection, fallbackTitle),
+    ...inlineDecorations(state, projection),
+    ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
+  ];
 
   const selection = state.selection.main;
 
-  const blockedSpans = projection.directives.flatMap((directive) => {
-    const closing = Option.isSome(directive.closing) ? [directive.closing.value] : [];
-
-    return [directive.opening, ...closing];
-  });
+  const blockedSpans = projection.directives.flatMap(({ opening, closing }) =>
+    Option.isSome(closing) ? [opening, closing.value] : [opening],
+  );
 
   // Header markups belong to their widgets. Drop inline decorations inside them.
   const projected = decorations.filter(
     ({ from, to }) => !blockedSpans.some((span) => span.fromUtf16 <= from && to <= span.toUtf16),
   );
 
+  const widgetSpans = blockedSpans.filter((span) => !touchesSelection(selection, span));
+
   for (const range of hidden) {
-    const covered = blockedSpans.some(
-      (span) =>
-        span.fromUtf16 <= range.fromUtf16 &&
-        range.toUtf16 <= span.toUtf16 &&
-        !touchesSelection(selection, span),
+    const covered = widgetSpans.some(
+      (span) => span.fromUtf16 <= range.fromUtf16 && range.toUtf16 <= span.toUtf16,
     );
 
     if (!covered) {
@@ -264,38 +285,7 @@ function formattedDecorations(state: EditorState, fallbackTitle: string | undefi
   }
 
   for (const directive of projection.directives) {
-    const { opening, closing, body, value } = directive;
-    const label = value.kind === "npc-stat-block" ? `NPC · ${value.label}` : value.label;
-    const openLine = state.doc.lineAt(opening.fromUtf16);
-
-    const endLine = state.doc.lineAt(
-      Option.isSome(closing) ? closing.value.fromUtf16 : opening.fromUtf16,
-    );
-
-    for (let number = openLine.number; number <= endLine.number; number += 1) {
-      projected.push(
-        Decoration.line({ class: `note-directive note-directive-${value.kind}` }).range(
-          state.doc.line(number).from,
-        ),
-      );
-    }
-
-    if (!touchesSelection(selection, opening)) {
-      projected.push(
-        Decoration.replace({ widget: new DirectiveLabel(label) }).range(
-          opening.fromUtf16,
-          opening.toUtf16,
-        ),
-      );
-    }
-
-    if (
-      Option.isSome(body) &&
-      Option.isSome(closing) &&
-      !touchesSelection(selection, closing.value)
-    ) {
-      projected.push(hide(state, closing.value.fromUtf16, closing.value.toUtf16));
-    }
+    projected.push(...directiveDecorations(state, directive));
   }
 
   return Decoration.set(projected, true);
@@ -303,42 +293,28 @@ function formattedDecorations(state: EditorState, fallbackTitle: string | undefi
 
 function atomicHiddenRanges(state: EditorState): DecorationSet {
   return Decoration.set(
-    state.field(protection).ranges.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
+    readPfmDocument(state).protection.ranges.map(({ fromUtf16, toUtf16 }) =>
+      hide(state, fromUtf16, toUtf16),
+    ),
     true,
   );
 }
 
-function visibleEndpoint(position: number, ranges: readonly SourceRange[]) {
-  const hidden = ranges.find(
-    ({ fromUtf16, toUtf16 }) => fromUtf16 < position && position < toUtf16,
-  );
-
-  if (!hidden) {
-    return position;
-  }
-
-  const { fromUtf16, toUtf16 } = hidden;
-
-  return position - fromUtf16 < toUtf16 - position ? fromUtf16 : toUtf16;
-}
-
 function visibleSelection(state: EditorState): SelectionRange {
-  const selection = state.selection.main;
-  const { ranges } = state.field(protection);
-  const anchor = visibleEndpoint(selection.anchor, ranges);
-  const head = visibleEndpoint(selection.head, ranges);
+  const { anchor, head } = state.selection.main;
+  const { protection } = readPfmDocument(state);
 
-  return EditorSelection.range(anchor, head);
+  return EditorSelection.range(
+    protection.visibleEndpoint(anchor),
+    protection.visibleEndpoint(head),
+  );
 }
 
 function projectedSelectionLayer(cursor: boolean) {
   return layer({
     above: cursor,
     class: cursor ? "projected-caret-layer" : "projected-selection-layer",
-    update: (update) =>
-      update.selectionSet ||
-      update.geometryChanged ||
-      update.startState.field(protection) !== update.state.field(protection),
+    update: (update) => update.selectionSet || update.geometryChanged || update.docChanged,
     markers(view) {
       const shown = visibleSelection(view.state);
 
@@ -383,8 +359,7 @@ export function formattedNote(fallbackTitle: string | undefined) {
   });
 
   return [
-    pfmProjection,
-    protection,
+    pfmDocument,
     projection,
     EditorView.editorAttributes.of((view) =>
       visibleSelection(view.state).eq(view.state.selection.main)
@@ -395,22 +370,21 @@ export function formattedNote(fallbackTitle: string | undefined) {
     projectedSelectionLayer(true),
     EditorView.atomicRanges.of((view) => atomicHiddenRanges(view.state)),
     EditorState.transactionFilter.of((tr) => {
-      if (
-        tr.docChanged &&
-        !tr.isUserEvent("undo") &&
-        !tr.isUserEvent("redo") &&
-        touchesHiddenText(tr.startState, tr.changes)
-      ) {
-        return { effects: blockedEdit.of(null) };
+      if (!tr.docChanged) {
+        return tr;
       }
 
-      return tr;
+      if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+        return tr;
+      }
+
+      return touchesHiddenText(tr.startState, tr.changes) ? { effects: blockedEdit.of(null) } : tr;
     }),
   ];
 }
 
 export function firstVisiblePosition(state: EditorState) {
-  const position = visibleStart(state.field(protection).ranges);
+  const position = readPfmDocument(state).protection.visibleStart;
   const text = state.sliceDoc(position);
   const leading = /^(?:[ \t]*\n)*(?:#{1,6}[ \t]+)?/.exec(text);
 
