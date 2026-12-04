@@ -4,10 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prepare": "vp config --hooks --no-agent",
     "dev": "vp dev",
     "build": "vp build",
     "storybook": "storybook dev -p 6006",
     "check:native": "node tools/check-cargo-age.mjs",
+    "check:native:all": "sh tools/check-native.sh",
     "check:lint-policy": "node tools/check-lint-policy.mjs",
     "test:native": "wdio run test/native/wdio.conf.mjs"
   },
