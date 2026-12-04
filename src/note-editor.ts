@@ -572,7 +572,10 @@ export function mountNoteEditor(
 
       return view.state.doc !== before;
     },
-    focus: () => view.focus(),
+    focus() {
+      view.focus();
+      callbacks.onGoState(goState(view));
+    },
     runMenuAction(action: EditorMenuAction) {
       if (view.root.activeElement !== view.contentDOM) {
         return;
