@@ -1,0 +1,690 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T12:18:50Z",
+  "title": "Design System: Prep Vibe",
+  "extensions": {
+    "colorMeta": {
+      "desktop": {
+        "role": "neutral",
+        "displayName": "Station Dark Desktop",
+        "tonalRamp": [
+          "oklch(15% 0.002 297.1)",
+          "oklch(26% 0.004 297.1)",
+          "oklch(37% 0.007 297.1)",
+          "oklch(48% 0.008 297.1)",
+          "oklch(60% 0.008 297.1)",
+          "oklch(72% 0.006 297.1)",
+          "oklch(84% 0.004 297.1)",
+          "oklch(95% 0.002 297.1)"
+        ]
+      },
+      "chrome": {
+        "role": "neutral",
+        "displayName": "Station Dark Window chrome",
+        "tonalRamp": [
+          "oklch(15% 0.003 294.8)",
+          "oklch(26% 0.005 294.8)",
+          "oklch(37% 0.008 294.8)",
+          "oklch(48% 0.009 294.8)",
+          "oklch(60% 0.009 294.8)",
+          "oklch(72% 0.007 294.8)",
+          "oklch(84% 0.004 294.8)",
+          "oklch(95% 0.002 294.8)"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Station Dark Notes rail",
+        "tonalRamp": [
+          "oklch(15% 0.003 293.1)",
+          "oklch(26% 0.006 293.1)",
+          "oklch(37% 0.009 293.1)",
+          "oklch(48% 0.011 293.1)",
+          "oklch(60% 0.011 293.1)",
+          "oklch(72% 0.009 293.1)",
+          "oklch(84% 0.005 293.1)",
+          "oklch(95% 0.002 293.1)"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Station Dark Writing canvas",
+        "tonalRamp": [
+          "oklch(15% 0.003 293.3)",
+          "oklch(26% 0.006 293.3)",
+          "oklch(37% 0.009 293.3)",
+          "oklch(48% 0.011 293.3)",
+          "oklch(60% 0.011 293.3)",
+          "oklch(72% 0.009 293.3)",
+          "oklch(84% 0.005 293.3)",
+          "oklch(95% 0.002 293.3)"
+        ]
+      },
+      "elevated": {
+        "role": "neutral",
+        "displayName": "Station Dark Elevated surface",
+        "tonalRamp": [
+          "oklch(15% 0.004 296.9)",
+          "oklch(26% 0.008 296.9)",
+          "oklch(37% 0.012 296.9)",
+          "oklch(48% 0.014 296.9)",
+          "oklch(60% 0.014 296.9)",
+          "oklch(72% 0.011 296.9)",
+          "oklch(84% 0.006 296.9)",
+          "oklch(95% 0.003 296.9)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Station Dark Main text",
+        "tonalRamp": [
+          "oklch(15% 0.002 308.4)",
+          "oklch(26% 0.003 308.4)",
+          "oklch(37% 0.005 308.4)",
+          "oklch(48% 0.006 308.4)",
+          "oklch(60% 0.006 308.4)",
+          "oklch(72% 0.004 308.4)",
+          "oklch(84% 0.003 308.4)",
+          "oklch(95% 0.001 308.4)"
+        ]
+      },
+      "secondary": {
+        "role": "neutral",
+        "displayName": "Station Dark Secondary text",
+        "tonalRamp": [
+          "oklch(15% 0.004 312.2)",
+          "oklch(26% 0.008 312.2)",
+          "oklch(37% 0.013 312.2)",
+          "oklch(48% 0.015 312.2)",
+          "oklch(60% 0.015 312.2)",
+          "oklch(72% 0.012 312.2)",
+          "oklch(84% 0.007 312.2)",
+          "oklch(95% 0.003 312.2)"
+        ]
+      },
+      "divider": {
+        "role": "neutral",
+        "displayName": "Station Dark Divider",
+        "tonalRamp": [
+          "oklch(15% 0.005 303.7)",
+          "oklch(26% 0.009 303.7)",
+          "oklch(37% 0.014 303.7)",
+          "oklch(48% 0.017 303.7)",
+          "oklch(60% 0.017 303.7)",
+          "oklch(72% 0.013 303.7)",
+          "oklch(84% 0.008 303.7)",
+          "oklch(95% 0.003 303.7)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Station Dark Hover fill",
+        "tonalRamp": [
+          "oklch(15% 0.004 298.6)",
+          "oklch(26% 0.007 298.6)",
+          "oklch(37% 0.011 298.6)",
+          "oklch(48% 0.013 298.6)",
+          "oklch(60% 0.013 298.6)",
+          "oklch(72% 0.010 298.6)",
+          "oklch(84% 0.006 298.6)",
+          "oklch(95% 0.002 298.6)"
+        ]
+      },
+      "selection": {
+        "role": "neutral",
+        "displayName": "Station Dark Selection fill",
+        "tonalRamp": [
+          "oklch(15% 0.009 302.5)",
+          "oklch(26% 0.017 302.5)",
+          "oklch(37% 0.026 302.5)",
+          "oklch(48% 0.031 302.5)",
+          "oklch(60% 0.031 302.5)",
+          "oklch(72% 0.025 302.5)",
+          "oklch(84% 0.014 302.5)",
+          "oklch(95% 0.006 302.5)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Station Dark Faint Violet",
+        "tonalRamp": [
+          "oklch(15% 0.014 305.9)",
+          "oklch(26% 0.026 305.9)",
+          "oklch(37% 0.040 305.9)",
+          "oklch(48% 0.047 305.9)",
+          "oklch(60% 0.047 305.9)",
+          "oklch(72% 0.037 305.9)",
+          "oklch(84% 0.021 305.9)",
+          "oklch(95% 0.009 305.9)"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Station Dark Faint Violet focus",
+        "tonalRamp": [
+          "oklch(15% 0.015 306.0)",
+          "oklch(26% 0.027 306.0)",
+          "oklch(37% 0.042 306.0)",
+          "oklch(48% 0.050 306.0)",
+          "oklch(60% 0.050 306.0)",
+          "oklch(72% 0.039 306.0)",
+          "oklch(84% 0.022 306.0)",
+          "oklch(95% 0.010 306.0)"
+        ]
+      },
+      "danger": {
+        "role": "neutral",
+        "displayName": "Station Dark Error text",
+        "tonalRamp": [
+          "oklch(15% 0.023 35.6)",
+          "oklch(26% 0.042 35.6)",
+          "oklch(37% 0.065 35.6)",
+          "oklch(48% 0.077 35.6)",
+          "oklch(60% 0.077 35.6)",
+          "oklch(72% 0.061 35.6)",
+          "oklch(84% 0.035 35.6)",
+          "oklch(95% 0.015 35.6)"
+        ]
+      },
+      "warning": {
+        "role": "neutral",
+        "displayName": "Station Dark Warning text",
+        "tonalRamp": [
+          "oklch(15% 0.028 78.8)",
+          "oklch(26% 0.051 78.8)",
+          "oklch(37% 0.079 78.8)",
+          "oklch(48% 0.093 78.8)",
+          "oklch(60% 0.093 78.8)",
+          "oklch(72% 0.075 78.8)",
+          "oklch(84% 0.042 78.8)",
+          "oklch(95% 0.019 78.8)"
+        ]
+      },
+      "warning-surface": {
+        "role": "neutral",
+        "displayName": "Station Dark Warning surface",
+        "tonalRamp": [
+          "oklch(15% 0.006 48.0)",
+          "oklch(26% 0.011 48.0)",
+          "oklch(37% 0.018 48.0)",
+          "oklch(48% 0.021 48.0)",
+          "oklch(60% 0.021 48.0)",
+          "oklch(72% 0.017 48.0)",
+          "oklch(84% 0.009 48.0)",
+          "oklch(95% 0.004 48.0)"
+        ]
+      },
+      "primary-ink": {
+        "role": "neutral",
+        "displayName": "Station Dark Primary action text",
+        "tonalRamp": [
+          "oklch(15% 0.002 297.1)",
+          "oklch(26% 0.004 297.1)",
+          "oklch(37% 0.007 297.1)",
+          "oklch(48% 0.008 297.1)",
+          "oklch(60% 0.008 297.1)",
+          "oklch(72% 0.006 297.1)",
+          "oklch(84% 0.004 297.1)",
+          "oklch(95% 0.002 297.1)"
+        ]
+      },
+      "day-desktop": {
+        "role": "neutral",
+        "displayName": "Daylight Desktop",
+        "tonalRamp": [
+          "oklch(15% 0.003 308.3)",
+          "oklch(26% 0.006 308.3)",
+          "oklch(37% 0.010 308.3)",
+          "oklch(48% 0.011 308.3)",
+          "oklch(60% 0.011 308.3)",
+          "oklch(72% 0.009 308.3)",
+          "oklch(84% 0.005 308.3)",
+          "oklch(95% 0.002 308.3)"
+        ]
+      },
+      "day-chrome": {
+        "role": "neutral",
+        "displayName": "Daylight Window chrome",
+        "tonalRamp": [
+          "oklch(15% 0.001 325.6)",
+          "oklch(26% 0.003 325.6)",
+          "oklch(37% 0.004 325.6)",
+          "oklch(48% 0.005 325.6)",
+          "oklch(60% 0.005 325.6)",
+          "oklch(72% 0.004 325.6)",
+          "oklch(84% 0.002 325.6)",
+          "oklch(95% 0.001 325.6)"
+        ]
+      },
+      "day-rail": {
+        "role": "neutral",
+        "displayName": "Daylight Notes rail",
+        "tonalRamp": [
+          "oklch(15% 0.002 312.3)",
+          "oklch(26% 0.004 312.3)",
+          "oklch(37% 0.006 312.3)",
+          "oklch(48% 0.007 312.3)",
+          "oklch(60% 0.007 312.3)",
+          "oklch(72% 0.006 312.3)",
+          "oklch(84% 0.003 312.3)",
+          "oklch(95% 0.001 312.3)"
+        ]
+      },
+      "day-canvas": {
+        "role": "neutral",
+        "displayName": "Daylight Writing canvas",
+        "tonalRamp": [
+          "oklch(15% 0.001 314.8)",
+          "oklch(26% 0.002 314.8)",
+          "oklch(37% 0.004 314.8)",
+          "oklch(48% 0.004 314.8)",
+          "oklch(60% 0.004 314.8)",
+          "oklch(72% 0.003 314.8)",
+          "oklch(84% 0.002 314.8)",
+          "oklch(95% 0.001 314.8)"
+        ]
+      },
+      "day-elevated": {
+        "role": "neutral",
+        "displayName": "Daylight Elevated surface",
+        "tonalRamp": [
+          "oklch(15% 0.001 325.6)",
+          "oklch(26% 0.002 325.6)",
+          "oklch(37% 0.003 325.6)",
+          "oklch(48% 0.003 325.6)",
+          "oklch(60% 0.003 325.6)",
+          "oklch(72% 0.003 325.6)",
+          "oklch(84% 0.001 325.6)",
+          "oklch(95% 0.001 325.6)"
+        ]
+      },
+      "day-ink": {
+        "role": "neutral",
+        "displayName": "Daylight Main text",
+        "tonalRamp": [
+          "oklch(15% 0.005 305.4)",
+          "oklch(26% 0.009 305.4)",
+          "oklch(37% 0.014 305.4)",
+          "oklch(48% 0.017 305.4)",
+          "oklch(60% 0.017 305.4)",
+          "oklch(72% 0.013 305.4)",
+          "oklch(84% 0.008 305.4)",
+          "oklch(95% 0.003 305.4)"
+        ]
+      },
+      "day-secondary": {
+        "role": "neutral",
+        "displayName": "Daylight Secondary text",
+        "tonalRamp": [
+          "oklch(15% 0.008 306.5)",
+          "oklch(26% 0.015 306.5)",
+          "oklch(37% 0.023 306.5)",
+          "oklch(48% 0.028 306.5)",
+          "oklch(60% 0.028 306.5)",
+          "oklch(72% 0.022 306.5)",
+          "oklch(84% 0.013 306.5)",
+          "oklch(95% 0.005 306.5)"
+        ]
+      },
+      "day-divider": {
+        "role": "neutral",
+        "displayName": "Daylight Divider",
+        "tonalRamp": [
+          "oklch(15% 0.007 308.1)",
+          "oklch(26% 0.013 308.1)",
+          "oklch(37% 0.020 308.1)",
+          "oklch(48% 0.024 308.1)",
+          "oklch(60% 0.024 308.1)",
+          "oklch(72% 0.019 308.1)",
+          "oklch(84% 0.011 308.1)",
+          "oklch(95% 0.005 308.1)"
+        ]
+      },
+      "day-hover": {
+        "role": "neutral",
+        "displayName": "Daylight Hover fill",
+        "tonalRamp": [
+          "oklch(15% 0.002 308.4)",
+          "oklch(26% 0.005 308.4)",
+          "oklch(37% 0.007 308.4)",
+          "oklch(48% 0.008 308.4)",
+          "oklch(60% 0.008 308.4)",
+          "oklch(72% 0.007 308.4)",
+          "oklch(84% 0.004 308.4)",
+          "oklch(95% 0.002 308.4)"
+        ]
+      },
+      "day-selection": {
+        "role": "neutral",
+        "displayName": "Daylight Selection fill",
+        "tonalRamp": [
+          "oklch(15% 0.006 309.5)",
+          "oklch(26% 0.012 309.5)",
+          "oklch(37% 0.018 309.5)",
+          "oklch(48% 0.021 309.5)",
+          "oklch(60% 0.021 309.5)",
+          "oklch(72% 0.017 309.5)",
+          "oklch(84% 0.010 309.5)",
+          "oklch(95% 0.004 309.5)"
+        ]
+      },
+      "day-accent": {
+        "role": "primary",
+        "displayName": "Daylight Faint Violet",
+        "tonalRamp": [
+          "oklch(15% 0.019 308.6)",
+          "oklch(26% 0.035 308.6)",
+          "oklch(37% 0.055 308.6)",
+          "oklch(48% 0.064 308.6)",
+          "oklch(60% 0.064 308.6)",
+          "oklch(72% 0.051 308.6)",
+          "oklch(84% 0.029 308.6)",
+          "oklch(95% 0.013 308.6)"
+        ]
+      },
+      "day-focus": {
+        "role": "primary",
+        "displayName": "Daylight Faint Violet focus",
+        "tonalRamp": [
+          "oklch(15% 0.024 307.5)",
+          "oklch(26% 0.044 307.5)",
+          "oklch(37% 0.068 307.5)",
+          "oklch(48% 0.080 307.5)",
+          "oklch(60% 0.080 307.5)",
+          "oklch(72% 0.064 307.5)",
+          "oklch(84% 0.036 307.5)",
+          "oklch(95% 0.016 307.5)"
+        ]
+      },
+      "day-danger": {
+        "role": "neutral",
+        "displayName": "Daylight Error text",
+        "tonalRamp": [
+          "oklch(15% 0.037 32.5)",
+          "oklch(26% 0.069 32.5)",
+          "oklch(37% 0.107 32.5)",
+          "oklch(48% 0.127 32.5)",
+          "oklch(60% 0.127 32.5)",
+          "oklch(72% 0.101 32.5)",
+          "oklch(84% 0.058 32.5)",
+          "oklch(95% 0.025 32.5)"
+        ]
+      },
+      "day-warning": {
+        "role": "neutral",
+        "displayName": "Daylight Warning text",
+        "tonalRamp": [
+          "oklch(15% 0.024 64.8)",
+          "oklch(26% 0.045 64.8)",
+          "oklch(37% 0.070 64.8)",
+          "oklch(48% 0.082 64.8)",
+          "oklch(60% 0.082 64.8)",
+          "oklch(72% 0.065 64.8)",
+          "oklch(84% 0.037 64.8)",
+          "oklch(95% 0.016 64.8)"
+        ]
+      },
+      "day-warning-surface": {
+        "role": "neutral",
+        "displayName": "Daylight Warning surface",
+        "tonalRamp": [
+          "oklch(15% 0.010 78.7)",
+          "oklch(26% 0.019 78.7)",
+          "oklch(37% 0.029 78.7)",
+          "oklch(48% 0.034 78.7)",
+          "oklch(60% 0.034 78.7)",
+          "oklch(72% 0.027 78.7)",
+          "oklch(84% 0.015 78.7)",
+          "oklch(95% 0.007 78.7)"
+        ]
+      },
+      "day-primary-ink": {
+        "role": "neutral",
+        "displayName": "Daylight Primary action text",
+        "tonalRamp": [
+          "oklch(15% 0.000 0.0)",
+          "oklch(26% 0.000 0.0)",
+          "oklch(37% 0.000 0.0)",
+          "oklch(48% 0.000 0.0)",
+          "oklch(60% 0.000 0.0)",
+          "oklch(72% 0.000 0.0)",
+          "oklch(84% 0.000 0.0)",
+          "oklch(95% 0.000 0.0)"
+        ]
+      },
+      "amber-accent": {
+        "role": "secondary",
+        "displayName": "Station Dark Amber",
+        "tonalRamp": [
+          "oklch(15% 0.025 80.7)",
+          "oklch(26% 0.046 80.7)",
+          "oklch(37% 0.071 80.7)",
+          "oklch(48% 0.084 80.7)",
+          "oklch(60% 0.084 80.7)",
+          "oklch(72% 0.066 80.7)",
+          "oklch(84% 0.038 80.7)",
+          "oklch(95% 0.016 80.7)"
+        ]
+      },
+      "amber-focus": {
+        "role": "secondary",
+        "displayName": "Station Dark Amber focus",
+        "tonalRamp": [
+          "oklch(15% 0.030 78.8)",
+          "oklch(26% 0.055 78.8)",
+          "oklch(37% 0.086 78.8)",
+          "oklch(48% 0.101 78.8)",
+          "oklch(60% 0.101 78.8)",
+          "oklch(72% 0.080 78.8)",
+          "oklch(84% 0.046 78.8)",
+          "oklch(95% 0.020 78.8)"
+        ]
+      },
+      "day-amber-accent": {
+        "role": "secondary",
+        "displayName": "Daylight Amber",
+        "tonalRamp": [
+          "oklch(15% 0.025 62.7)",
+          "oklch(26% 0.046 62.7)",
+          "oklch(37% 0.071 62.7)",
+          "oklch(48% 0.084 62.7)",
+          "oklch(60% 0.084 62.7)",
+          "oklch(72% 0.066 62.7)",
+          "oklch(84% 0.038 62.7)",
+          "oklch(95% 0.016 62.7)"
+        ]
+      },
+      "day-amber-focus": {
+        "role": "secondary",
+        "displayName": "Daylight Amber focus",
+        "tonalRamp": [
+          "oklch(15% 0.026 63.8)",
+          "oklch(26% 0.048 63.8)",
+          "oklch(37% 0.075 63.8)",
+          "oklch(48% 0.089 63.8)",
+          "oklch(60% 0.089 63.8)",
+          "oklch(72% 0.070 63.8)",
+          "oklch(84% 0.040 63.8)",
+          "oklch(95% 0.017 63.8)"
+        ]
+      },
+      "shortcut-idle": {
+        "role": "neutral",
+        "displayName": "Station Dark Muted Shortcut"
+      },
+      "day-shortcut-idle": {
+        "role": "neutral",
+        "displayName": "Daylight Muted Shortcut"
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Note title",
+        "purpose": "Title of the active note."
+      },
+      "title-compact": {
+        "displayName": "Compact note title",
+        "purpose": "Title size in the narrow review window."
+      },
+      "section": {
+        "displayName": "Section heading",
+        "purpose": "Main sections in formatted notes."
+      },
+      "subsection": {
+        "displayName": "Subsection heading",
+        "purpose": "Subordinate sections in formatted notes."
+      },
+      "sheet-title": {
+        "displayName": "Sheet title",
+        "purpose": "Heading in a dialog or document sheet."
+      },
+      "body": {
+        "displayName": "Charter prose",
+        "purpose": "Default face and size for formatted prose."
+      },
+      "body-large": {
+        "displayName": "Large prose",
+        "purpose": "Optional size for reading across the table."
+      },
+      "body-system": {
+        "displayName": "System sans prose",
+        "purpose": "Alternative native system face for formatted prose."
+      },
+      "chrome": {
+        "displayName": "System chrome",
+        "purpose": "Menus, controls, result rows, and note navigation."
+      },
+      "label": {
+        "displayName": "Compact label",
+        "purpose": "Contextual hint, path, and supporting UI text."
+      },
+      "shortcut-key": {
+        "displayName": "Shortcut key",
+        "purpose": "Semibold key glyph with the same hover treatment as its label."
+      },
+      "source": {
+        "displayName": "Markdown source",
+        "purpose": "Monospace editing view."
+      },
+      "inline-code": {
+        "displayName": "Inline code",
+        "purpose": "Monospace code within formatted prose."
+      }
+    },
+    "shadows": [
+      {
+        "name": "station-dark-elevation",
+        "value": "0 10px 24px -8px rgb(0 0 0 / 55%)",
+        "purpose": "Ambient separation on elevated Station Dark surfaces."
+      },
+      {
+        "name": "daylight-elevation",
+        "value": "0 10px 24px -8px rgb(23 40 51 / 29%)",
+        "purpose": "Ambient separation on elevated Daylight surfaces."
+      },
+      {
+        "name": "active-picker-option",
+        "value": "inset 0 0 0 1px var(--focus)",
+        "purpose": "Draw the active result outline inside the row."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "medium",
+        "value": "1200px"
+      },
+      {
+        "name": "compact",
+        "value": "840px"
+      },
+      {
+        "name": "narrow",
+        "value": "520px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "primary-button",
+      "description": "Use the campaign accent for a clear primary action.",
+      "html": "<button class=\"ds-primary\" type=\"button\">Apply</button>",
+      "css": ".ds-primary { color: var(--primary-ink, #141317); background: var(--accent, #c6b7d8); border: 1px solid transparent; border-radius: 5px; padding: 6px 11px; font: 650 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); cursor: pointer; }\n.ds-primary:hover { filter: brightness(1.13); }\n.ds-primary:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
+    },
+    {
+      "name": "Outlined action",
+      "kind": "button",
+      "refersTo": "secondary-button",
+      "description": "Use the outlined treatment for a peer or recovery action.",
+      "html": "<button class=\"ds-secondary\" type=\"button\">Retry Save</button>",
+      "css": ".ds-secondary { color: var(--ink, #efedf1); background: transparent; border: 1px solid var(--divider, #49454f); border-radius: 5px; padding: 6px 11px; font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); cursor: pointer; }\n.ds-secondary:hover { background: var(--hover, #2b2930); }\n.ds-secondary:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
+    },
+    {
+      "name": "Lookup field",
+      "kind": "input",
+      "refersTo": "lookup-field",
+      "description": "Place a full-width search field inside the lookup panel.",
+      "html": "<div class=\"ds-lookup-surface\"><input class=\"ds-lookup-input\" aria-label=\"Search notes by title or path\" placeholder=\"Find a note by title or path…\"></div>",
+      "css": ".ds-lookup-surface { background: var(--elevated, #2d2b33); border-radius: 12px; padding: 6px; }\n.ds-lookup-input { box-sizing: border-box; width: 100%; height: 30px; padding: 5px 8px; border: 1px solid var(--divider, #49454f); border-radius: 5px; color: var(--ink, #efedf1); background: var(--canvas, #242329); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-lookup-input::placeholder { color: var(--secondary, #b5afb9); }\n.ds-lookup-input:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
+    },
+    {
+      "name": "Notes rail",
+      "kind": "nav",
+      "refersTo": "notes-rail",
+      "description": "An inline note search above collapsible folder groups.",
+      "html": "<nav class=\"ds-notes\" aria-label=\"Campaign notes\"><input type=\"search\" class=\"ds-rail-query\" aria-label=\"Search campaign notes\" placeholder=\"Search notes…\"><details open><summary class=\"ds-folder\">Sessions</summary><button class=\"ds-note-row\" type=\"button\" aria-current=\"page\"><span class=\"ds-note-icon\" aria-hidden=\"true\"></span><span class=\"ds-note-label\">Signal at Glass Station</span></button></details><details open><summary class=\"ds-folder\">Notes</summary><button class=\"ds-note-row\" type=\"button\"><span class=\"ds-note-icon\" aria-hidden=\"true\"></span><span class=\"ds-note-label\">Departure Log</span></button></details></nav>",
+      "css": ".ds-notes { box-sizing: border-box; width: min(224px, 100%); padding: 68px 12px 44px; background: var(--rail, #1e1d23); color: var(--ink, #efedf1); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-rail-query { box-sizing: border-box; width: 100%; min-height: 30px; margin-bottom: 16px; padding: 4px 8px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--ink, #efedf1) 6%, var(--rail, #1e1d23)); color: var(--ink, #efedf1); font: inherit; }\n.ds-rail-query::placeholder { color: var(--secondary, #b5afb9); }\n.ds-rail-query:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 1px; }\n.ds-folder { padding: 5px 8px; color: var(--secondary, #b5afb9); cursor: pointer; font-weight: 600; border-radius: 5px; }\n.ds-note-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 5px 7px 5px 21px; border: 0; border-radius: 5px; color: inherit; background: transparent; font: inherit; text-align: left; cursor: pointer; }\n.ds-note-icon { flex: 0 0 9px; height: 12px; border: 1px solid currentColor; border-radius: 2px; opacity: .7; box-sizing: border-box; }\n.ds-note-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }\n.ds-folder:hover, .ds-note-row:hover { background: var(--hover, #2b2930); }\n.ds-note-row[aria-current=\"page\"] { color: var(--ink, #efedf1); background: var(--selection, #3c3547); font-weight: 580; }\n.ds-folder:focus-visible, .ds-note-row:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
+    },
+    {
+      "name": "Caret link picker",
+      "kind": "custom",
+      "refersTo": "link-picker",
+      "description": "Show the active option and disambiguating paths within the anchored list.",
+      "html": "<div class=\"ds-picker\" role=\"listbox\" aria-label=\"Link a note\" tabindex=\"0\"><div class=\"ds-option\" role=\"option\" aria-selected=\"true\"><strong>The Relay Gallery</strong><small>Rooms</small></div><div class=\"ds-option\" role=\"option\" aria-selected=\"false\"><strong>Relay Custodian</strong><small>NPCs</small></div></div>",
+      "css": ".ds-picker { box-sizing: border-box; width: min(364px, 100%); max-height: 260px; overflow: auto; padding: 12px; border-radius: 8px; color: var(--ink, #efedf1); background: var(--elevated, #2d2b33); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); box-shadow: var(--shadow, 0 10px 24px -8px rgb(0 0 0 / 55%)); }\n.ds-picker:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }\n.ds-option { box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 35px; padding: 6px 8px; border-radius: 6px; cursor: default; overflow: hidden; }\n.ds-option strong { font-weight: 600; overflow-wrap: anywhere; }\n.ds-option small { overflow: hidden; color: var(--secondary, #b5afb9); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }\n.ds-option:hover { background: var(--hover, #2b2930); }\n.ds-option[aria-selected=\"true\"] { background: var(--selection, #3c3547); box-shadow: inset 0 0 0 1px var(--focus, #d2c2e5); }"
+    },
+    {
+      "name": "Linked note preview",
+      "kind": "card",
+      "refersTo": "link-preview",
+      "description": "Show the title, type, and brief excerpt from the linked note.",
+      "html": "<aside class=\"ds-preview\" aria-label=\"Linked note preview\"><h2 class=\"ds-preview-title\">The Relay Gallery</h2><p class=\"ds-preview-type\">Location</p><p class=\"ds-preview-excerpt\">Static rises from the observation rail.</p></aside>",
+      "css": ".ds-preview { box-sizing: border-box; width: min(364px, 100%); padding: 12px; border-radius: 8px; color: var(--ink, #efedf1); background: var(--elevated, #2d2b33); font: 13px/1.45 var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); box-shadow: var(--shadow, 0 10px 24px -8px rgb(0 0 0 / 55%)); }\n.ds-preview-title { margin: 0 0 4px; font-size: 15px; overflow-wrap: anywhere; }\n.ds-preview-type, .ds-preview-excerpt { margin: 6px 0 0; overflow-wrap: anywhere; }\n.ds-preview-type { color: var(--secondary, #b5afb9); font-size: 11px; }\n.ds-preview-excerpt { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }"
+    },
+    {
+      "name": "Contextual shortcut footer",
+      "kind": "custom",
+      "refersTo": "shortcut-footer",
+      "description": "Muted corner hints at the bottom right that brighten on hover.",
+      "html": "<footer class=\"ds-shortcuts\" aria-label=\"Available keyboard commands\"><span><kbd>@</kbd>Link Note</span><span><kbd>⌘⇧K</kbd>Lookup</span><span><kbd>⌘⇧M</kbd>Markdown</span></footer>",
+      "css": ".ds-shortcuts { box-sizing: border-box; display: flex; align-items: center; gap: 16px; min-height: 24px; padding: 2px 0; justify-content: flex-end; overflow: hidden; color: var(--shortcut-idle, #949297); background: transparent; transition: color 140ms ease-out; font: 11px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-shortcuts:hover { color: var(--ink, #efedf1); }\n@media (prefers-reduced-motion: reduce) { .ds-shortcuts { transition: none; } }\n.ds-shortcuts span { flex: none; white-space: nowrap; }\n.ds-shortcuts kbd { color: inherit; margin-right: 6px; font: 600 11px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }"
+    },
+    {
+      "name": "Document conflict sheet",
+      "kind": "custom",
+      "refersTo": "document-sheet",
+      "description": "Attach the conflict to the document and give both versions equal weight.",
+      "html": "<section class=\"ds-conflict\" aria-labelledby=\"ds-conflict-title\"><h2 id=\"ds-conflict-title\" class=\"ds-conflict-title\">This note changed outside Prep Vibe</h2><p class=\"ds-conflict-path\">Sessions/Signal at Glass Station.md</p><div class=\"ds-versions\"><div><strong>External change</strong>Verify the timestamp.</div><div><strong>Prep Vibe change</strong>Ask who heard the signal.</div></div><div class=\"ds-conflict-actions\"><button type=\"button\">Keep External Change</button><button type=\"button\">Keep Prep Vibe Change</button></div></section>",
+      "css": ".ds-conflict { box-sizing: border-box; width: min(648px, 100%); margin: 0 auto; padding: 24px; border-radius: 0 0 10px 10px; background: var(--elevated, #2d2b33); color: var(--ink, #efedf1); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); box-shadow: var(--shadow, 0 10px 24px -8px rgb(0 0 0 / 55%)); }\n.ds-conflict-title { margin: 0 0 8px; font: 600 20px/1.28 var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-conflict-path { margin: 0 0 12px; color: var(--secondary, #b5afb9); line-height: 1.45; overflow-wrap: anywhere; }\n.ds-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }\n.ds-versions > div { padding: 0; line-height: 1.45; overflow-wrap: anywhere; }\n.ds-versions strong { display: block; margin-bottom: 5px; }\n.ds-conflict-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 24px; }\n.ds-conflict-actions button { padding: 6px 11px; border: 1px solid var(--divider, #49454f); border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }\n.ds-conflict-actions button:hover { background: var(--hover, #2b2930); }\n.ds-conflict-actions button:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Industrial science fiction",
+    "overview": "Prep Vibe is a native Mac workspace for drafting and using linked campaign notes. Matte charcoal and faint violet give the writing window a quiet, continuous surface. The prose, caret, and active context lead the screen.\n\nThe GM approved the r4 editor composition, palette, and typography for milestone-one macOS implementation on December 2, 2026.",
+    "keyCharacteristics": [
+      "A continuous writing canvas with a compact notes rail",
+      "Campaign-specific palette, accent, prose face, and size",
+      "Context at the caret and keyboard hints at the window edge"
+    ],
+    "dos": [
+      "Do keep the writing canvas centered, with adjustable prose type and campaign-specific appearance.",
+      "Do use the accent for interaction and the shared elevated surface for contextual controls.",
+      "Do preserve the active note, selection, and scroll through appearance changes."
+    ],
+    "donts": [
+      "Don't use decorative interface motifs or borrowed franchise marks.",
+      "Don't add persistent action rows when menus, the contextual footer, and caret-level controls already expose the commands."
+    ]
+  }
+}

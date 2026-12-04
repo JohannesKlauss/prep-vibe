@@ -1,0 +1,53 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "tiny-text",
+        "value": "*",
+        "files": [
+          "docs/design/milestone-one/board/index.html"
+        ],
+        "createdAt": "2026-12-02T12:28:22.594Z",
+        "reason": "Review: the flagged 11px text is the secondary file path in the approved r4 title area. The rendered document prose is 18px."
+      },
+      {
+        "rule": "design-system-font",
+        "value": "sf pro text",
+        "files": [
+          "docs/design/milestone-one/board/index.html"
+        ],
+        "createdAt": "2026-12-02T12:28:22.613Z",
+        "reason": "Review: DESIGN.md specifies SF Pro for native controls. SF Pro Text is a named fallback in the r4 board's macOS system font stack."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "docs/design/milestone-one/board/index.html"
+        ],
+        "createdAt": "2026-12-02T12:28:22.629Z",
+        "reason": "Review: the detector reports 13px for all three roles. Computed r4 styles show a 36px document title and 18px section headings and prose."
+      },
+      {
+        "rule": "monotonous-spacing",
+        "value": "*",
+        "files": [
+          "docs/design/milestone-one/board/index.html"
+        ],
+        "createdAt": "2026-12-02T12:28:22.645Z",
+        "reason": "Review: rendered r4 uses 8px from heading to text, 12px between paragraphs, 24px before sections, and 40px above the document. Repeated 4px declarations describe compact chrome."
+      },
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "docs/design/milestone-one/board/index.html"
+        ],
+        "createdAt": "2026-12-02T12:28:22.660Z",
+        "reason": "Review: the polygon is the symmetric geometry of the settings gear icon in the r4 prototype."
+      }
+    ]
+  }
+}
