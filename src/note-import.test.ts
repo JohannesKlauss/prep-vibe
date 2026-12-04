@@ -1,4 +1,3 @@
-import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { expect, it } from "vitest";
 import { notePath, revision, workspaceHandle } from "./campaign-workspace";
@@ -24,37 +23,37 @@ it("preserves literal HTML and multiline Obsidian comments during preparation", 
     "",
   ].join("\n");
 
-  const { snapshot } = Result.unwrap(
-    prepareNote(
-      {
-        path,
-        revision: v.parse(revision, "a".repeat(64)),
-        markdownLf: original,
-        lineEndings: Array.from(original.matchAll(/\n/g), () => "lf"),
-      },
-      "obsidian",
-    ),
-  );
-
-  expect(snapshot.markdownLf).toContain("%%\nSecret **hidden**.\n\nLast line %%");
-  expect(snapshot.markdownLf).toContain("before <b>**literal**</b> after *visible*");
-  expect(snapshot.markdownLf).toContain("%% code %%");
-
-  const context = {
-    campaign: {
-      workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
-      notes: [],
+  const prepared = prepareNote(
+    {
+      path,
+      revision: v.parse(revision, "a".repeat(64)),
+      markdownLf: original,
+      lineEndings: Array.from(original.matchAll(/\n/g), () => "lf"),
     },
-    path,
-  };
-
-  const rendered = prepareReading(
-    snapshot.markdownLf,
-    projectPfm(snapshot.markdownLf, context),
-    context,
+    "obsidian",
   );
 
-  expect(rendered.kind).toBe("pfm");
-  expect(JSON.stringify(rendered)).not.toContain("Secret");
-  expect(JSON.stringify(rendered)).toContain("%% code %%");
+  expect(prepared).toBeSuccess(({ snapshot }) => {
+    expect(snapshot.markdownLf).toContain("%%\nSecret **hidden**.\n\nLast line %%");
+    expect(snapshot.markdownLf).toContain("before <b>**literal**</b> after *visible*");
+    expect(snapshot.markdownLf).toContain("%% code %%");
+
+    const context = {
+      campaign: {
+        workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+        notes: [],
+      },
+      path,
+    };
+
+    const rendered = prepareReading(
+      snapshot.markdownLf,
+      projectPfm(snapshot.markdownLf, context),
+      context,
+    );
+
+    expect(rendered.kind).toBe("pfm");
+    expect(JSON.stringify(rendered)).not.toContain("Secret");
+    expect(JSON.stringify(rendered)).toContain("%% code %%");
+  });
 });

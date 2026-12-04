@@ -29,6 +29,8 @@
     "valibot": "1.5.0"
   },
   "devDependencies": {
+    "@praha/byethrow-oxlint": "0.13.0",
+    "@praha/byethrow-testing": "0.13.0",
     "@storybook/addon-vitest": "10.6.9",
     "@storybook/svelte-vite": "10.6.9",
     "@sveltejs/vite-plugin-svelte": "7.3.2",
@@ -41,6 +43,9 @@
     "@wdio/mocha-framework": "9.31.9",
     "@wdio/spec-reporter": "9.31.2",
     "@wdio/tauri-service": "1.5.1",
+    "byenull-oxlint": "0.1.0",
+    "byenull-testing": "0.1.0",
+    "oxlint": "1.94.0",
     "playwright": "1.65.1",
     "storybook": "10.6.9",
     "svelte-check": "4.7.8",

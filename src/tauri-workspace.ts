@@ -107,7 +107,7 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
     command: string,
     value: T,
     args?: CommandArgs,
-  ): Promise<Result.Result<v.InferOutput<T>, WorkspaceError>> {
+  ): Result.ResultAsync<v.InferOutput<T>, WorkspaceError> {
     try {
       const reply = v.safeParse(replyEnvelope, await invokeCommand(command, args));
 
