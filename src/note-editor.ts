@@ -359,6 +359,7 @@ export function mountNoteEditor(
 
     const { head } = target.state.selection.main;
     const spans = readPfmProjection(target.state).inline;
+
     const link =
       spans.find(
         (span) => span.kind === "link" && span.range.fromUtf16 <= head && head < span.range.toUtf16,

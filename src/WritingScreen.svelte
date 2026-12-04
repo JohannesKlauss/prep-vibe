@@ -92,11 +92,13 @@
   let goState = $state.raw<EditorGoState>();
   const editors = new SvelteMap<EditingSession, NoteEditor>();
   const editor = $derived(session && editors.get(session));
+
   const editorSessions = $derived(
     [...new Set([session, returnSession?.session, restoringSession])].filter(
       (opened): opened is EditingSession => opened !== undefined,
     ),
   );
+
   let readingDocument = $state.raw<ReturnType<NoteEditor["readDocument"]>>();
   let formatChoice = $state<Snapshot>();
   let importError = $state("");
@@ -796,6 +798,7 @@
 
     going = true;
     noteRequest += 1;
+
     try {
       let outcome: Result.Result<void, NavigationError> | undefined;
 

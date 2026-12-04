@@ -32,15 +32,19 @@ enum GoCommand {
     Return,
 }
 
+fn emit_go_to_window(window: &WebviewWindow, command: GoCommand) -> tauri::Result<()> {
+    window.emit_to(
+        tauri::EventTarget::webview_window(window.label()),
+        GO_COMMAND,
+        command,
+    )
+}
+
 fn emit_go_command(app: &AppHandle, command: GoCommand) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("main")
         && window.is_focused()?
     {
-        app.emit_to(
-            tauri::EventTarget::webview_window(window.label()),
-            GO_COMMAND,
-            command,
-        )?;
+        emit_go_to_window(&window, command)?;
     }
 
     Ok(())
@@ -336,12 +340,12 @@ fn native_test_directory() -> Option<PathBuf> {
 
 #[cfg(feature = "native-test")]
 #[tauri::command]
-fn emit_test_go_command(app: AppHandle, command: GoCommand) -> Result<(), String> {
+fn emit_test_go_command(window: WebviewWindow, command: GoCommand) -> Result<(), String> {
     if native_test_directory().is_none() {
         return Err("Missing isolated native test workspace.".into());
     }
 
-    emit_go_command(&app, command).map_err(|error| error.to_string())
+    emit_go_to_window(&window, command).map_err(|error| error.to_string())
 }
 
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {

@@ -6,6 +6,7 @@ import * as v from "valibot";
 import type { EditStep, NotePath, WorkspaceError } from "./campaign-workspace";
 
 export const goCommand = v.picklist(["follow", "return"]);
+
 export type GoCommand = v.InferOutput<typeof goCommand>;
 
 export type SourceSelection = { anchor: number; head: number };
@@ -77,6 +78,7 @@ export function mapReturnPoint(
       })),
       sourceLength,
     );
+
     const nextAnchor = changes.mapPos(anchor, 1, MapMode.TrackDel);
     const nextHead = changes.mapPos(head, 1, MapMode.TrackDel);
     const nextLine = changes.mapPos(lineOffset, 1, MapMode.TrackDel);
