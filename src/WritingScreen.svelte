@@ -1106,12 +1106,6 @@
           </div>
         {/if}
       {/if}
-      {#if showGo && (goState?.target || returnSession)}
-        <footer aria-label="Go shortcuts">
-          {#if goState?.target}<span><kbd>{goModifier}↵</kbd> Follow</span>{/if}
-          {#if returnSession}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
-        </footer>
-      {/if}
     </main>
     {#if recoveryWarning}
       <div class="notices save-notice">
@@ -1132,6 +1126,12 @@
           >
         </div>
       </div>
+    {/if}
+    {#if showGo && (goState?.target || returnSession)}
+      <footer aria-label="Go shortcuts">
+        {#if goState?.target}<span><kbd>{goModifier}↵</kbd> Follow</span>{/if}
+        {#if returnSession}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
+      </footer>
     {/if}
   </div>
 </div>
@@ -1356,6 +1356,10 @@
 
   .save-notice {
     padding-block: 0 12px;
+  }
+
+  .save-notice:last-of-type {
+    padding-block-end: 32px;
   }
 
   .empty {
