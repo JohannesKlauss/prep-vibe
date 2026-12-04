@@ -2,10 +2,11 @@
   import { Result } from "@praha/byethrow";
   import { Option } from "byenull";
   import { onMount, tick } from "svelte";
+  import DraftDialogs from "./DraftDialogs.svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
   import type { EditorMenuAction } from "./editor-menu";
-  import { NoteDraft } from "./draft";
+  import { NoteDraft, type DraftStatus } from "./draft";
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";
   import {
@@ -14,6 +15,9 @@
     selectNote,
     type Campaign,
     type CampaignWorkspace,
+    type Conflict,
+    type ConflictChoice,
+    type DraftChanges,
     type EditStep,
     type NotePath,
     type WorkspaceError,
@@ -22,13 +26,18 @@
 
   type Subscribe = (openFolder: () => void) => Promise<() => void>;
 
+  type ConflictReview = { conflict: Conflict; origin: "live" | "recovered" } & (
+    | { kind: "ready"; error?: string }
+    | { kind: "choosing" }
+  );
+
   type Props = {
     workspace: CampaignWorkspace;
     subscribeToOpenFolder?: Subscribe;
     subscribeToToggleRail?: Subscribe;
     subscribeToClose?: Subscribe;
     subscribeToEditorMenu?: (run: (action: EditorMenuAction) => void) => Promise<() => void>;
-    requestExit?: () => Promise<void>;
+    requestExit?: (discard?: Pick<DraftChanges, "workspace" | "path">) => Promise<void>;
   };
 
   let {
@@ -54,9 +63,16 @@
   let importNotices = $state<readonly string[]>([]);
   let formatHeading = $state<HTMLHeadingElement>();
   let opening = $state(true);
-  let folderError = $state<WorkspaceError>();
-  let noteError = $state<WorkspaceError>();
-  let saveError = $state<WorkspaceError>();
+  let folderError = $state("");
+  let noteError = $state("");
+  let saveError = $state("");
+  let savingAgain = $state(false);
+  let review = $state<ConflictReview>();
+  let deferredConflict: Conflict | undefined;
+  let recoveryWarning = $state("");
+  const choosing = $derived(review?.kind === "choosing");
+  const choiceError = $derived(review?.kind === "ready" ? (review.error ?? "") : "");
+  let closeBlocked = $state(false);
   let blockedMessage = $state("");
   let changingCampaign = false;
   let closing = $state(false);
@@ -84,7 +100,9 @@
     importError = "";
     importNotices = [];
     draft = undefined;
-    noteError = undefined;
+    saveError = "";
+    recoveryWarning = "";
+    noteError = "";
     blockedMessage = "";
     railOpen = !compact;
   }
@@ -93,7 +111,7 @@
     const outcome = await restoreLastCampaign(workspace);
 
     if (Result.isFailure(outcome)) {
-      folderError = outcome.error;
+      folderError = errorMessage(outcome.error);
     } else if (Option.isSome(outcome.value)) {
       setCampaign(outcome.value.value);
     }
@@ -124,17 +142,193 @@
     return saved !== false;
   }
 
-  async function closeApp() {
-    if (opening || closing || !requestExit) {
+  function errorMessage(error: WorkspaceError) {
+    return error.kind === "conflict" ? "This note changed outside Prep Vibe." : error.message;
+  }
+
+  function showDeferredConflict() {
+    if (deferredConflict && !editor?.isComposing()) {
+      review = { kind: "ready", conflict: deferredConflict, origin: "live" };
+      deferredConflict = undefined;
+    }
+  }
+
+  function handleSaveStatus(status: DraftStatus) {
+    const error = status.kind === "failed" ? status.error : undefined;
+    deferredConflict = error?.kind === "conflict" ? error.conflict : undefined;
+    saveError = error && error.kind !== "conflict" ? error.message : "";
+
+    if (status.kind === "saved") {
+      recoveryWarning = status.recoveryWarning ?? "";
+    }
+
+    showDeferredConflict();
+  }
+
+  async function retrySave() {
+    if (!draft || savingAgain || closing || closeBlocked) {
+      return;
+    }
+
+    const currentDraft = draft;
+    const trigger = document.activeElement;
+    savingAgain = true;
+    await tick();
+    editor?.focus();
+
+    try {
+      await currentDraft.retry();
+      await tick();
+
+      if (
+        !review &&
+        !closeBlocked &&
+        draft === currentDraft &&
+        (document.activeElement === document.body || document.activeElement === trigger)
+      ) {
+        editor?.focus();
+      }
+    } finally {
+      savingAgain = false;
+    }
+  }
+
+  async function chooseConflict(choice: ConflictChoice) {
+    if (!campaign || !review || choosing || closing || closeBlocked) {
+      return;
+    }
+
+    const pending = review;
+    const { conflict, origin } = pending;
+    review = { kind: "choosing", conflict, origin };
+
+    try {
+      const previousRecovery = await draft?.finishRecovery();
+      const outcome = await workspace.applyConflictChoice(campaign.workspace, conflict.id, choice);
+
+      if (Result.isFailure(outcome)) {
+        const error = outcome.error;
+
+        if (error.kind === "unconfirmed") {
+          review = { kind: "ready", conflict, origin, error: error.message };
+
+          return;
+        }
+
+        const refreshed =
+          error.kind === "conflict" && error.conflict.path === conflict.path
+            ? error.conflict
+            : undefined;
+
+        const reason = refreshed
+          ? "The external version changed again. Review it before choosing."
+          : errorMessage(error);
+
+        const recovery =
+          origin === "recovered" || (previousRecovery && Result.isSuccess(previousRecovery))
+            ? previousRecovery
+            : await draft?.recover();
+
+        const recoveryMessage =
+          origin === "recovered" || (recovery && Result.isSuccess(recovery))
+            ? "A local recovery copy is available."
+            : "Prep Vibe couldn’t make a local recovery copy.";
+
+        review = {
+          kind: "ready",
+          conflict: refreshed ?? conflict,
+          origin,
+          error: `${reason} ${recoveryMessage}`,
+        };
+
+        return;
+      }
+
+      const resolution = outcome.value;
+      const accepted = resolution.snapshot;
+
+      if (accepted.path !== conflict.path) {
+        review = {
+          kind: "ready",
+          conflict,
+          origin,
+          error: "Prep Vibe couldn’t confirm the selected version.",
+        };
+
+        return;
+      }
+
+      if (resolution.choice === "prep-vibe" && origin === "live" && draft) {
+        draft.accept(accepted.revision);
+        readingDocument = undefined;
+      } else if (detectNoteFormat(accepted.markdownLf) === "marked-pfm") {
+        mountSnapshot(accepted, "pfm");
+      } else {
+        draft = undefined;
+        snapshot = undefined;
+        readingDocument = undefined;
+        importError = "";
+        formatChoice = accepted;
+      }
+
+      const acknowledged =
+        resolution.choice !== choice
+          ? resolution.choice === "prep-vibe"
+            ? "Prep Vibe already kept its version."
+            : "Prep Vibe already kept the external version."
+          : "";
+
+      recoveryWarning = [acknowledged, resolution.recoveryWarning].filter(Boolean).join(" ");
+      review = undefined;
+      blockedMessage = "";
+      await tick();
+
+      if (formatChoice) {
+        formatHeading?.focus();
+      } else {
+        editor?.focus();
+      }
+    } catch {
+      review = {
+        kind: "ready",
+        conflict,
+        origin,
+        error: "Prep Vibe couldn’t confirm the selected version. Try again.",
+      };
+    }
+  }
+
+  function keepEditing() {
+    closeBlocked = false;
+
+    if (!review) {
+      void tick().then(() => editor?.focus());
+      void draft?.flush();
+    }
+  }
+
+  async function closeApp(discard = false) {
+    if (opening || closing || choosing || !requestExit || (closeBlocked && !discard)) {
+      return;
+    }
+
+    if (!discard && editor?.isComposing()) {
+      blockedMessage = "Finish composing text before closing this note.";
+
       return;
     }
 
     closing = true;
+    exiting = true;
+    noteRequest += 1;
 
     try {
-      if (await flushBeforeLeaving()) {
-        exiting = true;
+      if (discard && campaign && snapshot) {
+        await requestExit({ workspace: campaign.workspace, path: snapshot.path });
+      } else if (discard || (await draft?.recoverBeforeClose()) !== "keep-open") {
         await requestExit();
+      } else {
+        closeBlocked = true;
       }
     } finally {
       exiting = false;
@@ -143,7 +337,7 @@
   }
 
   async function openFolder() {
-    if (opening || closing) {
+    if (opening || closing || review || closeBlocked) {
       return;
     }
 
@@ -167,7 +361,7 @@
     opening = false;
 
     if (Result.isFailure(outcome)) {
-      folderError = outcome.error;
+      folderError = errorMessage(outcome.error);
 
       if (overlayVisible) {
         closeRail();
@@ -175,7 +369,7 @@
         return;
       }
     } else if (Option.isSome(outcome.value)) {
-      folderError = undefined;
+      folderError = "";
       setCampaign(outcome.value.value);
       await tick();
       documentPane.focus();
@@ -208,9 +402,7 @@
       campaign.workspace,
       opened.path,
       opened.revision,
-      (error) => {
-        saveError = error;
-      },
+      handleSaveStatus,
       prepared.value.preparation,
     );
     snapshot = prepared.value.snapshot;
@@ -218,6 +410,7 @@
     formatChoice = undefined;
     importError = "";
     importNotices = prepared.value.notices;
+    recoveryWarning = "";
 
     return true;
   }
@@ -248,7 +441,7 @@
   }
 
   async function openNote(path: NotePath) {
-    if (!campaign || opening || closing) {
+    if (!campaign || opening || closing || review || closeBlocked) {
       return;
     }
 
@@ -257,7 +450,7 @@
     const wasOverlay = overlayVisible;
 
     if (path === snapshot?.path) {
-      noteError = undefined;
+      noteError = "";
       formatChoice = undefined;
       importError = "";
       railOpen = wasOverlay ? false : railOpen;
@@ -274,7 +467,7 @@
     }
 
     if (Result.isFailure(outcome)) {
-      noteError = outcome.error;
+      noteError = errorMessage(outcome.error);
     } else {
       const saved = await flushBeforeLeaving();
 
@@ -283,14 +476,17 @@
       }
 
       if (saved) {
-        noteError = undefined;
+        noteError = "";
         blockedMessage = "";
         const opened = outcome.value;
 
-        if (detectNoteFormat(opened.markdownLf) === "marked-pfm") {
-          mountSnapshot(opened, "pfm");
+        if (opened.kind === "needs-review") {
+          formatChoice = undefined;
+          review = { kind: "ready", conflict: opened.conflict, origin: "recovered" };
+        } else if (detectNoteFormat(opened.snapshot.markdownLf) === "marked-pfm") {
+          mountSnapshot(opened.snapshot, "pfm");
         } else {
-          formatChoice = opened;
+          formatChoice = opened.snapshot;
           importError = "";
         }
       }
@@ -367,7 +563,7 @@
     const closeSubscription = subscribeToClose?.(() => void closeApp());
 
     const editorMenuSubscription = subscribeToEditorMenu?.((action) => {
-      if (!readingDocument && !formatChoice && !overlayVisible) {
+      if (!readingDocument && !formatChoice && !overlayVisible && !review && !closeBlocked) {
         editor?.runMenuAction(action);
       }
     });
@@ -411,7 +607,7 @@
         id={railId}
         hidden={!railOpen}
         notes={campaign.notes}
-        current={formatChoice?.path ?? snapshot?.path}
+        current={review?.conflict.path ?? formatChoice?.path ?? snapshot?.path}
         onSelect={openNote}
       />
     </div>
@@ -430,14 +626,14 @@
       <div class="notices">
         {#if folderError}
           <div class="notice">
-            <p role="alert">{folderError.message}</p>
+            <p role="alert">{folderError}</p>
             <button type="button" aria-disabled={opening} onclick={openFolder}
               >Choose Folder…</button
             >
           </div>
         {/if}
         {#if noteError}
-          <p class="notice" role="alert">{noteError.message}</p>
+          <p class="notice" role="alert">{noteError}</p>
         {/if}
         {#if blockedMessage}
           <p class="notice" role="status">{blockedMessage}</p>
@@ -449,7 +645,7 @@
         <div class="start">
           <h1>Prep Vibe</h1>
           {#if folderError}
-            <p role="alert">{folderError.message}</p>
+            <p role="alert">{folderError}</p>
           {/if}
           {#if opening}
             <p role="status">Opening campaign…</p>
@@ -510,7 +706,8 @@
                       blockedMessage =
                         "This edit would change hidden metadata. Edit that text in the Markdown file.";
                     }}
-                    canEdit={() => !changingCampaign && !exiting}
+                    onCompositionSettled={showDeferredConflict}
+                    canEdit={() => !changingCampaign && !exiting && !review && !closeBlocked}
                   />
                 {/key}
               </div>
@@ -530,13 +727,34 @@
         {/if}
       {/if}
     </main>
+    {#if recoveryWarning}
+      <div class="notices save-notice">
+        <p class="notice" role="status">{recoveryWarning}</p>
+      </div>
+    {/if}
     {#if saveError}
       <div class="notices save-notice">
-        <p class="notice" role="alert">{saveError.message}</p>
+        <div class="notice">
+          <p role="alert"><strong>Couldn’t save changes.</strong> {saveError}</p>
+          <button type="button" aria-disabled={savingAgain || closing} onclick={retrySave}
+            >Retry</button
+          >
+        </div>
       </div>
     {/if}
   </div>
 </div>
+
+<DraftDialogs
+  conflict={review?.conflict}
+  recovered={review?.origin === "recovered"}
+  {choiceError}
+  {choosing}
+  {closeBlocked}
+  onChoose={chooseConflict}
+  onKeepEditing={keepEditing}
+  onDiscard={() => closeApp(true)}
+/>
 
 <style>
   .window {

@@ -21,6 +21,20 @@ export const notePath = v.pipe(
 
 export const workspaceHandle = v.pipe(v.string(), v.uuid(), v.brand("WorkspaceHandle"));
 export const revision = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/), v.brand("Revision"));
+export const conflictId = v.pipe(v.string(), v.uuid());
+export const conflictChoice = v.picklist(["external", "prep-vibe"]);
+
+export const conflict = v.strictObject({
+  id: conflictId,
+  path: notePath,
+  externalMarkdown: v.string(),
+  draftMarkdown: v.string(),
+});
+
+export type Conflict = v.InferOutput<typeof conflict>;
+
+export type ConflictChoice = v.InferOutput<typeof conflictChoice>;
+
 export const lineEnding = v.picklist(["lf", "crlf", "cr"]);
 
 export type NotePath = v.InferOutput<typeof notePath>;
@@ -42,6 +56,10 @@ export type Snapshot = {
   lineEndings: readonly LineEnding[];
 };
 
+export type DraftOpen =
+  | { kind: "ready"; snapshot: Snapshot }
+  | { kind: "needs-review"; conflict: Conflict };
+
 export type RangeEdit = {
   fromUtf16: number;
   toUtf16: number;
@@ -58,18 +76,25 @@ export type DraftChanges = {
   steps: readonly EditStep[];
 };
 
-export type SaveReceipt = { revision: Revision };
+export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
 
-export type WorkspaceError = {
-  kind:
-    | "folder-unavailable"
-    | "note-unavailable"
-    | "invalid-request"
-    | "recovery-needed"
-    | "revision-mismatch"
-    | "write-failed";
-  message: string;
+export type ConflictResolution = {
+  choice: ConflictChoice;
+  snapshot: Snapshot;
+  recoveryWarning?: string;
 };
+
+export type RecoveryError =
+  | { kind: "invalid-request" | "recovery-needed" | "write-failed"; message: string }
+  | { kind: "conflict"; conflict: Conflict };
+
+export type ConflictChoiceError = RecoveryError | { kind: "unconfirmed"; message: string };
+
+export type WorkspaceError =
+  | RecoveryError
+  | { kind: "folder-unavailable" | "note-unavailable"; message: string };
+
+export type SaveOutcome = Result.Result<SaveReceipt, WorkspaceError>;
 
 export type NoteGroup = { label: string; notes: readonly NoteEntry[] };
 
@@ -79,6 +104,16 @@ export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
+  recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
+  applyConflictChoice(
+    workspace: WorkspaceHandle,
+    conflictId: string,
+    choice: ConflictChoice,
+  ): Result.ResultAsync<ConflictResolution, ConflictChoiceError>;
+  openDraft(
+    workspace: WorkspaceHandle,
+    path: NotePath,
+  ): Result.ResultAsync<DraftOpen, WorkspaceError>;
   readNote(
     workspace: WorkspaceHandle,
     path: NotePath,
@@ -97,7 +132,7 @@ export function selectNote(
   workspace: CampaignWorkspace,
   campaign: Campaign,
   path: NotePath,
-): Result.ResultAsync<Snapshot, WorkspaceError> {
+): Result.ResultAsync<DraftOpen, WorkspaceError> {
   if (!campaign.notes.some((note) => note.path === path)) {
     return Promise.resolve(
       Result.fail({
@@ -107,7 +142,7 @@ export function selectNote(
     );
   }
 
-  return workspace.readNote(campaign.workspace, path);
+  return workspace.openDraft(campaign.workspace, path);
 }
 
 const collator = new Intl.Collator("en", { numeric: true });

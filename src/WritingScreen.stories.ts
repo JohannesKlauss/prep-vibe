@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, waitFor } from "storybook/test";
+import { expect, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import { revision, type CampaignWorkspace } from "./campaign-workspace";
@@ -120,10 +120,10 @@ export const ReadErrorWhileScrolled: Story = {
   args: {
     workspace: {
       ...readableWorkspace,
-      async readNote(workspace, path) {
+      async openDraft(workspace, path) {
         return path === "Rooms/The Relay Gallery.md"
           ? Result.fail({ kind: "note-unavailable", message: noteUnavailable })
-          : readableWorkspace.readNote(workspace, path);
+          : readableWorkspace.openDraft(workspace, path);
       },
     } satisfies CampaignWorkspace,
   },
@@ -216,7 +216,32 @@ export const DraftAndReopen: Story = {
   },
 };
 
-export const UnsavedDraftAfterDiskChange: Story = {
+const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its recovery copy.";
+
+export const RecoveryWarningClearsAfterSave: Story = {
+  args: {
+    workspace: { ...glassStationWorkspace(), saveDraft: fn() },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    mocked(args.workspace.saveDraft)
+      .mockResolvedValueOnce(
+        Result.succeed({ revision: v.parse(revision, "a".repeat(64)), recoveryWarning }),
+      )
+      .mockResolvedValue(Result.succeed({ revision: v.parse(revision, "b".repeat(64)) }));
+
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+    await expect(await canvas.findByText(recoveryWarning)).toBeVisible();
+
+    await userEvent.keyboard("update ");
+    await waitFor(() => expect(canvas.queryByText(recoveryWarning)).toBeNull());
+  },
+};
+
+export const UnsavedDraftWhenRecoveryFails: Story = {
   args: {
     subscribeToClose: keyboardCommand("q"),
     requestExit: fn(async () => {}),
@@ -224,9 +249,12 @@ export const UnsavedDraftAfterDiskChange: Story = {
       ...glassStationWorkspace(),
       async saveDraft() {
         return Result.fail({
-          kind: "revision-mismatch",
-          message: "This note changed on disk. Your edits are still open.",
+          kind: "write-failed",
+          message: "Your edits are still open.",
         });
+      },
+      async recoverDraft() {
+        return Result.fail({ kind: "write-failed", message: "Couldn’t write a recovery copy." });
       },
     },
   },
@@ -238,13 +266,21 @@ export const UnsavedDraftAfterDiskChange: Story = {
     await userEvent.keyboard("Draft ");
 
     await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
-    await expect(await canvas.findByRole("alert")).toHaveTextContent("This note changed on disk");
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Couldn’t save changes");
     await expect(editor).toHaveTextContent("Draft Signal at Glass Station");
 
     editor.focus();
     await userEvent.keyboard("{Alt>}q{/Alt}");
+    const keepEditing = await canvas.findByRole("button", { name: "Keep Editing" });
+    await expect(keepEditing).toHaveFocus();
     await expect(args.requestExit).not.toHaveBeenCalled();
+    await userEvent.click(keepEditing);
+    await expect(editor).toHaveFocus();
     await expect(editor).toHaveTextContent("Draft Signal at Glass Station");
+
+    await userEvent.keyboard("{Alt>}q{/Alt}");
+    await userEvent.click(await canvas.findByRole("button", { name: "Discard Changes and Close" }));
+    await expect(args.requestExit).toHaveBeenCalled();
   },
 };
 
@@ -255,14 +291,17 @@ export const ComposedUnicode: Story = {
   args: {
     workspace: {
       ...compositionWorkspace,
-      async readNote(handle, path) {
+      async openDraft(handle, path) {
         const opened = await compositionWorkspace.readNote(handle, path);
 
         return Result.isSuccess(opened)
           ? Result.succeed({
-              ...opened.value,
-              markdownLf: testMarker + "# A😀B",
-              lineEndings: ["lf", "lf"],
+              kind: "ready",
+              snapshot: {
+                ...opened.value,
+                markdownLf: testMarker + "# A😀B",
+                lineEndings: ["lf", "lf"],
+              },
             })
           : opened;
       },
@@ -345,22 +384,23 @@ export const GeneratedLineEndings: Story = {
   args: {
     workspace: {
       ...endingWorkspace,
-      async readNote(handle, path) {
+      async openDraft(handle, path) {
         const opened = await endingWorkspace.readNote(handle, path);
 
         if (Result.isFailure(opened)) {
           return opened;
         }
 
-        return Result.succeed(
-          path.startsWith("Sessions/")
+        return Result.succeed({
+          kind: "ready",
+          snapshot: path.startsWith("Sessions/")
             ? {
                 ...opened.value,
                 markdownLf: testMarker + "Prior\nBeforeAfter!\nNext",
                 lineEndings: ["lf", "lf", "cr", "lf"],
               }
             : { ...opened.value, markdownLf: testMarker + "Unbroken", lineEndings: ["lf", "lf"] },
-        );
+        });
       },
       saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
     } satisfies CampaignWorkspace,

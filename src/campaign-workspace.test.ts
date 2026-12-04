@@ -37,13 +37,16 @@ describe("campaign workspace", () => {
 
     const workspace = createCampaignWorkspace(async (command, args) => {
       if (
-        command === "read_note" &&
+        (command === "read_note" || command === "open_draft") &&
         args &&
-        "workspace" in args &&
+        "path" in args &&
         args.workspace === workspaceId &&
-        args?.path === sessionPath
+        args.path === sessionPath
       ) {
-        return { status: "ok", value: snapshot };
+        return {
+          status: "ok",
+          value: command === "read_note" ? snapshot : { kind: "ready", snapshot },
+        };
       }
 
       if (command === "open_last") {
@@ -70,8 +73,11 @@ describe("campaign workspace", () => {
     expect(session).toBeDefined();
 
     if (session) {
-      expect(await selectNote(workspace, campaign, session.path)).toBeSuccess((value) => {
+      expect(await workspace.readNote(campaign.workspace, session.path)).toBeSuccess((value) => {
         expect(value).toEqual(snapshot);
+      });
+      expect(await selectNote(workspace, campaign, session.path)).toBeSuccess((value) => {
+        expect(value).toEqual({ kind: "ready", snapshot });
       });
     }
   });

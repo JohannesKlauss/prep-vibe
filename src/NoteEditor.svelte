@@ -11,10 +11,13 @@
     title: string | undefined;
     onEdit: (step: EditStep) => void;
     onBlockedEdit: () => void;
+    onCompositionSettled: () => void;
     canEdit: () => boolean;
   };
 
-  let { snapshot, context, title, onEdit, onBlockedEdit, canEdit }: Props = $props();
+  let { snapshot, context, title, onEdit, onBlockedEdit, onCompositionSettled, canEdit }: Props =
+    $props();
+
   let host: HTMLDivElement;
   let editor: ReturnType<typeof mountNoteEditor> | undefined;
 
@@ -35,7 +38,12 @@
   }
 
   onMount(() => {
-    editor = mountNoteEditor(host, snapshot, context, title, { onEdit, onBlockedEdit, canEdit });
+    editor = mountNoteEditor(host, snapshot, context, title, {
+      onEdit,
+      onBlockedEdit,
+      onCompositionSettled,
+      canEdit,
+    });
 
     return () => editor?.destroy();
   });

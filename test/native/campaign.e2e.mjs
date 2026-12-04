@@ -1,13 +1,23 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
   readFileSync,
   readdirSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Key } from "webdriverio";
+import { Key, remote } from "webdriverio";
+import { application } from "./wdio.conf.mjs";
 import {
   draftFilename,
   draftSource,
@@ -51,16 +61,17 @@ async function selectLines(
   anchorOffset,
   focusText = anchorText,
   focusOffset = anchorOffset,
+  client = browser,
 ) {
-  await browser.waitUntil(() =>
-    browser.execute(
+  await client.waitUntil(() =>
+    client.execute(
       (text) =>
         [...document.querySelectorAll(".cm-line")].some((line) => line.textContent === text),
       anchorText,
     ),
   );
 
-  await browser.execute((text) => {
+  await client.execute((text) => {
     const line = [...document.querySelectorAll(".cm-line")].find(
       (item) => item.textContent === text,
     );
@@ -68,7 +79,7 @@ async function selectLines(
     line?.scrollIntoView({ block: "nearest" });
   }, anchorText);
 
-  const [anchor, head] = await browser.execute(
+  const [anchor, head] = await client.execute(
     (anchorText, anchorOffset, focusText, focusOffset) => {
       const content = document.querySelector(".cm-content");
       const lines = [...content.querySelectorAll(".cm-line")];
@@ -100,7 +111,7 @@ async function selectLines(
     focusOffset,
   );
 
-  const pointer = browser.action("pointer").move(anchor).down({ button: 0 });
+  const pointer = client.action("pointer").move(anchor).down({ button: 0 });
 
   if (anchorText !== focusText || anchorOffset !== focusOffset) {
     pointer.move(head);
@@ -633,10 +644,309 @@ describe("PFM reading and import in WKWebView", () => {
     writeFileSync(conflicted, "# External update");
     await selectLines("Import Conflict", 0);
     await browser.keys("X");
-    await expect($('[role="alert"]')).toHaveText(
-      "This note changed on disk. Your edits are still open.",
-    );
-    await expect($(".cm-line=XImport Conflict")).toBeDisplayed();
+    const sheet = $("dialog[open]");
+    await expect(sheet).toHaveText(expect.stringContaining("This note changed outside Prep Vibe"));
+    await expect(sheet).toHaveText(expect.stringContaining("XImport Conflict"));
+    await expect(sheet).toHaveText(expect.stringContaining("External update"));
+    await expectBytes(conflicted, "# External update");
+    await $("button=Keep External Change").click();
+    await $("button=Open as PFM").click();
+    await expect($(".cm-line=External update")).toBeDisplayed();
     await expectBytes(conflicted, "# External update");
   });
 });
+
+describe("save recovery and external edits in bundled WKWebView", () => {
+  const original = `\uFEFF${pfmHeader}Opening\r\nSecond\rThird`;
+
+  function sessions() {
+    return join(fixtureDirectory(), "Glass Station", "Sessions");
+  }
+
+  it("keeps focus and saves all pending input once when Retry succeeds", async () => {
+    const note = join(sessions(), "Retry Draft.md");
+    await $("button=Retry Draft").click();
+    await selectLines("Opening", 7);
+    chmodSync(sessions(), 0o555);
+
+    try {
+      await browser.keys("A");
+      await expect($("button=Retry")).toBeDisplayed();
+      expect(await browser.execute(() => document.activeElement.matches(".cm-content"))).toBe(true);
+      await browser.keys("B");
+      await browser.keys("C");
+      await expect($(".cm-line=OpeningABC")).toBeDisplayed();
+      await expectBytes(note, original);
+    } finally {
+      chmodSync(sessions(), 0o755);
+    }
+
+    await $("button=Retry").click();
+    await expectBytes(note, original.replace("Opening", "OpeningABC"));
+    await browser.waitUntil(() =>
+      browser.execute(() => document.activeElement.matches(".cm-content")),
+    );
+    await browser.keys("D");
+    await expectBytes(note, original.replace("Opening", "OpeningABCD"));
+  });
+
+  it("rechecks the revision on Retry and keeps the selected external bytes", async () => {
+    const note = join(sessions(), "External Choice.md");
+    await $("button=External Choice").click();
+    await selectLines("Opening", 7);
+    chmodSync(sessions(), 0o555);
+
+    try {
+      await browser.keys("X");
+      await expect($("button=Retry")).toBeDisplayed();
+      await browser.keys("Y");
+    } finally {
+      chmodSync(sessions(), 0o755);
+    }
+
+    const external = original.replace("Opening", "External revision");
+    writeFileSync(note, external);
+    await $("button=Retry").click();
+    const sheet = $("dialog[open]");
+    await expect(sheet).toHaveText(expect.stringContaining("External revision"));
+    await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
+    expect(await browser.execute(() => document.activeElement.tagName)).toBe("H2");
+    await $("button=Keep External Change").click();
+    await expect($(".cm-line=External revision")).toBeDisplayed();
+    await expectBytes(note, external);
+    await $("button=Retry Draft").click();
+    await $("button=External Choice").click();
+    await expect($(".cm-line=External revision")).toBeDisplayed();
+    await expectBytes(note, external);
+  });
+
+  it("includes input typed during the failed save and keeps both versions across stale and failed choices", async () => {
+    const fixture = fixtureDirectory();
+    const note = join(sessions(), "Prep Vibe Choice.md");
+    const pause = join(fixture, "pause-save");
+    const paused = join(fixture, "save-paused");
+    rmSync(paused, { force: true });
+    await $("button=Prep Vibe Choice").click();
+    await selectLines("Opening", 7);
+    writeFileSync(pause, "");
+
+    try {
+      await browser.keys("X");
+      await browser.waitUntil(() => existsSync(paused));
+      await browser.keys("Y");
+      writeFileSync(note, original.replace("Opening", "First external revision"));
+    } finally {
+      unlinkSync(pause);
+    }
+
+    const sheet = $("dialog[open]");
+    await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
+    await expect(sheet).toHaveText(expect.stringContaining("First external revision"));
+    const newer = original.replace("Opening", "Newer external revision");
+    writeFileSync(note, newer);
+    await $("button=Keep Prep Vibe Change").click();
+    await expect(sheet).toHaveText(expect.stringContaining("The external version changed again"));
+    await expect(sheet).toHaveText(expect.stringContaining("Newer external revision"));
+    await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
+    await expectBytes(note, newer);
+
+    chmodSync(sessions(), 0o555);
+
+    try {
+      await $("button=Keep Prep Vibe Change").click();
+      await expect(sheet).toHaveText(expect.stringContaining("couldn’t save this note"));
+      await expect(sheet).toHaveText(expect.stringContaining("Newer external revision"));
+      await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
+      await expectBytes(note, newer);
+    } finally {
+      chmodSync(sessions(), 0o755);
+    }
+
+    await $("button=Keep Prep Vibe Change").click();
+    const expected = original.replace("Opening", "OpeningXY");
+    await expectBytes(note, expected);
+    await expect($(".cm-line=OpeningXY")).toBeDisplayed();
+    expect(await browser.execute(() => document.activeElement.matches(".cm-content"))).toBe(true);
+    await $("button=Retry Draft").click();
+    await $("button=Prep Vibe Choice").click();
+    await expect($(".cm-line=OpeningXY")).toBeDisplayed();
+    await expectBytes(note, expected);
+  });
+
+  it("can read a self-reference during a failed save without creating a conflict on Retry", async () => {
+    const path = join(sessions(), "Self Preview.md");
+    const before = readFileSync(path, "utf8");
+    await $("button=Self Preview").click();
+    await selectLines("Opening", 7);
+    chmodSync(sessions(), 0o555);
+
+    try {
+      await browser.keys("X");
+      await $("button=Retry").waitForDisplayed();
+      const recovery = join(fixtureDirectory(), "isolated-state", "recovery");
+      await browser.waitUntil(
+        () =>
+          existsSync(recovery) &&
+          readdirSync(recovery, { recursive: true, withFileTypes: true }).some((entry) =>
+            entry.isFile(),
+          ),
+      );
+      await $("button=Read").click();
+      await $("p=Guard · Resolve 3").waitForDisplayed();
+    } finally {
+      chmodSync(sessions(), 0o755);
+    }
+
+    await $("button=Retry").click();
+    await expectBytes(path, before.replace("Opening", "OpeningX"));
+    await expect($("dialog[open]")).not.toBeDisplayed();
+  });
+
+  it("reconciles an unconfirmed choice with the already committed version", async () => {
+    const relative = "Sessions/Unconfirmed Choice.md";
+    const path = join(fixtureDirectory(), "Glass Station", relative);
+    await $("button=Unconfirmed Choice").click();
+    await selectLines("Opening", 7);
+    writeFileSync(path, original.replace("Opening", "External revision"));
+    await browser.keys("X");
+    await $("button=Keep Prep Vibe Change").waitForDisplayed();
+
+    await browser.execute((path) => {
+      // Leave the native operation intact and corrupt only its first successful acknowledgement.
+      const callbacks = window.__TAURI_INTERNALS__.callbacks;
+      const register = callbacks.set;
+      callbacks.set = (id, callback) =>
+        register.call(callbacks, id, (reply) => {
+          if (
+            reply?.status === "ok" &&
+            (reply.value?.snapshot?.path ?? reply.value?.path) === path
+          ) {
+            callbacks.set = register;
+            callback({});
+          } else {
+            callback(reply);
+          }
+        });
+    }, relative);
+    await $("button=Keep Prep Vibe Change").click();
+    await expect($("dialog[open]")).toHaveText(
+      expect.stringContaining("couldn’t confirm the choice"),
+    );
+    const accepted = original.replace("Opening", "OpeningX");
+    await expectBytes(path, accepted);
+
+    await $("button=Keep External Change").click();
+    await $("dialog[open]").waitForDisplayed({ reverse: true });
+    await $(".cm-line=OpeningX").waitForDisplayed();
+    await expect($("p=Prep Vibe already kept its version.")).toBeDisplayed();
+    await expectBytes(path, accepted);
+  });
+
+  it("relaunches with a recovered draft and blocks close when a fresh recovery copy fails", async () => {
+    const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-close-"));
+    const root = join(fixture, "Glass Station");
+    const note = join(root, "Close Recovery.md");
+    const state = join(fixture, "isolated-state", "recovery");
+    mkdirSync(root);
+    writeFileSync(note, pfmHeader + "Opening");
+    let app;
+
+    try {
+      app = await launchFixture(fixture);
+      const client = app.client;
+      const open = client.$("button=Open Campaign Folder…");
+      await client.waitUntil(async () => (await open.getAttribute("aria-disabled")) === "false");
+      await open.click();
+      await client.$("button=Close Recovery").click();
+      await client.$(".cm-line=Opening").waitForDisplayed();
+      chmodSync(root, 0o555);
+      await selectLines("Opening", 7, "Opening", 7, client);
+      await client.keys("A");
+      await client.$("button=Retry").waitForDisplayed();
+      await client.keys("B");
+      await client.closeWindow().catch(() => undefined);
+      expect(await app.exited).toEqual([0, null]);
+      expect(readFileSync(note, "utf8")).toBe(pfmHeader + "Opening");
+
+      chmodSync(root, 0o755);
+      writeFileSync(note, pfmHeader + "External addition");
+      app = await launchFixture(fixture);
+      const reopened = app.client;
+      await reopened.$("button=Close Recovery").click();
+      const review = reopened.$("dialog[open]");
+      await expect(review).toHaveText(expect.stringContaining("Review recovered changes"));
+      await expect(review).toHaveText(expect.stringContaining("External addition"));
+      await expect(review).toHaveText(expect.stringContaining("OpeningAB"));
+      await reopened.$("button=Keep Prep Vibe Change").click();
+      await reopened.$(".cm-line=OpeningAB").waitForDisplayed();
+      expect(readFileSync(note, "utf8")).toBe(pfmHeader + "OpeningAB");
+
+      renameSync(state, `${state}-saved`);
+      writeFileSync(state, "blocks recovery directory creation");
+      chmodSync(root, 0o555);
+      await selectLines("OpeningAB", 9, "OpeningAB", 9, reopened);
+      await reopened.keys("C");
+      await reopened.$("button=Retry").waitForDisplayed();
+      await reopened.closeWindow();
+      await reopened.$("button=Keep Editing").click();
+      await reopened.$(".cm-line=OpeningABC").waitForDisplayed();
+      await reopened.closeWindow();
+      await reopened
+        .$("button=Discard Changes and Close")
+        .click()
+        .catch(() => undefined);
+      expect(await app.exited).toEqual([0, null]);
+      expect(readFileSync(note, "utf8")).toBe(pfmHeader + "OpeningAB");
+    } finally {
+      app?.child.kill();
+      chmodSync(root, 0o755);
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+});
+
+async function launchFixture(fixture) {
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const { port } = socket.address();
+  socket.close();
+
+  const child = spawn(application, {
+    env: {
+      ...process.env,
+      PREP_VIBE_NATIVE_TEST_DIR: fixture,
+      TAURI_WEBDRIVER_PORT: String(port),
+      WDIO_EMBEDDED_SERVER: "true",
+    },
+    stdio: "ignore",
+  });
+
+  const exited = once(child, "exit");
+
+  try {
+    await browser.waitUntil(async () => {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/status`);
+
+        return (await response.json()).value.ready;
+      } catch {
+        return false;
+      }
+    });
+
+    const client = await remote({
+      port,
+      hostname: "127.0.0.1",
+      capabilities: { browserName: "tauri" },
+      connectionRetryCount: 0,
+      logLevel: "warn",
+    });
+
+    await client.switchToWindow(await client.getWindowHandle());
+
+    return { client, child, exited };
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+}

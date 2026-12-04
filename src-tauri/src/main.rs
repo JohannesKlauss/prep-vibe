@@ -10,8 +10,8 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use workspace::{
-    Campaign, DraftChanges, NotePath, Outcome, SaveReceipt, Snapshot, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore,
+    Campaign, ConflictChoice, ConflictId, ConflictResolution, DraftChanges, DraftOpen, NotePath,
+    Outcome, SaveReceipt, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
 };
 
 type SharedStore = Arc<WorkspaceStore>;
@@ -129,6 +129,16 @@ async fn read_note(
 }
 
 #[tauri::command]
+async fn open_draft(
+    app: AppHandle,
+    workspace: WorkspaceHandle,
+    path: NotePath,
+) -> Outcome<DraftOpen> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || workspace::open_draft(&store, workspace, path)).await
+}
+
+#[tauri::command]
 async fn save_draft(app: AppHandle, draft: DraftChanges) -> Outcome<SaveReceipt> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
     run_workspace(move || {
@@ -141,7 +151,40 @@ async fn save_draft(app: AppHandle, draft: DraftChanges) -> Outcome<SaveReceipt>
 }
 
 #[tauri::command]
-fn close_after_flush(app: AppHandle) {
+async fn recover_draft(app: AppHandle, draft: DraftChanges) -> Outcome<()> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || workspace::recover_draft(&store, draft)).await
+}
+
+#[tauri::command]
+async fn apply_conflict_choice(
+    app: AppHandle,
+    workspace: WorkspaceHandle,
+    conflict_id: ConflictId,
+    choice: ConflictChoice,
+) -> Outcome<ConflictResolution> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || workspace::apply_conflict_choice(&store, workspace, conflict_id, choice))
+        .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscardedDraft {
+    workspace: WorkspaceHandle,
+    path: NotePath,
+}
+
+#[tauri::command]
+async fn close_after_flush(app: AppHandle, discard: Option<DiscardedDraft>) {
+    if let Some(discard) = discard {
+        let store = Arc::clone(app.state::<SharedStore>().inner());
+        // Explicit discard allows exit even when app support storage is unavailable.
+        let _ = run_workspace(move || {
+            workspace::discard_recovery(&store, discard.workspace, discard.path)
+        })
+        .await;
+    }
     app.exit(0);
 }
 
@@ -290,7 +333,10 @@ fn main() {
             open_last,
             choose_and_open,
             read_note,
+            open_draft,
             save_draft,
+            recover_draft,
+            apply_conflict_choice,
             close_after_flush
         ])
         .build(tauri::generate_context!())

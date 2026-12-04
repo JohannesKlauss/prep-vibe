@@ -17,7 +17,13 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 mod draft;
+mod recovery;
 pub use draft::{DraftChanges, SaveReceipt, save_draft};
+use recovery::{Conflict, PendingConflict};
+pub use recovery::{
+    ConflictChoice, ConflictId, ConflictResolution, apply_conflict_choice, discard_recovery,
+    recover_draft,
+};
 
 #[cfg(test)]
 mod tests;
@@ -56,11 +62,7 @@ struct Revision(String);
 
 impl Revision {
     fn of(bytes: &[u8]) -> Self {
-        let mut digest = String::with_capacity(64);
-        for byte in Sha256::digest(bytes) {
-            write!(&mut digest, "{byte:02x}").expect("writing to a string cannot fail");
-        }
-        Self(digest)
+        Self(digest(bytes))
     }
 
     fn is_valid(&self) -> bool {
@@ -70,6 +72,14 @@ impl Revision {
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
     }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    let mut digest = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(&mut digest, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    digest
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
@@ -93,13 +103,20 @@ enum LineEnding {
     Cr,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     path: NotePath,
     revision: Revision,
     markdown_lf: String,
     line_endings: Vec<LineEnding>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum DraftOpen {
+    Ready { snapshot: Snapshot },
+    NeedsReview { conflict: Conflict },
 }
 
 #[derive(Debug, Serialize)]
@@ -118,70 +135,74 @@ impl<T> From<Result<T, WorkspaceError>> for Outcome<T> {
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum ErrorKind {
-    FolderUnavailable,
-    NoteUnavailable,
-    InvalidRequest,
-    RecoveryNeeded,
-    RevisionMismatch,
-    WriteFailed,
-}
-
 #[derive(Debug, Serialize)]
-pub struct WorkspaceError {
-    kind: ErrorKind,
-    message: &'static str,
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum WorkspaceError {
+    FolderUnavailable { message: &'static str },
+    NoteUnavailable { message: &'static str },
+    InvalidRequest { message: &'static str },
+    RecoveryNeeded { message: &'static str },
+    Conflict { conflict: Conflict },
+    WriteFailed { message: &'static str },
 }
 
 impl WorkspaceError {
     pub fn folder_unavailable() -> Self {
-        Self {
-            kind: ErrorKind::FolderUnavailable,
+        Self::FolderUnavailable {
             message: "Prep Vibe couldn’t open that campaign folder. Choose a folder you can access.",
         }
     }
 
     fn note_unavailable() -> Self {
-        Self {
-            kind: ErrorKind::NoteUnavailable,
+        Self::NoteUnavailable {
             message: "Prep Vibe couldn’t read that note. It may have moved or become inaccessible.",
         }
     }
 
     fn invalid_request() -> Self {
-        Self {
-            kind: ErrorKind::InvalidRequest,
+        Self::InvalidRequest {
             message: "Prep Vibe received an invalid note request.",
         }
     }
 
     pub fn recovery_needed() -> Self {
-        Self {
-            kind: ErrorKind::RecoveryNeeded,
+        Self::RecoveryNeeded {
             message: "Prep Vibe couldn’t access its saved campaign state.",
         }
+    }
+
+    fn conflict(conflict: Conflict) -> Self {
+        Self::Conflict { conflict }
     }
 }
 
 struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
-    source_layouts: HashMap<NotePath, (Revision, draft::Source)>,
+    recovery_key: String,
+    sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
+    conflicts: HashMap<NotePath, PendingConflict>,
+    last_resolution: Option<(ConflictId, ConflictResolution)>,
 }
 
 impl ActiveWorkspace {
-    fn source_at(
-        &self,
-        path: &NotePath,
-        revision: &Revision,
-        bytes: &[u8],
-    ) -> Result<draft::Source, WorkspaceError> {
-        match self.source_layouts.get(path) {
-            Some((saved, source)) if saved == revision => Ok(source.clone()),
-            _ => draft::Source::from_bytes(bytes),
+    fn remember_source(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
+        let versions = self.sources.entry(path.clone()).or_default();
+        if !versions.iter().any(|(known, _)| *known == revision) {
+            versions.push((revision, source));
         }
+    }
+
+    fn source_at(&self, path: &NotePath, revision: &Revision) -> Option<&draft::Source> {
+        self.sources
+            .get(path)?
+            .iter()
+            .find_map(|(known, source)| (known == revision).then_some(source))
+    }
+
+    fn acknowledge(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
+        // An adjacent CR and LF may have been separate boundaries in the live draft.
+        self.sources.insert(path.clone(), vec![(revision, source)]);
     }
 }
 
@@ -246,7 +267,9 @@ fn load_campaign(root: &Path) -> Result<(ActiveWorkspace, Campaign), WorkspaceEr
         return Err(WorkspaceError::folder_unavailable());
     }
 
-    let root = Dir::open_ambient_dir(root, ambient_authority())
+    let canonical = fs::canonicalize(root).map_err(|_| WorkspaceError::folder_unavailable())?;
+    let recovery_key = digest(canonical.as_os_str().as_encoded_bytes());
+    let root = Dir::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|_| WorkspaceError::folder_unavailable())?;
     let mut notes = Vec::new();
     scan_notes(&root, Path::new("."), &mut notes)
@@ -263,7 +286,10 @@ fn load_campaign(root: &Path) -> Result<(ActiveWorkspace, Campaign), WorkspaceEr
         ActiveWorkspace {
             handle,
             root,
-            source_layouts: HashMap::new(),
+            recovery_key,
+            sources: HashMap::new(),
+            conflicts: HashMap::new(),
+            last_resolution: None,
         },
         campaign,
     ))
@@ -438,14 +464,38 @@ pub fn read_note(
         .ok_or_else(WorkspaceError::invalid_request)?;
     let bytes =
         read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
-    let revision = Revision::of(&bytes);
-    let source = active.source_at(&path, &revision, &bytes)?;
+    let source = draft::Source::from_bytes(&bytes)?;
+    Ok(source.into_snapshot(path, Revision::of(&bytes)))
+}
 
-    Ok(Snapshot {
-        path,
-        revision,
-        markdown_lf: source.markdown_lf,
-        line_endings: source.line_endings,
+pub fn open_draft(
+    store: &WorkspaceStore,
+    workspace: WorkspaceHandle,
+    path: NotePath,
+) -> Result<DraftOpen, WorkspaceError> {
+    if !path.is_valid() {
+        return Err(WorkspaceError::invalid_request());
+    }
+
+    let mut active = store.active()?;
+    let active = active
+        .as_mut()
+        .filter(|active| active.handle == workspace)
+        .ok_or_else(WorkspaceError::invalid_request)?;
+    let bytes =
+        read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
+    if let Some(conflict) = recovery::review_recovery(store, active, &path, &bytes)? {
+        return Ok(DraftOpen::NeedsReview { conflict });
+    }
+
+    let revision = Revision::of(&bytes);
+    let source = active
+        .source_at(&path, &revision)
+        .cloned()
+        .map_or_else(|| draft::Source::from_bytes(&bytes), Ok)?;
+    active.remember_source(&path, source.clone(), revision.clone());
+    Ok(DraftOpen::Ready {
+        snapshot: source.into_snapshot(path, revision),
     })
 }
 
