@@ -16,7 +16,9 @@ The issue tracker and triage label vocabulary should have been provided to you. 
 
 Check with the user that these seams match their expectations.
 
-3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.
+3. Write the spec using the template below, then publish it to the project issue tracker. For a planning spec that will be split into tickets, capture the agreed shared contracts, invariants, and effect ownership in Implementation Decisions so `/to-tickets` can carry them into each affected slice. If the spec is itself a code issue, put the concrete design in its body under `Design vN`. Record any unresolved design decisions in the issue.
+
+4. Apply `ready-for-agent` to a code issue only when the owner has approved the current `Design vN` in a comment on that issue and all blockers are resolved. Keep the design, approval, and implementation handoff on that issue. Link to fixed revisions of referenced design documents. If approved behavior, interfaces, invariants, effects, recovery, or acceptance criteria need to change, explain the change on the issue, update the version, and pause the affected work until the owner approves the new revision. Planning-only specs use the normal `ready-for-agent` label. [Approved workflow](https://github.com/JohannesKlauss/prep-vibe/issues/41#issuecomment-7381801811)
 
 <spec-template>
 
@@ -52,9 +54,14 @@ A list of implementation decisions that were made. This can include:
 - API contracts
 - Specific interactions
 
-Do NOT include specific file paths or code snippets. They may end up being outdated very quickly.
+Keep file paths and implementation snippets out of the spec. Include concise prototype excerpts when they express an agreed state machine, reducer, schema, or type shape more precisely than prose, and identify them as coming from the prototype.
 
-Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it within the relevant decision and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+## Design vN
+
+Include this section when the spec itself is a code issue. Start at `Design v1` and scale the detail to the change. State the intended behavior, scope, and blockers in the issue.
+
+- **Domain and type design.** Inline concrete TypeScript or Rust types and function signatures, including internal functions that matter to composition. Show where external input is validated, which invariants hold, and how absence and recoverable failure are represented. Show both sides of any changed TypeScript–Rust IPC contract. Follow the [approved domain and effects design](https://github.com/JohannesKlauss/prep-vibe/issues/45#issuecomment-7383233350) where applicable.
+- **Architecture and effects.** Use a Mermaid flow with the proposed function names to show how pure decisions and effectful workflows compose, where effects happen, and which failure paths change the outcome. State who owns persistence and recovery where applicable. If there is no meaningful function flow, explain briefly.
 
 ## Testing Decisions
 
@@ -63,6 +70,7 @@ A list of testing decisions that were made. Include:
 - A description of what makes a good test (only test external behavior, not implementation details)
 - Which modules will be tested
 - Prior art for the tests (i.e. similar types of tests in the codebase)
+- For a code issue, list the acceptance criteria and an observable verification method for each. Use automated tests through normal application operations where they can prove the behavior and a recorded walkthrough where installed-app behavior needs checking.
 
 ## Out of Scope
 

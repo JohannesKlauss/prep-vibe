@@ -1,0 +1,683 @@
+import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
+import type { Meta, StoryObj } from "@storybook/svelte-vite";
+import { expect, fn, mocked, waitFor } from "storybook/test";
+import * as v from "valibot";
+import { glassStationWorkspace } from "../test/glass-station-workspace";
+import { revision, type CampaignWorkspace } from "./campaign-workspace";
+import WritingScreen from "./WritingScreen.svelte";
+import { pfmMarker } from "./note-protection";
+
+const meta = {
+  title: "Campaign/Writing Screen",
+  component: WritingScreen,
+  args: { workspace: glassStationWorkspace() },
+} satisfies Meta<typeof WritingScreen>;
+
+export default meta;
+
+type Story = StoryObj<typeof meta>;
+
+async function setViewport(width: number, height = 800) {
+  if (import.meta.env.MODE === "test") {
+    const { page } = await import("vitest/browser");
+    await page.viewport(width, height);
+  }
+}
+
+function keyboardCommand(key: string) {
+  return async (invokeCommand: () => void) => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.altKey && event.key === key) {
+        event.preventDefault();
+        invokeCommand();
+      }
+    };
+
+    window.addEventListener("keydown", shortcut);
+
+    return () => window.removeEventListener("keydown", shortcut);
+  };
+}
+
+export const Wide: Story = {
+  args: {
+    subscribeToOpenFolder: keyboardCommand("o"),
+    subscribeToToggleRail: keyboardCommand("r"),
+    workspace: {
+      ...glassStationWorkspace(),
+      chooseAndOpen: fn(async () => {
+        document.querySelector("main")?.focus();
+
+        return Result.succeed(Option.none());
+      }),
+    },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    const note = await canvas.findByRole("button", { name: "Signal at Glass Station" });
+    note.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(
+      await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
+    ).toBeVisible();
+
+    await userEvent.keyboard("{Alt>}o{/Alt}");
+    await expect(args.workspace.chooseAndOpen).toHaveBeenCalledOnce();
+    await expect(note).toHaveFocus();
+    await expect(note).toHaveAttribute("aria-current", "true");
+
+    await userEvent.keyboard("{Alt>}r{/Alt}");
+    await expect(canvas.queryByRole("navigation", { name: "Campaign notes" })).toBeNull();
+    await expect(canvas.getByRole("main")).toHaveFocus();
+    await userEvent.keyboard("{Alt>}r{/Alt}");
+    await expect(canvas.getByRole("navigation", { name: "Campaign notes" })).toBeVisible();
+  },
+};
+
+export const Compact: Story = {
+  beforeEach: () => setViewport(700),
+  play: async ({ canvas, userEvent }) => {
+    const toggle = await canvas.findByRole("button", { name: "Notes rail" });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(canvas.queryByRole("navigation", { name: "Campaign notes" })).toBeNull();
+
+    toggle.focus();
+    await userEvent.keyboard("{Enter}{Tab}");
+    const rail = canvas.getByRole("navigation", { name: "Campaign notes" });
+    await expect(rail).toBeVisible();
+    await expect(rail.getElementsByTagName("button")[0]).toHaveFocus();
+    await userEvent.keyboard("{End}{ArrowUp}{Enter}");
+    await expect(
+      await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
+    ).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(canvas.getByRole("textbox", { name: "Campaign note" })).toHaveFocus();
+  },
+};
+
+export const LostFolder: Story = {
+  args: {
+    workspace: glassStationWorkspace(
+      Result.fail({ kind: "folder-unavailable", message: "The last campaign is unavailable." }),
+    ),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+      "The last campaign is unavailable.",
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Choose Folder…" }));
+    await expect(
+      await canvas.findByRole("button", { name: "Signal at Glass Station" }),
+    ).toBeVisible();
+  },
+};
+
+const readableWorkspace = glassStationWorkspace();
+const noteUnavailable = "That note is unavailable.";
+
+export const ReadErrorWhileScrolled: Story = {
+  args: {
+    workspace: {
+      ...readableWorkspace,
+      async openDraft(workspace, path) {
+        return path === "Rooms/The Relay Gallery.md"
+          ? Result.fail({ kind: "note-unavailable", message: noteUnavailable })
+          : readableWorkspace.openDraft(workspace, path);
+      },
+    } satisfies CampaignWorkspace,
+  },
+  beforeEach: () => setViewport(700, 500),
+  play: async ({ canvas, userEvent }) => {
+    const toggle = await canvas.findByRole("button", { name: "Notes rail" });
+    await userEvent.click(toggle);
+    await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
+    await canvas.findByRole("heading", { name: "Signal at Glass Station" });
+
+    const documentPane = canvas.getByRole("main").querySelector(".cm-scroller");
+
+    if (!documentPane) {
+      throw new Error("Missing editor scroller.");
+    }
+
+    documentPane.scrollTop = 550;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const readingPosition = documentPane.scrollTop;
+    await expect(readingPosition).toBeGreaterThan(0);
+
+    await userEvent.click(toggle);
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+
+    const alert = await canvas.findByRole("alert");
+    await expect(alert).toHaveTextContent(noteUnavailable);
+    const bounds = alert.getBoundingClientRect();
+    await expect(bounds.top).toBeGreaterThanOrEqual(0);
+    await expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
+    await expect(documentPane.scrollTop).toBe(readingPosition);
+  },
+};
+
+export const CompactRailWithFolderError: Story = {
+  args: {
+    subscribeToOpenFolder: keyboardCommand("o"),
+    subscribeToToggleRail: keyboardCommand("r"),
+    workspace: {
+      ...readableWorkspace,
+      async chooseAndOpen() {
+        return Result.fail({ kind: "folder-unavailable", message: "That folder is unavailable." });
+      },
+    },
+  },
+  beforeEach: () => setViewport(700, 500),
+  play: async ({ canvas, userEvent }) => {
+    const toggle = await canvas.findByRole("button", { name: "Notes rail" });
+    await userEvent.click(toggle);
+    await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
+    await canvas.findByRole("heading", { name: "Signal at Glass Station" });
+
+    await userEvent.keyboard("{Alt>}o{/Alt}");
+    const retry = await canvas.findByRole("button", { name: "Choose Folder…" });
+    await userEvent.click(toggle);
+
+    const lastNote = canvas.getByRole("button", { name: "Signal at Glass Station" });
+    lastNote.focus();
+    await userEvent.tab();
+    await expect(retry).not.toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect(toggle).toHaveFocus();
+    retry.focus();
+    await userEvent.keyboard("{Alt>}r{/Alt}");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(toggle).toHaveFocus();
+
+    await userEvent.keyboard("{Alt>}o{/Alt}");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toHaveFocus();
+    await expect(retry).toBeVisible();
+  },
+};
+
+export const DraftAndReopen: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    const session = await canvas.findByRole("button", { name: "Signal at Glass Station" });
+    await userEvent.click(session);
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    await canvas.findByRole("heading", { name: "The Relay Gallery" });
+    await userEvent.click(session);
+    await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
+      "Draft Signal at Glass Station",
+    );
+  },
+};
+
+const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its recovery copy.";
+
+export const RecoveryWarningClearsAfterSave: Story = {
+  args: {
+    workspace: { ...glassStationWorkspace(), saveDraft: fn() },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    mocked(args.workspace.saveDraft)
+      .mockResolvedValueOnce(
+        Result.succeed({ revision: v.parse(revision, "a".repeat(64)), recoveryWarning }),
+      )
+      .mockResolvedValue(Result.succeed({ revision: v.parse(revision, "b".repeat(64)) }));
+
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+    await expect(await canvas.findByText(recoveryWarning)).toBeVisible();
+
+    await userEvent.keyboard("update ");
+    await waitFor(() => expect(canvas.queryByText(recoveryWarning)).toBeNull());
+  },
+};
+
+export const UnsavedDraftWhenRecoveryFails: Story = {
+  args: {
+    subscribeToClose: keyboardCommand("q"),
+    requestExit: fn(async () => {}),
+    workspace: {
+      ...glassStationWorkspace(),
+      async saveDraft() {
+        return Result.fail({
+          kind: "write-failed",
+          message: "Your edits are still open.",
+        });
+      },
+      async recoverDraft() {
+        return Result.fail({ kind: "write-failed", message: "Couldn’t write a recovery copy." });
+      },
+    },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Couldn’t save changes");
+    await expect(editor).toHaveTextContent("Draft Signal at Glass Station");
+
+    editor.focus();
+    await userEvent.keyboard("{Alt>}q{/Alt}");
+    const keepEditing = await canvas.findByRole("button", { name: "Keep Editing" });
+    await expect(keepEditing).toHaveFocus();
+    await expect(args.requestExit).not.toHaveBeenCalled();
+    await userEvent.click(keepEditing);
+    await expect(editor).toHaveFocus();
+    await expect(editor).toHaveTextContent("Draft Signal at Glass Station");
+
+    await userEvent.keyboard("{Alt>}q{/Alt}");
+    await userEvent.click(await canvas.findByRole("button", { name: "Discard Changes and Close" }));
+    await expect(args.requestExit).toHaveBeenCalled();
+  },
+};
+
+const compositionWorkspace = glassStationWorkspace();
+const testMarker = `${pfmMarker}\n\n`;
+
+export const ComposedUnicode: Story = {
+  args: {
+    workspace: {
+      ...compositionWorkspace,
+      async openDraft(handle, path) {
+        const opened = await compositionWorkspace.readNote(handle, path);
+
+        return Result.isSuccess(opened)
+          ? Result.succeed({
+              kind: "ready",
+              snapshot: {
+                ...opened.value,
+                markdownLf: testMarker + "# A😀B",
+                lineEndings: ["lf", "lf"],
+              },
+            })
+          : opened;
+      },
+      saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
+    } satisfies CampaignWorkspace,
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    if (import.meta.env.MODE !== "test") {
+      return;
+    }
+
+    const { cdp } = await import("vitest/browser");
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+
+    async function selectEmoji() {
+      const tree = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+      let node = tree.nextNode();
+
+      while (node && node.textContent !== "A😀B") {
+        node = tree.nextNode();
+      }
+
+      if (!node) {
+        throw new Error("Missing editor text for composition");
+      }
+
+      getSelection()?.setBaseAndExtent(node, 3, node, 1);
+      await waitFor(() => expect(getSelection()?.toString()).toBe("😀"));
+    }
+
+    await selectEmoji();
+
+    await cdp().send("Input.imeSetComposition", {
+      text: "hana",
+      selectionStart: 4,
+      selectionEnd: 4,
+    });
+    await waitFor(() => expect(editor).toHaveTextContent("AhanaB"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
+
+    await cdp().send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await waitFor(() => expect(editor).toHaveTextContent("A😀B"));
+    await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
+
+    await selectEmoji();
+    await cdp().send("Input.imeSetComposition", {
+      text: "😁",
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await cdp().send("Input.insertText", { text: "😁" });
+    await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
+    await expect(editor).toHaveTextContent("A😁B");
+    await expect(args.workspace.saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        steps: [
+          {
+            changes: [
+              {
+                fromUtf16: testMarker.length + 3,
+                toUtf16: testMarker.length + 5,
+                insertLf: "😁",
+                lineEndings: [],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+  },
+};
+
+const endingWorkspace = glassStationWorkspace();
+
+export const GeneratedLineEndings: Story = {
+  args: {
+    workspace: {
+      ...endingWorkspace,
+      async openDraft(handle, path) {
+        const opened = await endingWorkspace.readNote(handle, path);
+
+        if (Result.isFailure(opened)) {
+          return opened;
+        }
+
+        return Result.succeed({
+          kind: "ready",
+          snapshot: path.startsWith("Sessions/")
+            ? {
+                ...opened.value,
+                markdownLf: testMarker + "Prior\nBeforeAfter!\nNext",
+                lineEndings: ["lf", "lf", "cr", "lf"],
+              }
+            : { ...opened.value, markdownLf: testMarker + "Unbroken", lineEndings: ["lf", "lf"] },
+        });
+      },
+      saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
+    } satisfies CampaignWorkspace,
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("{ArrowDown}{Home}" + "{ArrowRight}".repeat(6) + "{Enter}");
+    await waitFor(() =>
+      expect(args.workspace.saveDraft).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          steps: [
+            {
+              changes: [
+                {
+                  fromUtf16: testMarker.length + 12,
+                  toUtf16: testMarker.length + 12,
+                  insertLf: "\n",
+                  lineEndings: ["cr"],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    await userEvent.keyboard("{ArrowRight}".repeat(5) + "{Enter}");
+    await waitFor(() =>
+      expect(args.workspace.saveDraft).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          steps: [
+            {
+              changes: [
+                {
+                  fromUtf16: testMarker.length + 18,
+                  toUtf16: testMarker.length + 18,
+                  insertLf: "\n",
+                  lineEndings: ["lf"],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    const singleLine = await canvas.findByRole("textbox", { name: "Campaign note" });
+    singleLine.focus();
+    await expect(singleLine).toHaveTextContent("Unbroken");
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{Enter}");
+    await waitFor(() =>
+      expect(args.workspace.saveDraft).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({
+          steps: [
+            {
+              changes: [
+                {
+                  fromUtf16: testMarker.length + 2,
+                  toUtf16: testMarker.length + 2,
+                  insertLf: "\n",
+                  lineEndings: ["lf"],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+  },
+};
+
+const importWorkspace = glassStationWorkspace();
+
+export const ImportOnFirstEdit: Story = {
+  args: {
+    workspace: { ...importWorkspace, saveDraft: fn((draft) => importWorkspace.saveDraft(draft)) },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    const note = await canvas.findByRole("button", { name: "Portability Exercise" });
+    await userEvent.click(note);
+    await userEvent.click(await canvas.findByRole("button", { name: "Import Obsidian Markdown" }));
+    const heading = await canvas.findByRole("heading", { name: "Portability Exercise" });
+    await expect(heading).toBeVisible();
+    await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
+
+    const editor = canvas.getByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("X");
+    await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
+    await canvas.findByRole("heading", { name: "The Relay Gallery" });
+    await expect(args.workspace.saveDraft).toHaveBeenCalledOnce();
+    await expect(args.workspace.saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        base: "0".repeat(64),
+        steps: [expect.anything(), expect.anything()],
+      }),
+    );
+    await userEvent.click(note);
+    await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
+      "XPortability Exercise",
+    );
+    await expect(canvas.queryByRole("button", { name: "Import Obsidian Markdown" })).toBeNull();
+  },
+};
+
+export const PfmScene: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await expect(canvas.getByRole("heading", { name: "Signal Under Glass" })).toBeVisible();
+    await expect(editor.querySelector(".note-bold")).toHaveTextContent("relay crew");
+    await expect(editor.querySelector(".note-italic")).toHaveTextContent("unlit");
+    await expect(editor.querySelector(".note-link")).toHaveTextContent("Gallery observation glass");
+    await expect(editor).toHaveTextContent("Relay hazard");
+    await expect(editor).toHaveTextContent("::Unknown[_Keep delimiters_]");
+
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    const preview = await canvas.findByRole("article", { name: "Note preview" });
+    await expect(preview.querySelector("strong")).toHaveTextContent("relay crew");
+    await expect(preview.querySelector("em")).toHaveTextContent("unlit");
+    await expect(preview.querySelector("code")).toHaveTextContent("ARCHIVE");
+    await expect(preview.querySelector("a, b, img")).toBeNull();
+    await expect(preview).toHaveTextContent("<b>STANDBY</b>");
+    await expect(preview).toHaveTextContent("An image description");
+    await expect(preview).toHaveTextContent("::Unknown[_Keep delimiters_]");
+    await expect(preview.querySelector("[data-note-path]")).toHaveAttribute(
+      "data-note-path",
+      "Rooms/The Relay Gallery.md",
+    );
+    await expect(await canvas.findByText("Guard · Resolve 3")).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "Relay hazard" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "Shift change" })).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await expect(editor).toHaveFocus();
+    await userEvent.keyboard("X");
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await expect(canvas.getByRole("heading", { name: "XSignal Under Glass" })).toBeVisible();
+  },
+};
+
+export const FormatReversedSelection: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const heading = await canvas.findByRole("heading", { name: "Signal at Glass Station" });
+    const text = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT).nextNode();
+
+    if (!text) {
+      throw new Error("Missing heading text");
+    }
+
+    canvas.getByRole("textbox", { name: "Campaign note" }).focus();
+    getSelection()?.setBaseAndExtent(text, 6, text, 0);
+    await waitFor(() => expect(getSelection()?.toString()).toBe("Signal"));
+    const modifier = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${modifier}>}b{/${modifier}}`);
+    await waitFor(() => expect(heading.querySelector("strong")?.textContent).toBe("Signal"));
+    await expect(getSelection()?.toString()).toBe("Signal");
+    await expect(getSelection()?.direction).toBe("backward");
+  },
+};
+
+const createWorkspace = glassStationWorkspace();
+let finishCreate: (() => void) | undefined;
+
+export const CreateGeneralNoteWithKeyboard: Story = {
+  args: {
+    workspace: {
+      ...createWorkspace,
+      createAndLink: fn(async (request) => {
+        await new Promise<void>((resolve) => {
+          finishCreate = resolve;
+        });
+
+        return createWorkspace.createAndLink(request);
+      }),
+    },
+  },
+  beforeEach: () => setViewport(700, 500),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Notes rail" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = canvas.getByRole("main").querySelector(".cm-scroller");
+
+    if (!scroller) {
+      throw new Error("Missing editor scroller.");
+    }
+
+    scroller.scrollTop = scroller.scrollHeight;
+    await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+
+    const lastLine = await waitFor(() => {
+      const line = Array.from(editor.querySelectorAll(".cm-line")).findLast((line) =>
+        line.textContent?.includes("Ask who recorded the transmission."),
+      );
+
+      if (!line) {
+        throw new Error("The end of the draft is still rendering.");
+      }
+
+      return line;
+    });
+
+    await userEvent.click(lastLine);
+    await userEvent.keyboard("{End} @Voice Archive");
+    const picker = await canvas.findByRole("listbox", { name: "Create a note" });
+    const option = canvas.getByRole("option", { name: "Create “Voice Archive” as General note" });
+    await expect(option).toHaveAttribute("aria-selected", "true");
+    await expect(editor).toHaveAttribute("aria-activedescendant", option.id);
+
+    await waitFor(async () => {
+      const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
+      const bounds = scroller.getBoundingClientRect();
+      const surface = picker.closest(".general-note-picker")?.getBoundingClientRect();
+
+      if (!caret || !surface) {
+        throw new Error("Missing editor caret or picker.");
+      }
+
+      await expect(surface.left).toBeGreaterThanOrEqual(bounds.left);
+      await expect(surface.right).toBeLessThanOrEqual(bounds.right);
+      await expect(surface.top).toBeGreaterThanOrEqual(bounds.top);
+      await expect(surface.bottom).toBeLessThanOrEqual(bounds.bottom);
+      await expect(
+        Math.min(Math.abs(surface.top - caret.bottom), Math.abs(surface.bottom - caret.top)),
+      ).toBeLessThan(12);
+    });
+
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await expect(editor).toHaveFocus();
+    await expect(editor).toHaveTextContent("@Voice Archive");
+
+    await userEvent.keyboard(" and @Crew Archive{ArrowDown}{Enter}");
+    await waitFor(() => expect(args.workspace.createAndLink).toHaveBeenCalledOnce());
+    const mod = navigator.platform.includes("Mac") ? "Meta" : "Control";
+
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(editor).toHaveTextContent("@Crew Archive");
+    await userEvent.keyboard(" continues");
+    finishCreate?.();
+    await waitFor(() =>
+      expect(editor).toHaveTextContent("@Voice Archive and Crew Archive continues"),
+    );
+    await expect(editor).toHaveFocus();
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(editor).not.toHaveTextContent("Crew Archive continues");
+    await expect(editor).not.toHaveTextContent("@Crew Archive");
+    await expect(editor).toHaveTextContent("Crew Archive");
+    editor.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "historyRedo", bubbles: true, cancelable: true }),
+    );
+    await expect(editor).toHaveTextContent("Crew Archive continues");
+
+    await userEvent.keyboard(" alice@example.org");
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await userEvent.keyboard(" @Portability Exercise");
+    await expect(
+      canvas.getByText(/Portability Exercise\.md.*already exists/, {
+        selector: ".general-note-picker [id] > div",
+      }),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("option")).toBeNull();
+    await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
+  },
+};

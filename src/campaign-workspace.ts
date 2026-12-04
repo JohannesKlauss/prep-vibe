@@ -1,0 +1,211 @@
+import { Result } from "@praha/byethrow";
+import type { Option } from "byenull";
+import * as v from "valibot";
+
+export const notePath = v.pipe(
+  v.string(),
+  v.check((path) => {
+    const parts = path.split("/");
+    const filename = parts.at(-1) ?? "";
+
+    return (
+      !path.includes("\\") &&
+      !/\p{Cc}/u.test(path) &&
+      parts.every((part) => part !== "" && part !== "." && part !== "..") &&
+      filename.length > 3 &&
+      filename.toLowerCase().endsWith(".md")
+    );
+  }),
+  v.brand("NotePath"),
+);
+
+export const workspaceHandle = v.pipe(v.string(), v.uuid(), v.brand("WorkspaceHandle"));
+export const revision = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/), v.brand("Revision"));
+export const conflictId = v.pipe(v.string(), v.uuid());
+export const conflictChoice = v.picklist(["external", "prep-vibe"]);
+export const generalNotesDirectory = v.pipe(v.string(), v.regex(/^notes$/i));
+export const operationId = v.pipe(v.string(), v.uuid());
+
+export const noteTitle = v.pipe(
+  v.string(),
+  v.check(
+    (title) =>
+      title === title.trim() &&
+      title.length > 0 &&
+      !title.startsWith(".") &&
+      !/[\\/\p{Cc}\uD800-\uDFFF]/u.test(title),
+  ),
+  v.brand("NoteTitle"),
+);
+
+export const markdownDestination = v.pipe(
+  v.string(),
+  v.regex(/^(?:\.\.\/)*(?:[\w.~/-]|%[\dA-F]{2})+\.md$/),
+  v.brand("MarkdownDestination"),
+);
+
+export const conflict = v.strictObject({
+  id: conflictId,
+  path: notePath,
+  externalMarkdown: v.string(),
+  draftMarkdown: v.string(),
+  externalState: v.optional(v.picklist(["missing", "unavailable"])),
+});
+
+export type Conflict = v.InferOutput<typeof conflict>;
+
+export type ConflictChoice = v.InferOutput<typeof conflictChoice>;
+
+export const lineEnding = v.picklist(["lf", "crlf", "cr"]);
+
+export type NotePath = v.InferOutput<typeof notePath>;
+
+export type WorkspaceHandle = v.InferOutput<typeof workspaceHandle>;
+
+export type Revision = v.InferOutput<typeof revision>;
+
+export type LineEnding = v.InferOutput<typeof lineEnding>;
+
+export type NoteEntry = { path: NotePath; title: string };
+
+export type Campaign = {
+  workspace: WorkspaceHandle;
+  notes: readonly NoteEntry[];
+  generalNotesDirectory?: string;
+};
+
+export type Snapshot = {
+  path: NotePath;
+  revision: Revision;
+  markdownLf: string;
+  lineEndings: readonly LineEnding[];
+};
+
+export type DraftOpen =
+  | { kind: "ready"; snapshot: Snapshot }
+  | { kind: "needs-review"; conflict: Conflict };
+
+export type RangeEdit = {
+  fromUtf16: number;
+  toUtf16: number;
+  insertLf: string;
+  lineEndings: readonly LineEnding[];
+};
+
+export type EditStep = { changes: readonly RangeEdit[] };
+
+export type DraftChanges = {
+  workspace: WorkspaceHandle;
+  path: NotePath;
+  base: Revision;
+  steps: readonly EditStep[];
+};
+
+export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
+
+export type CreatePlan = {
+  target: NotePath;
+  title: v.InferOutput<typeof noteTitle>;
+  destination: v.InferOutput<typeof markdownDestination>;
+  linkEdit: RangeEdit;
+};
+
+export type CreateRequest = { operationId: string; draft: DraftChanges; plan: CreatePlan };
+
+export type CreateReceipt = { path: NotePath; revision: Revision };
+
+export type ConflictResolution = {
+  choice: ConflictChoice;
+  snapshot: Snapshot | null;
+  recoveryWarning?: string;
+};
+
+export type RecoveryError =
+  | { kind: "invalid-request" | "recovery-needed" | "write-failed"; message: string }
+  | { kind: "conflict"; conflict: Conflict };
+
+export type ConflictChoiceError = RecoveryError | { kind: "unconfirmed"; message: string };
+
+export type WorkspaceError =
+  | RecoveryError
+  | { kind: "path-taken"; path: NotePath }
+  | { kind: "folder-unavailable" | "note-unavailable"; message: string };
+
+export type SaveOutcome = Result.Result<SaveReceipt, WorkspaceError>;
+
+export type NoteGroup = { label: string; notes: readonly NoteEntry[] };
+
+export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>;
+
+export interface CampaignWorkspace {
+  openLast(): Promise<OpenOutcome>;
+  chooseAndOpen(): Promise<OpenOutcome>;
+  saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
+  createAndLink(input: CreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
+  recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
+  applyConflictChoice(
+    workspace: WorkspaceHandle,
+    conflictId: string,
+    choice: ConflictChoice,
+  ): Result.ResultAsync<ConflictResolution, ConflictChoiceError>;
+  openDraft(
+    workspace: WorkspaceHandle,
+    path: NotePath,
+  ): Result.ResultAsync<DraftOpen, WorkspaceError>;
+  readNote(
+    workspace: WorkspaceHandle,
+    path: NotePath,
+  ): Result.ResultAsync<Snapshot, WorkspaceError>;
+}
+
+export function restoreLastCampaign(workspace: CampaignWorkspace): Promise<OpenOutcome> {
+  return workspace.openLast();
+}
+
+export function chooseCampaign(workspace: CampaignWorkspace): Promise<OpenOutcome> {
+  return workspace.chooseAndOpen();
+}
+
+export function selectNote(
+  workspace: CampaignWorkspace,
+  campaign: Campaign,
+  path: NotePath,
+): Result.ResultAsync<DraftOpen, WorkspaceError> {
+  if (!campaign.notes.some((note) => note.path === path)) {
+    return Promise.resolve(
+      Result.fail({
+        kind: "note-unavailable",
+        message: "That note is no longer in this campaign.",
+      }),
+    );
+  }
+
+  return workspace.openDraft(campaign.workspace, path);
+}
+
+const collator = new Intl.Collator("en", { numeric: true });
+
+export function groupNotes(notes: readonly NoteEntry[]): readonly NoteGroup[] {
+  const folders = new Map<string, NoteEntry[]>();
+
+  for (const note of notes) {
+    const folder = note.path.slice(0, Math.max(0, note.path.lastIndexOf("/")));
+    const group = folders.get(folder);
+
+    if (group) {
+      group.push(note);
+    } else {
+      folders.set(folder, [note]);
+    }
+  }
+
+  return [...folders.entries()]
+    .sort(([left], [right]) => collator.compare(left, right))
+    .map(([folder, entries]) => ({
+      label: folder || "Campaign",
+      notes: entries.sort(
+        (left, right) =>
+          collator.compare(left.title, right.title) || collator.compare(left.path, right.path),
+      ),
+    }));
+}

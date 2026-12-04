@@ -165,7 +165,7 @@ components:
 
 Prep Vibe is a native Mac workspace for drafting and using linked campaign notes. Matte charcoal and faint violet give the writing window a quiet, continuous surface. The prose, caret, and active context lead the screen.
 
-The GM approved the r4 editor composition, palette, and typography for milestone-one macOS implementation on December 2, 2026. [Approved design review](docs/design/milestone-one/README.md) · [Interaction handoff](docs/design/milestone-one/interaction.md)
+The GM approved the r4 editor composition, palette, and typography for milestone-one macOS implementation on December 2, 2026. [Approved design review](https://github.com/JohannesKlauss/prep-vibe/blob/0cff9a5b769f0ebe6d26f33640d55b3f1d138aa6/docs/design/milestone-one/README.md) · [Interaction handoff](https://github.com/JohannesKlauss/prep-vibe/blob/0cff9a5b769f0ebe6d26f33640d55b3f1d138aa6/docs/design/milestone-one/interaction.md)
 
 - A continuous writing canvas with a compact notes rail
 - Campaign-specific palette, accent, prose face, and size

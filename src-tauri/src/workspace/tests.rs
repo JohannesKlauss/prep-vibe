@@ -1,0 +1,597 @@
+use super::draft::{EditStep, RangeEdit};
+use super::*;
+
+fn editable_snapshot(
+    store: &WorkspaceStore,
+    workspace: WorkspaceHandle,
+    path: NotePath,
+) -> Snapshot {
+    let DraftOpen::Ready { snapshot } = open_draft(store, workspace, path).unwrap() else {
+        panic!("expected a draft ready for editing");
+    };
+    snapshot
+}
+
+#[test]
+fn a_new_store_restores_a_campaign_from_markdown_and_reports_lost_access() {
+    let area = tempfile::tempdir().unwrap();
+    let campaign_root = area.path().join("Glass Station");
+    let store_path = area.path().join("data").join("last.json");
+    std::fs::create_dir_all(campaign_root.join("Sessions")).unwrap();
+    std::fs::write(
+        campaign_root.join("Sessions").join("session.md"),
+        "\u{feff}---\r\ntype: session\r---\n# Signal at **Glass Station**\r\n\rRead this.\n",
+    )
+    .unwrap();
+    std::fs::write(campaign_root.join("Fallback.MD"), "Plain text").unwrap();
+    std::fs::write(
+        campaign_root.join("Setext.md"),
+        "First\n<span>Second</span>\n======\n",
+    )
+    .unwrap();
+
+    let store = WorkspaceStore::new(store_path.clone());
+    assert!(restore_campaign(&store).unwrap().is_none());
+    open_campaign(&store, campaign_root.clone()).unwrap();
+
+    let store = WorkspaceStore::new(store_path);
+    let restored = restore_campaign(&store).unwrap().unwrap();
+    assert_eq!(
+        restored.notes,
+        [
+            NoteEntry {
+                path: NotePath("Fallback.MD".into()),
+                title: "Fallback".into()
+            },
+            NoteEntry {
+                path: NotePath("Sessions/session.md".into()),
+                title: "Signal at Glass Station".into(),
+            },
+            NoteEntry {
+                path: NotePath("Setext.md".into()),
+                title: "First <span>Second</span>".into(),
+            },
+        ],
+    );
+    let snapshot = read_note(
+        &store,
+        restored.workspace,
+        NotePath("Sessions/session.md".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        snapshot.markdown_lf,
+        "---\ntype: session\n---\n# Signal at **Glass Station**\n\nRead this.\n"
+    );
+    assert_eq!(
+        snapshot.line_endings,
+        [
+            LineEnding::Crlf,
+            LineEnding::Cr,
+            LineEnding::Lf,
+            LineEnding::Crlf,
+            LineEnding::Cr,
+            LineEnding::Lf
+        ],
+    );
+
+    std::fs::rename(&campaign_root, area.path().join("Moved")).unwrap();
+    assert!(matches!(
+        restore_campaign(&store),
+        Err(WorkspaceError::FolderUnavailable { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_outside_symlink_is_unavailable_even_when_it_replaces_a_catalogued_note() {
+    let area = tempfile::tempdir().unwrap();
+    let campaign_root = area.path().join("Campaign");
+    let outside = area.path().join("Private.md");
+    std::fs::create_dir(&campaign_root).unwrap();
+    std::fs::write(&outside, "Private content").unwrap();
+    std::fs::write(campaign_root.join("Session.md"), "# Session").unwrap();
+
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, campaign_root.clone()).unwrap();
+    let note = campaign.notes.into_iter().next().unwrap();
+    std::fs::remove_file(campaign_root.join(&note.path.0)).unwrap();
+    std::os::unix::fs::symlink(outside, campaign_root.join(&note.path.0)).unwrap();
+
+    let result = read_note(&store, campaign.workspace, note.path);
+    assert!(matches!(
+        result,
+        Err(WorkspaceError::NoteUnavailable { .. })
+    ));
+}
+
+#[test]
+fn the_catalog_distinguishes_frontmatter_from_thematic_breaks() {
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        source: String,
+        title: Option<String>,
+    }
+
+    let cases: Vec<Case> =
+        serde_json::from_str(include_str!("../../../test/fixtures/frontmatter.json")).unwrap();
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+
+    for case in &cases {
+        fs::write(root.join(format!("{}.md", case.name)), &case.source).unwrap();
+    }
+
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+
+    for case in cases {
+        let path = format!("{}.md", case.name);
+        let entry = campaign
+            .notes
+            .iter()
+            .find(|entry| entry.path.0 == path)
+            .unwrap();
+        assert_eq!(entry.title, case.title.unwrap_or(case.name), "{path}");
+    }
+}
+
+#[test]
+fn an_ordered_draft_preserves_the_bom_and_unedited_bytes() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let note = root.join("Session.md");
+    let sibling = root.join("Sibling.md");
+    fs::write(&note, "\u{feff}🛰a\r\nb\rc\n[link](<Odd%20Name.md>)").unwrap();
+    fs::write(&sibling, b"Sibling\r\n").unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let path = NotePath("Session.md".into());
+    let snapshot = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+
+    let receipt = save_draft(
+        &store,
+        DraftChanges {
+            workspace: campaign.workspace.clone(),
+            path: path.clone(),
+            base: snapshot.revision,
+            steps: vec![
+                EditStep {
+                    changes: vec![
+                        RangeEdit {
+                            from_utf16: 3,
+                            to_utf16: 4,
+                            insert_lf: String::new(),
+                            line_endings: vec![],
+                        },
+                        RangeEdit {
+                            from_utf16: 7,
+                            to_utf16: 7,
+                            insert_lf: "!".into(),
+                            line_endings: vec![],
+                        },
+                    ],
+                },
+                EditStep {
+                    changes: vec![RangeEdit {
+                        from_utf16: 4,
+                        to_utf16: 4,
+                        insert_lf: "\n".into(),
+                        line_endings: vec![LineEnding::Crlf],
+                    }],
+                },
+            ],
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        fs::read(&note).unwrap(),
+        "\u{feff}🛰ab\r\n\rc!\n[link](<Odd%20Name.md>)".as_bytes()
+    );
+    assert_eq!(fs::read(&sibling).unwrap(), b"Sibling\r\n");
+    assert_eq!(
+        read_note(&store, campaign.workspace, path)
+            .unwrap()
+            .revision,
+        receipt.revision
+    );
+}
+
+#[test]
+fn invalid_ranges_and_stale_revisions_leave_the_file_untouched() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let note = root.join("Session.md");
+    let original = "🛰\r\nOutside";
+    fs::write(&note, original).unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let path = NotePath("Session.md".into());
+    let insert = |from_utf16, to_utf16| RangeEdit {
+        from_utf16,
+        to_utf16,
+        insert_lf: "x".into(),
+        line_endings: vec![],
+    };
+    let save = |changes| {
+        save_draft(
+            &store,
+            DraftChanges {
+                workspace: campaign.workspace.clone(),
+                path: path.clone(),
+                base: Revision::of(original.as_bytes()),
+                steps: vec![EditStep { changes }],
+            },
+        )
+    };
+
+    for changes in [
+        vec![insert(1, 2)],
+        vec![insert(2, 4), insert(3, 5)],
+        vec![insert(2, 100)],
+        vec![RangeEdit {
+            insert_lf: "\n".into(),
+            ..insert(0, 0)
+        }],
+    ] {
+        assert!(matches!(
+            save(changes),
+            Err(WorkspaceError::InvalidRequest { .. })
+        ));
+        assert_eq!(fs::read(&note).unwrap(), original.as_bytes());
+    }
+
+    editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    fs::write(&note, b"External edit\n").unwrap();
+    let error = save(vec![insert(0, 0)]).unwrap_err();
+    let payload = serde_json::to_value(error).unwrap();
+    assert_eq!(payload["kind"], "conflict");
+    assert_eq!(payload["conflict"]["externalMarkdown"], "External edit\n");
+    assert_eq!(payload["conflict"]["draftMarkdown"], "x🛰\r\nOutside");
+    assert_eq!(fs::read(&note).unwrap(), b"External edit\n");
+}
+
+#[test]
+fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let note = root.join("Session.md");
+    fs::write(&note, b"a\rX\nb").unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let path = NotePath("Session.md".into());
+    let snapshot = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    let save = |base, from_utf16, to_utf16, text: &str| {
+        save_draft(
+            &store,
+            DraftChanges {
+                workspace: campaign.workspace.clone(),
+                path: path.clone(),
+                base,
+                steps: vec![EditStep {
+                    changes: vec![RangeEdit {
+                        from_utf16,
+                        to_utf16,
+                        insert_lf: text.into(),
+                        line_endings: vec![],
+                    }],
+                }],
+            },
+        )
+        .unwrap()
+    };
+
+    let joined = save(snapshot.revision, 2, 3, "");
+    assert_eq!(fs::read(&note).unwrap(), b"a\r\nb");
+
+    save(joined.revision, 2, 2, "X");
+    assert_eq!(fs::read(&note).unwrap(), b"a\rX\nb");
+}
+
+#[test]
+fn a_recovered_draft_is_reviewable_against_unreadable_external_bytes() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Session.md");
+    let path = NotePath("Session.md".into());
+    fs::write(&file, "\u{feff}Draft\r\nNext\r").unwrap();
+    let state = area.path().join("last.json");
+    let store = WorkspaceStore::new(state.clone());
+    let campaign = open_campaign(&store, root).unwrap();
+    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    recover_draft(
+        &store,
+        DraftChanges {
+            workspace: campaign.workspace.clone(),
+            path: path.clone(),
+            base: base.revision,
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 5,
+                    to_utf16: 5,
+                    insert_lf: "!".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    )
+    .unwrap();
+    fs::write(&file, b"External\xff").unwrap();
+
+    let reopened = WorkspaceStore::new(state);
+    let restored = restore_campaign(&reopened).unwrap().unwrap();
+    let DraftOpen::NeedsReview { conflict } =
+        open_draft(&reopened, restored.workspace.clone(), path.clone()).unwrap()
+    else {
+        panic!("expected a recovered draft");
+    };
+    let conflict = serde_json::to_value(conflict).unwrap();
+    assert_eq!(conflict["externalMarkdown"], "External\u{fffd}");
+    assert_eq!(conflict["draftMarkdown"], "\u{feff}Draft!\r\nNext\r");
+    let id = serde_json::from_value(conflict["id"].clone()).unwrap();
+    assert!(matches!(
+        apply_conflict_choice(&reopened, campaign.workspace, id, ConflictChoice::PrepVibe),
+        Err(WorkspaceError::InvalidRequest { .. })
+    ));
+    assert_eq!(fs::read(&file).unwrap(), b"External\xff");
+
+    apply_conflict_choice(
+        &reopened,
+        restored.workspace.clone(),
+        id,
+        ConflictChoice::PrepVibe,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        "\u{feff}Draft!\r\nNext\r".as_bytes()
+    );
+    editable_snapshot(&reopened, restored.workspace, path);
+}
+
+#[test]
+fn a_preview_read_leaves_retry_free_to_save_an_unchanged_note() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Session.md");
+    let path = NotePath("Session.md".into());
+    fs::write(&file, b"Opening").unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    let pending = || DraftChanges {
+        workspace: campaign.workspace.clone(),
+        path: path.clone(),
+        base: base.revision.clone(),
+        steps: vec![EditStep {
+            changes: vec![RangeEdit {
+                from_utf16: 7,
+                to_utf16: 7,
+                insert_lf: "!".into(),
+                line_endings: vec![],
+            }],
+        }],
+    };
+    recover_draft(&store, pending()).unwrap();
+
+    let preview = read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
+    assert_eq!(preview.markdown_lf, "Opening");
+    save_draft(&store, pending()).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"Opening!");
+}
+
+#[test]
+fn a_committed_recovery_copy_stays_retired_after_an_external_edit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    let state = area.path().join("state");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Session.md");
+    let path = NotePath("Session.md".into());
+    fs::write(&file, b"Opening").unwrap();
+    let store = WorkspaceStore::new(state.join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    let pending = || DraftChanges {
+        workspace: campaign.workspace.clone(),
+        path: path.clone(),
+        base: base.revision.clone(),
+        steps: vec![EditStep {
+            changes: vec![RangeEdit {
+                from_utf16: 7,
+                to_utf16: 7,
+                insert_lf: "!".into(),
+                line_endings: vec![],
+            }],
+        }],
+    };
+    recover_draft(&store, pending()).unwrap();
+    let recovery_directory = fs::read_dir(state.join("recovery"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::set_permissions(&recovery_directory, fs::Permissions::from_mode(0o555)).unwrap();
+    let saved = save_draft(&store, pending());
+    fs::set_permissions(&recovery_directory, fs::Permissions::from_mode(0o755)).unwrap();
+    saved.unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"Opening!");
+    fs::write(&file, b"External").unwrap();
+
+    let reopened = WorkspaceStore::new(state.join("last.json"));
+    let restored = restore_campaign(&reopened).unwrap().unwrap();
+    let snapshot = editable_snapshot(&reopened, restored.workspace, path);
+    assert_eq!(snapshot.markdown_lf, "External");
+}
+
+#[test]
+fn a_repeated_choice_acknowledges_the_original_resolution_without_rewriting() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Session.md");
+    let path = NotePath("Session.md".into());
+    fs::write(&file, b"Opening").unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    fs::write(&file, b"External").unwrap();
+    let result = save_draft(
+        &store,
+        DraftChanges {
+            workspace: campaign.workspace.clone(),
+            path,
+            base: base.revision,
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 7,
+                    to_utf16: 7,
+                    insert_lf: "!".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    );
+    let Err(WorkspaceError::Conflict { conflict }) = result else {
+        panic!("expected a conflict");
+    };
+    let wire = serde_json::to_value(conflict).unwrap();
+    let id = serde_json::from_value(wire["id"].clone()).unwrap();
+    let accepted = apply_conflict_choice(
+        &store,
+        campaign.workspace.clone(),
+        id,
+        ConflictChoice::PrepVibe,
+    )
+    .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"Opening!");
+    fs::write(&file, b"Newer external").unwrap();
+
+    let retry =
+        apply_conflict_choice(&store, campaign.workspace, id, ConflictChoice::External).unwrap();
+    assert_eq!(
+        serde_json::to_value(retry).unwrap(),
+        serde_json::to_value(accepted).unwrap()
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"Newer external");
+}
+
+#[test]
+fn a_legacy_recovery_copy_can_still_be_reviewed_and_kept() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Session.md");
+    let path = NotePath("Session.md".into());
+    fs::write(&file, b"External").unwrap();
+    let state = area.path().join("state");
+    let recovery_directory = state.join("recovery").join(digest(
+        fs::canonicalize(&root)
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+    ));
+    fs::create_dir_all(&recovery_directory).unwrap();
+    let legacy = recovery_directory.join(format!("{}.md", digest(b"Session.md")));
+    fs::write(&legacy, "\u{feff}Legacy\r\nDraft").unwrap();
+    let store = WorkspaceStore::new(state.join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+
+    let DraftOpen::NeedsReview { conflict } =
+        open_draft(&store, campaign.workspace.clone(), path.clone()).unwrap()
+    else {
+        panic!("expected a legacy recovery review");
+    };
+    let payload = serde_json::to_value(conflict).unwrap();
+    assert_eq!(payload["draftMarkdown"], "\u{feff}Legacy\r\nDraft");
+    let id = serde_json::from_value(payload["id"].clone()).unwrap();
+    apply_conflict_choice(
+        &store,
+        campaign.workspace.clone(),
+        id,
+        ConflictChoice::PrepVibe,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        "\u{feff}Legacy\r\nDraft".as_bytes()
+    );
+    assert_eq!(
+        editable_snapshot(&store, campaign.workspace, path).markdown_lf,
+        "Legacy\nDraft"
+    );
+}
+
+#[test]
+fn create_and_link_writes_an_encoded_relative_link_and_a_plain_pfm_note() {
+    let area = tempfile::tempdir().unwrap();
+    let root = area.path().join("Campaign");
+    fs::create_dir_all(root.join("Sessions")).unwrap();
+    fs::create_dir_all(root.join("NPCs")).unwrap();
+    fs::write(root.join("NPCs/Écho [船] #2?.md"), "# An existing NPC").unwrap();
+    let draft = root.join("Sessions/Draft.md");
+    fs::write(&draft, "\u{feff}🛰 @Écho [船] #2?\r\n").unwrap();
+
+    let state = area.path().join("support/last.json");
+    let store = WorkspaceStore::new(state.clone());
+    let campaign = open_campaign(&store, root.clone()).unwrap();
+    let snapshot = editable_snapshot(
+        &store,
+        campaign.workspace.clone(),
+        NotePath("Sessions/Draft.md".into()),
+    );
+    let request = serde_json::json!({
+        "operationId": Uuid::new_v4().to_string(),
+        "draft": {"workspace": campaign.workspace, "path": snapshot.path, "base": snapshot.revision, "steps": []},
+        "plan": {
+            "target": "Notes/Écho [船] #2?.md",
+            "title": "Écho [船] #2?",
+            "destination": "../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md",
+            "linkEdit": {"fromUtf16": 3, "toUtf16": 16, "insertLf": "[Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)", "lineEndings": []}
+        }
+    });
+    let mut invalid = request.clone();
+    invalid["plan"]["destination"] = serde_json::json!("../NPCs/Elsewhere.md");
+    assert!(matches!(
+        create_and_link(&store, serde_json::from_value(invalid).unwrap()),
+        Err(WorkspaceError::InvalidRequest { .. })
+    ));
+    assert_eq!(
+        fs::read(&draft).unwrap(),
+        "\u{feff}🛰 @Écho [船] #2?\r\n".as_bytes()
+    );
+    assert!(!root.join("Notes").exists());
+    let receipt = create_and_link(&store, serde_json::from_value(request).unwrap()).unwrap();
+    let expected =
+        "\u{feff}🛰 [Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)\r\n";
+    assert_eq!(fs::read(&draft).unwrap(), expected.as_bytes());
+    assert_eq!(
+        fs::read(root.join("Notes/Écho [船] #2?.md")).unwrap(),
+        "<!-- prep-vibe: pfm-v1 -->\n\n# Écho \\[船\\] \\#2?\n\n".as_bytes(),
+    );
+    let reopened = WorkspaceStore::new(state);
+    let restored = restore_campaign(&reopened).unwrap().unwrap();
+    assert!(
+        restored
+            .notes
+            .iter()
+            .any(|note| note.path == receipt.path && note.title == "Écho [船] #2?")
+    );
+    let source = editable_snapshot(
+        &reopened,
+        restored.workspace,
+        NotePath("Sessions/Draft.md".into()),
+    );
+    assert_eq!(source.revision, receipt.revision);
+}

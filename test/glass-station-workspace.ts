@@ -1,0 +1,133 @@
+import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
+import * as v from "valibot";
+import {
+  notePath,
+  revision,
+  workspaceHandle,
+  type Campaign,
+  type CampaignWorkspace,
+  type OpenOutcome,
+} from "../src/campaign-workspace";
+import { leadingTitle } from "../src/note-document";
+import { pfmMarker } from "../src/note-protection";
+import { generalNoteMarkdown } from "../src/general-note";
+import custodian from "./fixtures/glass-station/NPCs/Relay Custodian.md?raw";
+import portability from "./fixtures/glass-station/Notes/Portability Exercise.md?raw";
+import gallery from "./fixtures/glass-station/Rooms/The Relay Gallery.md?raw";
+import session from "./fixtures/glass-station/Sessions/Signal at Glass Station.md?raw";
+import pfmScene from "./fixtures/glass-station/Sessions/Signal Under Glass.md?raw";
+
+const notes = new Map([
+  ["NPCs/Relay Custodian.md", `${pfmMarker}\n\n${custodian}`],
+  ["Notes/Portability Exercise.md", portability],
+  ["Rooms/The Relay Gallery.md", `${pfmMarker}\n\n${gallery}`],
+  ["Sessions/Signal at Glass Station.md", `${pfmMarker}\n\n${session}`],
+  ["Sessions/Signal Under Glass.md", pfmScene],
+]);
+
+const campaign: Campaign = {
+  workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+  notes: Array.from(notes, ([filename, markdownLf]) => ({
+    path: v.parse(notePath, filename),
+    title: leadingTitle(markdownLf) ?? filename.slice(filename.lastIndexOf("/") + 1, -3),
+  })),
+};
+
+export function glassStationWorkspace(
+  restore: OpenOutcome = Result.succeed(Option.some(campaign)),
+): CampaignWorkspace {
+  const documents = new Map(notes);
+  const revisions = new Map<string, number>();
+
+  const noteRevision = (path: string) =>
+    v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
+
+  return {
+    async saveDraft(draft) {
+      const before = documents.get(draft.path);
+
+      if (before === undefined || draft.workspace !== campaign.workspace) {
+        return Result.fail({ kind: "note-unavailable", message: "That note is unavailable." });
+      }
+
+      if (draft.base !== noteRevision(draft.path)) {
+        return Result.fail({ kind: "write-failed", message: "That note changed." });
+      }
+
+      let markdown = before;
+
+      for (const step of draft.steps) {
+        let next = "";
+        let offset = 0;
+
+        for (const change of step.changes) {
+          next += markdown.slice(offset, change.fromUtf16) + change.insertLf;
+          offset = change.toUtf16;
+        }
+
+        markdown = next + markdown.slice(offset);
+      }
+
+      documents.set(draft.path, markdown);
+      revisions.set(draft.path, (revisions.get(draft.path) ?? 0) + 1);
+
+      return Result.succeed({ revision: noteRevision(draft.path) });
+    },
+    async recoverDraft() {
+      return Result.succeed(undefined);
+    },
+    async createAndLink({ draft, plan }) {
+      if (documents.has(plan.target)) {
+        return Result.fail({ kind: "path-taken", path: plan.target });
+      }
+
+      const saved = await this.saveDraft({
+        ...draft,
+        steps: [...draft.steps, { changes: [plan.linkEdit] }],
+      });
+
+      if (Result.isFailure(saved)) {
+        return saved;
+      }
+
+      documents.set(plan.target, generalNoteMarkdown(plan.title));
+
+      return Result.succeed({ path: plan.target, revision: saved.value.revision });
+    },
+    async applyConflictChoice() {
+      return Result.fail({ kind: "invalid-request", message: "That conflict is unavailable." });
+    },
+    async openLast() {
+      return restore;
+    },
+    async chooseAndOpen() {
+      return Result.isSuccess(restore) && Option.isSome(restore.value)
+        ? Result.succeed(Option.none())
+        : Result.succeed(Option.some(campaign));
+    },
+    async openDraft(workspace, path) {
+      const result = await this.readNote(workspace, path);
+
+      return Result.isSuccess(result)
+        ? Result.succeed({ kind: "ready", snapshot: result.value })
+        : result;
+    },
+    async readNote(workspace, path) {
+      const markdownLf = documents.get(path);
+
+      if (workspace !== campaign.workspace || markdownLf === undefined) {
+        return Result.fail({ kind: "note-unavailable", message: "That note is unavailable." });
+      }
+
+      return Result.succeed({
+        path,
+        revision: noteRevision(path),
+        markdownLf,
+        lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf"),
+      });
+    },
+  };
+}
+
+export const glassStationNotes = campaign.notes;

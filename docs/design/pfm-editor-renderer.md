@@ -1,12 +1,12 @@
 # Design v1 — PFM editor and mdsvex renderer
 
-Owner approval pending. Production baseline is merge `534ccec4519089656a22f646099b1084fe2dee92`, which contains the #52 draft work. GitHub still lists #52 as an open dependency. [PFM issue #60](https://github.com/JohannesKlauss/prep-vibe/issues/60) · [Draft merge #59](https://github.com/JohannesKlauss/prep-vibe/pull/59) · [Design approval workflow](https://github.com/JohannesKlauss/prep-vibe/issues/41#issuecomment-7381801811)
+[Design v1](https://github.com/JohannesKlauss/prep-vibe/issues/60#issuecomment-7391875996) received [owner approval](https://github.com/JohannesKlauss/prep-vibe/issues/60#issuecomment-7392138995). Production baseline is merge `534ccec4519089656a22f646099b1084fe2dee92`, which contains the #52 draft work. GitHub still lists #52 as an open dependency. [PFM issue #60](https://github.com/JohannesKlauss/prep-vibe/issues/60) · [Draft merge #59](https://github.com/JohannesKlauss/prep-vibe/pull/59) · [Design approval workflow](https://github.com/JohannesKlauss/prep-vibe/issues/41#issuecomment-7381801811)
 
 ## Scope
 
 Use Penguin-Flavoured Markdown (PFM) in the writing canvas and add a read view for the open draft. Switching views keeps the CodeMirror session mounted so returning to Edit restores its selection, scroll and history. The integration covers headings, emphasis, links, inline code and the NPC stat block, callout and timeline sample directives. The sample NPC uses a campaign note reference and sample stats, with a readable unavailable state. Rich paste, formatting commands, link navigation and export assembly have their own issues. [PFM specification](https://github.com/pngwn/MDsveX/blob/efcca0f/PFM.md) · [Writing commands #53](https://github.com/JohannesKlauss/prep-vibe/issues/53) · [Prep and PDF #11](https://github.com/JohannesKlauss/prep-vibe/issues/11)
 
-Pin `mdsvex@1.2.0`, `@mdsvex/parse@1.2.0` and `@mdsvex/migrate@0.2.1` after the seven-day cooldown. The mdsvex runtime first shipped in 1.2.0. Its direct release reaches seven days at 16:03:48.594 UTC on December 8, 2026. A frozen pnpm install must also validate the locked transitive graph. [mdsvex release](https://github.com/pngwn/MDsveX/releases/tag/mdsvex%401.2.0) · [npm publication metadata](https://registry.npmjs.org/mdsvex) · [Dependency policy](https://github.com/JohannesKlauss/prep-vibe/blob/534ccec4519089656a22f646099b1084fe2dee92/pnpm-workspace.yaml)
+Pin `mdsvex@1.2.0`, `@mdsvex/parse@1.2.0` and `@mdsvex/migrate@0.2.1`. The mdsvex runtime first shipped in 1.2.0. The owner approved an exact-version release-age exception for `mdsvex`, `@mdsvex/parse` and the transitive `@mdsvex/render` at 1.2.0. All three releases reach seven days by December 8, 2026 at 16:04 UTC. [mdsvex release](https://github.com/pngwn/MDsveX/releases/tag/mdsvex%401.2.0) · [npm publication metadata](https://registry.npmjs.org/mdsvex) · [Dependency policy](https://github.com/JohannesKlauss/prep-vibe/blob/534ccec4519089656a22f646099b1084fe2dee92/pnpm-workspace.yaml)
 
 ## Domain and type design
 
@@ -63,7 +63,10 @@ type NoteContext = { campaign: Campaign; path: NotePath };
 declare function resolveNoteLink(context: NoteContext, destination: string): NoteLink;
 declare function projectPfm(markdownLf: string, context: NoteContext): PfmProjection;
 declare function readPfmProjection(state: EditorState): PfmProjection;
-declare function formattedDecorations(state: EditorState, viewport: readonly SourceRange[]): DecorationSet;
+declare function formattedDecorations(
+  state: EditorState,
+  viewport: readonly SourceRange[],
+): DecorationSet;
 
 type EditorChange = { step: EditStep; selection: SourceSelection };
 type PfmInlineAction = "strong" | "emphasis" | "inline-code" | "link";
@@ -132,22 +135,28 @@ flowchart TD
   N -->|"Saved"| P["Advance revision and continue autosave"]
 ```
 
+## Implementation evidence
+
+The production CodeMirror projection was exercised with 1,000 middle-of-note transactions after 250 warm-up changes, using 4,003 UTF-16 code units from the Glass Station fixtures. Median time was 0.327 ms and 95th percentile was 0.404 ms on an Apple M2 Max. The measurement includes the editor state update, source protection and decoration calculation. It excludes view paint and saving.
+
+The frozen install validates the full locked dependency graph with the exact-version release-age exception.
+
 ## Verification plan and spike evidence
 
-| Acceptance | Verification through the proposed test boundaries |
-| --- | --- |
-| Scene, formatting, links and three directives derive from one note | Open a fixture through the Notes Rail and check the canvas and Read view in Chromium and bundled WKWebView with no dev server or remote requests. Exercise missing NPC, unresolved and percent-encoded links, escaped HTML, and inert asset labels. |
-| Source editing, offsets, incomplete forms and save/reopen | Use normal editor typing and keyboard operations before and inside the callout. Include a reversed emoji selection, a missing closing delimiter and Unicode undo and redo. Use a BOM and mixed LF, CRLF and CR source. Compare whole-file bytes after each save and reopen, including the markers, protected text and untouched siblings. Time the app's mid-note input and projection in a typical scene. |
-| Import and first-save semantics | Open a disposable copy of Portability Exercise offline. Check emphasis, callout, comment, wikilink and fenced-code fallbacks. Compare original bytes through open and close, edit and save once, then reopen as marked PFM. Also open unmarked native `*Crew*` as PFM, and force a revision change before the first import save. Compare disk and draft and verify the existing blocked state. |
-| Shared interface and design | Approve this design revision on #60, then run typechecking, focused files and the full suite. Record the bundled-app outcomes and review the implementation against the standards and issue before handoff to #53. |
+| Acceptance                                                         | Verification through the proposed test boundaries                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scene, formatting, links and three directives derive from one note | Open a fixture through the Notes Rail and check the canvas and Read view in Chromium and bundled WKWebView with no dev server or remote requests. Exercise missing NPC, unresolved and percent-encoded links, escaped HTML, and inert asset labels.                                                                                                                                                        |
+| Source editing, offsets, incomplete forms and save/reopen          | Use normal editor typing and keyboard operations before and inside the callout. Include a reversed emoji selection, a missing closing delimiter and Unicode undo and redo. Use a BOM and mixed LF, CRLF and CR source. Compare whole-file bytes after each save and reopen, including the markers, protected text and untouched siblings. Time the app's mid-note input and projection in a typical scene. |
+| Import and first-save semantics                                    | Open a disposable copy of Portability Exercise offline. Check emphasis, callout, comment, wikilink and fenced-code fallbacks. Compare original bytes through open and close, edit and save once, then reopen as marked PFM. Also open unmarked native `*Crew*` as PFM, and force a revision change before the first import save. Compare disk and draft and verify the existing blocked state.             |
+| Shared interface and design                                        | Approve this design revision on #60, then run typechecking, focused files and the full suite. Record the bundled-app outcomes and review the implementation against the standards and issue before handoff to #53.                                                                                                                                                                                         |
 
 The isolated spike used an Apple M2 Max, macOS 26.0.1 and Node 26.7.0. The parser and cursor-based span collection were timed after 250 warm-up calls. Times exclude browser decoration, paint and saving.
 
-| Input | LF-normalized UTF-16 units | Samples | Median | 95th percentile |
-| --- | ---: | ---: | ---: | ---: |
-| Synthetic scene with three directives | 565 | 1,000 | 0.009 ms | 0.018 ms |
-| Converted Signal at Glass Station plus synthetic scene | 3,888 | 1,000 | 0.025 ms | 0.053 ms |
-| Larger input with repeated scenes | 77,800 | 300 | 0.393 ms | 0.438 ms |
+| Input                                                  | LF-normalized UTF-16 units | Samples |   Median | 95th percentile |
+| ------------------------------------------------------ | -------------------------: | ------: | -------: | --------------: |
+| Synthetic scene with three directives                  |                        565 |   1,000 | 0.009 ms |        0.018 ms |
+| Converted Signal at Glass Station plus synthetic scene |                      3,888 |   1,000 | 0.025 ms |        0.053 ms |
+| Larger input with repeated scenes                      |                     77,800 |     300 | 0.393 ms |        0.438 ms |
 
 - Parser spans selected the expected raw PFM tokens. CRLF input produced the same ranges after normalization. A CodeMirror state transaction replaced a reversed emoji selection and shifted the following directive by one UTF-16 code unit. Undo restored the source and reversed selection, and Redo reapplied the source edit.
 - Unfinished emphasis, link and code span produced plain prose. An unfinished leaf header produced an inline directive. An unclosed container reached EOF with a closed flag, consumed later prose and reported no parse error. Nested directives and colon text in code fences can resemble a container closer. These cases require an editing adapter even though the batch parse is fast for the sampled note sizes.
