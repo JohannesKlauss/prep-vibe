@@ -139,7 +139,19 @@ export async function restoreSelectionAndViewport(
 
   // The parked editor still has layout. Settle its viewport while the current
   // note stays visible and focused. Scrolling may trigger a wrap remeasure.
-  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const frame = () =>
+    new Promise<void>((resolve) => {
+      const animation = requestAnimationFrame(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+
+      // WKWebView suspends animation frames while its window is hidden.
+      const timeout = setTimeout(() => {
+        cancelAnimationFrame(animation);
+        resolve();
+      }, 50);
+    });
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await frame();
