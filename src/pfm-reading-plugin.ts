@@ -4,6 +4,7 @@ import type { RichBlockKind } from "./pfm-block-catalog";
 type ParseNode = Parameters<NodeHandler["parse"]>[0];
 
 type ReadingDecoration =
+  | { kind: "embed-preview"; label: string; literal: boolean }
   | { kind: "task"; markerFrom: number }
   | { kind: "fields"; layout: "stat-sheet" | "info-box"; count: number }
   | { kind: "heading"; layout: RichBlockKind; repeatsTitle: boolean };
@@ -35,7 +36,37 @@ function readFieldNodes(list: ParseNode) {
   return rows;
 }
 
-export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration>): ParsePlugin {
+function renderEmbed(
+  node: ParseNode,
+  preview: Extract<ReadingDecoration, { kind: "embed-preview" }>,
+  source: string,
+) {
+  const attributes = { "data-note-block": "", "data-note-block-label": preview.label };
+
+  if (!preview.literal) {
+    node.wrap_from("html", { tag: "div", attributes }).close();
+
+    return;
+  }
+
+  const position = node.position;
+
+  if (!position?.end) return;
+
+  while (node.first_child) {
+    node.first_child.remove();
+  }
+
+  node.type = "html";
+  node.attrs.tag = "span";
+  node.attrs.attributes = attributes;
+  node.append("text", source.slice(position.start.offset, position.end.offset));
+}
+
+export function readingPlugin(
+  decorations: ReadonlyMap<number, ReadingDecoration>,
+  safeSource: string,
+): ParsePlugin {
   function at(node: ParseNode) {
     const start = node.position?.start.offset;
 
@@ -43,6 +74,15 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
   }
 
   return {
+    directive_leaf: {
+      parse(node) {
+        const preview = at(node);
+
+        if (preview?.kind === "embed-preview") {
+          return () => renderEmbed(node, preview, safeSource);
+        }
+      },
+    },
     list_item: {
       parse(node) {
         const task = at(node);

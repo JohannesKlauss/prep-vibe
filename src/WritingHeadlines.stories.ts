@@ -106,9 +106,40 @@ export const ReadHeadlines: Story = {
   },
 };
 
-function noteWithProtectedComments() {
+function expectTitlesInBothModes(
+  note: string,
+  heading: string,
+  excerpt: string,
+): NonNullable<Story["play"]> {
+  return async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: note }));
+
+    async function expectBlockTitles() {
+      const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
+      const marker = await navigation.findByRole("button", { name: `Jump to ${heading}` });
+      await userEvent.hover(marker);
+      await expect(await navigation.findByRole("tooltip")).toHaveTextContent(excerpt);
+    }
+
+    await expectBlockTitles();
+    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await canvas.findByRole("article", { name: "Note preview" });
+    await expectBlockTitles();
+  };
+}
+
+export const CustomBlockTitles: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: expectTitlesInBothModes(
+    "Signal Under Glass",
+    "Signal Under Glass",
+    "from the far side of the door. Mara Relay hazard Shift change The station is quiet.",
+  ),
+};
+
+function noteWithMarkdown(markdownLf: string) {
   const workspace = glassStationWorkspace();
-  const markdownLf = `${pfmMarker}\n\n# Before %%secret title%% arrival\n\nCrew %%secret body%% arrives.\n`;
 
   return {
     ...workspace,
@@ -130,7 +161,11 @@ function noteWithProtectedComments() {
 }
 
 export const ProtectedComments: Story = {
-  args: { workspace: noteWithProtectedComments() },
+  args: {
+    workspace: noteWithMarkdown(
+      `${pfmMarker}\n\n# Before %%secret title%% arrival\n\nCrew %%secret body%% arrives.\n`,
+    ),
+  },
   beforeEach: () => setViewport(1080),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
@@ -139,5 +174,44 @@ export const ProtectedComments: Story = {
 
     await userEvent.hover(marker);
     await expect(await navigation.findByRole("tooltip")).toHaveTextContent("Crew arrives.");
+  },
+};
+
+export const CustomBlockTitlePunctuation: Story = {
+  args: {
+    workspace: noteWithMarkdown(
+      `${pfmMarker}\n\n# Arrival\n\nBefore.\n\n:::ReadAloud[---]\nPrivate body.\n:::\n\nAfter.\n`,
+    ),
+  },
+  beforeEach: () => setViewport(1080),
+  play: expectTitlesInBothModes("Signal at Glass Station", "Arrival", "Before. --- After."),
+};
+
+export const LinkedNoteTitles: Story = {
+  args: {
+    workspace: noteWithMarkdown(
+      [
+        pfmMarker,
+        "# Lore",
+        "Write the story behind this.",
+        [
+          '::NoteEmbed[Summary](destination="../Rooms/The%20Relay%20Gallery.md")',
+          '::NoteEmbed[Summary](destination="../NPCs/Relay%20Custodian.md")',
+        ].join("\n"),
+        "Ask what the crew checks.",
+        '::NoteEmbed[Block](destination="../Factions/Station%20Command.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
+        "Continue.",
+        "Check H~2~O.",
+      ].join("\n\n"),
+    ),
+  },
+  beforeEach: () => setViewport(1080),
+  play: async (context) => {
+    await expectTitlesInBothModes(
+      "Signal at Glass Station",
+      "Lore",
+      "Write the story behind this. The Relay Gallery Relay Custodian Ask what the crew checks. Station Command Continue.",
+    )(context);
+    await expect(await context.canvas.findByRole("tooltip")).toHaveTextContent("Check H2O.");
   },
 };
