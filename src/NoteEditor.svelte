@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import type { CreatePlan, EditStep, Snapshot } from "./campaign-workspace";
+  import type { TypedCreatePlan, EditStep, Snapshot } from "./campaign-workspace";
   import { Result } from "@praha/byethrow";
   import type { BlockTarget, NoteContext } from "./pfm";
   import type { EmbedSource } from "./embed-content";
@@ -14,7 +14,7 @@
     context: NoteContext;
     title: string | undefined;
     onEdit: (step: EditStep, status: "pending" | "saved") => void;
-    onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
+    onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onAnchorMessage: (message: string) => void;
     onCompositionSettled: () => void;

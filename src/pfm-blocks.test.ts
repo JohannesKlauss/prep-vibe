@@ -1,3 +1,4 @@
+import { defaultCreateDirectories } from "./campaign-workspace";
 import { EditorState } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
@@ -15,6 +16,7 @@ const context = {
   campaign: {
     workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
     notes: [],
+    createDirectories: defaultCreateDirectories,
   },
   path: v.parse(notePath, "Notes/Test.md"),
 };

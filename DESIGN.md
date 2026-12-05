@@ -223,6 +223,7 @@ Use small radii for controls (4–6 pt), 8 pt for transient surfaces, and 11 pt 
 ### Context at the caret
 
 - **Link picker.** Anchor the result list beside the insertion point. Flip above when the lower edge is tight, clamp within the editor, and scroll results inside the picker. Keep keyboard input in the editor and announce the active option. Combine a tinted fill and an inset focus stroke on that option.
+- **Popover alignment.** Align headings, row labels, secondary text, and shortcut hints on one leading edge. Extend row highlights into the padding on both sides, as in the notes rail.
 - **Link preview.** Use the same elevated surface with the linked title, optional type, and brief excerpt. Anchor it to the originating link and keep the writing position stable on dismissal.
 - **Focus.** Use a 2 px outline with a 2 px offset for keyboard-focused controls, a 1 px inset focus stroke on the active picker option, and the accent caret or visible selection in the editor. Distinguish unresolved and ambiguous links through underline style and status color.
 

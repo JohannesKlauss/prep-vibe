@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { expect, it } from "vitest";
 import * as v from "valibot";
-import { notePath, workspaceHandle } from "./campaign-workspace";
+import { defaultCreateDirectories, notePath, workspaceHandle } from "./campaign-workspace";
 import { embedSource, loadEmbed } from "./embed-content";
 import { parseEmbedReference } from "./embed-reference";
 import { blockAnchor, projectPfm, type NoteContext } from "./pfm";
@@ -11,6 +11,7 @@ const note = { path: v.parse(notePath, "NPCs/The Custodian.md"), title: "The Cus
 
 const campaign = {
   notes: [{ ...note, properties: { type: "npc" as const } }],
+  createDirectories: defaultCreateDirectories,
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
 };
 

@@ -1,3 +1,4 @@
+import { defaultCreateDirectories } from "./campaign-workspace";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
@@ -79,6 +80,7 @@ export const OpenLinkedTabs: Story = {
 };
 
 const tabCampaign = {
+  createDirectories: defaultCreateDirectories,
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
   notes: Array.from({ length: 9 }, (_, index) => ({
     path: v.parse(notePath, `Tab ${index + 1}.md`),

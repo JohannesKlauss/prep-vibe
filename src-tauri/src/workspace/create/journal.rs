@@ -70,7 +70,7 @@ impl Journal {
         active: &ActiveWorkspace,
         intent: &CreateIntent,
     ) -> Result<(), WorkspaceError> {
-        if let Ok(directory) = notes_directory(active, &intent.target, false) {
+        if let Ok(directory) = notes_directory(active, &intent.target, intent.note_type, false) {
             let stage = intent.stage_name();
             if metadata(&directory, &stage)?.is_some_and(|info| info.is_file())
                 && directory

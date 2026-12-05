@@ -6,6 +6,7 @@ use super::super::{
     NotePath, WorkspaceError,
     draft::{RangeEdit, Source, range_text},
 };
+use super::NoteType;
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -34,6 +35,8 @@ pub(super) struct CreatePlan {
     title: NoteTitle,
     destination: MarkdownDestination,
     pub(super) link_edit: RangeEdit,
+    pub(super) note_type: NoteType,
+    pub(super) initial_markdown_lf: String,
 }
 
 impl CreatePlan {
@@ -41,7 +44,7 @@ impl CreatePlan {
         &self,
         source: &NotePath,
         pending: &Source,
-        general_directory: &str,
+        directory: &str,
     ) -> Result<(), WorkspaceError> {
         let invalid = WorkspaceError::invalid_request;
         let query = range_text(&pending.markdown_lf, &self.link_edit)?
@@ -51,7 +54,7 @@ impl CreatePlan {
         if title != self.title.0 || self.target == *source {
             return Err(invalid());
         }
-        if !self.title.matches_target(&self.target, general_directory) {
+        if !self.title.matches_target(&self.target, directory) || !self.matches_preamble() {
             return Err(invalid());
         }
 
@@ -67,8 +70,14 @@ impl CreatePlan {
         self.link_edit.insert_lf == link && self.link_edit.line_endings.is_empty()
     }
 
-    pub(super) fn markdown(&self) -> String {
-        self.title.markdown()
+    fn matches_preamble(&self) -> bool {
+        let heading = self.title.markdown();
+        let preamble = if self.note_type == NoteType::General {
+            heading
+        } else {
+            format!("---\ntype: {}\n---\n{heading}", self.note_type.slug())
+        };
+        self.initial_markdown_lf.starts_with(&preamble) && !self.initial_markdown_lf.contains('\r')
     }
 }
 

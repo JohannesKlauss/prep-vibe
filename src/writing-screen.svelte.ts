@@ -28,7 +28,7 @@ import {
   type Campaign,
   type CampaignWorkspace,
   type ConflictChoice,
-  type CreatePlan,
+  type TypedCreatePlan,
   type DraftChanges,
   type DraftOpen,
   type EditStep,
@@ -520,7 +520,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
-  async function onCreateGeneralNote(plan: CreatePlan) {
+  async function onCreateLinkedNote(plan: TypedCreatePlan) {
     if (!session || !campaign || opening || closing || review || closeBlocked) {
       return;
     }
@@ -541,7 +541,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       ...campaign,
       notes: [
         ...campaign.notes,
-        { path: result.value.path, title: plan.title, properties: { type: "general" } },
+        { path: result.value.path, title: plan.title, properties: { type: plan.noteType } },
       ],
     };
     blockedMessage = "";
@@ -1647,7 +1647,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     chooseFormat,
     toggleReading,
     appendEdit,
-    onCreateGeneralNote,
+    onCreateLinkedNote,
     showDeferredConflict,
     canEditNote,
     updateReadingTask,

@@ -1,3 +1,4 @@
+import { defaultCreateDirectories } from "./campaign-workspace";
 import * as v from "valibot";
 import { expect, it } from "vitest";
 import { notePath, revision, workspaceHandle } from "./campaign-workspace";
@@ -42,6 +43,7 @@ it("preserves literal HTML and multiline Obsidian comments during preparation", 
       campaign: {
         workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
         notes: [],
+        createDirectories: defaultCreateDirectories,
       },
       path,
     };

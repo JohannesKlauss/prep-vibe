@@ -3,7 +3,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
-import type { CreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
+import type { TypedCreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
 import { editorLineEndings } from "./editor-line-endings";
 import { firstVisiblePosition, formattedNote } from "./editor-projection";
 import { noteContext, readPfmDocument, readPfmProjection } from "./editor-pfm-state";
@@ -36,7 +36,7 @@ import {
   restoreSelectionAndViewport,
   type ReturnPoint,
 } from "./go-command";
-import { generalNotePicker } from "./general-note-picker.svelte";
+import { noteTypePicker } from "./note-type-picker.svelte";
 import { editorTransactions, type CreatedLink } from "./editor-transactions";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
@@ -48,7 +48,7 @@ export type EditorGoState = { available: boolean; target?: NotePath };
 
 type EditorCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
-  onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
+  onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onAnchorMessage: (message: string) => void;
   onCompositionSettled: () => void;
@@ -286,7 +286,7 @@ export function mountNoteEditor(
     (target) => transactions.canFormat(target) && !transactions.isCreating(),
   );
 
-  const picker = generalNotePicker(id, (query) => transactions.startCreation(view, query));
+  const picker = noteTypePicker(id, (query, type) => transactions.startCreation(view, query, type));
 
   function goState(target: EditorView): EditorGoState | undefined {
     if (target.root.activeElement !== target.contentDOM) {
