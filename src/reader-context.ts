@@ -2,6 +2,8 @@ import { Result } from "@praha/byethrow";
 import type { CampaignWorkspace } from "./campaign-workspace";
 import { resolveNoteLink, type NoteContext } from "./pfm";
 
+import type { EmbedWorkspace } from "./embed-workspace";
+
 export const readerContext = Symbol();
 
 export type ReaderContext = {
@@ -9,6 +11,8 @@ export type ReaderContext = {
   note: NoteContext;
   canToggleTasks: boolean;
   toggleTask: (from: number) => void;
+  embeds: EmbedWorkspace;
+  embedTrail?: readonly string[];
 };
 
 export async function readNpcBlock(context: ReaderContext, destination: string) {

@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import type { CreatePlan, EditStep, Snapshot } from "./campaign-workspace";
-  import type { NoteContext } from "./pfm";
+  import { Result } from "@praha/byethrow";
+  import type { BlockTarget, NoteContext } from "./pfm";
+  import type { EmbedSource } from "./embed-content";
+  import type { EmbedWorkspace } from "./embed-workspace";
   import type { EditorMenuAction } from "./editor-menu";
   import type { ReturnPoint } from "./go-command";
   import { mountNoteEditor, type CreatedLink, type EditorGoState } from "./note-editor";
@@ -16,6 +19,8 @@
     onAnchorMessage: (message: string) => void;
     onCompositionSettled: () => void;
     canEdit: () => boolean;
+    canAnchor: () => boolean;
+    embeds: EmbedWorkspace;
     onGoState: (state: EditorGoState | undefined) => void;
   };
 
@@ -29,6 +34,8 @@
     onAnchorMessage,
     onCompositionSettled,
     canEdit,
+    canAnchor,
+    embeds,
     onGoState,
   }: Props = $props();
 
@@ -80,6 +87,14 @@
     return editor?.readDocument();
   }
 
+  export function readEmbedSource(context: NoteContext) {
+    return editor?.readEmbedSource(context);
+  }
+
+  export function anchorEmbedTarget(source: EmbedSource, target: BlockTarget) {
+    return editor?.anchorEmbedTarget(source, target) ?? Result.fail("stale-source" as const);
+  }
+
   export function isComposing() {
     return editor?.isComposing() ?? false;
   }
@@ -102,6 +117,8 @@
       onAnchorMessage,
       onCompositionSettled,
       canEdit,
+      canAnchor,
+      embeds,
       onGoState,
     });
 

@@ -65,7 +65,7 @@ body {
   --note-margin-extra: max(0px, calc(62px - var(--editor-gutter)));
 }
 
-.note-body[data-note-type] :is(.cm-editor .cm-content, .note-reader) {
+.note-body[data-note-type] :is(.cm-editor .cm-content, .note-reader:not(.embedded)) {
   max-width: calc(620px + 2 * var(--editor-gutter) + var(--note-margin-extra));
   padding-inline-start: calc(var(--editor-gutter) + var(--note-margin-extra));
 }
@@ -98,7 +98,7 @@ body {
   color: var(--ink);
   font: 13px/1.4 var(--chrome-family);
   overflow: auto;
-  padding: 12px;
+  padding: var(--note-popover-inset, 12px);
 }
 
 :focus-visible {
@@ -110,12 +110,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-.note-reader .note-rich,
+aside.note-rich,
 .cm-editor .cm-line.note-rich::before {
   background: color-mix(in srgb, var(--elevated) 78%, var(--canvas));
 }
 
-.note-reader .note-rich {
+aside.note-rich {
   margin-block: 1em;
   padding: 10px 16px;
   min-width: 0;

@@ -35,6 +35,8 @@
     onCreateGeneralNote,
     showDeferredConflict,
     canEditNote,
+    canAnchorNote,
+    embeds,
     updateReadingTask,
     emptyCampaign,
     commandModifier,
@@ -190,6 +192,8 @@
                 }
               }}
               canEdit={() => canEditNote(opened)}
+              canAnchor={() => canAnchorNote(opened)}
+              {embeds}
             />
           </div>
           {#if reading}
@@ -206,6 +210,7 @@
             >
               <NoteReader
                 workspace={screen.workspace()}
+                {embeds}
                 {context}
                 document={reading}
                 typed={typeLabel !== undefined}

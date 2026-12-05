@@ -36,6 +36,7 @@ type TransactionCallbacks = {
   onBlockedEdit: () => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
+  canAnchor: () => boolean;
   onInputStateChange: (view: EditorView) => void;
 };
 
@@ -304,7 +305,12 @@ export function editorTransactions(
       return;
     }
 
-    if (!callbacks.canEdit() && transactions.some((tr) => tr.docChanged)) {
+    if (
+      !callbacks.canEdit() &&
+      transactions.some(
+        (tr) => tr.docChanged && !(tr.isUserEvent("input.embed-anchor") && callbacks.canAnchor()),
+      )
+    ) {
       return;
     }
 

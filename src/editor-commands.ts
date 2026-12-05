@@ -58,7 +58,13 @@ function planChange(
 export function dispatchEditorChange(
   view: EditorView,
   change: EditorChange,
-  userEvent: "input.format" | "input.paste" | "input.anchor" | "input.task",
+  userEvent:
+    | "input.format"
+    | "input.paste"
+    | "input.anchor"
+    | "input.task"
+    | "input.slash"
+    | "input.embed-anchor",
 ) {
   view.dispatch({
     changes: change.changes,
@@ -68,7 +74,7 @@ export function dispatchEditorChange(
       isolateHistory.of("full"),
     ],
     userEvent,
-    scrollIntoView: userEvent !== "input.task",
+    scrollIntoView: userEvent !== "input.task" && userEvent !== "input.embed-anchor",
   });
 }
 

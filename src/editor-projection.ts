@@ -600,7 +600,9 @@ function formattedDecorations(
   }
 
   for (const directive of projection.directives) {
-    projected.push(...directiveDecorations(state, directive, noteTitle));
+    if (directive.value.kind !== "note-embed") {
+      projected.push(...directiveDecorations(state, directive, noteTitle));
+    }
   }
 
   projected.push(...fieldButtons(state, projection, actions));

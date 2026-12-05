@@ -1,5 +1,8 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
+import { embedWorkspace } from "./embed-workspace";
+import type { EmbedSource } from "./embed-content";
+import type { NoteContext } from "./pfm";
 import { flushSync, onMount, tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./go-command";
@@ -85,7 +88,9 @@ type Editor = Pick<
   | "toggleTask"
   | "isComposing"
   | "isCreating"
+  | "anchorEmbedTarget"
 > & {
+  readEmbedSource(context: NoteContext): EmbedSource | undefined;
   goState(): EditorGoState | undefined;
   readDocument(): ReturnType<ReturnType<typeof mountNoteEditor>["readDocument"]> | undefined;
   headlineObserver(): ReturnType<typeof mountNoteEditor>["watchHeadlines"] | undefined;
@@ -116,6 +121,43 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   let goState = $state.raw<EditorGoState>();
   const editors = new SvelteMap<EditingSession, Editor>();
   const editor = $derived(session && editors.get(session));
+
+  const embeds = embedWorkspace({
+    workspace: () => workspace,
+    findSource(context) {
+      const opened =
+        context.campaign.workspace === campaign?.workspace && tabSessions.find(context.path);
+
+      const mounted = opened && editors.get(opened);
+
+      if (!opened || !mounted) {
+        return undefined;
+      }
+
+      return {
+        read: () => mounted.readEmbedSource(context),
+        async ensureAnchor(source, target) {
+          if (!canAnchorNote(opened) || !(await opened.draft.flush())) {
+            return Result.fail(
+              opened.view.status.kind === "failed" ? opened.view.status.error : "stale-source",
+            );
+          }
+
+          const anchored = mounted.anchorEmbedTarget(source, target);
+
+          if (Result.isFailure(anchored)) {
+            return anchored;
+          }
+
+          return (await opened.draft.flush())
+            ? anchored
+            : Result.fail(
+                opened.view.status.kind === "failed" ? opened.view.status.error : "stale-source",
+              );
+        },
+      };
+    },
+  });
 
   const readingDocument = $derived(session?.view.reading);
   let formatChoice = $state.raw<NoteOpening>();
@@ -372,6 +414,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       opened.draft.append(step);
     }
 
+    embeds.invalidate(opened.snapshot.path);
     goNavigation.recordEdit(opened, step);
   }
 
@@ -818,6 +861,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return false;
     }
 
+    embeds.refresh();
     formatChoice = undefined;
     importError = "";
     noteError = "";
@@ -924,9 +968,25 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
-  function canEditNote(opened: EditingSession) {
+  function canAnchorNote(opened: EditingSession) {
+    const mounted = editors.get(opened);
+
     return (
-      opened === session &&
+      tabSessions.find(opened.snapshot.path) === opened &&
+      !!mounted &&
+      !mounted.isComposing() &&
+      !mounted.isCreating() &&
+      opened.view.status.kind !== "failed" &&
+      writeAvailable(opened)
+    );
+  }
+
+  function canEditNote(opened: EditingSession) {
+    return opened === session && writeAvailable(opened);
+  }
+
+  function writeAvailable(opened: EditingSession) {
+    return (
       !formatChoice &&
       !changingCampaign &&
       !closing &&
@@ -1285,6 +1345,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   async function loadSelection(currentCampaign: Campaign, selection: Selection) {
+    await embeds.settleSource(selection.path);
+
+    if (!isCurrentSelection(selection)) return;
+
     const opened = tabSessions.find(selection.path)
       ? undefined
       : await selectNote(workspace, currentCampaign, selection.path);
@@ -1452,6 +1516,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   });
 
   return {
+    embeds,
+    canAnchorNote,
     id,
     railId,
     updates,

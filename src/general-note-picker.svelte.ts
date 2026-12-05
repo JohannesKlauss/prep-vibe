@@ -6,15 +6,9 @@ import {
   type Line,
   type Transaction,
 } from "@codemirror/state";
-import {
-  EditorView,
-  keymap,
-  showTooltip,
-  tooltips,
-  ViewPlugin,
-  type TooltipView,
-} from "@codemirror/view";
+import { EditorView, keymap, tooltips, ViewPlugin, type TooltipView } from "@codemirror/view";
 import { mount, unmount } from "svelte";
+import { caretPicker } from "./caret-picker";
 import GeneralNoteOptions from "./GeneralNoteOptions.svelte";
 import { noteContext } from "./editor-pfm-state";
 import { describeGeneralNote, proposeGeneralNote, type ActiveQuery } from "./general-note";
@@ -255,11 +249,12 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
         close(view);
       },
     }),
-    showTooltip.compute([field], (state) => {
-      const active = activePicker(state);
-
-      return active ? { pos: active.query.toUtf16, create: makeTooltip } : null;
-    }),
+    caretPicker(
+      field,
+      ({ picker, suspended }) =>
+        suspended || picker?.dismissed ? undefined : picker?.query.toUtf16,
+      makeTooltip,
+    ),
     tooltips({
       position: "absolute",
       tooltipSpace(view) {

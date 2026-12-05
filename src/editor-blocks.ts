@@ -1,9 +1,11 @@
 import type { EditorState, Transaction } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
+import * as v from "valibot";
 import type { EditorChange } from "./editor-commands";
 import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-pfm-state";
 import {
+  blockAnchor,
   resolveBlockAnchor,
   serializeBlockAnchor,
   type BlockAnchor,
@@ -36,7 +38,7 @@ export function passageAtSelection(state: EditorState) {
 export function planBlockAnchor(
   state: EditorState,
   target: BlockTarget,
-  newAnchor: BlockAnchor,
+  newAnchor: BlockAnchor = v.parse(blockAnchor, crypto.randomUUID()),
 ): Result.Result<{ anchor: BlockAnchor; change: Option.Option<EditorChange> }, AnchorError> {
   const projection = readPfmProjection(state);
   const { fromUtf16: from } = target.range;
