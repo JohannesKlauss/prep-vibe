@@ -107,7 +107,6 @@ function hide(state: EditorState, from: number, to: number) {
 class DirectiveLabel extends WidgetType {
   constructor(
     private readonly text: string,
-    private readonly caption?: string,
     private readonly sourceTitle?: SourceRange,
   ) {
     super();
@@ -116,24 +115,15 @@ class DirectiveLabel extends WidgetType {
   eq(other: DirectiveLabel) {
     return (
       other.text === this.text &&
-      other.caption === this.caption &&
       other.sourceTitle?.fromUtf16 === this.sourceTitle?.fromUtf16 &&
       other.sourceTitle?.toUtf16 === this.sourceTitle?.toUtf16
     );
   }
 
   toDOM(view: EditorView) {
-    const doc = view.dom.ownerDocument;
-    const label = doc.createElement("span");
+    const label = view.dom.ownerDocument.createElement("span");
     label.className = "note-directive-label";
     label.textContent = this.text;
-
-    if (this.caption) {
-      const caption = doc.createElement("span");
-      caption.className = "note-rich-caption";
-      caption.textContent = this.caption;
-      label.append(" ", caption);
-    }
 
     const title = this.sourceTitle;
 
@@ -386,9 +376,6 @@ function directiveDecorations(
       ? `NPC · ${value.label}`
       : value.label;
 
-  const caption =
-    value.kind === "read-aloud" ? "Read aloud" : value.kind === "info-box" ? "Info box" : undefined;
-
   const openLine = state.doc.lineAt(opening.fromUtf16);
 
   const endLine = state.doc.lineAt(
@@ -414,7 +401,7 @@ function directiveDecorations(
   if (!touchesSelection(selection, opening)) {
     decorations.push(
       Decoration.replace({
-        widget: new DirectiveLabel(label, caption, rich ? title : undefined),
+        widget: new DirectiveLabel(label, rich ? title : undefined),
       }).range(opening.fromUtf16, opening.toUtf16),
     );
   }

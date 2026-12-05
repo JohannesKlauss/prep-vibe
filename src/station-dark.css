@@ -101,12 +101,6 @@ body {
   cursor: text;
 }
 
-.note-rich-caption {
-  margin-inline-start: 8px;
-  color: var(--secondary);
-  font: 600 12px/1.4 var(--chrome-family);
-}
-
 .note-rich-body > :first-child {
   margin-block-start: 0;
 }

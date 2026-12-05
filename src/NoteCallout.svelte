@@ -16,10 +16,6 @@
   } = $props();
 
   const id = $props.id();
-
-  const caption = $derived(
-    layout === "read-aloud" ? "Read aloud" : layout === "info-box" ? "Info box" : "",
-  );
 </script>
 
 {#if layout}
@@ -29,9 +25,6 @@
         Stat sheet
       {:else}
         {@render label?.()}
-      {/if}
-      {#if caption}
-        <span class="note-rich-caption">{caption}</span>
       {/if}
     </h2>
     <div class="note-rich-body">{@render children?.()}</div>

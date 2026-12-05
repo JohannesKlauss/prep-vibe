@@ -1134,6 +1134,9 @@ export const BlockCatalog: Story = {
     const mod = primaryModifier();
 
     await expect(canvas.getByRole("heading", { name: "Wants and requests" })).toBeVisible();
+    await expect(
+      canvas.getByRole("heading", { name: /^Entering the gallery$/ }),
+    ).toBeInTheDocument();
     await expect(canvas.getByText("1 brass maintenance key")).toBeInTheDocument();
     await userEvent.click(check());
     await expect(check()).toBeChecked();
@@ -1164,7 +1167,7 @@ export const BlockCatalog: Story = {
 
     await userEvent.click(canvas.getByRole("button", { name: "Read" }));
     const preview = await canvas.findByRole("article", { name: "Note preview" });
-    await expect(canvas.getByRole("heading", { name: "Gallery arrival Read aloud" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: /^Gallery arrival$/ })).toBeVisible();
     await expect(preview).toHaveTextContent("Green status lamps flicker in the observation glass.");
     await expect(preview.querySelector(".note-rich-read-aloud .note-rich-body p")).toHaveStyle({
       fontStyle: "italic",
@@ -1208,6 +1211,7 @@ export const CompactBlocksInDaylight: Story = {
     scroller.scrollTop = scroller.scrollHeight;
     const deck = await canvas.findByText("Deck:", { selector: ".note-field-label" });
     const deckValue = canvas.getByText("02", { selector: ".note-field-value" });
+    await expect(canvas.getByRole("heading", { name: /^Gallery access$/ })).toBeInTheDocument();
     await expect(deck.getBoundingClientRect().height).toBeLessThan(22);
     await expect(
       deckValue.getBoundingClientRect().left - deck.getBoundingClientRect().right,
@@ -1219,7 +1223,7 @@ export const CompactBlocksInDaylight: Story = {
       selector: "[data-note-path]",
     });
 
-    const box = await canvas.findByRole("complementary", { name: "Gallery access Info box" });
+    const box = await canvas.findByRole("complementary", { name: /^Gallery access$/ });
     await expect(link).toHaveAttribute("data-note-path", "Rooms/The Relay Gallery.md");
     const linkBounds = link.getBoundingClientRect();
     const boxBounds = box.getBoundingClientRect();
