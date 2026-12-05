@@ -77,7 +77,7 @@ export type DirectiveSpan = {
 
 export type BlockPreview =
   | Pick<DirectiveSpan, "range" | "title">
-  | { range: SourceRange; label: string };
+  | { range: SourceRange; label: string; literal: boolean };
 
 export type PfmProjection = Readonly<{
   passages: BlockIndex;

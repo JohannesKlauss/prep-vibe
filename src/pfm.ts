@@ -140,7 +140,8 @@ function visitDirective(
   context: NoteContext,
 ) {
   const directive = readDirectiveSpan(cursor, kind, context);
-  const preview = readEmbedPreview(cursor, kind, context) ?? directive;
+  const embed = readEmbedPreview(cursor, kind, context);
+  const preview = embed ? { ...embed, literal: !directive } : directive;
 
   if (preview) {
     projection.blockPreviews.push(preview);
