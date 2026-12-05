@@ -2077,7 +2077,6 @@
 
   .rail {
     background: var(--rail);
-    border-inline-end: 1px solid var(--divider);
     display: grid;
     grid-area: rail;
     grid-template-rows: minmax(0, 1fr) auto;
