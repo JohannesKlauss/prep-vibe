@@ -575,6 +575,87 @@ describe("PFM reading and import in WKWebView", () => {
     await expectBytes(note, incomplete);
   });
 
+  it("makes passages linkable and saves their anchors with the surrounding bytes intact", async () => {
+    const file = join(fixtureDirectory(), "Glass Station", "Notes", "Block catalog.md");
+
+    const paragraph = "The beacon pulses 🛰️ twice.";
+    const blockBody = "Blue status lamps flicker in the observation glass.";
+
+    const source =
+      "\uFEFF<!-- prep-vibe: pfm-v1 -->\r\n\r\n# Block catalog\r\n\r\n" +
+      paragraph +
+      "\r\n\r\n:::ReadAloud[Entering the gallery]\r\n\r\n" +
+      blockBody +
+      "\r\r\n:::\r\n\r\n## Wants and requests\r\n\r\n" +
+      "- [ ] Wants someone to witness the last broadcast.\r\n" +
+      "- [x] Asks the crew to leave the relay powered.\r\n\r\n## Lore\r\n\r\nThe crew waited.\r\n";
+
+    writeFileSync(file, source);
+    await $("button=Block catalog").click();
+    const shortcut = async () => browser.keys([Key.Command, Key.Alt, "l"]);
+
+    const waitForMarkers = async (count) => {
+      await browser.waitUntil(
+        () =>
+          [...readFileSync(file, "utf8").matchAll(/<!-- prep-vibe:block [a-f0-9-]+ -->/g)]
+            .length === count,
+      );
+
+      return [...readFileSync(file, "utf8").matchAll(/<!-- prep-vibe:block [a-f0-9-]+ -->/g)].map(
+        ([marker]) => marker,
+      );
+    };
+
+    await selectLines(paragraph, paragraph.indexOf(" twice"));
+    await shortcut();
+    const [proseMarker] = await waitForMarkers(1);
+    const anchoredProse = source.replace(paragraph, proseMarker + "\r\n" + paragraph);
+    await expectBytes(file, anchoredProse);
+    await shortcut();
+    await expectBytes(file, anchoredProse);
+
+    await selectLines(blockBody, 5);
+    await browser.waitUntil(async () => (await selection()).head === blockBody);
+    await shortcut();
+    const [, blockMarker] = await waitForMarkers(2);
+    const anchored = anchoredProse.replace(":::ReadAloud", blockMarker + "\r\n:::ReadAloud");
+    await expectBytes(file, anchored);
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(file, anchoredProse);
+    await browser.keys([Key.Command, Key.Shift, "Z"]);
+    await expectBytes(file, anchored);
+
+    await $("button=Signal Under Glass").click();
+    const sceneStart = anchored.indexOf(blockMarker);
+    const sceneEnd = anchored.indexOf(":::\r\n", sceneStart + blockMarker.length + 3) + 5;
+    const scene = anchored.slice(sceneStart, sceneEnd);
+
+    const moved = anchored.replace(scene, "").replace("## Lore", scene + "\r\n## Lore");
+
+    const renamed = moved.replace("Entering the gallery", "At the gallery hatch");
+    writeFileSync(file, renamed);
+    await $("button=Block catalog").click();
+    await selectLines(blockBody, 5);
+    await browser.waitUntil(async () => (await selection()).head === blockBody);
+    await shortcut();
+    await expect($('[role="status"]')).toHaveText("Passage is linkable.");
+    await expectBytes(file, renamed);
+    await expect($(".cm-content")).not.toHaveText(expect.stringContaining("prep-vibe:block"));
+
+    const checked = renamed.replace("- [ ] Wants", "- [x] Wants");
+    await $(".cm-content input.note-task-checkbox").click();
+    await expectBytes(file, checked);
+    await browser.keys([Key.Command, "z"]);
+    await expectBytes(file, renamed);
+    await $("button=Read").click();
+    const preview = $('[aria-label="Note preview"]');
+    await preview.$("input.note-task-checkbox").click();
+    await expectBytes(file, checked);
+    await expect(
+      preview.$(".note-task-complete=Wants someone to witness the last broadcast."),
+    ).toBeDisplayed();
+  });
+
   it("stages the Obsidian fixture, saves edited PFM once, and reopens it directly", async () => {
     const note = join(fixtureDirectory(), "Glass Station", "Notes", "Portability Exercise.md");
     const original = readFileSync(note, "utf8");

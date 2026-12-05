@@ -111,6 +111,7 @@
   let newNoteTrigger: HTMLElement | undefined;
   let railToggle = $state<HTMLButtonElement>();
   let documentPane: HTMLElement;
+  let preview = $state<HTMLDivElement>();
   let updateOffer = $state<UpdateOffer>();
   let updateStage = $state<UpdateStage>("available");
   let updateFeedback = $state<UpdateFeedback>();
@@ -860,6 +861,50 @@
     }
   }
 
+  function canEditNote(opened: EditingSession) {
+    return (
+      opened === session && !changingCampaign && !closing && !exiting && !review && !closeBlocked
+    );
+  }
+
+  async function updateReadingTask(from: number) {
+    if (!readingDocument || !editor?.toggleTask(from)) {
+      return;
+    }
+
+    const focusTask = preview?.contains(document.activeElement);
+    readingDocument = editor.readDocument();
+
+    if (focusTask) {
+      await tick();
+      preview
+        ?.querySelector<HTMLInputElement>(`input[data-marker="${from}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  }
+
+  function handleReadingHistory(event: KeyboardEvent) {
+    const modifier = isMac ? event.metaKey : event.ctrlKey;
+
+    if (
+      !readingDocument ||
+      !session ||
+      !canEditNote(session) ||
+      !modifier ||
+      event.altKey ||
+      event.key.toLowerCase() !== "z" ||
+      !preview?.contains(document.activeElement)
+    ) {
+      return;
+    }
+
+    if (editor?.runHistory(event.shiftKey)) {
+      event.preventDefault();
+      readingDocument = editor.readDocument();
+      void tick().then(() => preview?.focus({ preventScroll: true }));
+    }
+  }
+
   async function chooseFormat(format: NoteFormat) {
     if (!formatChoice || opening || closing) {
       return;
@@ -997,6 +1042,8 @@
   }
 
   function handleWindowKey(event: KeyboardEvent) {
+    handleReadingHistory(event);
+
     if (event.key === "Escape" && overlayVisible && !newNoteOpen) {
       closeRail();
     }
@@ -1229,8 +1276,8 @@
         {/if}
         {#each editorSessions as opened (opened)}
           {@const active = opened === session}
-          {@const context = { campaign, path: opened.snapshot.path }}
           {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}
+          {@const context = { campaign, path: opened.snapshot.path, title }}
           <div
             class="editor-session"
             class:parked={!active}
@@ -1274,19 +1321,27 @@
                     blockedMessage =
                       "This edit would change hidden metadata. Edit that text in the Markdown file.";
                   }}
+                  onAnchorMessage={(message) => {
+                    blockedMessage = message;
+                  }}
                   onCompositionSettled={showDeferredConflict}
                   onGoState={(state) => {
                     if (opened === session) {
                       goState = state;
                     }
                   }}
-                  canEdit={() =>
-                    opened === session && !changingCampaign && !exiting && !review && !closeBlocked}
+                  canEdit={() => canEditNote(opened)}
                 />
               </div>
               {#if active && readingDocument && noteContext}
-                <div class="note-preview">
-                  <NoteReader {workspace} {context} document={readingDocument} />
+                <div class="note-preview" bind:this={preview} tabindex="-1">
+                  <NoteReader
+                    {workspace}
+                    {context}
+                    document={readingDocument}
+                    canToggleTasks={canEditNote(opened)}
+                    toggleTask={updateReadingTask}
+                  />
                 </div>
               {/if}
             </div>

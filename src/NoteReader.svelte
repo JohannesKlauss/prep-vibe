@@ -6,6 +6,9 @@
   import ReaderImage from "./ReaderImage.svelte";
   import NpcStatBlock from "./NpcStatBlock.svelte";
   import NoteCallout from "./NoteCallout.svelte";
+  import NoteField from "./NoteField.svelte";
+  import NoteFields from "./NoteFields.svelte";
+  import ReaderListItem from "./ReaderListItem.svelte";
   import NoteTimeline from "./NoteTimeline.svelte";
   import type { NoteContext, PfmDocument } from "./pfm";
   import { readerContext } from "./reader-context";
@@ -14,32 +17,44 @@
     workspace: CampaignWorkspace;
     context: NoteContext;
     document: PfmDocument;
+    canToggleTasks: boolean;
+    toggleTask: (from: number) => void;
   };
 
-  let { workspace, context, document }: Props = $props();
+  let { workspace, context, document, canToggleTasks, toggleTask }: Props = $props();
 
   setContext(readerContext, {
     get workspace() {
       return workspace;
     },
+    get canToggleTasks() {
+      return canToggleTasks;
+    },
+    toggleTask: (from: number) => toggleTask(from),
     get note() {
       return context;
     },
   });
 
   const content = $derived(document.read());
-  const components = { a: ReaderLink, img: ReaderImage };
+  const components = { a: ReaderLink, img: ReaderImage, li: ReaderListItem };
 
   const directives = Object.assign(Object.create(null), {
     NpcStatBlock,
     Callout: NoteCallout,
     Timeline: NoteTimeline,
+    ReadAloud: NoteCallout,
+    StatSheet: NoteCallout,
+    InfoBox: NoteCallout,
+    PrepVibeFields: NoteFields,
+    PrepVibeField: NoteField,
+    PrepVibeFieldGroup: NoteField,
   });
 </script>
 
 <article class="note-reader" aria-label="Note preview">
   {#if content.kind === "pfm"}
-    <Markdown source={content.safeSource} {components} {directives} />
+    <Markdown source={content.safeSource} {components} {directives} plugins={content.plugins} />
   {:else}
     <pre class="literal">{content.text}</pre>
   {/if}

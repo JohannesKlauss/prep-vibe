@@ -1,4 +1,4 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, redo, undo } from "@codemirror/commands";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -19,6 +19,9 @@ import {
   type ClipboardInput,
   type FormattingAction,
 } from "./editor-commands";
+import { blockAnchor } from "./pfm";
+import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
+import * as v from "valibot";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
 import {
   captureReturnPoint,
@@ -39,6 +42,7 @@ type EditorCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
   onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
+  onAnchorMessage: (message: string) => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
   onGoState: (state: EditorGoState | undefined) => void;
@@ -154,6 +158,51 @@ export function mountNoteEditor(
     return true;
   }
 
+  function makePassageLinkable(target: EditorView) {
+    if (!transactions.canFormat(target) || transactions.isCreating()) {
+      return true;
+    }
+
+    const passage = passageAtSelection(target.state);
+
+    const plan = passage
+      ? planBlockAnchor(target.state, passage, v.parse(blockAnchor, crypto.randomUUID()))
+      : Result.fail("no-target");
+
+    if (Result.isFailure(plan)) {
+      const message =
+        plan.error === "ambiguous-anchor"
+          ? "This anchor is used by more than one passage in this note."
+          : "Choose a paragraph, heading, or block outside the list or quote.";
+
+      callbacks.onAnchorMessage(message);
+    } else {
+      if (Option.isSome(plan.value.change)) {
+        dispatchEditorChange(target, plan.value.change.value, "input.anchor");
+      }
+
+      callbacks.onAnchorMessage("Passage is linkable.");
+    }
+
+    return true;
+  }
+
+  function toggleTask(from: number) {
+    if (!transactions.canFormat(view) || transactions.isCreating()) {
+      return false;
+    }
+
+    const change = planTaskToggle(view.state, from);
+
+    if (!change) {
+      return false;
+    }
+
+    dispatchEditorChange(view, change, "input.task");
+
+    return true;
+  }
+
   function runPaste(input: ClipboardInput, target: EditorView) {
     if (!transactions.canFormat(target)) {
       return;
@@ -221,11 +270,12 @@ export function mountNoteEditor(
           run: (view: EditorView) => runFormatting(action, view),
           preventDefault: shortcut.startsWith("Mod-"),
         })),
+        { key: "Mod-Alt-l", run: makePassageLinkable, preventDefault: true },
         ...historyKeymap,
         ...defaultKeymap,
       ]),
       contextSlot.of(noteContext.of(context)),
-      formattedNote(title),
+      formattedNote(title, toggleTask),
       picker.extensions,
       EditorView.updateListener.of((update) => {
         if (update.transactions.length || update.focusChanged) {
@@ -252,7 +302,10 @@ export function mountNoteEditor(
   return {
     goState: () => goState(view),
     updateContext(context: NoteContext) {
-      if (view.state.facet(noteContext)?.campaign !== context.campaign) {
+      if (
+        view.state.facet(noteContext)?.campaign !== context.campaign ||
+        view.state.facet(noteContext)?.title !== context.title
+      ) {
         view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
       }
     },
@@ -285,10 +338,14 @@ export function mountNoteEditor(
 
       if (action.kind === "format") {
         runFormatting(action.action, view);
+      } else if (action.kind === "make-passage-linkable") {
+        makePassageLinkable(view);
       } else {
         runPaste({ kind: "plain", text: action.text }, view);
       }
     },
+    toggleTask,
+    runHistory: (redoing: boolean) => (redoing ? redo : undo)(view),
     readDocument: () => readPfmDocument(view.state),
     isComposing: transactions.isComposing,
     isCreating: transactions.isCreating,

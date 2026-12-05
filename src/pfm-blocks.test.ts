@@ -1,0 +1,220 @@
+import { EditorState } from "@codemirror/state";
+import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
+import * as v from "valibot";
+import { expect, it } from "vitest";
+import { notePath, workspaceHandle } from "./campaign-workspace";
+import { passageAtSelection, planBlockAnchor } from "./editor-blocks";
+import { editorLineEndings, endingState } from "./editor-line-endings";
+import { formattedNote, noteContext, readPfmDocument } from "./editor-projection";
+import {
+  blockAnchor,
+  projectPfm,
+  readBlockTargets,
+  resolveBlockAnchor,
+  serializeBuiltInBlock,
+} from "./pfm";
+import { serializeBlockAnchor } from "./pfm-blocks";
+
+const context = {
+  campaign: {
+    workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+    notes: [],
+  },
+  path: v.parse(notePath, "Notes/Test.md"),
+};
+
+const anchor = v.parse(blockAnchor, "6a92bca9-6395-46e7-9e1d-33212c6ebc23");
+const another = v.parse(blockAnchor, "6a92bca9-6395-46e7-9e1d-33212c6ebc24");
+const marker = serializeBlockAnchor(anchor);
+
+function project(source: string) {
+  return projectPfm(source, context);
+}
+
+function resolved(source: string) {
+  const match = resolveBlockAnchor(readBlockTargets(project(source)), anchor);
+
+  if (Result.isFailure(match) || Option.isNone(match.value)) {
+    throw new Error("Missing passage");
+  }
+
+  return match.value.value;
+}
+
+function sourceAt(source: string, from: number, to: number) {
+  return source.slice(from, to);
+}
+
+it("resolves moved and renamed passages at UTF-16 ranges, and refuses duplicate anchors", () => {
+  const original = `# Title\n\n${marker}\n## 🛰️ Relay\n\nIntro.\n\n### Actions\n\nWait.\n\n## Next\n\nDone.`;
+  const target = resolved(original);
+  expect(target.kind).toBe("section");
+  expect(sourceAt(original, target.focusFromUtf16, target.range.toUtf16)).toBe(
+    "🛰️ Relay\n\nIntro.\n\n### Actions\n\nWait.",
+  );
+
+  const moved = `🐧 First paragraph.\n\n${marker}\n## New relay\n\nIntro.\n`;
+  expect(resolved(moved).range.fromUtf16).toBe(moved.indexOf("## New relay"));
+  expect(
+    resolveBlockAnchor(readBlockTargets(project(`${moved}\n${marker}\nOther`)), anchor),
+  ).toBeFailure((error) => expect(error).toBe("ambiguous-anchor"));
+});
+
+it("preserves literal anchor lookalikes and leaves detached markers unresolved", () => {
+  const variants = [
+    `\`\`\`md\n${marker}\nParagraph\n\`\`\``,
+    `    ${marker}\n    Paragraph`,
+    `> ${marker}\n> Quoted paragraph`,
+    `:::InfoBox[Missing closer]\n\n${marker}\nParagraph`,
+    `${marker}\n:::ReadAloud[Missing closer]\n\nA paragraph`,
+    `\\${marker}\nParagraph`,
+    `${marker}\n\nParagraph`,
+  ];
+
+  for (const source of variants) {
+    expect(resolveBlockAnchor(readBlockTargets(project(source)), anchor)).toBeSuccess((match) =>
+      expect(match).toBeNone(),
+    );
+  }
+
+  for (const source of variants.slice(0, -1)) {
+    const reading = project(source).read();
+    const text = reading.kind === "pfm" ? reading.safeSource : reading.text;
+    expect(text.replaceAll("&#45;", "-")).toContain("prep-vibe");
+  }
+});
+
+it("selects paragraphs, sections and whole directives without crossing a target boundary", () => {
+  const doc =
+    "Opening\n\n## Section\n\nParagraph\n\n:::ReadAloud[Scene]\n\nRead this\n\n:::\n\n- List item";
+
+  const state = EditorState.create({
+    doc,
+    extensions: [noteContext.of(context), formattedNote(undefined)],
+  });
+
+  function select(text: string, end?: string) {
+    const anchor = doc.indexOf(text);
+
+    return passageAtSelection(
+      state.update({
+        selection: { anchor, head: end ? doc.indexOf(end) + end.length : anchor },
+      }).state,
+    );
+  }
+
+  expect(select("Opening")?.kind).toBe("paragraph");
+  expect(select("Section", "Read this")?.kind).toBe("section");
+  expect(select("Section", "List item")?.kind).toBe("section");
+  expect(select("Read this")?.kind).toBe("directive");
+  expect(select("Read this", "List item")).toBeUndefined();
+  expect(select("List item")).toBeUndefined();
+});
+
+it("plans one source insertion, preserves mixed line endings, and reuses the saved ID", () => {
+  const doc = "First 🛰️\n\n:::ReadAloud[Scene]\n\nSpeak.\n\n:::\n\nFinish.";
+
+  const state = EditorState.create({
+    doc,
+    selection: { anchor: doc.indexOf("Speak.") },
+    extensions: [
+      noteContext.of(context),
+      formattedNote(undefined),
+      editorLineEndings(["crlf", "cr", "lf", "crlf", "cr", "lf", "crlf", "cr"]),
+    ],
+  });
+
+  const target = passageAtSelection(state);
+
+  if (!target) {
+    throw new Error("Missing target");
+  }
+
+  const plan = planBlockAnchor(state, target, anchor);
+
+  if (Result.isFailure(plan) || Option.isNone(plan.value.change)) {
+    throw new Error("Expected an anchor insertion");
+  }
+
+  const next = state.update(plan.value.change.value).state;
+  expect(next.field(endingState).step?.changes).toEqual([
+    {
+      fromUtf16: doc.indexOf(":::"),
+      toUtf16: doc.indexOf(":::"),
+      insertLf: marker + "\n",
+      lineEndings: ["cr"],
+    },
+  ]);
+  expect(next.sliceDoc()).toBe(doc.replace(":::ReadAloud", marker + "\n:::ReadAloud"));
+  expect(next.selection.main.head).toBe(next.sliceDoc().indexOf("Speak."));
+
+  const inserted = readBlockTargets(readPfmDocument(next)).find(
+    (candidate) => candidate.kind === "directive",
+  );
+
+  if (!inserted) {
+    throw new Error("Missing directive");
+  }
+
+  expect(planBlockAnchor(next, inserted, another)).toBeSuccess((value) =>
+    expect(value).toEqual({ anchor, change: Option.none() }),
+  );
+  expect(planBlockAnchor(next, target, another)).toBeFailure((error) =>
+    expect(error).toBe("stale-source"),
+  );
+});
+
+it("keeps a deleted target's marker from attaching to the next paragraph", () => {
+  const doc = `${marker}\nDelete me.\n\nKeep me.`;
+
+  const state = EditorState.create({
+    doc,
+    extensions: [noteContext.of(context), formattedNote(undefined)],
+  });
+
+  const next = state.update({
+    changes: { from: doc.indexOf("Delete"), to: doc.indexOf("Keep") },
+  }).state;
+
+  expect(next.sliceDoc()).toBe(`${marker}\n\nKeep me.`);
+  expect(resolveBlockAnchor(readBlockTargets(readPfmDocument(next)), anchor)).toBeSuccess((match) =>
+    expect(match).toBeNone(),
+  );
+});
+
+it("projects template fields and preserves the exact linked value span and following content", () => {
+  const source =
+    ":::InfoBox[Room]\n\n- *Deck:* 02\n- *Exit:* [Hall](<Hall.md>)\n\nKeep this.\n\n:::";
+
+  const directive = project(source).projection.directives[0]?.value;
+  expect(directive?.kind).toBe("info-box");
+
+  if (
+    directive?.kind !== "info-box" ||
+    Option.isNone(directive.fields) ||
+    Option.isNone(directive.remainingBody)
+  ) {
+    throw new Error("Missing structured source");
+  }
+
+  const values = directive.fields.value.map(({ value }) =>
+    sourceAt(source, value.fromUtf16, value.toUtf16),
+  );
+
+  expect(values).toEqual(["02", "[Hall](<Hall.md>)"]);
+  expect(
+    sourceAt(
+      source,
+      directive.remainingBody.value.fromUtf16,
+      directive.remainingBody.value.toUtf16,
+    ),
+  ).toContain("Keep this.");
+  expect(
+    project(source.replace("- *Deck:* 02", "- *Deck:*")).projection.directives[0]?.value,
+  ).toMatchObject({ fields: Option.none() });
+  expect(project(serializeBuiltInBlock("stat-sheet")).projection.directives[0]?.value.kind).toBe(
+    "stat-sheet",
+  );
+  expect(project(serializeBuiltInBlock("wants-and-requests")).projection.blocks).toHaveLength(3);
+});

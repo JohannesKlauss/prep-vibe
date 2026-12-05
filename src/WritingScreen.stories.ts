@@ -1123,3 +1123,119 @@ export const KeepTypingWhenDestinationIsProtected: Story = {
     await expect(destination).toHaveTextContent("The Relay Gallery!");
   },
 };
+
+export const BlockCatalog: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
+    await canvas.findByRole("textbox", { name: "Campaign note" });
+    const check = () => canvas.getAllByRole("checkbox", { name: "Task completed" })[0];
+    const mod = primaryModifier();
+
+    await expect(canvas.getByRole("heading", { name: "Wants and requests" })).toBeVisible();
+    await expect(canvas.getByText("1 brass maintenance key")).toBeInTheDocument();
+    await userEvent.click(check());
+    await expect(check()).toBeChecked();
+    await expect(canvas.getByText("Wants someone to witness the last broadcast.")).toHaveClass(
+      "note-task-complete",
+    );
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(check()).not.toBeChecked();
+
+    await userEvent.click(
+      canvas.getByText("Entering the gallery", { selector: ".note-directive-label" }),
+    );
+    await expect(getSelection()?.toString()).toBe("Entering the gallery");
+    await userEvent.keyboard("Gallery arrival");
+
+    const passage = canvas.getByText("Blue status lamps flicker in the observation glass.", {
+      selector: ".cm-line",
+    });
+
+    await userEvent.click(passage);
+    selectNodeText(passage.firstChild, 0, 4);
+    await userEvent.keyboard("Green");
+
+    const combat = canvas.getByText("45", { selector: ".note-field-value" });
+    await userEvent.click(combat);
+    selectNodeText(combat.firstChild, 0, 2);
+    await userEvent.keyboard("50");
+
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    const preview = await canvas.findByRole("article", { name: "Note preview" });
+    await expect(canvas.getByRole("heading", { name: "Gallery arrival Read aloud" })).toBeVisible();
+    await expect(preview).toHaveTextContent("Green status lamps flicker in the observation glass.");
+    await expect(preview.querySelector(".note-rich-read-aloud .note-rich-body p")).toHaveStyle({
+      fontStyle: "italic",
+    });
+    await expect(canvas.getByRole("heading", { name: "Stat sheet" })).toBeVisible();
+    await expect(
+      [...preview.querySelectorAll(".note-stats dd")].map((value) => value.textContent?.trim()),
+    ).toEqual(["50", "65", "2", "Arc probe (1d10 damage)"]);
+    await expect(check()).not.toBeChecked();
+    await userEvent.click(check());
+    await expect(check()).toBeChecked();
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(check()).not.toBeChecked();
+    await userEvent.click(check());
+    await expect(check()).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", { name: "Signal Under Glass" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Block catalog" }));
+    await expect(check()).toBeChecked();
+    await expect(
+      await canvas.findByText("Green status lamps flicker in the observation glass."),
+    ).toBeInTheDocument();
+  },
+};
+
+export const CompactBlocksInDaylight: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: async () => {
+    await setViewport(360, 800);
+    document.documentElement.dataset.palette = "daylight";
+
+    return () => {
+      delete document.documentElement.dataset.palette;
+    };
+  },
+  play: async ({ canvas, userEvent }) => {
+    const rail = await canvas.findByRole("button", { name: "Notes rail" });
+    await userEvent.click(rail);
+    await userEvent.click(canvas.getByRole("button", { name: "Block catalog" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = editorScroller(editor);
+    scroller.scrollTop = scroller.scrollHeight;
+    const deck = await canvas.findByText("Deck:", { selector: ".note-field-label" });
+    const deckValue = canvas.getByText("02", { selector: ".note-field-value" });
+    await expect(deck.getBoundingClientRect().height).toBeLessThan(22);
+    await expect(
+      deckValue.getBoundingClientRect().left - deck.getBoundingClientRect().right,
+    ).toBeLessThanOrEqual(10);
+
+    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+
+    const link = await canvas.findByText("Service corridor beyond the observation wing", {
+      selector: "[data-note-path]",
+    });
+
+    const box = await canvas.findByRole("complementary", { name: "Gallery access Info box" });
+    await expect(link).toHaveAttribute("data-note-path", "Rooms/The Relay Gallery.md");
+    const linkBounds = link.getBoundingClientRect();
+    const boxBounds = box.getBoundingClientRect();
+    await expect(linkBounds.right).toBeLessThan(boxBounds.right);
+    await expect(linkBounds.height).toBeGreaterThan(20);
+    await expect(box).toHaveStyle({ borderInlineStartWidth: "0px" });
+
+    await userEvent.click(rail);
+    await userEvent.click(canvas.getByRole("button", { name: "Block source fallbacks" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    const preview = await canvas.findByRole("article", { name: "Note preview" });
+    await expect(preview.querySelector(".note-rich-stat-sheet ul")).toHaveTextContent("Instinct:");
+    await expect(preview).toHaveTextContent(":::ReadAloud[Unclosed passage]");
+    await expect(preview).toHaveTextContent("The crew can still read this.");
+    await expect(canvas.getByRole("heading", { name: "Relay hazard" })).toBeInTheDocument();
+    await expect(canvas.getByRole("heading", { name: "Mara" })).toBeInTheDocument();
+    await expect(canvas.getByRole("heading", { name: "Shift change" })).toBeInTheDocument();
+  },
+};

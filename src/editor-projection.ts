@@ -19,12 +19,15 @@ import {
 } from "@codemirror/view";
 import {
   projectPfm,
+  type ListItem,
   type NoteContext,
+  type TaskMarker,
   type PfmDocument,
   type PfmProjection,
   type SourceRange,
 } from "./pfm";
 import { Option } from "byenull";
+import { suppressStatTitle } from "./pfm-block-catalog";
 
 const pfmDocument = StateField.define<PfmDocument>({
   create(state) {
@@ -102,20 +105,100 @@ function hide(state: EditorState, from: number, to: number) {
 }
 
 class DirectiveLabel extends WidgetType {
-  constructor(private readonly text: string) {
+  constructor(
+    private readonly text: string,
+    private readonly caption?: string,
+    private readonly sourceTitle?: SourceRange,
+  ) {
     super();
   }
 
   eq(other: DirectiveLabel) {
-    return other.text === this.text;
+    return (
+      other.text === this.text &&
+      other.caption === this.caption &&
+      other.sourceTitle?.fromUtf16 === this.sourceTitle?.fromUtf16 &&
+      other.sourceTitle?.toUtf16 === this.sourceTitle?.toUtf16
+    );
   }
 
   toDOM(view: EditorView) {
-    const label = view.dom.ownerDocument.createElement("span");
+    const doc = view.dom.ownerDocument;
+    const label = doc.createElement("span");
     label.className = "note-directive-label";
     label.textContent = this.text;
 
+    if (this.caption) {
+      const caption = doc.createElement("span");
+      caption.className = "note-rich-caption";
+      caption.textContent = this.caption;
+      label.append(" ", caption);
+    }
+
+    const title = this.sourceTitle;
+
+    if (title) {
+      label.addEventListener("mousedown", (event) => {
+        if (event.button !== 0) {
+          return;
+        }
+
+        event.preventDefault();
+        view.dispatch({ selection: { anchor: title.fromUtf16, head: title.toUtf16 } });
+        view.focus();
+      });
+    }
+
     return label;
+  }
+}
+
+type ToggleTask = (from: number) => boolean;
+
+class TaskCheckbox extends WidgetType {
+  constructor(
+    private readonly task: TaskMarker,
+    private readonly toggle?: ToggleTask,
+  ) {
+    super();
+  }
+
+  eq(other: TaskCheckbox) {
+    return (
+      this.task.range.fromUtf16 === other.task.range.fromUtf16 &&
+      this.task.checked === other.task.checked &&
+      this.toggle === other.toggle
+    );
+  }
+
+  toDOM(view: EditorView) {
+    const checkbox = view.dom.ownerDocument.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "note-task-checkbox";
+    checkbox.checked = this.task.checked;
+    checkbox.disabled = !this.toggle;
+    checkbox.dataset.marker = String(this.task.range.fromUtf16);
+    checkbox.setAttribute("aria-label", "Task completed");
+    checkbox.addEventListener("click", (event) => {
+      event.preventDefault();
+      const focused = view.root.activeElement === checkbox;
+
+      if (!this.toggle?.(this.task.range.fromUtf16)) {
+        return;
+      }
+
+      if (focused && event.detail === 0) {
+        view.dom
+          .querySelector<HTMLInputElement>(`input[data-marker="${this.task.range.fromUtf16}"]`)
+          ?.focus({ preventScroll: true });
+
+        return;
+      }
+
+      view.focus();
+    });
+
+    return checkbox;
   }
 }
 
@@ -153,7 +236,55 @@ function hasLeadingHeading(state: EditorState, projection: PfmProjection) {
   return !state.sliceDoc(beforeTitle, titleStart).trim();
 }
 
-function blockDecorations(state: EditorState, projection: PfmProjection, fallbackTitle?: string) {
+function listDecorations(block: ListItem, toggleTask?: ToggleTask) {
+  const { fromUtf16 } = block.marker;
+  const { task } = block;
+
+  if (!task) {
+    return [
+      block.ordered
+        ? Decoration.mark({ class: "note-list-marker" }).range(fromUtf16, block.marker.toUtf16)
+        : Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
+    ];
+  }
+
+  const decorations = [
+    Decoration.replace({ widget: new TaskCheckbox(task, toggleTask) }).range(
+      fromUtf16,
+      task.range.toUtf16,
+    ),
+  ];
+
+  if (task.checked && task.range.toUtf16 < block.range.toUtf16) {
+    decorations.push(
+      Decoration.mark({ class: "note-task-complete" }).range(
+        task.range.toUtf16,
+        block.range.toUtf16,
+      ),
+    );
+  }
+
+  return decorations;
+}
+
+function structuredLists(projection: PfmProjection) {
+  const fieldLists = new Set<number>();
+
+  for (const { value } of projection.directives) {
+    if ("fields" in value && Option.isSome(value.fieldList)) {
+      fieldLists.add(value.fieldList.value.fromUtf16);
+    }
+  }
+
+  return fieldLists;
+}
+
+function blockDecorations(
+  state: EditorState,
+  projection: PfmProjection,
+  fallbackTitle?: string,
+  toggleTask?: ToggleTask,
+) {
   const decorations: Range<Decoration>[] = [];
 
   if (fallbackTitle && !hasLeadingHeading(state, projection)) {
@@ -164,15 +295,14 @@ function blockDecorations(state: EditorState, projection: PfmProjection, fallbac
     );
   }
 
+  const fieldLists = structuredLists(projection);
+
   for (const block of projection.blocks) {
     if (block.kind === "list-item") {
-      const { fromUtf16 } = block.marker;
+      if (!fieldLists.has(block.listFrom)) {
+        decorations.push(...listDecorations(block, toggleTask));
+      }
 
-      decorations.push(
-        block.ordered
-          ? Decoration.mark({ class: "note-list-marker" }).range(fromUtf16, block.marker.toUtf16)
-          : Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
-      );
       continue;
     }
 
@@ -208,33 +338,84 @@ function inlineDecorations(state: EditorState, projection: PfmProjection) {
   ]);
 }
 
+function fieldDecorations(
+  state: EditorState,
+  value: Extract<PfmProjection["directives"][number]["value"], { fields: object }>,
+) {
+  const decorations: Range<Decoration>[] = [];
+
+  if (Option.isNone(value.fields)) {
+    return decorations;
+  }
+
+  let previous: number | undefined;
+
+  for (const { label, value: content } of value.fields.value) {
+    const line = state.doc.lineAt(label.fromUtf16);
+    const from = value.kind === "stat-sheet" && previous !== undefined ? previous : line.from;
+
+    if (from < label.fromUtf16 - 1) {
+      // Hide the list prefix, and join stat rows into a wrapping line of editable pairs.
+      decorations.push(Decoration.replace({}).range(from, label.fromUtf16 - 1));
+    }
+
+    decorations.push(
+      Decoration.mark({ class: "note-field" }).range(label.fromUtf16, content.toUtf16),
+      Decoration.mark({ class: "note-field-label" }).range(label.fromUtf16, label.toUtf16),
+      Decoration.mark({ class: "note-field-value" }).range(content.fromUtf16, content.toUtf16),
+    );
+
+    previous = line.to;
+  }
+
+  return decorations;
+}
+
 function directiveDecorations(
   state: EditorState,
-  { opening, closing, body, value }: PfmProjection["directives"][number],
+  { opening, closing, body, value, title }: PfmProjection["directives"][number],
+  noteTitle?: string,
 ) {
   const decorations: Range<Decoration>[] = [];
   const selection = state.selection.main;
-  const label = value.kind === "npc-stat-block" ? `NPC · ${value.label}` : value.label;
+  const rich = "body" in value;
+
+  const label = suppressStatTitle(value, noteTitle)
+    ? "Stat sheet"
+    : value.kind === "npc-stat-block"
+      ? `NPC · ${value.label}`
+      : value.label;
+
+  const caption =
+    value.kind === "read-aloud" ? "Read aloud" : value.kind === "info-box" ? "Info box" : undefined;
+
   const openLine = state.doc.lineAt(opening.fromUtf16);
 
   const endLine = state.doc.lineAt(
     Option.isSome(closing) ? closing.value.fromUtf16 : opening.fromUtf16,
   );
 
-  for (let number = openLine.number; number <= endLine.number; number += 1) {
-    decorations.push(
-      Decoration.line({ class: `note-directive note-directive-${value.kind}` }).range(
-        state.doc.line(number).from,
-      ),
-    );
+  if (rich) {
+    richDirectiveLines(state, decorations, value.kind, openLine.number, endLine.number);
+  } else {
+    for (let number = openLine.number; number <= endLine.number; number += 1) {
+      decorations.push(
+        Decoration.line({ class: `note-directive note-directive-${value.kind}` }).range(
+          state.doc.line(number).from,
+        ),
+      );
+    }
+  }
+
+  if ("fields" in value) {
+    decorations.push(...fieldDecorations(state, value));
   }
 
   if (!touchesSelection(selection, opening)) {
     decorations.push(
-      Decoration.replace({ widget: new DirectiveLabel(label) }).range(
-        opening.fromUtf16,
-        opening.toUtf16,
-      ),
+      Decoration.replace({
+        widget: new DirectiveLabel(label, caption, rich ? title : undefined),
+      }).range(opening.fromUtf16, opening.toUtf16),
     );
   }
 
@@ -251,12 +432,60 @@ function directiveDecorations(
   return decorations;
 }
 
-function formattedDecorations(state: EditorState, fallbackTitle: string | undefined) {
+function richDirectiveLines(
+  state: EditorState,
+  decorations: Range<Decoration>[],
+  kind: string,
+  opening: number,
+  closing: number,
+) {
+  let first = opening + 1;
+  let last = closing - 1;
+
+  while (first <= last && !state.doc.line(first).text.trim()) {
+    first += 1;
+  }
+
+  while (last >= first && !state.doc.line(last).text.trim()) {
+    last -= 1;
+  }
+
+  for (let number = opening; number <= closing; number += 1) {
+    const line = state.doc.line(number);
+
+    const selected = touchesSelection(state.selection.main, {
+      fromUtf16: line.from,
+      toUtf16: line.to,
+    });
+
+    const outsideBody = number < first || number > last;
+    let className = `note-rich note-rich-${kind}`;
+
+    if (number === opening) {
+      className += " note-rich-opening";
+    } else if (outsideBody && !selected) {
+      className += " note-rich-padding";
+    }
+
+    if (number === closing) {
+      className += " note-rich-closing";
+    }
+
+    const heading = number === opening ? { role: "heading", "aria-level": "2" } : undefined;
+    decorations.push(Decoration.line({ class: className, attributes: heading }).range(line.from));
+  }
+}
+
+function formattedDecorations(
+  state: EditorState,
+  fallbackTitle: string | undefined,
+  toggleTask?: ToggleTask,
+) {
   const projection = readPfmProjection(state);
   const hidden = projection.protected;
 
   const decorations = [
-    ...blockDecorations(state, projection, fallbackTitle),
+    ...blockDecorations(state, projection, fallbackTitle, toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
   ];
@@ -285,7 +514,9 @@ function formattedDecorations(state: EditorState, fallbackTitle: string | undefi
   }
 
   for (const directive of projection.directives) {
-    projected.push(...directiveDecorations(state, directive));
+    projected.push(
+      ...directiveDecorations(state, directive, requiredContext(state).title ?? fallbackTitle),
+    );
   }
 
   return Decoration.set(projected, true);
@@ -338,21 +569,82 @@ function directiveVisibilityChanged(tr: Transaction) {
 
   const before = tr.startState.selection.main;
   const after = tr.newSelection.main;
+  const { doc } = tr.startState;
 
-  return readPfmProjection(tr.startState).directives.some(
-    ({ opening, closing }) =>
-      touchesSelection(before, opening) !== touchesSelection(after, opening) ||
-      (Option.isSome(closing) &&
-        touchesSelection(before, closing.value) !== touchesSelection(after, closing.value)),
-  );
+  const differentLines =
+    doc.lineAt(before.from).number !== doc.lineAt(after.from).number ||
+    doc.lineAt(before.to).number !== doc.lineAt(after.to).number;
+
+  return readPfmProjection(tr.startState).directives.some(({ range, opening, closing }) => {
+    const changesVisibility = (span: SourceRange) =>
+      touchesSelection(before, span) !== touchesSelection(after, span);
+
+    const openingChanged = changesVisibility(opening);
+    const closingChanged = Option.isSome(closing) && changesVisibility(closing.value);
+
+    const bodyChanged =
+      differentLines && (touchesSelection(before, range) || touchesSelection(after, range));
+
+    return openingChanged || closingChanged || bodyChanged;
+  });
 }
 
-export function formattedNote(fallbackTitle: string | undefined) {
+function separateOrphanedAnchors(tr: Transaction) {
+  const ends = new Map<number, number>();
+
+  for (const { anchor, range } of readPfmProjection(tr.startState).targets) {
+    if (Option.isSome(anchor)) {
+      ends.set(range.fromUtf16, range.toUtf16);
+    }
+  }
+
+  const separators: { from: number; insert: string }[] = [];
+
+  if (!ends.size) {
+    return separators;
+  }
+
+  tr.changes.iterChanges((from, to, after, _toAfter, insert) => {
+    if (insert.length || to < (ends.get(from) ?? Infinity)) {
+      return;
+    }
+
+    const remaining = tr.newDoc.lineAt(after);
+
+    if (remaining.text.trim() || remaining.to === tr.newDoc.length) {
+      separators.push({ from: after, insert: "\n" });
+    }
+  });
+
+  return separators;
+}
+
+function filterProtectedEdit(tr: Transaction) {
+  if (!tr.docChanged) {
+    return tr;
+  }
+
+  if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+    return tr;
+  }
+
+  if (touchesHiddenText(tr.startState, tr.changes)) {
+    return { effects: blockedEdit.of(null) };
+  }
+
+  const separators = separateOrphanedAnchors(tr);
+
+  return separators.length ? [tr, { changes: separators, sequential: true }] : tr;
+}
+
+export function formattedNote(fallbackTitle: string | undefined, toggleTask?: ToggleTask) {
   const projection = StateField.define<DecorationSet>({
-    create: (state) => formattedDecorations(state, fallbackTitle),
+    create: (state) => formattedDecorations(state, fallbackTitle, toggleTask),
     update(value, tr) {
-      return tr.docChanged || directiveVisibilityChanged(tr)
-        ? formattedDecorations(tr.state, fallbackTitle)
+      return tr.docChanged ||
+        tr.startState.facet(noteContext) !== tr.state.facet(noteContext) ||
+        directiveVisibilityChanged(tr)
+        ? formattedDecorations(tr.state, fallbackTitle, toggleTask)
         : value;
     },
     provide: (field) => EditorView.decorations.from(field),
@@ -369,17 +661,7 @@ export function formattedNote(fallbackTitle: string | undefined) {
     projectedSelectionLayer(false),
     projectedSelectionLayer(true),
     EditorView.atomicRanges.of((view) => atomicHiddenRanges(view.state)),
-    EditorState.transactionFilter.of((tr) => {
-      if (!tr.docChanged) {
-        return tr;
-      }
-
-      if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
-        return tr;
-      }
-
-      return touchesHiddenText(tr.startState, tr.changes) ? { effects: blockedEdit.of(null) } : tr;
-    }),
+    EditorState.transactionFilter.of(filterProtectedEdit),
   ];
 }
 

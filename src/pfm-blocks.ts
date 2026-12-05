@@ -1,0 +1,190 @@
+import type { Cursor } from "@mdsvex/parse/cursor";
+import { kind_to_string } from "@mdsvex/parse/utils";
+import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
+import * as v from "valibot";
+import type { PfmDocument } from "./pfm";
+import { range, type DirectiveSpan, type SourceRange } from "./pfm-tree";
+
+export const blockAnchor = v.pipe(v.string(), v.uuid(), v.brand("BlockAnchor"));
+
+export type BlockAnchor = v.InferOutput<typeof blockAnchor>;
+
+export type BlockTarget = {
+  kind: "paragraph" | "section" | "directive";
+  range: SourceRange;
+  focusFromUtf16: number;
+  anchor: Option.Option<BlockAnchor>;
+};
+
+export function blockAnchorFromComment(comment: string) {
+  const match = /^<!-- prep-vibe:block ([0-9a-f-]+) -->$/i.exec(comment);
+  const parsed = v.safeParse(blockAnchor, match?.[1]?.toLowerCase());
+
+  return parsed.success ? parsed.output : undefined;
+}
+
+export function serializeBlockAnchor(anchor: BlockAnchor) {
+  return `<!-- prep-vibe:block ${anchor} -->`;
+}
+
+function lineStart(source: string, start: number) {
+  return start === 0 ? 0 : source.lastIndexOf("\n", start - 1) + 1;
+}
+
+function standaloneAnchor(cursor: Cursor, source: string) {
+  const start = lineStart(source, cursor.start);
+  const newline = source.indexOf("\n", cursor.end);
+  const lineEnd = newline < 0 ? source.length : newline;
+  const anchor = blockAnchorFromComment(source.slice(cursor.start, cursor.end));
+
+  if (
+    !anchor ||
+    !/^ {0,3}$/.test(source.slice(start, cursor.start)) ||
+    source.slice(cursor.end, lineEnd).trim()
+  ) {
+    return undefined;
+  }
+
+  return { anchor, range: range(start, newline < 0 ? lineEnd : lineEnd + 1) };
+}
+
+function rootTarget(
+  cursor: Cursor,
+  kind: string,
+  directive?: DirectiveSpan,
+): BlockTarget | undefined {
+  const start = lineStart(cursor.source, cursor.start);
+  const span = range(start, cursor.end);
+
+  if (directive) {
+    return {
+      kind: "directive",
+      range: span,
+      focusFromUtf16: directive.title.fromUtf16,
+      anchor: Option.none(),
+    };
+  }
+
+  if (kind === "paragraph" || kind === "heading") {
+    return {
+      kind: kind === "heading" ? "section" : "paragraph",
+      range: span,
+      focusFromUtf16: kind === "heading" ? cursor.value_start : cursor.start,
+      anchor: Option.none(),
+    };
+  }
+}
+
+type Marker = NonNullable<ReturnType<typeof standaloneAnchor>>;
+
+type Section = { target: BlockTarget; level: number };
+
+export function collectBlockTargets(
+  cursor: Cursor,
+  source: string,
+  directives: readonly DirectiveSpan[],
+) {
+  const targets: BlockTarget[] = [];
+  const markers: SourceRange[] = [];
+
+  const directivesAt = new Map(
+    directives.map((directive) => [directive.range.fromUtf16, directive]),
+  );
+
+  const sections: Section[] = [];
+  let previous: Marker | undefined;
+  let sectionEnd = 0;
+
+  if (!cursor.goto_first_child()) {
+    return { targets, markers };
+  }
+
+  do {
+    const kind = kind_to_string(cursor.kind);
+
+    if (kind === "line_break") {
+      continue;
+    }
+
+    const target = rootTarget(cursor, kind, directivesAt.get(cursor.start));
+    const marker = kind === "html_comment" ? standaloneAnchor(cursor, source) : undefined;
+    const adjacent = previous?.range.toUtf16 === lineStart(source, cursor.start);
+
+    if (previous && (!adjacent || target)) {
+      markers.push(previous.range);
+    }
+
+    if (target) {
+      if (previous && adjacent) {
+        target.anchor = Option.some(previous.anchor);
+      }
+
+      if (target.kind === "section") {
+        recordSection(sections, target, cursor.extra, sectionEnd);
+      }
+
+      targets.push(target);
+    }
+
+    if (!marker) {
+      sectionEnd = cursor.end;
+    }
+
+    previous = marker;
+  } while (cursor.goto_next_sibling());
+
+  if (previous) {
+    markers.push(previous.range);
+  }
+
+  for (const section of sections) {
+    finishSection(section, sectionEnd);
+  }
+
+  cursor.goto_parent();
+
+  return { targets, markers };
+}
+
+function recordSection(
+  sections: Section[],
+  target: BlockTarget,
+  level: number,
+  previousEnd: number,
+) {
+  while (sections.at(-1) && sections[sections.length - 1].level >= level) {
+    finishSection(sections.pop(), previousEnd);
+  }
+
+  sections.push({ target, level });
+}
+
+function finishSection(section: Section | undefined, end: number) {
+  if (section) {
+    section.target.range = range(section.target.range.fromUtf16, end);
+  }
+}
+
+export function readBlockTargets(document: PfmDocument): readonly BlockTarget[] {
+  return document.projection.targets;
+}
+
+export function resolveBlockAnchor(
+  targets: readonly BlockTarget[],
+  anchor: BlockAnchor,
+): Result.Result<Option.Option<BlockTarget>, "ambiguous-anchor"> {
+  let found: BlockTarget | undefined;
+
+  for (const target of targets) {
+    if (Option.isSome(target.anchor) && target.anchor.value === anchor) {
+      if (found) {
+        return Result.fail("ambiguous-anchor");
+      }
+
+      found = target;
+    }
+  }
+
+  return Result.succeed(found ? Option.some(found) : Option.none());
+}

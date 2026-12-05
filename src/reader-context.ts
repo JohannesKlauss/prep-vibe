@@ -4,7 +4,12 @@ import { resolveNoteLink, type NoteContext } from "./pfm";
 
 export const readerContext = Symbol();
 
-export type ReaderContext = { workspace: CampaignWorkspace; note: NoteContext };
+export type ReaderContext = {
+  workspace: CampaignWorkspace;
+  note: NoteContext;
+  canToggleTasks: boolean;
+  toggleTask: (from: number) => void;
+};
 
 export async function readNpcBlock(context: ReaderContext, destination: string) {
   const target = resolveNoteLink(context.note, destination);
