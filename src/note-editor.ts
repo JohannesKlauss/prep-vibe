@@ -16,13 +16,18 @@ import {
 } from "./editor-commands";
 import { blockAnchor, type BlockTarget } from "./pfm";
 import { type EmbedSource } from "./embed-content";
-import { planSourceAnchor, type EmbedWorkspace } from "./embed-workspace";
+import { type EmbedWorkspace } from "./embed-workspace";
 import { editorNoteEmbeds } from "./editor-note-embeds";
 import { slashPicker } from "./slash-picker.svelte";
 import { fieldPointerSelection } from "./editor-field-pointer";
 import { selectedFieldValue } from "./editor-field-navigation";
 import { planAddField } from "./editor-fields";
-import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
+import {
+  passageAtSelection,
+  planBlockAnchor,
+  planSourceAnchor,
+  planTaskToggle,
+} from "./editor-blocks";
 import * as v from "valibot";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
 import {
@@ -288,11 +293,9 @@ export function mountNoteEditor(
       return undefined;
     }
 
-    if (
-      !transactions.acceptsNavigation(target) ||
-      picker.isActive(target.state) ||
-      slash.active(target.state)
-    ) {
+    const pickerOpen = picker.isActive(target.state) || slash.active(target.state);
+
+    if (pickerOpen || !transactions.acceptsNavigation(target)) {
       return { available: false };
     }
 
@@ -358,7 +361,7 @@ export function mountNoteEditor(
   const watchHeadlines: WatchHeadlines = (publish) => observeHeadlines({ editor: view }, publish);
 
   function anchorEmbedTarget(source: EmbedSource, target: BlockTarget) {
-    if (!callbacks.canAnchor() || transactions.isComposing() || transactions.isCreating()) {
+    if (!callbacks.canAnchor()) {
       return Result.fail("stale-source" as const);
     }
 

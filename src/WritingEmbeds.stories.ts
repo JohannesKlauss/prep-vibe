@@ -3,7 +3,7 @@ import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
-import { primaryModifier, setViewport } from "../test/writing-screen";
+import { commandClick, primaryModifier, setViewport } from "../test/writing-screen";
 import type { CampaignWorkspace, DraftChanges, SaveOutcome } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 
@@ -243,5 +243,37 @@ export const RetryAfterHostChanges: StoryObj<typeof meta> = {
 
     await expect(source.value.markdownLf.match(/<!-- prep-vibe:block /g)).toHaveLength(1);
     await expect(currentSource(editor).match(/::NoteEmbed\[Block\]/g)).toHaveLength(1);
+  },
+};
+
+export const EmbedFromAnOpenSource: StoryObj<typeof meta> = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const sourceTab = await canvas.findByRole("tab", { name: "Signal Under Glass" });
+    await commandClick(await canvas.findByRole("link", { name: "The Relay Gallery" }));
+    const gallery = await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true });
+    const sourceEditor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const view = EditorView.findFromDOM(sourceEditor)!;
+    const clue = currentSource(sourceEditor).indexOf(galleryClue);
+    view.dispatch({ changes: { from: clue, insert: "The updated clue. " } });
+
+    await userEvent.click(sourceTab);
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await startPassageSelection(editor, userEvent.keyboard);
+    await canvas.findByRole("combobox", { name: "Choose a note" });
+    await userEvent.keyboard("the relay gallery{Enter}");
+    await canvas.findByRole("combobox", { name: "Choose what to embed" });
+    await userEvent.keyboard("the updated clue");
+    await canvas.findByRole("option", { name: /the updated clue/i });
+    await userEvent.keyboard("{Enter}");
+
+    const block = await canvas.findByRole("complementary", { name: "Linked block" });
+    await expect(block).toHaveTextContent("The updated clue. " + galleryClue);
+    await userEvent.click(gallery);
+    await expect(currentSource(sourceEditor)).toMatch(
+      /<!-- prep-vibe:block [^>]+ -->\nThe updated clue/,
+    );
   },
 };

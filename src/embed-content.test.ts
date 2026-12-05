@@ -93,9 +93,42 @@ it("resolves current blocks and reports detached and duplicate anchors", async (
   });
 });
 
+it("keeps live titles and reference-style links from elsewhere in the source note", async () => {
+  const markdown = `[keys]: <../Notes/Keys.md>\n\n# Updated Custodian\n\n${marker}\nHolds the [archive key][keys].`;
+
+  const linkedNote = {
+    path: v.parse(notePath, "Notes/Keys.md"),
+    title: "Keys",
+    properties: { type: "general" as const },
+  };
+
+  const catalog = { ...campaign, notes: [...campaign.notes, linkedNote] };
+  const context = { ...source, campaign: catalog };
+  const read = async () => Result.succeed(embedSource(markdown, context));
+
+  await expect(loadEmbed(summary, { ...host, campaign: catalog }, [], read)).resolves.toMatchObject(
+    {
+      card: { title: "Updated Custodian", text: "Holds the archive key." },
+    },
+  );
+  const result = await loadEmbed(passage, { ...host, campaign: catalog }, [], read);
+
+  expect(result.kind).toBe("block");
+
+  if (result.kind === "block") {
+    expect(result.document.projection.inline).toContainEqual(
+      expect.objectContaining({
+        kind: "link",
+        target: { kind: "campaign-note", path: linkedNote.path, fragment: "" },
+      }),
+    );
+  }
+});
+
 it("rejects unsafe and unknown references before rendering", async () => {
   const markdown = [
     '::NoteEmbed[Summary](destination="https://other.invalid/file.md")',
+    '::NoteEmbed[Summary](destination="/NPCs/The%20Custodian.md")',
     '::NoteEmbed[Summary](destination="../NPCs/The%20Custodian.md", unknown="yes")',
     '::NoteEmbed[Block](destination="../NPCs/The%20Custodian.md", anchor="invalid")',
   ].join("\n\n");

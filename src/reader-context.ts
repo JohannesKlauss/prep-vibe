@@ -1,7 +1,6 @@
 import { Result } from "@praha/byethrow";
 import type { CampaignWorkspace } from "./campaign-workspace";
 import { resolveNoteLink, type NoteContext } from "./pfm";
-
 import type { EmbedWorkspace } from "./embed-workspace";
 
 export const readerContext = Symbol();

@@ -196,7 +196,7 @@ class ListBullet extends WidgetType {
 
 const listBullet = new ListBullet();
 
-function touchesSelection(selection: SelectionRange, range: SourceRange) {
+export function touchesSelection(selection: SelectionRange, range: SourceRange) {
   return selection.from <= range.toUtf16 && selection.to >= range.fromUtf16;
 }
 
@@ -462,6 +462,11 @@ function directiveDecorations(
   noteTitle?: string,
 ) {
   const { opening, closing, body, value } = directive;
+
+  if (value.kind === "note-embed") {
+    return [];
+  }
+
   const selection = state.selection.main;
   const rich = "body" in value;
 
@@ -600,9 +605,7 @@ function formattedDecorations(
   }
 
   for (const directive of projection.directives) {
-    if (directive.value.kind !== "note-embed") {
-      projected.push(...directiveDecorations(state, directive, noteTitle));
-    }
+    projected.push(...directiveDecorations(state, directive, noteTitle));
   }
 
   projected.push(...fieldButtons(state, projection, actions));

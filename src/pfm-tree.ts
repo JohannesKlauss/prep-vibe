@@ -84,6 +84,7 @@ export type PfmProjection = Readonly<{
   directives: readonly DirectiveSpan[];
   protected: readonly SourceRange[];
   literal: readonly SourceRange[];
+  definitions: readonly SourceRange[];
   verbatim: readonly SourceRange[];
   escapes: readonly SourceRange[];
   failed: boolean;

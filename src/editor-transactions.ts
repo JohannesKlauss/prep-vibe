@@ -298,6 +298,14 @@ export function editorTransactions(
     }
   }
 
+  function canApplyTransaction(tr: Transaction) {
+    if (!tr.docChanged) {
+      return true;
+    }
+
+    return tr.isUserEvent("input.embed-anchor") ? callbacks.canAnchor() : callbacks.canEdit();
+  }
+
   function dispatch(transactions: readonly Transaction[], target: EditorView) {
     // The pending request owns the next history entry. Undo and Redo resume
     // when the link or retained query is back in the live history.
@@ -305,12 +313,7 @@ export function editorTransactions(
       return;
     }
 
-    if (
-      !callbacks.canEdit() &&
-      transactions.some(
-        (tr) => tr.docChanged && !(tr.isUserEvent("input.embed-anchor") && callbacks.canAnchor()),
-      )
-    ) {
+    if (!transactions.every(canApplyTransaction)) {
       return;
     }
 

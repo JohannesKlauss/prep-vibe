@@ -13,7 +13,9 @@ export function parseEmbedReference(
 ): EmbedReference | undefined {
   const parsed = v.safeParse(markdownDestination, args.destination);
 
-  if (!parsed.success) return;
+  if (!parsed.success) {
+    return undefined;
+  }
 
   const destination = parsed.output;
 
@@ -21,11 +23,15 @@ export function parseEmbedReference(
     return { destination, target: { kind: "summary" } };
   }
 
+  if (label !== "Block" || Object.keys(args).length !== 2) {
+    return undefined;
+  }
+
   const anchor = v.safeParse(blockAnchor, args.anchor);
 
-  if (label === "Block" && Object.keys(args).length === 2 && anchor.success) {
-    return { destination, target: { kind: "block", anchor: anchor.output } };
-  }
+  return anchor.success
+    ? { destination, target: { kind: "block", anchor: anchor.output } }
+    : undefined;
 }
 
 export function serializeEmbedReference({ destination, target }: EmbedReference) {

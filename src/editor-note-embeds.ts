@@ -5,6 +5,7 @@ import NoteEmbed from "./NoteEmbed.svelte";
 import type { EmbedReference } from "./embed-reference";
 import { noteContext, readPfmProjection } from "./editor-pfm-state";
 import type { NoteContext } from "./pfm";
+import { touchesSelection } from "./editor-projection";
 import { readerContext, type ReaderContext } from "./reader-context";
 import type { EmbedWorkspace } from "./embed-workspace";
 
@@ -68,15 +69,14 @@ export function editorNoteEmbeds(embeds: EmbedWorkspace) {
 
     return Decoration.set(
       readPfmProjection(state).directives.flatMap(({ value, opening }) => {
-        if (value.kind !== "note-embed") return [];
+        if (value.kind !== "note-embed" || touchesSelection(state.selection.main, opening)) {
+          return [];
+        }
 
         const widget = new LinkedNoteWidget(value.embed, host, embeds);
 
         return [
-          Decoration.replace({ widget, block: true }).range(
-            state.doc.lineAt(opening.fromUtf16).from,
-            opening.toUtf16,
-          ),
+          Decoration.replace({ widget, block: true }).range(opening.fromUtf16, opening.toUtf16),
         ];
       }),
       true,
@@ -87,6 +87,7 @@ export function editorNoteEmbeds(embeds: EmbedWorkspace) {
     create: decorations,
     update(value, transaction) {
       return transaction.docChanged ||
+        transaction.selection ||
         transaction.startState.facet(noteContext) !== transaction.state.facet(noteContext)
         ? decorations(transaction.state)
         : value;

@@ -43,7 +43,7 @@ export const noteTitle = v.pipe(
 
 export const markdownDestination = v.pipe(
   v.string(),
-  v.regex(/^(?:\.\.\/)*(?:[\w.~/-]|%[\da-fA-F]{2})+\.[mM][dD]$/),
+  v.regex(/^(?!\/)(?!.*\/\/)(?:\.\.\/)*(?:[\w.~/-]|%[\da-fA-F]{2})+\.[mM][dD]$/),
   v.brand("MarkdownDestination"),
 );
 

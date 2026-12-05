@@ -21,6 +21,14 @@ import {
 import { noteContext } from "./editor-pfm-state";
 import type { EmbedWorkspace } from "./embed-workspace";
 
+function continuesQuery(tr: Transaction, query: SlashQuery, previous: SlashQuery | null) {
+  if (previous) {
+    return query.fromUtf16 === tr.changes.mapPos(previous.fromUtf16, 1);
+  }
+
+  return tr.isUserEvent("input.type") && tr.docChanged && !query.text;
+}
+
 function readQuery(tr: Transaction, previous: SlashQuery | null): SlashQuery | null {
   if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
     return null;
@@ -28,14 +36,52 @@ function readQuery(tr: Transaction, previous: SlashQuery | null): SlashQuery | n
 
   const query = slashQueryAtCaret(tr.state);
 
-  if (!query) {
-    return null;
+  return query && continuesQuery(tr, query, previous) && acceptsSlashQuery(tr.state, query)
+    ? query
+    : null;
+}
+
+function watchDismissal(view: EditorView, panel: HTMLElement, dismiss: () => void) {
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  // Keep the search or editor focused when an option is clicked.
+  panel.addEventListener(
+    "mousedown",
+    (event) => {
+      if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+    },
+    { signal },
+  );
+
+  view.dom.ownerDocument.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!event.composedPath().includes(panel)) dismiss();
+    },
+    { capture: true, signal },
+  );
+
+  view.dom.addEventListener(
+    "focusout",
+    (event) => {
+      const next = event.relatedTarget;
+
+      const movedOutside = next instanceof Node && !panel.contains(next);
+
+      if (movedOutside && next !== view.contentDOM) dismiss();
+    },
+    { signal },
+  );
+
+  return () => listeners.abort();
+}
+
+function setActiveOption(editor: HTMLElement, option: string | null) {
+  if (option) {
+    editor.setAttribute("aria-activedescendant", option);
+  } else {
+    editor.removeAttribute("aria-activedescendant");
   }
-
-  const existing = previous && query.fromUtf16 === tr.changes.mapPos(previous.fromUtf16, 1);
-  const slash = tr.isUserEvent("input.type") && tr.docChanged && !query.text;
-
-  return (existing || slash) && acceptsSlashQuery(tr.state, query) ? query : null;
 }
 
 export function slashPicker(
@@ -60,43 +106,47 @@ export function slashPicker(
 
   let handleKey: ((key: string) => boolean) | undefined;
 
+  function plannedInsertion(view: EditorView, current: SlashQuery | null, signal: AbortSignal) {
+    if (!current) {
+      return () => false;
+    }
+
+    const { doc } = view.state;
+
+    const stillCurrent = () =>
+      !signal.aborted && view.state.doc === doc && view.state.field(field) === current;
+
+    return (choice: InsertChoice) => {
+      if (!stillCurrent() || !canEdit(view)) {
+        return false;
+      }
+
+      const plan = planSlashInsertion(view.state, current, choice);
+
+      if (Result.isFailure(plan)) {
+        return false;
+      }
+
+      dispatchEditorChange(view, plan.value, "input.slash");
+      view.focus();
+
+      return view.state.doc !== doc;
+    };
+  }
+
   function makeTooltip(view: EditorView): TooltipView {
     const doc = view.dom.ownerDocument;
     const dom = doc.createElement("div");
     dom.className = "slash-picker general-note-panel";
     let query = $state.raw(view.state.field(field));
-    let mounted = true;
+    const lifetime = new AbortController();
 
     function clear() {
       if (view.state.field(field)) view.dispatch({ effects: dismiss.of(null) });
     }
 
     function prepareInsertion() {
-      const current = view.state.field(field);
-      const { doc } = view.state;
-
-      return (choice: InsertChoice) => {
-        if (
-          !mounted ||
-          !current ||
-          view.state.doc !== doc ||
-          view.state.field(field) !== current ||
-          !canEdit(view)
-        ) {
-          return false;
-        }
-
-        const plan = planSlashInsertion(view.state, current, choice);
-
-        if (Result.isFailure(plan)) {
-          return false;
-        }
-
-        dispatchEditorChange(view, plan.value, "input.slash");
-        view.focus();
-
-        return view.state.doc !== doc;
-      };
+      return plannedInsertion(view, view.state.field(field), lifetime.signal);
     }
 
     const component = mount(SlashOptions, {
@@ -116,40 +166,12 @@ export function slashPicker(
           clear();
         },
         focusEditor: () => view.focus(),
-        onActiveOption: (option: string | null) => {
-          if (option) view.contentDOM.setAttribute("aria-activedescendant", option);
-          else view.contentDOM.removeAttribute("aria-activedescendant");
-        },
+        onActiveOption: (option: string | null) => setActiveOption(view.contentDOM, option),
       },
     });
 
     handleKey = component.handleKey;
-    const listeners = new AbortController();
-    const { signal } = listeners;
-    // Keep the search or editor focused when an option is clicked.
-    dom.addEventListener(
-      "mousedown",
-      (event) => {
-        if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
-      },
-      { signal },
-    );
-    doc.addEventListener(
-      "pointerdown",
-      (event) => {
-        if (!(event.target instanceof Node) || !dom.contains(event.target)) clear();
-      },
-      { capture: true, signal },
-    );
-    view.dom.addEventListener(
-      "focusout",
-      (event) => {
-        const next = event.relatedTarget;
-
-        if (next instanceof Node && !dom.contains(next) && next !== view.contentDOM) clear();
-      },
-      { signal },
-    );
+    const stopDismissal = watchDismissal(view, dom, clear);
 
     return {
       dom,
@@ -158,10 +180,10 @@ export function slashPicker(
         query = update.state.field(field);
       },
       destroy() {
-        mounted = false;
+        lifetime.abort();
         handleKey = undefined;
-        listeners.abort();
-        view.contentDOM.removeAttribute("aria-activedescendant");
+        stopDismissal();
+        setActiveOption(view.contentDOM, null);
         void unmount(component);
       },
     };

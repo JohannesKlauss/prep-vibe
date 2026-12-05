@@ -1,15 +1,14 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { Result } from "@praha/byethrow";
-  import type { TypedNoteEntry, WorkspaceError } from "./campaign-workspace";
-  import type { AnchorError } from "./editor-blocks";
+  import type { TypedNoteEntry } from "./campaign-workspace";
   import type { EmbedReference } from "./embed-reference";
   import type { InsertChoice } from "./editor-slash";
   import type { NoteContext } from "./pfm";
   import { relativeNoteDestination } from "./pfm-links";
   import { embedPassages, type EmbedSource } from "./embed-content";
-  import { anchorFailureMessage, type EmbedWorkspace } from "./embed-workspace";
-  import { slashActions } from "./slash-choices";
+  import type { EmbedAnchorError, EmbedWorkspace } from "./embed-workspace";
+  import { anchorFailureMessage, slashActions } from "./slash-choices";
 
   type Option = {
     id: string;
@@ -191,11 +190,7 @@
     }
   }
 
-  async function showAnchorFailure(
-    error: AnchorError | WorkspaceError,
-    source: EmbedSource,
-    pending: number,
-  ) {
+  async function showAnchorFailure(error: EmbedAnchorError, source: EmbedSource, pending: number) {
     if (error === "ambiguous-anchor") {
       message = "This anchor is used by more than one passage. Choose another block.";
 

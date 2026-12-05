@@ -124,38 +124,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const embeds = embedWorkspace({
     workspace: () => workspace,
-    findSource(context) {
-      const opened =
-        context.campaign.workspace === campaign?.workspace && tabSessions.find(context.path);
-
+    findSource({ campaign: source, path }: NoteContext) {
+      const opened = source.workspace === campaign?.workspace && tabSessions.find(path);
       const mounted = opened && editors.get(opened);
 
-      if (!opened || !mounted) {
-        return undefined;
-      }
-
-      return {
-        read: () => mounted.readEmbedSource(context),
-        async ensureAnchor(source, target) {
-          if (!canAnchorNote(opened) || !(await opened.draft.flush())) {
-            return Result.fail(
-              opened.view.status.kind === "failed" ? opened.view.status.error : "stale-source",
-            );
-          }
-
-          const anchored = mounted.anchorEmbedTarget(source, target);
-
-          if (Result.isFailure(anchored)) {
-            return anchored;
-          }
-
-          return (await opened.draft.flush())
-            ? anchored
-            : Result.fail(
-                opened.view.status.kind === "failed" ? opened.view.status.error : "stale-source",
-              );
-        },
-      };
+      return opened && mounted ? { editor: mounted, draft: opened.draft } : undefined;
     },
   });
 
@@ -244,7 +217,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
         session,
         editor,
         handle: campaign.workspace,
-        workspace,
+        workspace: {
+          readNote: (handle, path) => workspace.readNote(handle, path),
+          openDraft: (handle, path) =>
+            embeds.afterAnchor(path, () => workspace.openDraft(handle, path)),
+        },
         target: state.target,
       };
     },
@@ -1345,13 +1322,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   async function loadSelection(currentCampaign: Campaign, selection: Selection) {
-    await embeds.settleSource(selection.path);
-
-    if (!isCurrentSelection(selection)) return;
-
     const opened = tabSessions.find(selection.path)
       ? undefined
-      : await selectNote(workspace, currentCampaign, selection.path);
+      : await embeds.afterAnchor(selection.path, () =>
+          selectNote(workspace, currentCampaign, selection.path),
+        );
 
     if (!isCurrentSelection(selection) || !canLeave(session)) return;
 

@@ -7,27 +7,57 @@ import type {
   EditStep,
   NotePath,
   Revision,
+  Snapshot,
   WorkspaceError,
 } from "./campaign-workspace";
-import { NoteDraft, type DraftStatus } from "./draft";
-import { planBlockAnchor, type AnchorError } from "./editor-blocks";
+import { NoteDraft } from "./draft";
+import { planSourceAnchor, type AnchorError } from "./editor-blocks";
 import { editorLineEndings, endingState } from "./editor-line-endings";
-import { noteContext, pfmDocument, readPfmProjection } from "./editor-pfm-state";
+import { noteContext, pfmDocument } from "./editor-pfm-state";
 import { embedSource, type EmbedSource, type ReadEmbedSource } from "./embed-content";
 import { type BlockAnchor, type BlockTarget } from "./pfm-blocks";
 import type { NoteContext } from "./pfm";
 
-type AnchorResult = Result.ResultAsync<BlockAnchor, AnchorError | WorkspaceError>;
+export type EmbedAnchorError = AnchorError | WorkspaceError;
 
-type OpenEmbedSource = {
-  read: () => EmbedSource | undefined;
-  ensureAnchor: (source: EmbedSource, target: BlockTarget) => AnchorResult;
+type AnchorResult = Result.ResultAsync<BlockAnchor, EmbedAnchorError>;
+
+type SourceEditor = {
+  readEmbedSource: (context: NoteContext) => EmbedSource | undefined;
+  anchorEmbedTarget: (
+    source: EmbedSource,
+    target: BlockTarget,
+  ) => Result.Result<BlockAnchor, AnchorError>;
 };
+
+type OpenEmbedSource = { editor: SourceEditor; draft: NoteDraft };
 
 type EmbedWorkspaceOptions = {
   workspace: () => CampaignWorkspace;
   findSource: (context: NoteContext) => OpenEmbedSource | undefined;
 };
+
+async function anchorOpenSource(
+  opened: OpenEmbedSource,
+  source: EmbedSource,
+  target: BlockTarget,
+): AnchorResult {
+  const clean = await opened.draft.flushResult();
+
+  if (Result.isFailure(clean)) {
+    return clean;
+  }
+
+  const anchored = opened.editor.anchorEmbedTarget(source, target);
+
+  if (Result.isFailure(anchored)) {
+    return anchored;
+  }
+
+  const saved = await opened.draft.flushResult();
+
+  return Result.isSuccess(saved) ? anchored : saved;
+}
 
 export function embedWorkspace(options: EmbedWorkspaceOptions) {
   const activation = Symbol();
@@ -54,7 +84,7 @@ export function embedWorkspace(options: EmbedWorkspaceOptions) {
     }
 
     const context: NoteContext = { campaign, path, title: note.title };
-    const live = options.findSource(context)?.read();
+    const live = options.findSource(context)?.editor.readEmbedSource(context);
 
     if (live) {
       return Result.succeed(live);
@@ -82,7 +112,7 @@ export function embedWorkspace(options: EmbedWorkspaceOptions) {
     const opened = options.findSource(context);
 
     if (opened) {
-      return opened.ensureAnchor(source, target);
+      return anchorOpenSource(opened, source, target);
     }
 
     const ready = await workspace.openDraft(campaign.workspace, path);
@@ -104,40 +134,16 @@ export function embedWorkspace(options: EmbedWorkspaceOptions) {
     const live = options.findSource(context);
 
     if (live) {
-      return live.ensureAnchor(source, target);
+      return anchorOpenSource(live, source, target);
     }
 
-    const state = EditorState.create({
-      doc: snapshot.markdownLf,
-      extensions: [noteContext.of(context), pfmDocument, editorLineEndings(snapshot.lineEndings)],
-    });
+    const saved = await anchorSavedSource(workspace, snapshot, source, target);
 
-    const planned = planSourceAnchor(state, source, target);
-
-    if (Result.isFailure(planned)) {
-      return planned;
-    }
-
-    const { anchor, change } = planned.value;
-
-    if (Option.isSome(change)) {
-      const next = state.update(change.value).state;
-      const { step } = next.field(endingState);
-
-      if (!step) {
-        return Result.fail("stale-source");
-      }
-
-      const saved = await saveAnchorDraft(workspace, source.context, snapshot.revision, step);
-
-      if (Result.isFailure(saved)) {
-        return saved;
-      }
-
+    if (Result.isSuccess(saved)) {
       invalidate(path);
     }
 
-    return Result.succeed(anchor);
+    return saved;
   }
 
   async function ensureEmbedAnchor(source: EmbedSource, target: BlockTarget): AnchorResult {
@@ -162,12 +168,14 @@ export function embedWorkspace(options: EmbedWorkspaceOptions) {
     }
   }
 
-  async function settleSource(path: NotePath) {
+  async function afterAnchor<Value>(path: NotePath, open: () => Promise<Value>) {
     try {
       await pendingAnchors.get(path);
     } catch {
       // The picker reports the write failure and opening uses the actual workspace state.
     }
+
+    return open();
   }
 
   return {
@@ -176,8 +184,49 @@ export function embedWorkspace(options: EmbedWorkspaceOptions) {
     ensureEmbedAnchor,
     invalidate,
     refresh,
-    settleSource,
+    afterAnchor,
   };
+}
+
+async function anchorSavedSource(
+  workspace: CampaignWorkspace,
+  snapshot: Snapshot,
+  source: EmbedSource,
+  target: BlockTarget,
+): AnchorResult {
+  const state = EditorState.create({
+    doc: snapshot.markdownLf,
+    extensions: [
+      noteContext.of(source.context),
+      pfmDocument,
+      editorLineEndings(snapshot.lineEndings),
+    ],
+  });
+
+  const planned = planSourceAnchor(state, source, target);
+
+  if (Result.isFailure(planned)) {
+    return planned;
+  }
+
+  const { anchor, change } = planned.value;
+
+  if (Option.isSome(change)) {
+    const next = state.update(change.value).state;
+    const { step } = next.field(endingState);
+
+    if (!step) {
+      return Result.fail("stale-source");
+    }
+
+    const saved = await saveAnchorDraft(workspace, source.context, snapshot.revision, step);
+
+    if (Result.isFailure(saved)) {
+      return saved;
+    }
+  }
+
+  return Result.succeed(anchor);
 }
 
 async function saveAnchorDraft(
@@ -186,65 +235,20 @@ async function saveAnchorDraft(
   revision: Revision,
   step: EditStep,
 ): Result.ResultAsync<void, WorkspaceError> {
-  let failure: WorkspaceError | undefined;
-
-  function recordStatus(status: DraftStatus) {
-    if (status.kind === "failed") {
-      failure = status.error;
-    }
-  }
-
   const draft = new NoteDraft(
     workspace,
     context.campaign.workspace,
     context.path,
     revision,
-    recordStatus,
+    () => {},
   );
 
   draft.append(step);
-
-  if (await draft.flush()) {
-    return Result.succeed(undefined);
-  }
+  const saved = await draft.flushResult();
 
   await draft.finishRecovery();
 
-  return Result.fail(
-    failure ?? { kind: "write-failed", message: "Prep Vibe couldn’t save the source anchor." },
-  );
+  return saved;
 }
 
 export type EmbedWorkspace = ReturnType<typeof embedWorkspace>;
-
-export function planSourceAnchor(state: EditorState, source: EmbedSource, target: BlockTarget) {
-  if (
-    state.sliceDoc() !== source.markdown ||
-    !source.document.projection.passages.targets.includes(target)
-  ) {
-    return Result.fail("stale-source" as const);
-  }
-
-  const current = readPfmProjection(state).passages.targets.find(
-    ({ kind, range }) =>
-      kind === target.kind &&
-      range.fromUtf16 === target.range.fromUtf16 &&
-      range.toUtf16 === target.range.toUtf16,
-  );
-
-  return current ? planBlockAnchor(state, current) : Result.fail("stale-source" as const);
-}
-
-export function anchorFailureMessage(error: AnchorError | WorkspaceError) {
-  switch (error) {
-    case "stale-source":
-      return "The source changed. Choose the passage again to retry.";
-    case "no-target":
-    case "protected-range":
-      return "This passage can’t be linked. Choose another block.";
-    default:
-      return error !== "ambiguous-anchor" && error.kind === "conflict"
-        ? "The source has a save conflict. Open that note to review the changes, then retry."
-        : "Couldn’t save the source anchor. Try again.";
-  }
-}

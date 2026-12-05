@@ -3,7 +3,8 @@ import { Result } from "@praha/byethrow";
 import type { EditorChange } from "./editor-commands";
 import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-pfm-state";
 import { serializeEmbedReference, type EmbedReference } from "./embed-reference";
-import { localBlockSource, type LocalBlock } from "./slash-choices";
+import { builtInBlockSource } from "./pfm-block-catalog";
+import type { LocalBlock } from "./slash-choices";
 import type { SourceRange } from "./pfm";
 
 export type SlashQuery = SourceRange & { text: string };
@@ -48,53 +49,68 @@ export function acceptsSlashQuery(state: EditorState, query: SlashQuery) {
   );
 }
 
+function replacesCurrentQuery(state: EditorState, query: SlashQuery) {
+  const { main } = state.selection;
+
+  return (
+    main.empty &&
+    main.head === query.toUtf16 &&
+    state.sliceDoc(query.fromUtf16, query.toUtf16) === "/" + query.text
+  );
+}
+
+function insertionLine(state: EditorState, query: SlashQuery) {
+  const { doc } = state;
+  const line = doc.lineAt(query.fromUtf16);
+  const blank = !state.sliceDoc(line.from, query.fromUtf16).trim();
+  const previous = line.number > 1 && doc.line(line.number - 1).text.trim();
+  const next = line.number < doc.lines && doc.line(line.number + 1).text.trim();
+
+  return {
+    from: blank ? line.from : query.fromUtf16,
+    to: line.to,
+    prefix: blank ? (previous ? "\n" : "") : "\n\n",
+    suffix: line.to === doc.length ? "\n\n" : next ? "\n" : "",
+  };
+}
+
+function slashSnippet(choice: InsertChoice) {
+  if (choice.kind === "local") {
+    return builtInBlockSource(choice.block);
+  }
+
+  const source = serializeEmbedReference(choice.reference);
+
+  return { source, from: source.length + 1, to: source.length + 1 };
+}
+
 export function planSlashInsertion(
   state: EditorState,
   query: SlashQuery,
   choice: InsertChoice,
 ): Result.Result<EditorChange, SlashError> {
-  const current = slashQueryAtCaret(state);
-
-  if (
-    !current ||
-    current.fromUtf16 !== query.fromUtf16 ||
-    current.toUtf16 !== query.toUtf16 ||
-    current.text !== query.text
-  ) {
+  if (!replacesCurrentQuery(state, query)) {
     return Result.fail("stale-query");
   }
 
-  const line = state.doc.lineAt(query.fromUtf16);
-  const blank = !state.sliceDoc(line.from, query.fromUtf16).trim();
-  const from = blank ? line.from : query.fromUtf16;
-  const previous = line.number > 1 && state.doc.line(line.number - 1).text.trim();
-  const prefix = blank ? (previous ? "\n" : "") : "\n\n";
-  const next = line.number < state.doc.lines && state.doc.line(line.number + 1).text.trim();
-  const suffix = line.to === state.doc.length ? "\n\n" : next ? "\n" : "";
-
-  const snippet =
-    choice.kind === "local"
-      ? localBlockSource(choice.block)
-      : { source: serializeEmbedReference(choice.reference) };
-
+  const { from, to, prefix, suffix } = insertionLine(state, query);
+  const snippet = slashSnippet(choice);
   const start = from + prefix.length;
-  const changes = state.changes({ from, to: line.to, insert: prefix + snippet.source + suffix });
+  const changes = state.changes({ from, to, insert: prefix + snippet.source + suffix });
 
   if (touchesHiddenText(state, changes)) {
     return Result.fail("protected-range");
   }
 
   const projected = projectEditorChanges(state, changes);
+  const found = projected.passages.targets.some(({ range }) => range.fromUtf16 === start);
 
-  if (
-    !acceptsSlashQuery(state, query) ||
-    !projected.passages.targets.some(({ range }) => range.fromUtf16 === start)
-  ) {
+  if (!found || !acceptsSlashQuery(state, query)) {
     return Result.fail("invalid-context");
   }
 
-  const caret = start + ("from" in snippet ? snippet.from : snippet.source.length + 1);
-  const head = "to" in snippet ? start + snippet.to : caret;
-
-  return Result.succeed({ changes, selection: { anchor: caret, head } });
+  return Result.succeed({
+    changes,
+    selection: { anchor: start + snippet.from, head: start + snippet.to },
+  });
 }

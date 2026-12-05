@@ -1,4 +1,4 @@
-import { serializeBuiltInBlock, type BuiltInBlockKind } from "./pfm-block-catalog";
+import type { EmbedAnchorError } from "./embed-workspace";
 
 export const slashActions = [
   { id: "embed", label: "Embed", detail: "Link a note summary or passage" },
@@ -12,23 +12,16 @@ export const slashActions = [
 
 export type LocalBlock = Exclude<(typeof slashActions)[number]["id"], "embed">;
 
-const starterText: Record<LocalBlock, string> = {
-  "wants-and-requests": "What do they want?",
-  lore: "Write the story behind this.",
-  clue: "What can the party discover?",
-  loot: "1 item",
-  "read-aloud": "Write what the party sees or hears.",
-  "stat-sheet": "2",
-};
-
-export function localBlockSource(kind: LocalBlock) {
-  const source =
-    kind === "stat-sheet"
-      ? ":::StatSheet[Stat sheet]\n\n- *Hits:* 2\n- *Combat:* —\n- *Instinct:* —\n- *Armor:* —\n\n:::"
-      : serializeBuiltInBlock(kind satisfies BuiltInBlockKind);
-
-  const placeholder = starterText[kind];
-  const from = source.indexOf(placeholder);
-
-  return { source, from, to: from + placeholder.length };
+export function anchorFailureMessage(error: EmbedAnchorError) {
+  switch (error) {
+    case "stale-source":
+      return "The source changed. Choose the passage again to retry.";
+    case "no-target":
+    case "protected-range":
+      return "This passage can’t be linked. Choose another block.";
+    default:
+      return error !== "ambiguous-anchor" && error.kind === "conflict"
+        ? "The source has a save conflict. Open that note to review the changes, then retry."
+        : "Couldn’t save the source anchor. Try again.";
+  }
 }

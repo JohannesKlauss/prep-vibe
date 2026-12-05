@@ -172,7 +172,7 @@ export function registerNoteEmbedsSuite() {
         await openCampaign(client);
         await client.$("button=" + sessionName).click();
         await client.$("button=Read").click();
-        const reader = client.$(".note-reader");
+        const reader = client.$('[aria-label="Note preview"]');
 
         for (const reason of [
           "This passage is no longer in the source note.",

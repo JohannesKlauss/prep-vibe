@@ -2,11 +2,13 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { NotePath, Revision } from "./campaign-workspace";
 import type { EmbedReference } from "./embed-reference";
-import { markdownText } from "./note-document";
+import { embedExcerpt, embedPassages, withDefinitions } from "./embed-excerpt";
 import { notePropertiesFromSnapshot, type NoteType } from "./note-properties";
 import { projectPfm, resolveBlockAnchor, resolveNoteLink, type NoteContext } from "./pfm";
-import { intersects, replaceRanges, type SourceRange } from "./pfm-tree";
-import type { BlockTarget } from "./pfm-blocks";
+import type { BlockTarget, BlockAnchor } from "./pfm-blocks";
+import type { SourceRange } from "./pfm-tree";
+
+export { embedPassages };
 
 export type EmbedSource = {
   markdown: string;
@@ -30,107 +32,6 @@ export function embedSource(
   return { markdown, context, document: projectPfm(markdown, context), revision };
 }
 
-function compactText(text: string, maxLength: number) {
-  return shortenText(markdownText(text).replace(/\s+/gu, " ").trim(), maxLength);
-}
-
-function shortenText(compact: string, maxLength: number) {
-  const characters = Array.from(compact);
-
-  return characters.length <= maxLength
-    ? compact
-    : (characters
-        .slice(0, maxLength)
-        .join("")
-        .replace(/\s+\S*$/u, "") || characters.slice(0, maxLength).join("")) + "…";
-}
-
-function targetSource(source: EmbedSource, target: BlockTarget) {
-  return source.markdown.slice(target.range.fromUtf16, target.range.toUtf16);
-}
-
-export function embedPassages(source: EmbedSource) {
-  const { projection, titleHeading } = source.document;
-
-  return projection.passages.targets.flatMap((target) => {
-    const { range } = target;
-
-    if (target.kind === "section" && range.fromUtf16 === titleHeading?.range.fromUtf16) {
-      return [];
-    }
-
-    if (target.kind === "directive") {
-      const directive = projection.directives.find(
-        ({ opening }) =>
-          range.fromUtf16 <= opening.fromUtf16 && opening.fromUtf16 <= target.focusFromUtf16,
-      )?.value;
-
-      return directive ? [{ target, label: directive.label, detail: "Custom block" }] : [];
-    }
-
-    const paragraph = target.kind === "paragraph";
-    const text = targetSource(source, target);
-    const label = compactText(paragraph ? text : text.split("\n", 1)[0], 140);
-
-    return label ? [{ target, label, detail: paragraph ? "Paragraph" : "Section" }] : [];
-  });
-}
-
-function summaryText(source: EmbedSource) {
-  const { blocks, passages, literal } = source.document.projection;
-
-  const heading = blocks.find(
-    (block) =>
-      block.kind === "heading" &&
-      compactText(
-        source.markdown.slice(block.content.fromUtf16, block.content.toUtf16),
-        40,
-      ).toLowerCase() === "at a glance",
-  );
-
-  const summarySection = passages.targets.find(
-    (target) => target.kind === "section" && target.range.fromUtf16 === heading?.range.fromUtf16,
-  );
-
-  const paragraphs = passages.targets.flatMap((target) => {
-    const { kind, range } = target;
-
-    if (kind !== "paragraph") {
-      return [];
-    }
-
-    const visible = literal.flatMap((span) =>
-      intersects(span, range)
-        ? [
-            {
-              span: {
-                fromUtf16: Math.max(span.fromUtf16, range.fromUtf16) - range.fromUtf16,
-                toUtf16: Math.min(span.toUtf16, range.toUtf16) - range.fromUtf16,
-              },
-              replace: () => "",
-            },
-          ]
-        : [],
-    );
-
-    const text = compactText(replaceRanges(targetSource(source, target), visible) ?? "", 220);
-
-    return text ? [{ range, text }] : [];
-  });
-
-  const authored =
-    summarySection &&
-    paragraphs.filter(
-      ({ range }) =>
-        summarySection.range.fromUtf16 < range.fromUtf16 &&
-        range.toUtf16 <= summarySection.range.toUtf16,
-    );
-
-  const selected = authored?.length ? authored.slice(0, 3) : paragraphs.slice(0, 1);
-
-  return shortenText(selected.map(({ text }) => text).join(" · "), 220);
-}
-
 export type NoteSummary = { title: string; noteType: NoteType; text: string };
 
 export const embedUnavailableMessages = {
@@ -142,17 +43,90 @@ export const embedUnavailableMessages = {
   depth: "This embed is nested too deeply to show here.",
 };
 
-type EmbedContent =
-  | { kind: "summary"; card: NoteSummary }
-  | {
-      kind: "block";
-      document: ReturnType<typeof projectPfm>;
-      context: NoteContext;
-      range: SourceRange;
-      trail: readonly string[];
-      title: string;
-    }
-  | { kind: "unavailable"; reason: keyof typeof embedUnavailableMessages; title?: string };
+type Unavailable = {
+  kind: "unavailable";
+  reason: keyof typeof embedUnavailableMessages;
+  title?: string;
+};
+
+type LinkedBlock = {
+  kind: "block";
+  document: ReturnType<typeof projectPfm>;
+  context: NoteContext;
+  range: SourceRange;
+  trail: readonly string[];
+  title: string;
+};
+
+type EmbedContent = { kind: "summary"; card: NoteSummary } | LinkedBlock | Unavailable;
+
+function blockContent(
+  source: EmbedSource,
+  block: BlockTarget,
+  trail: readonly string[],
+  title: string,
+): LinkedBlock {
+  const { range } = block;
+  const context = { ...source.context, title };
+
+  return {
+    kind: "block",
+    document: projectPfm(withDefinitions(source, range), context),
+    context,
+    range,
+    trail,
+    title,
+  };
+}
+
+function loadLinkedBlock(
+  source: EmbedSource,
+  anchor: BlockAnchor,
+  title: string,
+  trail: readonly string[],
+): LinkedBlock | Unavailable {
+  const resolved = resolveBlockAnchor(source.document.projection.passages, anchor);
+
+  if (Result.isFailure(resolved)) {
+    return { kind: "unavailable", reason: "ambiguous", title };
+  }
+
+  return Option.isSome(resolved.value)
+    ? blockContent(source, resolved.value.value, trail, title)
+    : { kind: "unavailable", reason: "missing-block", title };
+}
+
+function embedTitle(source: EmbedSource, fallback: string) {
+  const title = source.document.titleHeading;
+
+  return title?.level === 1 ? embedExcerpt(source, title.range, 220) || fallback : fallback;
+}
+
+function sourceContent(
+  source: EmbedSource,
+  target: EmbedReference["target"],
+  fallbackTitle: string,
+  trail: readonly string[],
+): EmbedContent {
+  if (source.document.projection.failed) {
+    return { kind: "unavailable", reason: "read-failed", title: fallbackTitle };
+  }
+
+  const title = embedTitle(source, fallbackTitle);
+
+  if (target.kind === "block") {
+    return loadLinkedBlock(source, target.anchor, title, trail);
+  }
+
+  return {
+    kind: "summary",
+    card: {
+      title,
+      noteType: notePropertiesFromSnapshot({ markdownLf: source.markdown }).type,
+      text: embedExcerpt(source) || "This note has no summary text yet.",
+    },
+  };
+}
 
 export async function loadEmbed(
   reference: EmbedReference,
@@ -162,77 +136,29 @@ export async function loadEmbed(
 ): Promise<EmbedContent> {
   const link = resolveNoteLink(host, reference.destination);
 
-  const note =
-    link.kind === "campaign-note"
-      ? host.campaign.notes.find(({ path }) => path === link.path)
-      : undefined;
-
-  const unavailable = (reason: keyof typeof embedUnavailableMessages): EmbedContent => ({
-    kind: "unavailable",
-    reason,
-    title: note?.title,
-  });
-
-  if (!note) {
-    return unavailable("missing-note");
+  if (link.kind !== "campaign-note") {
+    return { kind: "unavailable", reason: "missing-note" };
   }
 
+  const title = host.campaign.notes.find(({ path }) => path === link.path)?.title ?? link.path;
   const { target } = reference;
-  const identity = target.kind === "summary" ? note.path : `${note.path}#${target.anchor}`;
+  const identity = target.kind === "summary" ? link.path : `${link.path}#${target.anchor}`;
 
   if (trail.includes(identity)) {
-    return unavailable("cycle");
+    return { kind: "unavailable", reason: "cycle", title };
   }
 
   if (trail.length >= 5) {
-    return unavailable("depth");
+    return { kind: "unavailable", reason: "depth", title };
   }
 
   try {
-    const loaded = await read(note.path, host);
+    const source = await read(link.path, host);
 
-    if (Result.isFailure(loaded)) {
-      return unavailable(loaded.error);
-    }
-
-    const source = loaded.value;
-
-    if (source.document.projection.failed) {
-      return unavailable("read-failed");
-    }
-
-    if (target.kind === "summary") {
-      return {
-        kind: "summary",
-        card: {
-          title: note.title,
-          noteType: notePropertiesFromSnapshot({ markdownLf: source.markdown }).type,
-          text: summaryText(source) || "This note has no summary text yet.",
-        },
-      };
-    }
-
-    const resolved = resolveBlockAnchor(source.document.projection.passages, target.anchor);
-
-    if (Result.isFailure(resolved)) {
-      return unavailable("ambiguous");
-    }
-
-    if (Option.isNone(resolved.value)) {
-      return unavailable("missing-block");
-    }
-
-    const block = resolved.value.value;
-
-    return {
-      kind: "block",
-      document: projectPfm(targetSource(source, block), source.context),
-      context: source.context,
-      range: block.range,
-      trail: [...trail, identity],
-      title: note.title,
-    };
+    return Result.isSuccess(source)
+      ? sourceContent(source.value, target, title, [...trail, identity])
+      : { kind: "unavailable", reason: source.error, title };
   } catch {
-    return unavailable("read-failed");
+    return { kind: "unavailable", reason: "read-failed", title };
   }
 }
