@@ -21,7 +21,7 @@
   let lastRequest: NewNoteRequest | undefined;
   const directory = $derived(campaign.createDirectories.general);
   const proposal = $derived(proposeNotePath(title, campaign.notes, directory));
-  const presentation = $derived(describeGeneralNote(title, proposal, directory));
+  const presentation = $derived(describeGeneralNote(proposal));
   const validation = $derived(title.trim() && !presentation.canCreate ? presentation.label : "");
   const error = $derived(validation || writeError);
 
