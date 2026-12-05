@@ -37,6 +37,12 @@ function selectNodeText(text: Node | null, anchor: number, focus: number) {
   getSelection()?.setBaseAndExtent(text, anchor, text, focus);
 }
 
+function textEdge(element: HTMLElement, end = false) {
+  const { left, right, top, bottom } = element.getBoundingClientRect();
+
+  return { clientX: end ? right - 1 : left + 1, clientY: (top + bottom) / 2 };
+}
+
 function editorScroller(editor: HTMLElement) {
   const scroller = editor.closest<HTMLElement>(".cm-scroller");
 
@@ -1146,10 +1152,15 @@ export const BlockCatalog: Story = {
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
     await expect(check()).not.toBeChecked();
 
-    await userEvent.click(
-      canvas.getByText("Entering the gallery", { selector: ".note-directive-label" }),
-    );
-    await expect(getSelection()?.toString()).toBe("Entering the gallery");
+    const title = canvas.getByText("Entering the gallery", { selector: ".note-directive-label" });
+    await userEvent.pointer({ keys: "[MouseLeft]", target: title, coords: textEdge(title, true) });
+    await userEvent.keyboard("{Backspace}");
+
+    const shortened = canvas.getByText("Entering the galler", {
+      selector: ".note-directive-label",
+    });
+
+    selectNodeText(shortened.firstChild, 0, "Entering the galler".length);
     await userEvent.keyboard("Gallery arrival");
 
     const passage = canvas.getByText("Blue status lamps flicker in the observation glass.", {
@@ -1299,5 +1310,68 @@ export const AddReferenceFields: Story = {
     await expect(preview.querySelector(".note-rich-info-box dl")).toHaveTextContent("Level: Lower");
     await expect(preview.querySelector(".note-rich-info-box dl")).toHaveTextContent("Air: Thin");
     await expect(canvas.queryByRole("button", { name: /Add field to/ })).toBeNull();
+  },
+};
+
+export const EditReferenceText: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = editorScroller(editor);
+    scroller.scrollTop = scroller.scrollHeight;
+
+    const weapon = await canvas.findByText("Arc probe (1d10 damage)", {
+      selector: ".note-field-value",
+    });
+
+    await userEvent.pointer({ keys: "[MouseLeft]", target: weapon, coords: textEdge(weapon) });
+    const wordModifier = navigator.platform.includes("Mac") ? "Alt" : "Control";
+    await userEvent.keyboard(`{${wordModifier}>}{Shift>}{ArrowRight}{/Shift}{/${wordModifier}}`);
+    await expect(getSelection()?.toString()).toBe("Arc");
+    selectNodeText(weapon.firstChild, 3, 3);
+    await userEvent.keyboard(`{${wordModifier}>}{Shift>}{ArrowLeft}{/Shift}{/${wordModifier}}`);
+    await expect(getSelection()?.toString()).toBe("Arc");
+
+    const field = canvas.getByText("Weapon:", { selector: ".note-field-label" });
+    selectNodeText(weapon.firstChild, 0, 0);
+    await userEvent.keyboard("{ArrowLeft}");
+    const { EditorView } = await import("@codemirror/view");
+    const view = EditorView.findFromDOM(editor)!;
+    const labelEnd = view.posAtDOM(field, field.childNodes.length) - 1;
+    await expect(view.state.selection.main.head).toBe(labelEnd);
+    await waitFor(async () => {
+      const caret = view.dom.querySelector(".cm-cursor-primary")!;
+      await expect(caret).toBeVisible();
+      await expect(
+        Math.abs(caret.getBoundingClientRect().left - view.coordsForChar(labelEnd)!.left),
+      ).toBeLessThan(3);
+    });
+
+    await userEvent.pointer({ keys: "[MouseLeft]", target: field, coords: textEdge(field) });
+    await userEvent.keyboard("X");
+    await expect(canvas.getByText("XWeapon:", { selector: ".note-field-label" })).toBeVisible();
+
+    const value = canvas.getByText("Arc probe (1d10 damage)", { selector: ".note-field-value" });
+    await userEvent.pointer({
+      keys: "[MouseLeft][MouseLeft][MouseLeft]",
+      target: value,
+      coords: textEdge(value),
+    });
+    await expect(getSelection()?.toString()).toBe("Arc probe (1d10 damage)");
+    await waitFor(async () => {
+      const { left, right } = value.getBoundingClientRect();
+
+      const highlights = [...view.dom.querySelectorAll(".cm-selectionBackground")];
+
+      await expect(highlights).not.toHaveLength(0);
+
+      for (const highlight of highlights) {
+        const bounds = highlight.getBoundingClientRect();
+        await expect(bounds.left).toBeGreaterThanOrEqual(left - 1);
+        await expect(bounds.right).toBeLessThanOrEqual(right + 1);
+      }
+    });
   },
 };

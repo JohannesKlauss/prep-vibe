@@ -298,6 +298,7 @@ body {
 
 .note-field > :is(.cm-widgetBuffer, span[contenteditable="false"]:empty) {
   position: absolute;
+  pointer-events: none;
 }
 
 .cm-line.note-rich-stat-sheet .note-field {

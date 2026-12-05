@@ -20,7 +20,7 @@ import {
   type FormattingAction,
 } from "./editor-commands";
 import { blockAnchor } from "./pfm";
-import { planAddField, selectedFieldValue } from "./editor-fields";
+import { fieldPointerSelection, planAddField, selectedFieldValue } from "./editor-fields";
 import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
 import * as v from "valibot";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
@@ -315,6 +315,7 @@ export function mountNoteEditor(
       ]),
       contextSlot.of(noteContext.of(context)),
       formattedNote(title, { toggleTask, addField }),
+      fieldPointerSelection,
       picker.extensions,
       EditorView.updateListener.of((update) => {
         if (update.transactions.length || update.focusChanged) {

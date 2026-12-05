@@ -1,4 +1,5 @@
-import type { EditorState } from "@codemirror/state";
+import { EditorSelection, type EditorState, type SelectionRange } from "@codemirror/state";
+import { EditorView, type MouseSelectionStyle } from "@codemirror/view";
 import { Option } from "byenull";
 import type { EditorChange } from "./editor-commands";
 import {
@@ -136,3 +137,95 @@ export function selectedFieldValue(state: EditorState) {
     }
   }
 }
+
+const fieldTextSelector = ".note-field-label, .note-field-value";
+
+type PointerPosition = { pos: number; assoc: -1 | 1 };
+
+function fieldTextTarget(event: MouseEvent) {
+  return event.target instanceof Element ? event.target.closest(fieldTextSelector) : null;
+}
+
+function fieldPointerPosition(view: EditorView, event: MouseEvent): PointerPosition {
+  const field = fieldTextTarget(event);
+  const { clientX: x, clientY: y } = event;
+  // Use the glyph position inside the field's layout box.
+  const hit = field && field.ownerDocument.caretRangeFromPoint?.(x, y);
+
+  if (hit && field.contains(hit.startContainer)) {
+    const { startContainer: node, startOffset: offset } = hit;
+    const atEnd = node instanceof Text && offset === node.length;
+
+    return { pos: view.posAtDOM(node, offset), assoc: atEnd ? -1 : 1 };
+  }
+
+  return view.posAndSideAtCoords({ x, y }, false);
+}
+
+function wholeFieldPart(state: EditorState, pos: number) {
+  const directive = fieldDirective(readPfmProjection(state), pos);
+  const rows = directive && editableFieldRows(state, directive.value);
+  const row = rows?.find(({ label, value }) => label.fromUtf16 <= pos && pos <= value.toUtf16);
+
+  if (!row) {
+    return undefined;
+  }
+
+  const { label, value } = row;
+
+  return pos <= label.toUtf16
+    ? EditorSelection.undirectionalRange(label.fromUtf16, label.toUtf16 - 1)
+    : EditorSelection.undirectionalRange(value.fromUtf16, value.toUtf16);
+}
+
+function draggedFieldRange(from: SelectionRange, to: SelectionRange) {
+  if (from.eq(to)) {
+    return to;
+  }
+
+  return to.from < from.from
+    ? EditorSelection.range(from.to, to.from)
+    : EditorSelection.range(from.from, to.to);
+}
+
+function fieldClickRange(view: EditorView, event: MouseEvent): MouseSelectionStyle | null {
+  if (event.button !== 0 || !fieldTextTarget(event)) {
+    return null;
+  }
+
+  let start = fieldPointerPosition(view, event);
+  let selection = view.state.selection;
+
+  function rangeAt({ pos, assoc }: PointerPosition) {
+    const cursor = EditorSelection.cursor(pos, assoc);
+
+    if (event.detail >= 3) {
+      return wholeFieldPart(view.state, pos) ?? cursor;
+    }
+
+    return event.detail === 2 ? (view.state.wordAt(pos) ?? cursor) : cursor;
+  }
+
+  return {
+    get(current, extend, multiple) {
+      const from = rangeAt(start);
+      const to = rangeAt(fieldPointerPosition(view, current));
+
+      if (extend) {
+        return selection.replaceRange(selection.main.extend(to.from, to.to, to.assoc));
+      }
+
+      const range = draggedFieldRange(from, to);
+
+      return multiple ? selection.addRange(range) : EditorSelection.create([range]);
+    },
+    update(update) {
+      if (update.docChanged) {
+        start = { ...start, pos: update.changes.mapPos(start.pos) };
+        selection = selection.map(update.changes);
+      }
+    },
+  };
+}
+
+export const fieldPointerSelection = EditorView.mouseSelectionStyle.of(fieldClickRange);

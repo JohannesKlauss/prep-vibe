@@ -104,6 +104,27 @@ export async function selection() {
   });
 }
 
+export async function clickTextEdge(selector, text, end = false) {
+  const point = await browser.execute(
+    (selector, text, end) => {
+      const element = [...document.querySelectorAll(selector)].find(
+        (element) => element.textContent === text,
+      );
+
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+
+      return { x: Math.round(end ? right - 1 : left + 1), y: Math.round((top + bottom) / 2) };
+    },
+    selector,
+    text,
+    end,
+  );
+
+  await browser.action("pointer").move(point).down({ button: 0 }).up({ button: 0 }).perform();
+}
+
 export async function paste(flavors, client = browser) {
   await client.execute((representations) => {
     const data = new DataTransfer();

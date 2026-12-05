@@ -30,6 +30,7 @@ import {
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
 import {
+  clickTextEdge,
   expectBytes,
   fixtureDirectory,
   launchFixture,
@@ -671,9 +672,43 @@ describe("PFM reading and import in WKWebView", () => {
       await browser.keys(key);
     }
 
-    await expectBytes(file, inserted.replace("*Field:* Value", "*Air:* Thin"));
+    const filled = inserted.replace("*Field:* Value", "*Air:* Thin");
+    await expectBytes(file, filled);
+
+    const selectedText = () => browser.execute(() => getSelection().toString());
+    await clickTextEdge(".note-field-value", "Thin");
+    await browser.keys([Key.Alt, Key.Shift, Key.ArrowRight]);
+    await expect(await selectedText()).toBe("Thin");
+    await clickTextEdge(".note-field-value", "Thin", true);
+    await browser.keys([Key.Alt, Key.Shift, Key.ArrowLeft]);
+    await expect(await selectedText()).toBe("Thin");
+
+    await clickTextEdge(".note-field-value", "Thin");
+    await browser.keys(Key.ArrowLeft);
+    await browser.waitUntil(() =>
+      browser.execute(() => {
+        const selected = getSelection();
+        const caret = document.querySelector(".cm-cursor-primary");
+
+        return (
+          selected.isCollapsed &&
+          selected.focusNode?.textContent === "Air:" &&
+          selected.focusOffset === 3 &&
+          parseFloat(caret?.style.height) > 0
+        );
+      }),
+    );
+
+    await clickTextEdge(".note-field-label", "Air:");
+    await browser.keys("H");
+    const renamedField = filled.replace("*Air:* Thin", "*HAir:* Thin");
+    await expectBytes(file, renamedField);
+    await clickTextEdge(".note-directive-label", "Relay access", true);
+    await browser.keys(Key.Backspace);
+    await expectBytes(file, renamedField.replace("[Relay access]", "[Relay acces]"));
+
     await $("button=Read").click();
-    await expect(preview.$("dt=Air:")).toBeDisplayed();
+    await expect(preview.$("dt=HAir:")).toBeDisplayed();
     await expect(preview.$("dd=Thin")).toBeDisplayed();
   });
 
