@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-02T12:18:50Z",
+  "generatedAt": "2026-12-05T10:04:13Z",
   "title": "Design System: Prep Vibe",
   "extensions": {
     "colorMeta": {
@@ -510,11 +510,31 @@
       },
       "shortcut-idle": {
         "role": "neutral",
-        "displayName": "Station Dark Muted Shortcut"
+        "displayName": "Station Dark Muted Shortcut",
+        "tonalRamp": [
+          "oklch(15% 0.002 304.2)",
+          "oklch(26% 0.004 304.2)",
+          "oklch(37% 0.006 304.2)",
+          "oklch(48% 0.008 304.2)",
+          "oklch(60% 0.008 304.2)",
+          "oklch(72% 0.006 304.2)",
+          "oklch(84% 0.003 304.2)",
+          "oklch(95% 0.002 304.2)"
+        ]
       },
       "day-shortcut-idle": {
         "role": "neutral",
-        "displayName": "Daylight Muted Shortcut"
+        "displayName": "Daylight Muted Shortcut",
+        "tonalRamp": [
+          "oklch(15% 0.003 305.3)",
+          "oklch(26% 0.006 305.3)",
+          "oklch(37% 0.010 305.3)",
+          "oklch(48% 0.011 305.3)",
+          "oklch(60% 0.011 305.3)",
+          "oklch(72% 0.009 305.3)",
+          "oklch(84% 0.005 305.3)",
+          "oklch(95% 0.002 305.3)"
+        ]
       }
     },
     "typographyMeta": {
@@ -588,6 +608,23 @@
         "purpose": "Draw the active result outline inside the row."
       }
     ],
+    "motion": [
+      {
+        "name": "shortcut-hover",
+        "value": "color 140ms ease-out",
+        "purpose": "Brighten shortcut text on hover. Switch colors immediately with reduced motion."
+      },
+      {
+        "name": "rail-disclosure",
+        "value": "transform 160ms ease-out",
+        "purpose": "Rotate the folder disclosure indicator as it opens. Switch angles immediately with reduced motion."
+      },
+      {
+        "name": "save-progress",
+        "value": "save-progress 800ms linear infinite",
+        "purpose": "Rotate the save indicator while a write is pending. Keep the indicator still with reduced motion."
+      }
+    ],
     "breakpoints": [
       {
         "name": "medium",
@@ -617,7 +654,7 @@
       "kind": "button",
       "refersTo": "secondary-button",
       "description": "Use the outlined treatment for a peer or recovery action.",
-      "html": "<button class=\"ds-secondary\" type=\"button\">Retry Save</button>",
+      "html": "<button class=\"ds-secondary\" type=\"button\">Retry</button>",
       "css": ".ds-secondary { color: var(--ink, #efedf1); background: transparent; border: 1px solid var(--divider, #49454f); border-radius: 5px; padding: 6px 11px; font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); cursor: pointer; }\n.ds-secondary:hover { background: var(--hover, #2b2930); }\n.ds-secondary:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
     },
     {
@@ -625,8 +662,8 @@
       "kind": "input",
       "refersTo": "lookup-field",
       "description": "Place a full-width search field inside the lookup panel.",
-      "html": "<div class=\"ds-lookup-surface\"><input class=\"ds-lookup-input\" aria-label=\"Search notes by title or path\" placeholder=\"Find a note by title or path…\"></div>",
-      "css": ".ds-lookup-surface { background: var(--elevated, #2d2b33); border-radius: 12px; padding: 6px; }\n.ds-lookup-input { box-sizing: border-box; width: 100%; height: 30px; padding: 5px 8px; border: 1px solid var(--divider, #49454f); border-radius: 5px; color: var(--ink, #efedf1); background: var(--canvas, #242329); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-lookup-input::placeholder { color: var(--secondary, #b5afb9); }\n.ds-lookup-input:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
+      "html": "<div class=\"ds-lookup-surface\"><input type=\"search\" class=\"ds-lookup-input\" aria-label=\"Search notes by title or path\" placeholder=\"Find a note by title or path…\"></div>",
+      "css": ".ds-lookup-surface { background: var(--elevated, #2d2b33); border-radius: 8px; padding: 6px; }\n.ds-lookup-input { box-sizing: border-box; width: 100%; height: 30px; padding: 5px 8px; border: 1px solid var(--divider, #49454f); border-radius: 6px; color: var(--ink, #efedf1); background: var(--canvas, #242329); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-lookup-input::placeholder { color: var(--secondary, #b5afb9); }\n.ds-lookup-input:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
     },
     {
       "name": "Notes rail",
@@ -657,8 +694,8 @@
       "kind": "custom",
       "refersTo": "shortcut-footer",
       "description": "Muted corner hints at the bottom right that brighten on hover.",
-      "html": "<footer class=\"ds-shortcuts\" aria-label=\"Available keyboard commands\"><span><kbd>@</kbd>Link Note</span><span><kbd>⌘⇧K</kbd>Lookup</span><span><kbd>⌘⇧M</kbd>Markdown</span></footer>",
-      "css": ".ds-shortcuts { box-sizing: border-box; display: flex; align-items: center; gap: 16px; min-height: 24px; padding: 2px 0; justify-content: flex-end; overflow: hidden; color: var(--shortcut-idle, #949297); background: transparent; transition: color 140ms ease-out; font: 11px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-shortcuts:hover { color: var(--ink, #efedf1); }\n@media (prefers-reduced-motion: reduce) { .ds-shortcuts { transition: none; } }\n.ds-shortcuts span { flex: none; white-space: nowrap; }\n.ds-shortcuts kbd { color: inherit; margin-right: 6px; font: 600 11px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }"
+      "html": "<footer class=\"ds-shortcuts\" aria-label=\"Available keyboard commands\"><span><kbd>⌘⇧↵</kbd>Return</span><span><kbd>⌘⇧K</kbd>Find Note</span><span><kbd>⌘⇧M</kbd>Markdown Source</span></footer>",
+      "css": ".ds-shortcuts { box-sizing: border-box; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; min-height: 24px; padding: 2px 0; justify-content: flex-end; color: var(--shortcut-idle, #949297); background: transparent; transition: color 140ms ease-out; font: 11px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-shortcuts:hover { color: var(--ink, #efedf1); }\n@media (prefers-reduced-motion: reduce) { .ds-shortcuts { transition: none; } }\n.ds-shortcuts span { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }\n.ds-shortcuts kbd { color: inherit; font: 600 11px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); letter-spacing: 0.018em; }"
     },
     {
       "name": "Document conflict sheet",
@@ -666,7 +703,7 @@
       "refersTo": "document-sheet",
       "description": "Attach the conflict to the document and give both versions equal weight.",
       "html": "<section class=\"ds-conflict\" aria-labelledby=\"ds-conflict-title\"><h2 id=\"ds-conflict-title\" class=\"ds-conflict-title\">This note changed outside Prep Vibe</h2><p class=\"ds-conflict-path\">Sessions/Signal at Glass Station.md</p><div class=\"ds-versions\"><div><strong>External change</strong>Verify the timestamp.</div><div><strong>Prep Vibe change</strong>Ask who heard the signal.</div></div><div class=\"ds-conflict-actions\"><button type=\"button\">Keep External Change</button><button type=\"button\">Keep Prep Vibe Change</button></div></section>",
-      "css": ".ds-conflict { box-sizing: border-box; width: min(648px, 100%); margin: 0 auto; padding: 24px; border-radius: 0 0 10px 10px; background: var(--elevated, #2d2b33); color: var(--ink, #efedf1); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); box-shadow: var(--shadow, 0 10px 24px -8px rgb(0 0 0 / 55%)); }\n.ds-conflict-title { margin: 0 0 8px; font: 600 20px/1.28 var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); }\n.ds-conflict-path { margin: 0 0 12px; color: var(--secondary, #b5afb9); line-height: 1.45; overflow-wrap: anywhere; }\n.ds-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }\n.ds-versions > div { padding: 0; line-height: 1.45; overflow-wrap: anywhere; }\n.ds-versions strong { display: block; margin-bottom: 5px; }\n.ds-conflict-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 24px; }\n.ds-conflict-actions button { padding: 6px 11px; border: 1px solid var(--divider, #49454f); border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }\n.ds-conflict-actions button:hover { background: var(--hover, #2b2930); }\n.ds-conflict-actions button:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
+      "css": ".ds-conflict { box-sizing: border-box; width: min(648px, 100%); margin: 0 auto; padding: 24px; border-radius: 0 0 10px 10px; background: var(--elevated, #2d2b33); color: var(--ink, #efedf1); font: 13px var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); box-shadow: var(--shadow, 0 10px 24px -8px rgb(0 0 0 / 55%)); }\n.ds-conflict-title { margin: 0 0 8px; font: 600 20px/1.28 var(--ui, -apple-system, BlinkMacSystemFont, \"Helvetica Neue\", sans-serif); letter-spacing: -0.016em; }\n.ds-conflict-path { margin: 0 0 12px; color: var(--secondary, #b5afb9); line-height: 1.45; overflow-wrap: anywhere; }\n.ds-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }\n.ds-versions > div { padding: 0; line-height: 1.45; overflow-wrap: anywhere; }\n.ds-versions strong { display: block; margin-bottom: 5px; }\n.ds-conflict-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 24px; }\n.ds-conflict-actions button { padding: 6px 11px; border: 1px solid var(--divider, #49454f); border-radius: 5px; background: transparent; color: inherit; font: inherit; cursor: pointer; }\n.ds-conflict-actions button:hover { background: var(--hover, #2b2930); }\n.ds-conflict-actions button:focus-visible { outline: 2px solid var(--focus, #d2c2e5); outline-offset: 2px; }"
     }
   ],
   "narrative": {
