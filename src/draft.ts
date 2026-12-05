@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type {
   CampaignWorkspace,
-  CreatePlan,
+  TypedCreatePlan,
   CreateReceipt,
   DraftChanges,
   EditStep,
@@ -77,7 +77,7 @@ export class NoteDraft {
     await this.flush();
   }
 
-  async createAndLink(plan: CreatePlan): Result.ResultAsync<CreateReceipt, WorkspaceError> {
+  async createAndLink(plan: TypedCreatePlan): Result.ResultAsync<CreateReceipt, WorkspaceError> {
     if (!(await this.flush())) {
       return Result.fail(
         this.state.kind === "blocked"

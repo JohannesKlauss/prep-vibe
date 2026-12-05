@@ -25,8 +25,8 @@ async function withCreationFixture(run) {
   writeFileSync(source, pfmHeader + "# Link Draft\r\n\r\nRecord.");
   let app;
 
-  async function openFixture(mode = "choose") {
-    app = await launchFixture(fixture);
+  async function openFixture(mode = "choose", offline = false) {
+    app = await launchFixture(fixture, { offline });
     const client = app.client;
 
     // On relaunch the startup button disappears as the remembered campaign loads.
@@ -62,12 +62,13 @@ async function withCreationFixture(run) {
   }
 }
 
-async function startCreate(client, title) {
-  await selectLines("Record.", 7, { client });
+async function startCreate(client, title, { line = "Record.", type = "General note" } = {}) {
+  await selectLines(line, line.length, { client });
   await client.keys([" ", "@"]);
   await paste({ "text/plain": title }, client);
+  const steps = ["General note", "Session", "NPC", "Room"].indexOf(type);
   await client.$('[role="option"][aria-selected="true"]').waitForDisplayed();
-  await client.keys([Key.ArrowDown, Key.Enter]);
+  await client.keys([...Array(steps).fill(Key.ArrowDown), Key.Enter]);
 }
 
 export function registerCreateAndLinkSuite() {
@@ -109,6 +110,56 @@ export function registerCreateAndLinkSuite() {
           .waitForDisplayed();
         expect(readFileSync(source)).toEqual(Buffer.from(sourceText));
         expect(readFileSync(target)).toEqual(Buffer.from(targetText));
+      });
+    });
+
+    it("reopens Unicode NPC and Room starters offline with their relative links", async () => {
+      await withCreationFixture(async ({ root, source, openFixture, interrupt }) => {
+        renameSync(join(root, "NPCs"), join(root, "Staging"));
+        renameSync(join(root, "Staging"), join(root, "npcs"));
+        mkdirSync(join(root, "rooms"));
+        const client = await openFixture();
+        const npc = "Écho 船";
+        const room = "Dépôt 冷蔵";
+        await startCreate(client, npc, { type: "NPC" });
+        await client.$(".cm-line=Record. Écho 船").waitForDisplayed();
+        await startCreate(client, room, { type: "Room", line: `Record. ${npc}` });
+        await client.$(".cm-line=Record. Écho 船 Dépôt 冷蔵").waitForDisplayed();
+
+        const npcPath = `npcs/${npc}.md`;
+        const roomPath = `rooms/${room}.md`;
+
+        const linked =
+          pfmHeader +
+          "# Link Draft\r\n\r\nRecord. [Écho 船](<../npcs/%C3%89cho%20%E8%88%B9.md>) " +
+          "[Dépôt 冷蔵](<../rooms/D%C3%A9p%C3%B4t%20%E5%86%B7%E8%94%B5.md>)";
+
+        await interrupt();
+        const reopened = await openFixture("restore", true);
+        await reopened.$("button=Read").click();
+        expect(readFileSync(source)).toEqual(Buffer.from(linked));
+        expect(readdirSync(root).sort()).toEqual(["Notes", "Sessions", "npcs", "rooms"]);
+
+        for (const [path, title, type, body] of [
+          [npcPath, npc, "npc", "## At a glance\n\n**Role:**\n\n**Wants:**\n\n## Notes\n\n"],
+          [roomPath, room, "room", "## First impression\n\n## Features\n\n## Complications\n\n"],
+        ]) {
+          await reopened.$(`.note-reader [data-note-path="${path}"]`).waitForDisplayed();
+          expect(readFileSync(join(root, path))).toEqual(
+            Buffer.from(`---\ntype: ${type}\n---\n${pfmHeader}# ${title}\n\n${body}`),
+          );
+        }
+
+        for (const [title, label] of [
+          [npc, "NPC"],
+          [room, "Room"],
+        ]) {
+          await reopened.$(`button=${title}`).click();
+          await expect(reopened.$(".editor-session:not([inert]) .note-body")).toHaveAttribute(
+            "data-note-type",
+            label,
+          );
+        }
       });
     });
 

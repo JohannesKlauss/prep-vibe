@@ -32,7 +32,7 @@
     session,
     editors,
     appendEdit,
-    onCreateGeneralNote,
+    onCreateLinkedNote,
     showDeferredConflict,
     canEditNote,
     updateReadingTask,
@@ -175,7 +175,7 @@
               {context}
               {title}
               onEdit={(step, status) => appendEdit(opened, step, status)}
-              onCreate={onCreateGeneralNote}
+              onCreate={onCreateLinkedNote}
               onBlockedEdit={() => {
                 screen.blockedMessage =
                   "This edit would change hidden metadata. Edit that text in the Markdown file.";

@@ -4,7 +4,16 @@ import { isMap, isScalar, parseDocument } from "yaml";
 import type { Snapshot } from "./campaign-workspace";
 import { readFrontmatter } from "./note-document";
 
-const noteType = v.picklist(["general", "session", "npc", "room", "location", "item", "faction"]);
+export const noteType = v.picklist([
+  "general",
+  "session",
+  "npc",
+  "room",
+  "location",
+  "item",
+  "faction",
+]);
+
 const yamlStringTag = v.optional(v.literal("tag:yaml.org,2002:str"));
 
 export type NoteType = v.InferOutput<typeof noteType>;

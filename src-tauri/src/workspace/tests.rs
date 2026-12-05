@@ -683,11 +683,12 @@ fn new_note_request(workspace: &WorkspaceHandle, id: Uuid) -> NewNoteRequest {
 }
 
 #[test]
-fn create_and_link_writes_an_encoded_relative_link_and_a_plain_pfm_note() {
+fn create_and_link_validates_and_writes_the_room_plan() {
     let (area, root) = temporary_campaign("Campaign");
     fs::create_dir_all(root.join("Sessions")).unwrap();
     fs::create_dir_all(root.join("NPCs")).unwrap();
     fs::write(root.join("NPCs/Écho [船] #2?.md"), "# An existing NPC").unwrap();
+    fs::create_dir(root.join("rooms")).unwrap();
     let draft = root.join("Sessions/Draft.md");
     fs::write(&draft, "\u{feff}🛰 @Écho [船] #2?\r\n").unwrap();
 
@@ -699,34 +700,66 @@ fn create_and_link_writes_an_encoded_relative_link_and_a_plain_pfm_note() {
         campaign.workspace.clone(),
         NotePath("Sessions/Draft.md".into()),
     );
+    let starter = "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n# Écho \\[船\\] \\#2?\n\n## First impression\n\nTypeScript owns this body.\n";
     let request = serde_json::json!({
         "operationId": Uuid::new_v4().to_string(),
         "draft": {"workspace": campaign.workspace, "path": snapshot.path, "base": snapshot.revision, "steps": []},
         "plan": {
-            "target": "Notes/Écho [船] #2?.md",
+            "noteType": "room",
+            "initialMarkdownLf": starter,
+            "target": "rooms/Écho [船] #2?.md",
             "title": "Écho [船] #2?",
-            "destination": "../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md",
-            "linkEdit": {"fromUtf16": 3, "toUtf16": 16, "insertLf": "[Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)", "lineEndings": []}
+            "destination": "../rooms/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md",
+            "linkEdit": {"fromUtf16": 3, "toUtf16": 16, "insertLf": "[Écho \\[船\\] #2?](<../rooms/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)", "lineEndings": []}
         }
     });
-    let mut invalid = request.clone();
-    invalid["plan"]["destination"] = serde_json::json!("../NPCs/Elsewhere.md");
-    assert!(matches!(
-        create_and_link(&store, serde_json::from_value(invalid).unwrap()),
-        Err(WorkspaceError::InvalidRequest { .. })
-    ));
-    assert_eq!(
-        fs::read(&draft).unwrap(),
-        "\u{feff}🛰 @Écho [船] #2?\r\n".as_bytes()
-    );
-    assert!(!root.join("Notes").exists());
+    for (field, invalid_value) in [
+        ("noteType", serde_json::json!("npc")),
+        ("target", serde_json::json!("Locations/Écho [船] #2?.md")),
+        ("destination", serde_json::json!("../NPCs/Elsewhere.md")),
+        (
+            "linkEdit",
+            serde_json::json!({
+                "fromUtf16": 1, "toUtf16": 16,
+                "insertLf": request["plan"]["linkEdit"]["insertLf"],
+                "lineEndings": []
+            }),
+        ),
+        (
+            "initialMarkdownLf",
+            serde_json::json!(starter.replace("type: room", "type: npc")),
+        ),
+        (
+            "initialMarkdownLf",
+            serde_json::json!(starter.replace("pfm-v1", "pfm-v2")),
+        ),
+        (
+            "initialMarkdownLf",
+            serde_json::json!(starter.replace("# Écho", "# Other")),
+        ),
+    ] {
+        let mut invalid = request.clone();
+        invalid["plan"][field] = invalid_value;
+        assert!(
+            matches!(
+                create_and_link(&store, serde_json::from_value(invalid).unwrap()),
+                Err(WorkspaceError::InvalidRequest { .. })
+            ),
+            "expected rejection for {field}"
+        );
+        assert_eq!(
+            fs::read(&draft).unwrap(),
+            "\u{feff}🛰 @Écho [船] #2?\r\n".as_bytes()
+        );
+        assert_eq!(fs::read_dir(root.join("rooms")).unwrap().count(), 0);
+    }
     let receipt = create_and_link(&store, serde_json::from_value(request).unwrap()).unwrap();
     let expected =
-        "\u{feff}🛰 [Écho \\[船\\] #2?](<../Notes/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)\r\n";
+        "\u{feff}🛰 [Écho \\[船\\] #2?](<../rooms/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md>)\r\n";
     assert_eq!(fs::read(&draft).unwrap(), expected.as_bytes());
     assert_eq!(
-        fs::read(root.join("Notes/Écho [船] #2?.md")).unwrap(),
-        "<!-- prep-vibe: pfm-v1 -->\n\n# Écho \\[船\\] \\#2?\n\n".as_bytes(),
+        fs::read(root.join("rooms/Écho [船] #2?.md")).unwrap(),
+        starter.as_bytes(),
     );
     let reopened = WorkspaceStore::new(state);
     let restored = restore_campaign(&reopened).unwrap().unwrap();
@@ -742,4 +775,122 @@ fn create_and_link_writes_an_encoded_relative_link_and_a_plain_pfm_note() {
         NotePath("Sessions/Draft.md".into()),
     );
     assert_eq!(source.revision, receipt.revision);
+}
+
+const CREATE_QUERY: &str = "Opening @Archive";
+const ROOM_STARTER: &str =
+    "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n# Archive\n\n## First impression\n\n";
+const GENERAL_STARTER: &str = "<!-- prep-vibe: pfm-v1 -->\n\n# Archive\n\n";
+
+fn archive_request(store: &WorkspaceStore, root: &Path, legacy: bool) -> (CreateRequest, String) {
+    let path = NotePath("Draft.md".into());
+    fs::write(root.join(&path.0), CREATE_QUERY).unwrap();
+    let campaign = open_campaign(store, root.to_owned()).unwrap();
+    let snapshot = editable_snapshot(store, campaign.workspace.clone(), path);
+    let (kind, directory, starter) = if legacy {
+        ("general", "Notes", GENERAL_STARTER)
+    } else {
+        ("room", "Rooms", ROOM_STARTER)
+    };
+    let target = format!("{directory}/Archive.md");
+    let insert = format!("[Archive](<{target}>)");
+    let request = serde_json::from_value(serde_json::json!({
+        "operationId": Uuid::new_v4(),
+        "draft": {"workspace": campaign.workspace, "path": snapshot.path, "base": snapshot.revision, "steps": []},
+        "plan": {
+            "target": target,
+            "title": "Archive",
+            "noteType": kind,
+            "initialMarkdownLf": starter,
+            "destination": target,
+            "linkEdit": {"fromUtf16": 8, "toUtf16": 16, "insertLf": insert, "lineEndings": []}
+        }
+    }))
+    .unwrap();
+    (request, target)
+}
+
+#[test]
+fn create_and_link_keeps_a_concurrently_claimed_room_and_the_source_query() {
+    use create::CreateCheckpoint::IntentRecorded;
+
+    let (area, root) = temporary_campaign("Campaign");
+    let store = WorkspaceStore::new(area.path().join("support/last.json"));
+    let (request, target) = archive_request(&store, &root, false);
+    let result = create::create_with_checkpoint(&store, request, |checkpoint| {
+        if checkpoint == IntentRecorded {
+            fs::create_dir(root.join("Rooms")).unwrap();
+            fs::write(root.join(&target), "Another writer's room").unwrap();
+        }
+        Ok(())
+    });
+
+    assert!(matches!(result, Err(WorkspaceError::PathTaken { path }) if path.0 == target));
+    assert_eq!(
+        fs::read_to_string(root.join(target)).unwrap(),
+        "Another writer's room"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("Draft.md")).unwrap(),
+        CREATE_QUERY
+    );
+}
+
+#[test]
+fn reopen_finishes_room_and_legacy_general_intents_after_each_durable_write() {
+    use create::CreateCheckpoint::{IntentRecorded, SourceWritten, TargetPublished};
+
+    for stop in [IntentRecorded, TargetPublished, SourceWritten] {
+        for legacy in [false, true] {
+            let (area, root) = temporary_campaign("Campaign");
+            let support = area.path().join("support");
+            let state = support.join("last.json");
+            let store = WorkspaceStore::new(state.clone());
+            let (request, target) = archive_request(&store, &root, legacy);
+
+            let result = create::create_with_checkpoint(&store, request, |checkpoint| {
+                if checkpoint != stop {
+                    return Ok(());
+                }
+                if legacy {
+                    // The General-only journal stored the same paths and bytes without a type.
+                    let journal = fs::read_dir(support.join("create-intents"))
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .path();
+                    let mut intent: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+                    intent.as_object_mut().unwrap().remove("note_type").unwrap();
+                    fs::write(journal, serde_json::to_vec(&intent).unwrap()).unwrap();
+                }
+                Err(WorkspaceError::recovery_needed())
+            });
+            assert!(matches!(result, Err(WorkspaceError::RecoveryNeeded { .. })));
+
+            let reopened = WorkspaceStore::new(state);
+            for _ in 0..2 {
+                let campaign = restore_campaign(&reopened).unwrap().unwrap();
+                assert_eq!(
+                    campaign
+                        .notes
+                        .iter()
+                        .filter(|note| note.path.0 == target)
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    fs::read_to_string(root.join("Draft.md")).unwrap(),
+                    format!("Opening [Archive](<{target}>)")
+                );
+                let markdown = if legacy {
+                    GENERAL_STARTER
+                } else {
+                    ROOM_STARTER
+                };
+                assert_eq!(fs::read(root.join(&target)).unwrap(), markdown.as_bytes());
+            }
+        }
+    }
 }

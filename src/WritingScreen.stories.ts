@@ -673,7 +673,7 @@ async function expectPickerBesideCaret(picker: HTMLElement, scroller: HTMLElemen
   await waitFor(async () => {
     const caret = getSelection()?.getRangeAt(0).getBoundingClientRect();
     const bounds = scroller.getBoundingClientRect();
-    const surface = picker.closest(".general-note-picker")?.getBoundingClientRect();
+    const surface = picker.closest(".note-type-picker")?.getBoundingClientRect();
 
     if (!caret || !surface) {
       throw new Error("Missing editor caret or picker.");
@@ -739,8 +739,8 @@ export const CreateGeneralNoteWithKeyboard: Story = {
 
     await userEvent.click(lastLine);
     await userEvent.keyboard("{End} @Voice Archive");
-    const picker = await canvas.findByRole("listbox", { name: "Create a note" });
-    const option = canvas.getByRole("option", { name: "Create “Voice Archive” as General note" });
+    const picker = await canvas.findByRole("listbox", { name: "Note type" });
+    const option = canvas.getByRole("option", { name: "General note" });
     await expect(option).toHaveAttribute("aria-selected", "true");
     await expect(editor).toHaveAttribute("aria-activedescendant", option.id);
 
@@ -751,7 +751,7 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await expect(editor).toHaveFocus();
     await expect(editor).toHaveTextContent("@Voice Archive");
 
-    await userEvent.keyboard(" and @Crew Archive{ArrowDown}{Enter}");
+    await userEvent.keyboard(" and @Crew Archive{Enter}");
     await waitFor(() => expect(args.workspace.createAndLink).toHaveBeenCalledOnce());
     const mod = primaryModifier();
 
@@ -782,13 +782,48 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await userEvent.keyboard(" alice@example.org");
     await expect(canvas.queryByRole("listbox")).toBeNull();
     await userEvent.keyboard(" @Portability Exercise");
-    await expect(
-      canvas.getByText(/Portability Exercise\.md.*already exists/, {
-        selector: ".general-note-picker [id] > p",
-      }),
-    ).toBeVisible();
-    await expect(canvas.queryByRole("option")).toBeNull();
+    const taken = canvas.getByRole("option", { name: "General note" });
+    await expect(taken).toHaveAttribute("aria-disabled", "true");
+    await expect(taken).toHaveAccessibleDescription(
+      "“Notes/Portability Exercise.md” already exists",
+    );
+    await userEvent.keyboard("{Enter}");
+    await expect(editor).toHaveTextContent("@Portability Exercise");
     await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
+  },
+};
+
+export const CreateRoomFromDraft: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(700, 500),
+  play: async ({ canvas, userEvent }) => {
+    const rail = await canvas.findByRole("button", { name: "Notes rail" });
+    rail.focus();
+    await userEvent.keyboard("{Enter}{Tab}{End}{ArrowUp}{Enter}");
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await expect(editor).toHaveFocus();
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @Leave this query{Escape}`);
+    await expect(editor).toHaveTextContent("@Leave this query");
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+
+    await userEvent.keyboard(" and @Cold Storage");
+    const picker = await canvas.findByRole("listbox", { name: "Note type" });
+    const general = canvas.getByRole("option", { name: "General note" });
+    await expect(general).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    const room = canvas.getByRole("option", { name: "Room" });
+    await expect(room).toHaveAttribute("aria-selected", "true");
+    await expect(editor).toHaveAttribute("aria-activedescendant", room.id);
+    await expect(room).toHaveAccessibleDescription("First impression, Features, Complications");
+    await expectPickerBesideCaret(picker, editorScroller(editor));
+
+    await userEvent.keyboard("{Enter} continue");
+    const link = await canvas.findByRole("link", { name: "Cold Storage" });
+    await expect(link).toHaveAttribute("data-note-path", "Rooms/Cold Storage.md");
+    await expect(editor).toHaveTextContent("@Leave this query and Cold Storage continue");
+    await expect(editor).toHaveFocus();
   },
 };
 

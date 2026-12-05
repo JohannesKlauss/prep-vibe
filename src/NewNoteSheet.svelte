@@ -19,7 +19,7 @@
   let title = $state("");
   let writeError = $state("");
   let lastRequest: NewNoteRequest | undefined;
-  const directory = $derived(campaign.generalNotesDirectory ?? "Notes");
+  const directory = $derived(campaign.createDirectories.general);
   const proposal = $derived(proposeGeneralNote(title, campaign.notes, directory));
   const presentation = $derived(describeGeneralNote(title, proposal, directory));
   const validation = $derived(title.trim() && !presentation.canCreate ? presentation.label : "");
@@ -89,7 +89,6 @@
       />
     </div>
     <GeneralNoteOptions
-      mode="dialog"
       {presentation}
       {error}
       {creating}

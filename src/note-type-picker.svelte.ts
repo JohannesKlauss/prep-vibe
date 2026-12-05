@@ -1,4 +1,5 @@
 import {
+  Facet,
   Prec,
   StateEffect,
   StateField,
@@ -14,14 +15,23 @@ import {
   ViewPlugin,
   type TooltipView,
 } from "@codemirror/view";
+import { Result } from "@praha/byethrow";
 import { mount, unmount } from "svelte";
-import GeneralNoteOptions from "./GeneralNoteOptions.svelte";
+import NoteTypeOptions from "./NoteTypeOptions.svelte";
 import { noteContext } from "./editor-pfm-state";
 import { describeGeneralNote, proposeGeneralNote, type ActiveQuery } from "./general-note";
+import { noteType, noteTypeLabel, type NoteType } from "./note-properties";
+import { starterSummary, type TypeOption, type TypePickerPresentation } from "./typed-note";
 
-type Picker = { query: ActiveQuery; dismissed: boolean; message?: string } | null;
+type Picker = {
+  query: ActiveQuery;
+  selected: NoteType;
+  dismissed: boolean;
+  message?: string;
+} | null;
 
 const dismiss = StateEffect.define<null>();
+const selectType = StateEffect.define<NoteType>();
 export const suspendPicker = StateEffect.define<boolean>();
 export const clearPicker = StateEffect.define<null>();
 export const pickerMessage = StateEffect.define<string>();
@@ -43,6 +53,12 @@ function applyPickerEffects(value: PickerState, tr: Transaction, suspend?: State
 
   if (tr.effects.some((effect) => effect.is(dismiss))) {
     return { picker: { ...value.picker, dismissed: true }, suspended: false };
+  }
+
+  const selection = tr.effects.find((effect) => effect.is(selectType));
+
+  if (selection) {
+    return { ...value, picker: { ...value.picker, selected: selection.value } };
   }
 
   const message = tr.effects.find((effect) => effect.is(pickerMessage));
@@ -89,8 +105,14 @@ function findNewMarker(tr: Transaction, line: Line, previousStart?: number) {
 }
 
 function canUpdateQuery(tr: Transaction) {
-  return tr.newSelection.main.empty && !tr.isUserEvent("undo") && !tr.isUserEvent("redo");
+  if (!tr.newSelection.main.empty || tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+    return false;
+  }
+
+  return tr.docChanged || tr.newSelection.eq(tr.startState.selection);
 }
+
+const defaultChoice = { selected: "general", dismissed: false } as const;
 
 function readPicker(previous: Picker, tr: Transaction): Picker {
   if (!canUpdateQuery(tr)) {
@@ -108,11 +130,12 @@ function readPicker(previous: Picker, tr: Transaction): Picker {
   }
 
   const title = tr.newDoc.sliceString(fromUtf16 + 1, toUtf16);
-  const sameMarker = oldStart === fromUtf16;
+  const choice = oldStart === fromUtf16 && previous ? previous : defaultChoice;
 
   return {
     query: { fromUtf16, toUtf16, title },
-    dismissed: sameMarker && !!previous?.dismissed,
+    selected: choice.selected,
+    dismissed: choice.dismissed,
   };
 }
 
@@ -136,20 +159,49 @@ function updatePicker(value: PickerState, tr: Transaction): PickerState {
   };
 }
 
-function proposedPresentation(state: EditorState, title: string) {
-  const campaign = state.facet(noteContext)?.campaign;
-  const directory = campaign?.generalNotesDirectory ?? "Notes";
+function proposedPresentation(
+  state: EditorState,
+  active: NonNullable<Picker>,
+): TypePickerPresentation | undefined {
+  const context = state.facet(noteContext);
 
-  return describeGeneralNote(
-    title,
-    proposeGeneralNote(title, campaign?.notes ?? [], directory),
-    directory,
-  );
+  if (!context) {
+    return undefined;
+  }
+
+  const { campaign } = context;
+  const { title } = active.query;
+  const directory = campaign.createDirectories.general;
+  const proposal = proposeGeneralNote(title, [], directory);
+
+  if (Result.isFailure(proposal)) {
+    return { kind: "message", label: describeGeneralNote(title, proposal, directory).label };
+  }
+
+  const name = proposal.value.title;
+  const paths = new Set(campaign.notes.map((note) => note.path.normalize()));
+  paths.add(context.path.normalize());
+
+  const options = noteType.options.map((type): TypeOption => {
+    const target = `${campaign.createDirectories[type]}/${name}.md`;
+    const available = !paths.has(target.normalize());
+
+    return {
+      type,
+      label: noteTypeLabel(type) ?? "General note",
+      summary: available ? starterSummary(type) : `“${target}” already exists`,
+      available,
+    };
+  });
+
+  return { kind: "choices", title: name, selected: active.selected, options };
 }
 
-export function generalNotePicker(id: string, submit: (query: ActiveQuery) => boolean) {
+export function noteTypePicker(
+  id: string,
+  submit: (query: ActiveQuery, type: NoteType) => boolean,
+) {
   const listId = `${id}-note-picker`;
-  const optionId = `${id}-general-note`;
 
   const field = StateField.define<PickerState>({
     create: () => ({ picker: null, suspended: false }),
@@ -162,18 +214,21 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     return suspended || picker?.dismissed ? undefined : picker;
   }
 
-  function presentation(state: EditorState) {
+  const presentation = Facet.define<
+    TypePickerPresentation | undefined,
+    TypePickerPresentation | undefined
+  >({
+    combine: (values) => values[0],
+  });
+
+  function presentPicker(state: EditorState): TypePickerPresentation | undefined {
     const active = activePicker(state);
 
-    if (!active) {
-      return undefined;
+    if (active?.message) {
+      return { kind: "message", label: active.message };
     }
 
-    if (active.message) {
-      return { label: active.message, canCreate: false };
-    }
-
-    return proposedPresentation(state, active.query.title);
+    return active ? proposedPresentation(state, active) : undefined;
   }
 
   function close(view: EditorView) {
@@ -186,39 +241,47 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     return true;
   }
 
-  function enter(view: EditorView) {
+  function choose(view: EditorView, type?: NoteType) {
     const active = activePicker(view.state);
 
     if (!active || view.composing) {
       return false;
     }
 
-    if (!presentation(view.state)?.canCreate) {
+    const current = view.state.facet(presentation);
+
+    if (current?.kind !== "choices") {
       close(view);
 
       return false;
     }
 
-    return submit(active.query);
+    const selection = type ?? current.selected;
+    const option = current.options.find(({ type }) => type === selection);
+
+    if (option?.available) {
+      submit(active.query, selection);
+    }
+
+    // Consume Enter on an unavailable path so the query stays editable.
+    return true;
   }
 
   function makeTooltip(view: EditorView): TooltipView {
     const dom = view.dom.ownerDocument.createElement("div");
-    dom.className = "general-note-picker general-note-panel";
+    dom.className = "note-type-picker general-note-panel";
 
-    let current = $state(presentation(view.state));
+    let current = $state.raw(view.state.facet(presentation));
 
-    const options = mount(GeneralNoteOptions, {
+    const options = mount(NoteTypeOptions, {
       target: dom,
       props: {
-        mode: "inline",
         listId,
-        optionId,
         get presentation() {
           return current;
         },
-        onChoose: () => {
-          enter(view);
+        onChoose: (type: NoteType) => {
+          choose(view, type);
         },
       },
     });
@@ -228,7 +291,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     return {
       dom,
       update(update) {
-        current = presentation(update.state);
+        current = update.state.facet(presentation);
       },
       destroy: () => {
         void unmount(options);
@@ -236,18 +299,31 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     };
   }
 
-  function canNavigateOptions(view: EditorView) {
-    return !view.composing && !!presentation(view.state)?.canCreate;
+  function navigate(view: EditorView, direction: -1 | 1) {
+    const active = activePicker(view.state);
+
+    if (!active || view.composing || view.state.facet(presentation)?.kind !== "choices") {
+      return false;
+    }
+
+    const types = noteType.options;
+    const index = types.indexOf(active.selected);
+    view.dispatch({
+      effects: selectType.of(types[(index + direction + types.length) % types.length]),
+    });
+
+    return true;
   }
 
   const extensions = [
     field,
+    presentation.compute([field, noteContext], presentPicker),
     Prec.high(
       keymap.of([
         { key: "Escape", run: close },
-        { key: "Enter", run: enter },
-        { key: "ArrowUp", run: canNavigateOptions },
-        { key: "ArrowDown", run: canNavigateOptions },
+        { key: "Enter", run: (view) => choose(view) },
+        { key: "ArrowUp", run: (view) => navigate(view, -1) },
+        { key: "ArrowDown", run: (view) => navigate(view, 1) },
       ]),
     ),
     EditorView.domEventHandlers({
@@ -274,31 +350,39 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
         };
       },
     }),
-    EditorView.contentAttributes.compute([field], (state) => () => {
-      if (!activePicker(state)) {
+    EditorView.contentAttributes.compute([presentation], (state) => () => {
+      const current = state.facet(presentation);
+
+      if (current?.kind !== "choices") {
         return null;
       }
 
-      const attributes = {
+      return {
         "aria-controls": listId,
         "aria-autocomplete": "list",
+        "aria-activedescendant": `${listId}-${current.selected}`,
       };
-
-      if (presentation(state)?.canCreate) {
-        Object.assign(attributes, { "aria-activedescendant": optionId });
-      }
-
-      return attributes;
     }),
     ViewPlugin.define((view) => {
       const status = view.dom.ownerDocument.createElement("div");
-      status.className = "general-note-announcement";
+      status.className = "note-type-announcement";
       status.setAttribute("role", "status");
       view.dom.append(status);
 
       return {
         update() {
-          const label = presentation(view.state)?.label ?? "";
+          const current = view.state.facet(presentation);
+
+          const selected =
+            current?.kind === "choices"
+              ? current.options.find(({ type }) => type === current.selected)
+              : undefined;
+
+          const label = selected
+            ? `${selected.label}. ${selected.summary}`
+            : current?.kind === "message"
+              ? current.label
+              : "";
 
           if (status.textContent !== label) {
             status.textContent = label;
@@ -309,10 +393,14 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     }),
     EditorView.theme({
       "&": { containerType: "inline-size" },
-      "& .cm-tooltip.general-note-picker": {
+      "& .cm-tooltip.note-type-picker": {
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        padding: "12px 4px",
         width: "min(364px, calc(100cqw - 16px))",
       },
-      ".general-note-announcement": {
+      ".note-type-announcement": {
         clipPath: "inset(50%)",
         height: "1px",
         overflow: "hidden",

@@ -13,7 +13,7 @@ import {
   conflict,
   conflictChoice,
   conflictId,
-  generalNotesDirectory,
+  defaultCreateDirectories,
   type WorkspaceError,
   lineEnding,
   markdownDestination,
@@ -23,7 +23,7 @@ import {
   revision,
   workspaceHandle,
 } from "./campaign-workspace";
-import { parseNoteProperties } from "./note-properties";
+import { noteType, parseNoteProperties } from "./note-properties";
 
 const normalizedMarkdown = v.pipe(
   v.string(),
@@ -46,12 +46,29 @@ function decodeNoteEntry({ path, title, yamlFrontmatterLf }: CatalogEntryWire): 
   };
 }
 
+function directorySpelling(defaultName: string) {
+  return v.pipe(
+    v.string(),
+    v.check((name) => name.toLowerCase() === defaultName.toLowerCase()),
+  );
+}
+
+const createDirectories = v.strictObject({
+  general: directorySpelling(defaultCreateDirectories.general),
+  session: directorySpelling(defaultCreateDirectories.session),
+  npc: directorySpelling(defaultCreateDirectories.npc),
+  room: directorySpelling(defaultCreateDirectories.room),
+  location: directorySpelling(defaultCreateDirectories.location),
+  item: directorySpelling(defaultCreateDirectories.item),
+  faction: directorySpelling(defaultCreateDirectories.faction),
+});
+
 const catalog = v.nullable(
   v.strictObject({
     workspace: workspaceHandle,
     key: campaignKey,
     notes: v.array(v.pipe(catalogEntryWire, v.transform(decodeNoteEntry))),
-    generalNotesDirectory: v.optional(generalNotesDirectory),
+    createDirectories,
   }),
 );
 
@@ -116,6 +133,8 @@ const createRequest = v.strictObject({
     ...generalNoteFields,
     destination: markdownDestination,
     linkEdit: rangeEdit,
+    noteType,
+    initialMarkdownLf: normalizedMarkdown,
   }),
 });
 

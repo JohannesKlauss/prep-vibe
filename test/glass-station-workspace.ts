@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import * as v from "valibot";
 import {
+  defaultCreateDirectories,
   notePath,
   revision,
   workspaceHandle,
@@ -37,6 +38,7 @@ const notes = new Map([
 
 const campaign: Campaign = {
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+  createDirectories: defaultCreateDirectories,
   notes: Array.from(notes, ([filename, markdownLf]) => {
     const metadata = readFrontmatter(markdownLf);
 
@@ -116,7 +118,7 @@ export function glassStationWorkspace(
         return saved;
       }
 
-      documents.set(plan.target, generalNoteMarkdown(plan.title));
+      documents.set(plan.target, plan.initialMarkdownLf);
 
       return Result.succeed({ path: plan.target, revision: saved.value.revision });
     },
