@@ -4,6 +4,7 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import { readReferenceBody } from "./pfm-fields";
 import { resolveNoteLink } from "./pfm-links";
+import { parseEmbedReference } from "./embed-reference";
 import {
   range,
   walk,
@@ -165,6 +166,16 @@ function readNpcLeaf(header: DirectiveHeader, context: NoteContext): Directive |
     : undefined;
 }
 
+function readLeaf(header: DirectiveHeader, context: NoteContext): Directive | undefined {
+  if (header.name === "NoteEmbed") {
+    const embed = parseEmbedReference(header.label, header.args);
+
+    return embed && { kind: "note-embed", label: header.label, embed };
+  }
+
+  return readNpcLeaf(header, context);
+}
+
 export function readDirectiveSpan(
   cursor: Cursor,
   kind: string,
@@ -181,7 +192,7 @@ export function readDirectiveSpan(
   const title = range(cursor.value_start, cursor.value_end);
 
   if (kind === "directive_leaf") {
-    const value = readNpcLeaf(header, context);
+    const value = readLeaf(header, context);
 
     return value
       ? { value, range: outer, opening, title, body: Option.none(), closing: Option.none() }

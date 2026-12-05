@@ -52,7 +52,7 @@ export function parseNoteProperties(yamlFrontmatterLf: Option.Option<string>): N
   };
 }
 
-export function notePropertiesFromSnapshot(snapshot: Snapshot): NoteProperties {
+export function notePropertiesFromSnapshot(snapshot: Pick<Snapshot, "markdownLf">): NoteProperties {
   const metadata = readFrontmatter(snapshot.markdownLf);
 
   return parseNoteProperties(

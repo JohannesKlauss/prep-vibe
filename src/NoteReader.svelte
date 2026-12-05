@@ -11,7 +11,9 @@
   import NoteFields from "./NoteFields.svelte";
   import ReaderListItem from "./ReaderListItem.svelte";
   import NoteTimeline from "./NoteTimeline.svelte";
+  import NoteEmbed from "./NoteEmbed.svelte";
   import type { NoteContext, PfmDocument } from "./pfm";
+  import type { EmbedWorkspace } from "./embed-workspace";
   import { readerContext } from "./reader-context";
 
   type Props = {
@@ -21,9 +23,20 @@
     typed: boolean;
     canToggleTasks: boolean;
     toggleTask: (from: number) => void;
+    embeds: EmbedWorkspace;
+    embedTrail?: readonly string[];
   };
 
-  let { workspace, context, document, typed, canToggleTasks, toggleTask }: Props = $props();
+  let {
+    workspace,
+    context,
+    document,
+    typed,
+    canToggleTasks,
+    toggleTask,
+    embeds,
+    embedTrail,
+  }: Props = $props();
 
   setContext(readerContext, {
     get workspace() {
@@ -35,6 +48,12 @@
     toggleTask: (from: number) => toggleTask(from),
     get note() {
       return context;
+    },
+    get embeds() {
+      return embeds;
+    },
+    get embedTrail() {
+      return embedTrail;
     },
   });
 
@@ -50,7 +69,9 @@
   };
 
   const plugins = $derived(
-    content.kind === "pfm" ? [...(content.plugins ?? []), markHeadings] : [],
+    content.kind === "pfm"
+      ? [...(content.plugins ?? []), ...(embedTrail ? [] : [markHeadings])]
+      : [],
   );
 
   const components = { a: ReaderLink, img: ReaderImage, li: ReaderListItem };
@@ -62,13 +83,18 @@
     ReadAloud: NoteCallout,
     StatSheet: NoteCallout,
     InfoBox: NoteCallout,
+    NoteEmbed,
     PrepVibeFields: NoteFields,
     PrepVibeField: NoteField,
     PrepVibeFieldGroup: NoteField,
   });
 </script>
 
-<article class="note-reader" aria-label="Note preview">
+<article
+  class="note-reader"
+  class:embedded={embedTrail}
+  aria-label={embedTrail ? undefined : "Note preview"}
+>
   {#if typed && !hasTitle && context.title}
     <h1 class="note-document-title">{context.title}</h1>
   {/if}
@@ -91,6 +117,18 @@
   .note-reader :global(h1) {
     font: 500 var(--title-size)/1.17 var(--title-family);
     letter-spacing: -0.032em;
+  }
+
+  .embedded {
+    padding: 0;
+  }
+
+  .embedded > :global(:first-child) {
+    margin-block-start: 0;
+  }
+
+  .embedded > :global(:last-child) {
+    margin-block-end: 0;
   }
 
   .note-reader :global(.note-block) {

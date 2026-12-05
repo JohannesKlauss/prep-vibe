@@ -1,5 +1,8 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
+import { embedWorkspace } from "./embed-workspace";
+import type { EmbedSource } from "./embed-content";
+import type { NoteContext } from "./pfm";
 import { flushSync, onMount, tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./go-command";
@@ -85,7 +88,9 @@ type Editor = Pick<
   | "toggleTask"
   | "isComposing"
   | "isCreating"
+  | "anchorEmbedTarget"
 > & {
+  readEmbedSource(context: NoteContext): EmbedSource | undefined;
   goState(): EditorGoState | undefined;
   readDocument(): ReturnType<ReturnType<typeof mountNoteEditor>["readDocument"]> | undefined;
   headlineObserver(): ReturnType<typeof mountNoteEditor>["watchHeadlines"] | undefined;
@@ -116,6 +121,16 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   let goState = $state.raw<EditorGoState>();
   const editors = new SvelteMap<EditingSession, Editor>();
   const editor = $derived(session && editors.get(session));
+
+  const embeds = embedWorkspace({
+    workspace: () => workspace,
+    findSource({ campaign: source, path }: NoteContext) {
+      const opened = source.workspace === campaign?.workspace && tabSessions.find(path);
+      const mounted = opened && editors.get(opened);
+
+      return opened && mounted ? { editor: mounted, draft: opened.draft } : undefined;
+    },
+  });
 
   const readingDocument = $derived(session?.view.reading);
   let formatChoice = $state.raw<NoteOpening>();
@@ -202,7 +217,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
         session,
         editor,
         handle: campaign.workspace,
-        workspace,
+        workspace: {
+          readNote: (handle, path) => workspace.readNote(handle, path),
+          openDraft: (handle, path) =>
+            embeds.afterAnchor(path, () => workspace.openDraft(handle, path)),
+        },
         target: state.target,
       };
     },
@@ -372,6 +391,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       opened.draft.append(step);
     }
 
+    embeds.invalidate(opened.snapshot.path);
     goNavigation.recordEdit(opened, step);
   }
 
@@ -818,6 +838,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return false;
     }
 
+    embeds.refresh();
     formatChoice = undefined;
     importError = "";
     noteError = "";
@@ -924,9 +945,25 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
-  function canEditNote(opened: EditingSession) {
+  function canAnchorNote(opened: EditingSession) {
+    const mounted = editors.get(opened);
+
     return (
-      opened === session &&
+      tabSessions.find(opened.snapshot.path) === opened &&
+      !!mounted &&
+      !mounted.isComposing() &&
+      !mounted.isCreating() &&
+      opened.view.status.kind !== "failed" &&
+      writeAvailable(opened)
+    );
+  }
+
+  function canEditNote(opened: EditingSession) {
+    return opened === session && writeAvailable(opened);
+  }
+
+  function writeAvailable(opened: EditingSession) {
+    return (
       !formatChoice &&
       !changingCampaign &&
       !closing &&
@@ -1287,7 +1324,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   async function loadSelection(currentCampaign: Campaign, selection: Selection) {
     const opened = tabSessions.find(selection.path)
       ? undefined
-      : await selectNote(workspace, currentCampaign, selection.path);
+      : await embeds.afterAnchor(selection.path, () =>
+          selectNote(workspace, currentCampaign, selection.path),
+        );
 
     if (!isCurrentSelection(selection) || !canLeave(session)) return;
 
@@ -1452,6 +1491,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   });
 
   return {
+    embeds,
+    canAnchorNote,
     id,
     railId,
     updates,

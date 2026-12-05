@@ -7,15 +7,10 @@ import {
   type Line,
   type Transaction,
 } from "@codemirror/state";
-import {
-  EditorView,
-  keymap,
-  showTooltip,
-  tooltips,
-  ViewPlugin,
-  type TooltipView,
-} from "@codemirror/view";
+import { EditorView, keymap, tooltips, ViewPlugin, type TooltipView } from "@codemirror/view";
 import { mount, unmount } from "svelte";
+import { caretPicker } from "./caret-picker";
+import { isHistoryTransaction } from "./editor-commands";
 import NoteTypeOptions from "./NoteTypeOptions.svelte";
 import { noteContext } from "./editor-pfm-state";
 import type { ActiveQuery } from "./general-note";
@@ -100,10 +95,9 @@ function findNewMarker(tr: Transaction, line: Line, previousStart?: number) {
 }
 
 function canUpdateQuery(tr: Transaction) {
-  const history = tr.isUserEvent("undo") || tr.isUserEvent("redo");
   const selectionFits = tr.docChanged || tr.newSelection.eq(tr.startState.selection);
 
-  return tr.newSelection.main.empty && !history && selectionFits;
+  return tr.newSelection.main.empty && !isHistoryTransaction(tr) && selectionFits;
 }
 
 const defaultChoice = { selected: "general", dismissed: false } as const;
@@ -295,11 +289,12 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
         close(view);
       },
     }),
-    showTooltip.compute([field], (state) => {
-      const active = activePicker(state);
-
-      return active ? { pos: active.query.toUtf16, create: makeTooltip } : null;
-    }),
+    caretPicker(
+      field,
+      ({ picker, suspended }) =>
+        suspended || picker?.dismissed ? undefined : picker?.query.toUtf16,
+      makeTooltip,
+    ),
     tooltips({
       position: "absolute",
       tooltipSpace(view) {

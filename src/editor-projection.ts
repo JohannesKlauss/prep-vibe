@@ -16,6 +16,7 @@ import {
   type DecorationSet,
 } from "@codemirror/view";
 import { type ListItem, type TaskMarker, type PfmProjection, type SourceRange } from "./pfm";
+import { isHistoryTransaction } from "./editor-commands";
 import { Option } from "byenull";
 import { suppressStatTitle } from "./pfm-block-catalog";
 import { range } from "./pfm-tree";
@@ -196,7 +197,7 @@ class ListBullet extends WidgetType {
 
 const listBullet = new ListBullet();
 
-function touchesSelection(selection: SelectionRange, range: SourceRange) {
+export function touchesSelection(selection: SelectionRange, range: SourceRange) {
   return selection.from <= range.toUtf16 && selection.to >= range.fromUtf16;
 }
 
@@ -462,6 +463,11 @@ function directiveDecorations(
   noteTitle?: string,
 ) {
   const { opening, closing, body, value } = directive;
+
+  if (value.kind === "note-embed") {
+    return [];
+  }
+
   const selection = state.selection.main;
   const rich = "body" in value;
 
@@ -682,7 +688,7 @@ function filterProtectedEdit(tr: Transaction) {
     return tr;
   }
 
-  if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+  if (isHistoryTransaction(tr)) {
     return tr;
   }
 
