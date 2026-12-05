@@ -11,7 +11,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { LineEnding } from "./campaign-workspace";
 import { suppliedEndings } from "./editor-line-endings";
-import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-projection";
+import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-pfm-state";
 import { planListChanges } from "./editor-lists";
 import type { MenuFormatting } from "./editor-menu";
 import type { PfmProjection, SourceRange } from "./pfm";
@@ -26,7 +26,7 @@ export type ClipboardInput =
 
 type SourceSelection = { anchor: number; head: number };
 
-type EditorChange = {
+export type EditorChange = {
   changes: ChangeSet;
   selection?: SourceSelection;
   endings?: readonly LineEnding[];
@@ -58,7 +58,7 @@ function planChange(
 export function dispatchEditorChange(
   view: EditorView,
   change: EditorChange,
-  userEvent: "input.format" | "input.paste",
+  userEvent: "input.format" | "input.paste" | "input.anchor" | "input.task",
 ) {
   view.dispatch({
     changes: change.changes,
@@ -68,7 +68,7 @@ export function dispatchEditorChange(
       isolateHistory.of("full"),
     ],
     userEvent,
-    scrollIntoView: true,
+    scrollIntoView: userEvent !== "input.task",
   });
 }
 

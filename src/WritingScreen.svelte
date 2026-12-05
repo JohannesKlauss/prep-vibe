@@ -1021,9 +1021,7 @@
     if (choice) {
       formatHeading?.focus();
     } else if (readingDocument) {
-      documentPane
-        .querySelector<HTMLElement>(".editor-session:not(.parked) .note-preview")
-        ?.focus({ preventScroll: true });
+      activeReadingPreview()?.focus({ preventScroll: true });
     } else if (editor) {
       editor.focus();
     } else {
@@ -1055,6 +1053,73 @@
       blockedMessage = "Finish composing text before opening the preview.";
     } else {
       session.view.reading = editor?.readDocument();
+    }
+  }
+
+  function canEditNote(opened: EditingSession) {
+    return (
+      opened === session &&
+      !formatChoice &&
+      !changingCampaign &&
+      !closing &&
+      !exiting &&
+      opened !== settlingSession &&
+      !review &&
+      !closeBlocked
+    );
+  }
+
+  function activeReadingPreview() {
+    return documentPane?.querySelector<HTMLElement>(".editor-session:not(.parked) .note-preview");
+  }
+
+  async function updateReadingTask(opened: EditingSession, from: number) {
+    const activeEditor = editors.get(opened);
+
+    if (!opened.view.reading || !canEditNote(opened) || !activeEditor?.toggleTask(from)) {
+      return;
+    }
+
+    const preview = activeReadingPreview();
+    const focusTask = preview?.contains(document.activeElement);
+    opened.view.reading = activeEditor.readDocument();
+
+    if (focusTask) {
+      await tick();
+
+      if (opened === session) {
+        preview
+          ?.querySelector<HTMLInputElement>(`input[data-marker="${from}"]`)
+          ?.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function handleReadingHistory(event: KeyboardEvent) {
+    const modifier = isMac ? event.metaKey : event.ctrlKey;
+    const opened = session;
+    const preview = activeReadingPreview();
+
+    if (
+      !opened?.view.reading ||
+      !canEditNote(opened) ||
+      !modifier ||
+      event.altKey ||
+      event.key.toLowerCase() !== "z" ||
+      !preview?.contains(document.activeElement)
+    ) {
+      return;
+    }
+
+    if (editor?.runHistory(event.shiftKey)) {
+      event.preventDefault();
+      opened.view.reading = editor.readDocument();
+
+      void tick().then(() => {
+        if (opened === session) {
+          preview.focus({ preventScroll: true });
+        }
+      });
     }
   }
 
@@ -1444,6 +1509,7 @@
   }
 
   function handleWindowKey(event: KeyboardEvent) {
+    handleReadingHistory(event);
     commandHeld = event.metaKey;
 
     if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && tabs.length) {
@@ -1764,8 +1830,8 @@
           {@const active = opened === session && !formatChoice}
           {@const tab = tabs.find((item) => item.path === opened.snapshot.path)}
           {@const reading = opened.view.reading}
-          {@const context = { campaign, path: opened.snapshot.path }}
           {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}
+          {@const context = { campaign, path: opened.snapshot.path, title }}
           <div
             class="editor-session"
             class:parked={!active}
@@ -1809,25 +1875,27 @@
                     blockedMessage =
                       "This edit would change hidden metadata. Edit that text in the Markdown file.";
                   }}
+                  onAnchorMessage={(message) => {
+                    blockedMessage = message;
+                  }}
                   onCompositionSettled={showDeferredConflict}
                   onGoState={(state) => {
                     if (opened === session) {
                       goState = state;
                     }
                   }}
-                  canEdit={() =>
-                    opened === session &&
-                    !formatChoice &&
-                    !changingCampaign &&
-                    !exiting &&
-                    opened !== settlingSession &&
-                    !review &&
-                    !closeBlocked}
+                  canEdit={() => canEditNote(opened)}
                 />
               </div>
               {#if reading}
                 <div class="note-preview" tabindex="-1">
-                  <NoteReader {workspace} {context} document={reading} />
+                  <NoteReader
+                    {workspace}
+                    {context}
+                    document={reading}
+                    canToggleTasks={canEditNote(opened)}
+                    toggleTask={(from) => updateReadingTask(opened, from)}
+                  />
                 </div>
               {/if}
             </div>

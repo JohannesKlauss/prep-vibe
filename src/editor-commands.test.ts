@@ -6,7 +6,8 @@ import { expect, it } from "vitest";
 import { notePath, workspaceHandle } from "./campaign-workspace";
 import { planFormatting, planPaste } from "./editor-commands";
 import { editorLineEndings, suppliedEndings } from "./editor-line-endings";
-import { formattedNote, noteContext, readPfmDocument } from "./editor-projection";
+import { formattedNote } from "./editor-projection";
+import { noteContext, readPfmDocument } from "./editor-pfm-state";
 import { pfmMarker } from "./note-protection";
 
 const context = {

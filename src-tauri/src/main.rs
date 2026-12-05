@@ -30,6 +30,7 @@ const CHECK_UPDATE: &str = "check-update";
 
 struct NewNoteMenu(MenuItem<tauri::Wry>);
 
+const MAKE_PASSAGE_LINKABLE: &str = "make-passage-linkable";
 const EDITOR_MENU: &str = "editor-menu";
 const GO_COMMAND: &str = "go-command";
 const GO_FOLLOW: &str = "go-follow";
@@ -140,6 +141,7 @@ impl FormatAction {
 #[derive(serde::Serialize, Clone)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum EditorMenuAction {
+    MakePassageLinkable,
     Format {
         action: FormatAction,
     },
@@ -462,6 +464,13 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
         app,
+        MAKE_PASSAGE_LINKABLE,
+        "Make Passage Linkable",
+        true,
+        Some("CmdOrCtrl+Alt+L"),
+    )?)?;
+    go.append(&MenuItem::with_id(
+        app,
         GO_FOLLOW,
         "Follow Link",
         true,
@@ -515,6 +524,11 @@ fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
             target_arch = "aarch64"
         ))]
         CHECK_UPDATE => app.emit_to(tauri::EventTarget::webview_window("main"), CHECK_UPDATE, ()),
+        MAKE_PASSAGE_LINKABLE => app.emit_to(
+            tauri::EventTarget::webview_window("main"),
+            EDITOR_MENU,
+            EditorMenuAction::MakePassageLinkable,
+        ),
         GO_FOLLOW => emit_go_command(app, GoCommand::Follow),
         GO_RETURN => emit_go_command(app, GoCommand::Return),
         #[cfg(target_os = "macos")]

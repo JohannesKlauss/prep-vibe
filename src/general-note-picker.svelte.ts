@@ -16,7 +16,7 @@ import {
 } from "@codemirror/view";
 import { mount, unmount } from "svelte";
 import GeneralNoteOptions from "./GeneralNoteOptions.svelte";
-import { noteContext } from "./editor-projection";
+import { noteContext } from "./editor-pfm-state";
 import { describeGeneralNote, proposeGeneralNote, type ActiveQuery } from "./general-note";
 
 type Picker = { query: ActiveQuery; dismissed: boolean; message?: string } | null;

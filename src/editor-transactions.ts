@@ -10,12 +10,8 @@ import { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
 import type { CreatePlan, EditStep, RangeEdit } from "./campaign-workspace";
 import { endingState, suppliedEndings } from "./editor-line-endings";
-import {
-  blockedEdit,
-  noteContext,
-  projectEditorChanges,
-  touchesHiddenText,
-} from "./editor-projection";
+import { blockedEdit } from "./editor-projection";
+import { noteContext, projectEditorChanges, touchesHiddenText } from "./editor-pfm-state";
 import { planGeneralNote, type ActiveQuery } from "./general-note";
 import { clearPicker, pickerMessage, suspendPicker } from "./general-note-picker.svelte";
 import type { NoteContext } from "./pfm";
