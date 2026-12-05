@@ -20,6 +20,7 @@ import {
   type FormattingAction,
 } from "./editor-commands";
 import { blockAnchor } from "./pfm";
+import { planAddField, selectedFieldValue } from "./editor-fields";
 import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
 import * as v from "valibot";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
@@ -187,6 +188,42 @@ export function mountNoteEditor(
     return true;
   }
 
+  function addField(target: EditorView, openingFrom?: number) {
+    if (!transactions.canFormat(target) || transactions.isCreating()) {
+      return false;
+    }
+
+    const change = planAddField(target.state, openingFrom);
+
+    if (!change) {
+      return false;
+    }
+
+    dispatchEditorChange(target, change, "input.format");
+    target.focus();
+
+    return true;
+  }
+
+  function selectFieldValue(target: EditorView) {
+    if (!transactions.canFormat(target)) {
+      return false;
+    }
+
+    const value = selectedFieldValue(target.state);
+
+    if (!value) {
+      return false;
+    }
+
+    target.dispatch({
+      selection: { anchor: value.fromUtf16, head: value.toUtf16 },
+      scrollIntoView: true,
+    });
+
+    return true;
+  }
+
   function toggleTask(from: number) {
     if (!transactions.canFormat(view) || transactions.isCreating()) {
       return false;
@@ -265,6 +302,8 @@ export function mountNoteEditor(
       editorLineEndings(snapshot.lineEndings),
       history(),
       keymap.of([
+        { key: "Enter", run: addField },
+        { key: "Tab", run: selectFieldValue },
         ...[...formatShortcuts, ...listShortcuts].map(({ shortcut, action }) => ({
           key: shortcut,
           run: (view: EditorView) => runFormatting(action, view),
@@ -275,7 +314,7 @@ export function mountNoteEditor(
         ...defaultKeymap,
       ]),
       contextSlot.of(noteContext.of(context)),
-      formattedNote(title, toggleTask),
+      formattedNote(title, { toggleTask, addField }),
       picker.extensions,
       EditorView.updateListener.of((update) => {
         if (update.transactions.length || update.focusChanged) {

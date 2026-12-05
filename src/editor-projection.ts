@@ -143,6 +143,43 @@ class DirectiveLabel extends WidgetType {
   }
 }
 
+type BlockEditorActions = {
+  toggleTask: ToggleTask;
+  addField: (view: EditorView, openingFrom: number) => boolean;
+};
+
+class AddFieldButton extends WidgetType {
+  constructor(
+    private readonly title: string,
+    private readonly openingFrom: number,
+    private readonly addField: BlockEditorActions["addField"],
+  ) {
+    super();
+  }
+
+  eq(other: AddFieldButton) {
+    return (
+      this.title === other.title &&
+      this.openingFrom === other.openingFrom &&
+      this.addField === other.addField
+    );
+  }
+
+  toDOM(view: EditorView) {
+    const document = view.dom.ownerDocument;
+    const row = document.createElement("div");
+    row.className = "note-rich note-field-action";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Add field";
+    button.setAttribute("aria-label", `Add field to ${this.title}`);
+    button.addEventListener("click", () => this.addField(view, this.openingFrom));
+    row.append(button);
+
+    return row;
+  }
+}
+
 type ToggleTask = (from: number) => boolean;
 
 class TaskCheckbox extends WidgetType {
@@ -320,12 +357,39 @@ const inlineStyles = {
   link: { class: "note-link", attributes: { role: "link", "aria-disabled": "true" } },
 };
 
+const fieldLabelStyle = { class: "note-field-label", tagName: "strong" };
+
+function fieldLabelEnds(projection: PfmProjection) {
+  const ends = new Map<number, number>();
+
+  for (const { value } of projection.directives) {
+    if (!("fields" in value) || Option.isNone(value.fields)) {
+      continue;
+    }
+
+    for (const { label } of value.fields.value) {
+      ends.set(label.fromUtf16, label.toUtf16);
+    }
+  }
+
+  return ends;
+}
+
 function inlineDecorations(state: EditorState, projection: PfmProjection) {
-  return projection.inline.flatMap(({ kind, range, content }) => [
-    Decoration.mark(inlineStyles[kind]).range(content.fromUtf16, content.toUtf16),
-    hide(state, range.fromUtf16, content.fromUtf16),
-    hide(state, content.toUtf16, range.toUtf16),
-  ]);
+  const labels = fieldLabelEnds(projection);
+
+  return projection.inline.flatMap(({ kind, range, content }) => {
+    const label = kind === "strong" && labels.get(content.fromUtf16) === content.toUtf16;
+
+    return [
+      Decoration.mark(label ? fieldLabelStyle : inlineStyles[kind]).range(
+        content.fromUtf16,
+        content.toUtf16,
+      ),
+      hide(state, range.fromUtf16, content.fromUtf16),
+      hide(state, content.toUtf16, range.toUtf16),
+    ];
+  });
 }
 
 function fieldDecorations(
@@ -351,7 +415,6 @@ function fieldDecorations(
 
     decorations.push(
       Decoration.mark({ class: "note-field" }).range(label.fromUtf16, content.toUtf16),
-      Decoration.mark({ class: "note-field-label" }).range(label.fromUtf16, label.toUtf16),
       Decoration.mark({ class: "note-field-value" }).range(content.fromUtf16, content.toUtf16),
     );
 
@@ -359,6 +422,56 @@ function fieldDecorations(
   }
 
   return decorations;
+}
+
+export function editableFieldRows(
+  state: EditorState,
+  value: PfmProjection["directives"][number]["value"],
+) {
+  if (!("fields" in value)) {
+    return undefined;
+  }
+
+  if (Option.isSome(value.fields)) {
+    return value.fields.value;
+  }
+
+  return state.sliceDoc(value.body.fromUtf16, value.body.toUtf16).trim() ? undefined : [];
+}
+
+function fieldButton(
+  state: EditorState,
+  directive: PfmProjection["directives"][number],
+  addField: BlockEditorActions["addField"],
+) {
+  const rows = editableFieldRows(state, directive.value);
+
+  if (!rows) {
+    return undefined;
+  }
+
+  const last = rows.at(-1);
+  // Keep the widget outside the field's line so editing its value preserves the line break.
+  const from = state.doc.lineAt(last?.value.toUtf16 ?? directive.opening.toUtf16).to + 1;
+  const widget = new AddFieldButton(directive.value.label, directive.opening.fromUtf16, addField);
+
+  return Decoration.widget({ widget, block: true, side: -1 }).range(from);
+}
+
+function fieldButtons(
+  state: EditorState,
+  projection: PfmProjection,
+  addField?: BlockEditorActions["addField"],
+) {
+  if (!addField) {
+    return [];
+  }
+
+  return projection.directives.flatMap((directive) => {
+    const button = fieldButton(state, directive, addField);
+
+    return button ? [button] : [];
+  });
 }
 
 function directiveDecorations(
@@ -466,13 +579,13 @@ function richDirectiveLines(
 function formattedDecorations(
   state: EditorState,
   fallbackTitle: string | undefined,
-  toggleTask?: ToggleTask,
+  actions?: BlockEditorActions,
 ) {
   const projection = readPfmProjection(state);
   const hidden = projection.protected;
 
   const decorations = [
-    ...blockDecorations(state, projection, fallbackTitle, toggleTask),
+    ...blockDecorations(state, projection, fallbackTitle, actions?.toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
   ];
@@ -505,6 +618,8 @@ function formattedDecorations(
       ...directiveDecorations(state, directive, requiredContext(state).title ?? fallbackTitle),
     );
   }
+
+  projected.push(...fieldButtons(state, projection, actions?.addField));
 
   return Decoration.set(projected, true);
 }
@@ -624,14 +739,14 @@ function filterProtectedEdit(tr: Transaction) {
   return separators.length ? [tr, { changes: separators, sequential: true }] : tr;
 }
 
-export function formattedNote(fallbackTitle: string | undefined, toggleTask?: ToggleTask) {
+export function formattedNote(fallbackTitle: string | undefined, actions?: BlockEditorActions) {
   const projection = StateField.define<DecorationSet>({
-    create: (state) => formattedDecorations(state, fallbackTitle, toggleTask),
+    create: (state) => formattedDecorations(state, fallbackTitle, actions),
     update(value, tr) {
       return tr.docChanged ||
         tr.startState.facet(noteContext) !== tr.state.facet(noteContext) ||
         directiveVisibilityChanged(tr)
-        ? formattedDecorations(tr.state, fallbackTitle, toggleTask)
+        ? formattedDecorations(tr.state, fallbackTitle, actions)
         : value;
     },
     provide: (field) => EditorView.decorations.from(field),

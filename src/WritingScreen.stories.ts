@@ -1243,3 +1243,54 @@ export const CompactBlocksInDaylight: Story = {
     await expect(canvas.getByRole("heading", { name: "Shift change" })).toBeInTheDocument();
   },
 };
+
+export const AddReferenceFields: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = editorScroller(editor);
+    scroller.scrollTop = scroller.scrollHeight;
+
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Add field to Block catalog" }),
+    );
+    await expect(getSelection()?.toString()).toBe("Field");
+    await userEvent.keyboard("Armor{Tab}");
+    await expect(getSelection()?.toString()).toBe("Value");
+    await userEvent.keyboard("3");
+    await expect(canvas.getByText("3", { selector: ".note-field-value" })).toBeVisible();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Add field to Gallery access" }));
+    await expect(getSelection()?.toString()).toBe("Field");
+    await userEvent.keyboard("Air{Tab}");
+    await expect(getSelection()?.toString()).toBe("Value");
+    await userEvent.keyboard("Thin");
+    const airLabel = canvas.getByText("Air:", { selector: ".note-field-label" });
+    const airValue = canvas.getByText("Thin", { selector: ".note-field-value" });
+    await expect(airValue).toBeVisible();
+    await expect(
+      Math.abs(airValue.getBoundingClientRect().top - airLabel.getBoundingClientRect().top),
+    ).toBeLessThan(3);
+
+    const deck = await canvas.findByText("02", { selector: ".note-field-value" });
+    editor.focus();
+    selectNodeText(deck.firstChild, 2, 2);
+    await userEvent.keyboard("{Enter}");
+    await expect(getSelection()?.toString()).toBe("Field");
+    await userEvent.keyboard("Level{Tab}Lower");
+
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    const preview = await canvas.findByRole("article", { name: "Note preview" });
+    await expect(preview.querySelector(".note-rich-stat-sheet dl")).toHaveTextContent("Armor: 3");
+    await expect(
+      [...preview.querySelectorAll(".note-rich-info-box dt")].map((label) =>
+        label.textContent?.trim(),
+      ),
+    ).toEqual(["Deck:", "Level:", "Emergency exit during decompression:", "Power:", "Air:"]);
+    await expect(preview.querySelector(".note-rich-info-box dl")).toHaveTextContent("Level: Lower");
+    await expect(preview.querySelector(".note-rich-info-box dl")).toHaveTextContent("Air: Thin");
+    await expect(canvas.queryByRole("button", { name: /Add field to/ })).toBeNull();
+  },
+};

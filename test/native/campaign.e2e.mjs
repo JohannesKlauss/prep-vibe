@@ -588,7 +588,8 @@ describe("PFM reading and import in WKWebView", () => {
       blockBody +
       "\r\r\n:::\r\n\r\n## Wants and requests\r\n\r\n" +
       "- [ ] Wants someone to witness the last broadcast.\r\n" +
-      "- [x] Asks the crew to leave the relay powered.\r\n\r\n## Lore\r\n\r\nThe crew waited.\r\n";
+      "- [x] Asks the crew to leave the relay powered.\r\n\r\n## Lore\r\n\r\nThe crew waited.\r\n\r\n" +
+      ":::InfoBox[Relay access]\r\n\r\n- *Deck:* 02\r\n\r\n:::\r\n";
 
     writeFileSync(file, source);
     await $("button=Block catalog").click();
@@ -654,6 +655,24 @@ describe("PFM reading and import in WKWebView", () => {
     await expect(
       preview.$(".note-task-complete=Wants someone to witness the last broadcast."),
     ).toBeDisplayed();
+
+    await $("button=Edit").click();
+    await browser.execute(() => {
+      const scroller = document.querySelector(".cm-scroller");
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await $(".note-field-action button").click();
+    const inserted = checked.replace("- *Deck:* 02", "- *Deck:* 02\r\n- *Field:* Value");
+    await expectBytes(file, inserted);
+
+    for (const key of ["A", "i", "r", Key.Tab, "T", "h", "i", "n"]) {
+      await browser.keys(key);
+    }
+
+    await expectBytes(file, inserted.replace("*Field:* Value", "*Air:* Thin"));
+    await $("button=Read").click();
+    await expect(preview.$("dt=Air:")).toBeDisplayed();
+    await expect(preview.$("dd=Thin")).toBeDisplayed();
   });
 
   it("stages the Obsidian fixture, saves edited PFM once, and reopens it directly", async () => {

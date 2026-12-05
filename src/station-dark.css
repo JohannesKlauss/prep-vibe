@@ -187,6 +187,24 @@ body {
   padding-inline-end: 18px;
 }
 
+.note-field-action {
+  padding: 2px 16px 4px;
+}
+
+.note-field-action button {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--accent);
+  font: 600 12px/1.35 var(--chrome-family);
+  cursor: pointer;
+}
+
+.note-field-action button:hover {
+  background: var(--hover);
+}
+
 .note-task {
   display: flex;
   gap: 8px;
@@ -264,7 +282,7 @@ body {
   vertical-align: top;
 }
 
-.cm-line.note-rich-info-box .note-field > .note-bold {
+.cm-line.note-rich-info-box .note-field-label {
   min-width: 0;
 }
 
