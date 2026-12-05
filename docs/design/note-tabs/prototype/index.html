@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prep Vibe · Note tabs prototype</title>
+<style>
+:root {
+  color-scheme: dark;
+  --canvas: #242329;
+  --rail: #1e1d23;
+  --chrome: #1c1b20;
+  --elevated: #2d2b33;
+  --ink: #efedf1;
+  --secondary: #b5afb9;
+  --divider: #49454f;
+  --hover: #37343e;
+  --selection: #3c3547;
+  --accent: #c6b7d8;
+  --focus: #d2c2e5;
+  --danger: #ffc0af;
+  --system: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --prose: Charter, "Bitstream Charter", Georgia, serif;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 13px/1.45 var(--system);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100dvh; display: grid; grid-template: 44px minmax(0, 1fr) auto / minmax(0, 1fr); }
+button, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+::selection { color: var(--ink); background: #58496b; }
+.titlebar { display: flex; align-items: center; gap: 8px; padding: 0 24px 0 14px; background: var(--canvas); }
+.traffic { display: flex; gap: 8px; margin-right: 7px; }
+.traffic span { width: 12px; height: 12px; border-radius: 50%; }
+.traffic span:nth-child(1) { background: #ff5f57; }
+.traffic span:nth-child(2) { background: #febc2e; }
+.traffic span:nth-child(3) { background: #28c840; }
+.rail-toggle {
+  border: 0; background: transparent; color: var(--secondary);
+  border-radius: 5px; width: 27px; height: 28px; display: grid; place-items: center; flex: none;
+}
+.rail-icon { width: 15px; height: 12px; border: 1px solid currentColor; border-radius: 2px; position: relative; }
+.rail-icon::before { content: ""; position: absolute; inset: 0 auto 0 4px; border-left: 1px solid currentColor; }
+.tabs { display: flex; flex: 1; align-items: center; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tab-card { display: flex; position: relative; flex: 0 1 auto; min-width: 92px; border-radius: 5px; color: var(--secondary); }
+.tab-card:has([aria-selected="true"]) { background: var(--selection); color: var(--ink); font-weight: 600; }
+.tab-card:hover, .rail-toggle:hover { background: var(--hover); color: var(--ink); }
+.tab {
+  min-width: 0; width: 100%; height: 30px; border: 0; border-radius: inherit;
+  font-weight: inherit; background: transparent; display: flex; align-items: center;
+  gap: 5px; padding: 0 4px 0 9px; text-align: left;
+}
+.tab-label { min-width: 0; max-width: 172px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tab-number {
+  display: grid; place-items: center; flex: 0 0 22px; height: 22px; margin-left: auto;
+  font-size: 11px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 120ms ease-out;
+}
+.command-held .tab-number { opacity: 1; }
+.tab-close {
+  display: none; position: absolute; inset: 4px 4px auto auto; width: 22px; height: 22px;
+  place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent;
+}
+body:not(.command-held) .tab-card:hover .tab-close { display: grid; }
+.tab-close:hover { background: var(--divider); }
+.tab-close::before, .tab-close::after {
+  content: ""; background: currentColor; position: absolute; width: 9px; height: 1px;
+  border-radius: 1px; transform: rotate(45deg);
+}
+.tab-close::after { transform: rotate(-45deg); }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; position: relative; isolation: isolate; }
+.notes { display: none; background: var(--rail); overflow: auto; padding: 27px 12px; border-right: 1px solid var(--divider); }
+.rail-visible { grid-template-columns: 200px minmax(0, 1fr); }
+.rail-visible .notes { display: block; }
+.notes h2 { margin: 14px 8px 3px; color: var(--secondary); font: 600 11px/1.45 var(--system); }
+.notes h2:first-child { margin-top: 0; }
+.rail-note {
+  display: block; width: 100%; border: 0; border-radius: 5px; background: transparent;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; padding: 6px 8px;
+}
+.rail-note:hover { background: var(--hover); }
+.rail-note[aria-current="page"] { background: var(--selection); font-weight: 600; }
+.editor-shell { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.editor-tools { display: flex; justify-content: flex-end; padding: 8px 48px 0; }
+.control, select {
+  border: 1px solid var(--divider); border-radius: 5px;
+  background: transparent; padding: 5px 10px; white-space: nowrap;
+}
+select { background: var(--chrome); }
+.control:hover, .control[aria-pressed="true"] { background: var(--hover); }
+.control:disabled { opacity: .48; cursor: default; }
+.notice {
+  display: flex; align-items: center; gap: 12px; justify-content: space-between;
+  background: var(--elevated); color: var(--danger); border-radius: 5px;
+  margin: 10px auto 0; padding: 8px 12px; max-width: 620px; width: calc(100% - 32px);
+}
+.notice p { margin: 0; }
+.notes-host { grid-row: 3; min-height: 0; position: relative; }
+.note-scroll { position: absolute; inset: 0; overflow: auto; padding: 62px 48px 64px; }
+article { max-width: 620px; margin-inline: auto; overflow-wrap: anywhere; caret-color: var(--accent); min-height: 1lh; }
+article:focus { outline: none; }
+article h1 { margin: 0 0 27px; font: 500 36px/1.17 "Avenir Next", Avenir, var(--system); letter-spacing: -.032em; }
+article h2 { margin: 28px 0 12px; font: 600 18px/1.35 var(--system); }
+article p { margin: 0 0 22px; font: 18px/1.57 var(--prose); }
+article a { color: var(--accent); text-underline-offset: .15em; }
+article a[data-missing] { text-decoration-style: dashed; color: var(--danger); }
+.empty { padding: 60px 30px; color: var(--secondary); text-align: center; }
+.scrim { display: none; }
+.review {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap;
+  padding: 9px 14px; border-top: 1px solid var(--divider); background: var(--chrome);
+}
+.review p { margin: 0; color: var(--secondary); }
+.review p strong { color: var(--ink); }
+.review-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (min-width: 1200px) { .rail-visible { grid-template-columns: 224px minmax(0, 1fr); } }
+@media (width < 840px) {
+  .rail-visible { grid-template-columns: minmax(0, 1fr); }
+  .rail-visible .notes { position: absolute; inset: 0 auto 0 0; width: min(224px, 85%); z-index: 2; }
+  .rail-visible .scrim { display: block; background: rgba(0, 0, 0, .35); border: 0; position: absolute; inset: 0; z-index: 1; }
+  .note-scroll { padding-inline: 32px; }
+  .editor-tools { padding-inline: 32px; }
+}
+@media (width <= 520px) {
+  .titlebar { gap: 5px; padding-inline: 12px 16px; }
+  .traffic { margin-right: 4px; }
+  .note-scroll { padding: 38px 16px 48px; }
+  .editor-tools { padding-inline: 16px; }
+  article h1 { font-size: 30px; }
+}
+@media (prefers-reduced-motion: reduce) { .tab-number { transition: none; } }
+</style>
+</head>
+<body>
+<header class="titlebar" aria-label="Prep Vibe window">
+  <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+  <button type="button" class="rail-toggle" aria-label="Toggle notes rail" aria-controls="notes" aria-expanded="false">
+    <span class="rail-icon" aria-hidden="true"></span>
+  </button>
+  <div class="tabs" role="tablist" aria-label="Open notes"></div>
+</header>
+
+<div class="workspace">
+  <nav class="notes" id="notes" aria-label="Campaign notes"></nav>
+  <button type="button" class="scrim" tabindex="-1" aria-label="Dismiss notes rail"></button>
+  <main class="editor-shell" aria-label="Campaign document">
+    <div class="editor-tools"><button type="button" class="control view">Read</button></div>
+    <div class="notice" hidden><p role="alert"></p><button type="button" class="control retry">Retry</button></div>
+    <div class="notes-host"><p class="empty" hidden>Choose a note to edit.</p></div>
+  </main>
+</div>
+
+<footer class="review">
+  <p><strong>Prototype</strong> · ⌘-click a note link. Hold ⌘ for tab numbers.</p>
+  <div class="review-controls">
+    <select aria-label="Prototype scenario">
+      <option value="start">Start with one tab</option>
+      <option value="full">Eight tabs</option>
+      <option value="blocked">Save and recovery fail</option>
+    </select>
+    <button type="button" class="control reset">Reset</button>
+    <button type="button" class="control simulate" aria-pressed="false">Simulate ⌘</button>
+    <button type="button" class="control close-active">Close active tab</button>
+  </div>
+</footer>
+<div class="visually-hidden" role="status" id="status"></div>
+
+<script>
+const link = (id, label) => `<a href="#${id}" data-note="${id}">${label}</a>`;
+const note = (id, title, group, body) => ({ id, title, group, body });
+const draft = note("signal", "Signal Under Glass", "Sessions", `
+  <p>The relay crew waits beside an unlit console. Ask what each character thinks the station has saved for them.</p>
+  <h2>Opening beat</h2>
+  <p>The dock lights return in pairs. The ${link("custodian", "Relay Custodian")} greets the crew over a speaker and waits for an answer.</p>
+  <h2>Explore the gallery</h2>
+  <p>See ${link("gallery", "The Relay Gallery")} for the first impression. The gallery’s clock is slow, but the recording anticipates their arrival.</p>
+  <p>The crew can still reach the ${link("archive", "Voice Archive")} if the gallery door opens.</p>
+  <h2>Play the recall</h2>
+  <p>The access log shows a door opening one minute into the future. If asked why it did not call for help, the custodian offers the brass key, then asks for one minute alone.</p>
+  <h2>Make the call</h2>
+  <p>Decide whether to send the recording, save it, or leave it unplayed. Ask what each character writes in the ${link("departure", "Departure Log")}.</p>
+  <h2>Shift change</h2>
+  <p>At the first bell, the outgoing crew leaves. At the second, the relay shuts down. Record the times in the ${link("shift", "Shift Log")}.</p>
+  <h2>Last transmission</h2>
+  <p>The station is quiet. <a href="#missing" data-note="missing" data-missing>Missing log</a>.</p>`);
+const fixtures = [
+  draft,
+  note("gallery", "The Relay Gallery", "Rooms", `
+    <h2>First impression</h2><p>The gallery is dark except for a red clock display and a row of blue status lamps reflected in the observation glass.</p>
+    <h2>Features</h2><p>The access log shows a door opening one minute into the future.</p>
+    <p>A brass key hangs from a terminal marked ARCHIVE. It opens the ${link("archive", "Voice Archive")}.</p>
+    <p>Return to ${link("signal", "Signal Under Glass")}.</p>`),
+  note("custodian", "Relay Custodian", "NPCs", `
+    <h2>At a glance</h2><p>Station caretaker. Wants someone to witness the last broadcast.</p>
+    <h2>Notes</h2><p>Sends each visitor to ${link("gallery", "The Relay Gallery")} and asks what they hear.</p>`),
+  note("departure", "Departure Log", "Notes", `<p>Record the crew’s decision about the station’s broadcast.</p><p>See ${link("signal", "Signal Under Glass")}.</p>`),
+  note("warden", "Warden Log", "Notes", "<p>The warden keeps the last shift’s arrivals by hand. The first six entries give the same time.</p>"),
+  note("shift", "Shift Log", "Notes", "<p>First bell: the outgoing crew leaves. Second bell: the relay shuts down.</p>"),
+  note("portability", "Portability Exercise", "Notes", "<p>Check that the crew manifest and local note links still work after moving the campaign folder.</p>"),
+  note("station", "Signal at Glass Station", "Sessions", `<p>The receiver repeats the crew manifest until the station answers.</p><p>Continue in ${link("signal", "Signal Under Glass")}.</p>`),
+  note("archive", "Voice Archive", "Rooms", `<h2>First impression</h2><p>The terminal repeats the crew’s names in a different voice every time it unlocks.</p><p>The brass key belongs in ${link("gallery", "The Relay Gallery")}.</p>`),
+];
+const campaign = new Map(fixtures.map((entry) => [entry.id, entry]));
+const maxTabs = 8;
+const sessions = new Map();
+const query = (selector) => document.querySelector(selector);
+const tabs = query(".tabs");
+const rail = query(".notes");
+const workspace = query(".workspace");
+const railToggle = query(".rail-toggle");
+const editorShell = query(".editor-shell");
+const host = query(".notes-host");
+const notice = query(".notice");
+const status = query("#status");
+const viewButton = query(".view");
+const simulateButton = query(".simulate");
+const closeButton = query(".close-active");
+const scenario = query("select");
+const desktop = matchMedia("(min-width: 840px)");
+let openTabs = [];
+let active;
+let blockedNote;
+let retryAction;
+let commandHeld = false;
+let simulatedCommand = false;
+
+function captureSelection(article) {
+  const selection = getSelection();
+  if (!article.contains(selection.anchorNode) || !article.contains(selection.focusNode)) return null;
+  return { anchor: selection.anchorNode, focus: selection.focusNode, start: selection.anchorOffset, end: selection.focusOffset };
+}
+
+function restoreSelection(selection) {
+  if (!selection?.anchor.isConnected || !selection.focus.isConnected) return;
+  getSelection().setBaseAndExtent(selection.anchor, selection.start, selection.focus, selection.end);
+}
+
+function nodePath(article, node) {
+  const path = [];
+  while (node !== article) {
+    const parent = node.parentNode;
+    path.unshift(Array.prototype.indexOf.call(parent.childNodes, node));
+    node = parent;
+  }
+  return path;
+}
+
+function editSnapshot(session) {
+  const { article } = session;
+  const selection = captureSelection(article);
+  return {
+    html: article.innerHTML,
+    selection: selection && {
+      anchor: nodePath(article, selection.anchor),
+      focus: nodePath(article, selection.focus),
+      start: selection.start,
+      end: selection.end,
+    },
+  };
+}
+
+function replayEdit(session, redo) {
+  const from = redo ? session.redo : session.undo;
+  const to = redo ? session.undo : session.redo;
+  const snapshot = from.pop();
+  if (!snapshot) return;
+  to.push(editSnapshot(session));
+  const { article } = session;
+  article.innerHTML = snapshot.html;
+  if (snapshot.selection) {
+    const resolve = (path) => path.reduce((node, index) => node.childNodes[index], article);
+    restoreSelection({
+      ...snapshot.selection,
+      anchor: resolve(snapshot.selection.anchor),
+      focus: resolve(snapshot.selection.focus),
+    });
+  }
+  session.selection = captureSelection(article);
+}
+
+function getSession(id) {
+  if (sessions.has(id)) return sessions.get(id);
+  const entry = campaign.get(id);
+  const pane = document.createElement("section");
+  pane.className = "note-scroll";
+  pane.id = `note-${id}`;
+  pane.setAttribute("role", "tabpanel");
+  pane.setAttribute("aria-labelledby", `tab-${id}`);
+  const article = document.createElement("article");
+  article.tabIndex = -1;
+  article.contentEditable = "true";
+  article.spellcheck = false;
+  article.innerHTML = `<h1>${entry.title}</h1>${entry.body}`;
+  pane.append(article);
+  host.append(pane);
+  const session = { pane, article, read: false, selection: null, scroll: 0, undo: [], redo: [] };
+  article.addEventListener("beforeinput", (event) => {
+    if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+      event.preventDefault();
+      replayEdit(session, event.inputType === "historyRedo");
+      return;
+    }
+    session.undo.push(editSnapshot(session));
+    session.redo.length = 0;
+  });
+  article.addEventListener("paste", (event) => {
+    event.preventDefault();
+    document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+  });
+  sessions.set(id, session);
+  return session;
+}
+
+function preservePosition() {
+  const session = active && sessions.get(active);
+  if (!session) return;
+  session.selection = captureSelection(session.article) ?? session.selection;
+  session.scroll = session.pane.scrollTop;
+}
+
+function renderTabs() {
+  const savedScroll = tabs.scrollLeft;
+  tabs.replaceChildren(...openTabs.map((id, index) => {
+    const entry = campaign.get(id);
+    const card = document.createElement("div");
+    card.className = "tab-card";
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.id = `tab-${id}`;
+    tab.className = "tab";
+    tab.dataset.tab = id;
+    tab.title = entry.title;
+    tab.tabIndex = id === active ? 0 : -1;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(id === active));
+    tab.setAttribute("aria-controls", `note-${id}`);
+    tab.setAttribute("aria-keyshortcuts", `Meta+${index + 1}`);
+    const label = document.createElement("span");
+    label.className = "tab-label";
+    label.textContent = entry.title;
+    const number = document.createElement("span");
+    number.className = "tab-number";
+    number.setAttribute("aria-hidden", "true");
+    number.textContent = index + 1;
+    tab.append(label, number);
+    const close = document.createElement("button");
+    close.className = "tab-close";
+    close.type = "button";
+    close.tabIndex = -1;
+    close.dataset.close = id;
+    close.setAttribute("aria-label", `Close ${entry.title}`);
+    card.append(tab, close);
+    return card;
+  }));
+  tabs.scrollLeft = savedScroll;
+  if (active) document.getElementById(`tab-${active}`).scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function render(focusNote = true) {
+  for (const [id, session] of sessions) {
+    session.pane.hidden = id !== active;
+    session.pane.inert = id !== active;
+  }
+  renderTabs();
+  viewButton.hidden = !active;
+  closeButton.disabled = !active;
+  query(".empty").hidden = !!active;
+  for (const button of rail.querySelectorAll("button")) {
+    if (button.dataset.note === active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  if (!active) {
+    if (focusNote) railToggle.focus();
+    return;
+  }
+  const session = getSession(active);
+  viewButton.textContent = session.read ? "Edit" : "Read";
+  if (focusNote) {
+    session.article.focus({ preventScroll: true });
+    if (!session.read) restoreSelection(session.selection);
+  }
+  session.pane.scrollTop = session.scroll;
+}
+
+function switchTo(id) {
+  preservePosition();
+  getSession(id);
+  active = id;
+  render();
+}
+
+function canClose(id, retry) {
+  if (id !== blockedNote) return true;
+  notice.querySelector("p").textContent = `Couldn’t save or recover “${campaign.get(id).title}”. Its tab is still open.`;
+  notice.hidden = false;
+  retryAction = retry;
+  return false;
+}
+
+function openLinked(id) {
+  if (!campaign.has(id)) {
+    status.textContent = "This link has no destination.";
+    return;
+  }
+  if (openTabs.includes(id)) {
+    switchTo(id);
+    return;
+  }
+  if (openTabs.length === maxTabs) {
+    const oldest = openTabs[0];
+    if (!canClose(oldest, () => openLinked(id))) return;
+    openTabs.shift();
+    status.textContent = `Closed ${campaign.get(oldest).title} to open ${campaign.get(id).title}.`;
+  }
+  openTabs.push(id);
+  switchTo(id);
+}
+
+function closeTab(id) {
+  const index = openTabs.indexOf(id);
+  if (index < 0 || !canClose(id, () => closeTab(id))) return;
+  preservePosition();
+  openTabs.splice(index, 1);
+  if (id === active) active = openTabs[index] ?? openTabs[index - 1];
+  render();
+}
+
+function openFromRail(id) {
+  if (openTabs.includes(id)) {
+    switchTo(id);
+    return;
+  }
+  if (active) {
+    if (!canClose(active, () => pickRailNote(id))) return;
+    openTabs[openTabs.indexOf(active)] = id;
+  } else {
+    openTabs.push(id);
+  }
+  switchTo(id);
+}
+
+function pickRailNote(id) {
+  if (!desktop.matches) setRail(false);
+  openFromRail(id);
+}
+
+function setRail(visible) {
+  workspace.classList.toggle("rail-visible", visible);
+  railToggle.setAttribute("aria-expanded", String(visible));
+  editorShell.inert = visible && !desktop.matches;
+}
+
+function showCommand() {
+  document.body.classList.toggle("command-held", commandHeld || simulatedCommand);
+  simulateButton.setAttribute("aria-pressed", String(simulatedCommand));
+}
+
+function reset() {
+  for (const { pane } of sessions.values()) pane.remove();
+  sessions.clear();
+  openTabs = scenario.value === "start" ? [draft.id] : fixtures.slice(0, maxTabs).map(({ id }) => id);
+  blockedNote = scenario.value === "blocked" ? openTabs[0] : undefined;
+  active = draft.id;
+  retryAction = undefined;
+  simulatedCommand = false;
+  notice.hidden = true;
+  for (const id of openTabs) getSession(id);
+  showCommand();
+  setRail(desktop.matches);
+  render(false);
+}
+
+for (const group of ["Notes", "NPCs", "Rooms", "Sessions"]) {
+  const heading = document.createElement("h2");
+  heading.textContent = group;
+  rail.append(heading);
+  for (const entry of fixtures.filter((item) => item.group === group)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "rail-note";
+    button.dataset.note = entry.id;
+    button.textContent = entry.title;
+    rail.append(button);
+  }
+}
+
+tabs.addEventListener("click", (event) => {
+  const close = event.target.closest("[data-close]");
+  const tab = event.target.closest("[data-tab]");
+  if (close) closeTab(close.dataset.close);
+  else if (tab) switchTo(tab.dataset.tab);
+});
+tabs.addEventListener("keydown", (event) => {
+  const tab = event.target.closest("[data-tab]");
+  const current = openTabs.indexOf(tab?.dataset.tab);
+  if (current < 0) return;
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const next = openTabs[(current + step + openTabs.length) % openTabs.length];
+  document.getElementById(`tab-${next}`).focus();
+});
+rail.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-note]");
+  if (button) pickRailNote(button.dataset.note);
+});
+railToggle.onclick = () => setRail(!workspace.classList.contains("rail-visible"));
+query(".scrim").onclick = () => { setRail(false); railToggle.focus(); };
+desktop.addEventListener("change", () => setRail(desktop.matches));
+
+host.addEventListener("pointerdown", (event) => {
+  if ((event.metaKey || simulatedCommand) && event.target.closest("a[data-note]")) event.preventDefault();
+});
+host.addEventListener("click", (event) => {
+  const target = event.target.closest("a[data-note]");
+  if (!target) return;
+  event.preventDefault();
+  if (event.metaKey || simulatedCommand) openLinked(target.dataset.note);
+});
+
+viewButton.onclick = () => {
+  const session = sessions.get(active);
+  preservePosition();
+  session.read = !session.read;
+  session.article.contentEditable = String(!session.read);
+  render();
+};
+query(".retry").onclick = () => {
+  const action = retryAction;
+  blockedNote = undefined;
+  retryAction = undefined;
+  notice.hidden = true;
+  action?.();
+};
+scenario.onchange = reset;
+query(".reset").onclick = reset;
+simulateButton.onclick = () => {
+  simulatedCommand = !simulatedCommand;
+  showCommand();
+};
+closeButton.onclick = () => closeTab(active);
+
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && editorShell.inert) {
+    setRail(false);
+    railToggle.focus();
+    return;
+  }
+  commandHeld = event.metaKey;
+  showCommand();
+  if (!event.metaKey || event.isComposing || event.altKey || event.ctrlKey) return;
+  const key = event.key.toLowerCase();
+  if (/^[1-8]$/.test(key) && !event.shiftKey) {
+    event.preventDefault();
+    const id = openTabs[Number(key) - 1];
+    if (id) switchTo(id);
+  } else if (key === "w" && !event.shiftKey && active) {
+    event.preventDefault();
+    if (!event.repeat) closeTab(active);
+  } else if (key === "z" && event.target.isContentEditable && active) {
+    event.preventDefault();
+    replayEdit(sessions.get(active), event.shiftKey);
+  }
+}, true);
+window.addEventListener("keyup", (event) => {
+  commandHeld = event.metaKey;
+  showCommand();
+});
+window.addEventListener("blur", () => {
+  commandHeld = false;
+  showCommand();
+});
+
+reset();
+</script>
+</body>
+</html>
