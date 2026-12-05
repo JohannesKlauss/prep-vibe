@@ -2,7 +2,7 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import { isMap, isScalar, parseDocument } from "yaml";
 import type { Snapshot } from "./campaign-workspace";
-import { yamlFrontmatter } from "./note-document";
+import { readFrontmatter } from "./note-document";
 
 const noteType = v.picklist(["general", "session", "npc", "room", "location", "item", "faction"]);
 const yamlStringTag = v.optional(v.literal("tag:yaml.org,2002:str"));
@@ -44,7 +44,11 @@ export function parseNoteProperties(yamlFrontmatterLf: Option.Option<string>): N
 }
 
 export function notePropertiesFromSnapshot(snapshot: Snapshot): NoteProperties {
-  return parseNoteProperties(Option.some(yamlFrontmatter(snapshot.markdownLf)));
+  const metadata = readFrontmatter(snapshot.markdownLf);
+
+  return parseNoteProperties(
+    Option.some(metadata?.format === "yaml" ? metadata.header : undefined),
+  );
 }
 
 export function noteTypeLabel(type: NoteType): string | undefined {

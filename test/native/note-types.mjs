@@ -29,6 +29,7 @@ export function registerNoteTypeSuite() {
     let fixture;
     let rooms;
     let app;
+    let catalog;
 
     before(async () => {
       fixture = mkdtempSync(join(tmpdir(), "prep-vibe-note-types-"));
@@ -54,6 +55,9 @@ export function registerNoteTypeSuite() {
       const { client } = app;
       const open = client.$("button=Open Campaign Folder…");
       await client.waitUntil(async () => (await open.getAttribute("aria-disabled")) === "false");
+
+      catalog = await client.execute(() => window.__TAURI_INTERNALS__.invoke("choose_and_open"));
+      await open.click();
     });
 
     after(async () => {
@@ -65,23 +69,24 @@ export function registerNoteTypeSuite() {
 
     it("opens all seven catalogued types, including different types in the same folder", async () => {
       const { client } = app;
-
-      const reply = await client.execute(() =>
-        window.__TAURI_INTERNALS__.invoke("choose_and_open"),
-      );
-
-      expect(reply.status).toBe("ok");
-
-      await client.$("button=Open Campaign Folder…").click();
+      expect(catalog.status).toBe("ok");
 
       for (const type of types) {
         const name = `Glass ${type}`;
-        const entry = reply.value.notes.find(({ path }) => path === `Rooms/${name}.md`);
+        const entry = catalog.value.notes.find(({ path }) => path === `Rooms/${name}.md`);
         expect(entry.yamlFrontmatterLf).toBe(
           type === "NPC" ? npcYaml : `type: ${type.toLowerCase()}\n`,
         );
         await openNote(client, name, type === "General" ? null : type);
       }
+
+      await openNote(client, "Glass General", null);
+      await client.$("button=Read").click();
+      await expect(client.$(".note-reader h1")).toHaveText("Glass General");
+      await expect(client.$(".editor-session:not([inert]) .note-body")).toHaveAttribute(
+        "data-note-type",
+        null,
+      );
     });
 
     it("preserves the NPC header byte for byte when its entire body changes", async () => {

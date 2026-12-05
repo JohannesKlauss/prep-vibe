@@ -9,15 +9,15 @@ markdown.renderer.rules.link_close = () => "</span>";
 
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
-function hasFrontmatterProperties(line: string, yaml: boolean) {
-  if (yaml) {
+function hasFrontmatterProperties(line: string, format: "yaml" | "toml") {
+  if (format === "yaml") {
     return line.search(/:(?=[ \t]|$)/) > 0;
   }
 
   return line.indexOf("=") > 0 || (line.startsWith("[") && line.endsWith("]"));
 }
 
-function frontmatter(source: string) {
+export function readFrontmatter(source: string) {
   const opening = /^(?:[ \t]*\n)*(---|\+\+\+)[ \t]*\n/.exec(source);
 
   if (!opening) {
@@ -25,14 +25,17 @@ function frontmatter(source: string) {
   }
 
   const content = source.slice(opening[0].length);
-  const yaml = opening[1] === "---";
-  const closing = (yaml ? /^(?:---|\.\.\.) *$/m : /^\+\+\+ *$/m).exec(content);
+  const format = opening[1] === "---" ? "yaml" : "toml";
+
+  const closing = (
+    format === "yaml" ? /(?<=^|\n)(?:---|\.\.\.) *(?=\n|$)/ : /(?<=^|\n)\+\+\+ *(?=\n|$)/
+  ).exec(content);
 
   if (!closing) {
     return undefined;
   }
 
-  // Keep this recognition rule in sync with leading_heading in the Rust catalog.
+  // Keep this recognition rule in sync with read_catalog_properties in the Rust catalog.
   const header = content.slice(0, closing.index);
 
   const first = header
@@ -40,25 +43,17 @@ function frontmatter(source: string) {
     .map((line) => line.trim())
     .find((line) => line !== "" && !line.startsWith("#"));
 
-  return first && hasFrontmatterProperties(first, yaml)
-    ? { yaml, header, end: opening[0].length + closing.index + closing[0].length }
+  return first && hasFrontmatterProperties(first, format)
+    ? { format, header, end: opening[0].length + closing.index + closing[0].length }
     : undefined;
-}
-
-export function frontmatterEnd(source: string): number {
-  return frontmatter(source)?.end ?? 0;
-}
-
-export function yamlFrontmatter(source: string): string | undefined {
-  const metadata = frontmatter(source);
-
-  return metadata?.yaml ? metadata.header : undefined;
 }
 
 function noteBody(source: string): string {
   const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
-  return normalized.slice(frontmatterEnd(normalized)).replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
+  return normalized
+    .slice(readFrontmatter(normalized)?.end ?? 0)
+    .replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
 }
 
 const headingBreaks = new Set(["softbreak", "hardbreak"]);

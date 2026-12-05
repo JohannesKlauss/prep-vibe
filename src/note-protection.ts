@@ -1,12 +1,12 @@
 import { markdown } from "@codemirror/lang-markdown";
-import { frontmatterEnd } from "./note-document";
+import { readFrontmatter } from "./note-document";
 
 export type HiddenRange = { from: number; to: number };
 
 export const pfmMarker = "<!-- prep-vibe: pfm-v1 -->";
 
 export function metadataEnd(source: string): number {
-  const end = frontmatterEnd(source);
+  const end = readFrontmatter(source)?.end ?? 0;
 
   return end ? end + Number(source[end] === "\n") : 0;
 }

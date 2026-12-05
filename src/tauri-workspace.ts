@@ -36,28 +36,21 @@ const catalogEntryWire = v.strictObject({
   yamlFrontmatterLf: v.optional(normalizedMarkdown),
 });
 
-// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This decoder validates raw IPC input.
-export function decodeNoteEntry(raw: unknown): Result.Result<TypedNoteEntry, WorkspaceError> {
-  const parsed = v.safeParse(catalogEntryWire, raw);
+type CatalogEntryWire = v.InferOutput<typeof catalogEntryWire>;
 
-  if (!parsed.success) {
-    return Result.fail(invalidReply);
-  }
-
-  const { path, title, yamlFrontmatterLf } = parsed.output;
-
-  return Result.succeed({
+function decodeNoteEntry({ path, title, yamlFrontmatterLf }: CatalogEntryWire): TypedNoteEntry {
+  return {
     path,
     title,
     properties: parseNoteProperties(Option.some(yamlFrontmatterLf)),
-  });
+  };
 }
 
 const catalog = v.nullable(
   v.strictObject({
     workspace: workspaceHandle,
     key: campaignKey,
-    notes: v.array(v.unknown()),
+    notes: v.array(v.pipe(catalogEntryWire, v.transform(decodeNoteEntry))),
     generalNotesDirectory: v.optional(generalNotesDirectory),
   }),
 );
@@ -257,15 +250,7 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
       return result;
     }
 
-    if (result.value === null) {
-      return Result.succeed(Option.none());
-    }
-
-    const notes = Result.sequence(result.value.notes, decodeNoteEntry);
-
-    return Result.isSuccess(notes)
-      ? Result.succeed(Option.some({ ...result.value, notes: notes.value }))
-      : notes;
+    return Result.succeed(Option.some(result.value));
   }
 
   return {

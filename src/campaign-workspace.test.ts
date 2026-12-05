@@ -112,17 +112,6 @@ describe("campaign workspace", () => {
     });
   });
 
-  it("rejects malformed catalog paths received over IPC before using them", async () => {
-    const workspace = createCampaignWorkspace(async () => ({
-      status: "ok",
-      value: { ...catalog, notes: [{ path: "/outside.md", title: "Outside" }] },
-    }));
-
-    expect(await restoreLastCampaign(workspace)).toBeFailure((error) => {
-      expect(error.kind).toBe("invalid-request");
-    });
-  });
-
   it.each([
     ["untyped", undefined, "", "general"],
     ["explicit General", "type: general\n", "---\ntype: general\n---\n", "general"],
@@ -134,6 +123,12 @@ describe("campaign workspace", () => {
     ["unknown type", "type: encounter\n", undefined, "general"],
     ["duplicate type", 'type: npc\n"type": room\n', undefined, "general"],
     ["malformed YAML", "type: [npc\n", undefined, "general"],
+    [
+      "Unicode separators within YAML",
+      'description: "Text\u2028---\u2028more"\ntype: npc\n',
+      undefined,
+      "npc",
+    ],
     ["non-string type", "type: [npc]\n", undefined, "general"],
     ["nested type", "details:\n  type: npc\n", undefined, "general"],
     ["TOML", undefined, '+++\ntype = "npc"\n+++\n', "general"],
@@ -171,19 +166,21 @@ describe("campaign workspace", () => {
     },
   );
 
-  it.each([{ yamlFrontmatterLf: null }, { yamlFrontmatterLf: "type: npc\r\n" }, { type: "npc" }])(
-    "rejects unexpected catalog entry wire data %j",
-    async (fields) => {
-      const workspace = createCampaignWorkspace(async () => ({
-        status: "ok",
-        value: { ...catalog, notes: [{ path: sessionPath, title: "Signal", ...fields }] },
-      }));
+  it.each([
+    { path: "/outside.md" },
+    { yamlFrontmatterLf: null },
+    { yamlFrontmatterLf: "type: npc\r\n" },
+    { type: "npc" },
+  ])("rejects invalid IPC catalog entry fields %j", async (fields) => {
+    const workspace = createCampaignWorkspace(async () => ({
+      status: "ok",
+      value: { ...catalog, notes: [{ path: sessionPath, title: "Signal", ...fields }] },
+    }));
 
-      expect(await restoreLastCampaign(workspace)).toBeFailure((error) => {
-        expect(error.kind).toBe("invalid-request");
-      });
-    },
-  );
+    expect(await restoreLastCampaign(workspace)).toBeFailure((error) => {
+      expect(error.kind).toBe("invalid-request");
+    });
+  });
 });
 
 it("validates range edits before IPC and accepts only a valid revision receipt", async () => {

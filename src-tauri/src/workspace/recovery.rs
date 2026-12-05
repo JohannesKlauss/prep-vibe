@@ -13,7 +13,6 @@ use super::{
     commit::{NoteOnDisk, keep_conflict_draft},
     digest,
     draft::{Source, current_note, note_directory},
-    leading_heading, read_catalog_properties,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -380,16 +379,7 @@ pub(super) fn include_unavailable_create_drafts(
             && !notes.iter().any(|note| note.path == path)
         {
             let source = Source::from_bytes(&bytes)?;
-            let title = leading_heading(&source.markdown_lf).unwrap_or_else(|| {
-                let name = path.0.rsplit('/').next().unwrap_or(&path.0);
-                name[..name.len() - 3].to_owned()
-            });
-            let yaml_frontmatter_lf = read_catalog_properties(&source.markdown_lf);
-            notes.push(NoteEntry {
-                path,
-                title,
-                yaml_frontmatter_lf,
-            });
+            notes.push(NoteEntry::from_markdown(path, Some(&source.markdown_lf)));
         }
     }
     Ok(())

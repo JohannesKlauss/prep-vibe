@@ -97,6 +97,29 @@ pub struct NoteEntry {
     yaml_frontmatter_lf: Option<String>,
 }
 
+impl NoteEntry {
+    fn from_markdown(path: NotePath, source: Option<&str>) -> Self {
+        let source = source.unwrap_or("");
+        let frontmatter = read_catalog_properties(source);
+        let body = frontmatter
+            .as_ref()
+            .map_or(source, |metadata| metadata.body);
+        let title = leading_heading(body).unwrap_or_else(|| {
+            let name = path.0.rsplit('/').next().unwrap_or(&path.0);
+            name[..name.len() - 3].to_owned()
+        });
+        let yaml_frontmatter_lf = frontmatter
+            .and_then(|metadata| metadata.yaml_header)
+            .map(str::to_owned);
+
+        Self {
+            path,
+            title,
+            yaml_frontmatter_lf,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Campaign {
@@ -343,7 +366,7 @@ fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::R
         if file_type.is_dir() {
             scan_subdirectory(root, &path, notes)?;
         } else if file_type.is_file() {
-            notes.extend(catalog_entry(root, &path, name));
+            notes.extend(catalog_entry(root, &path));
         }
     }
 
@@ -364,7 +387,7 @@ fn scan_subdirectory(root: &Dir, path: &Path, notes: &mut Vec<NoteEntry>) -> io:
     }
 }
 
-fn catalog_entry(root: &Dir, relative: &Path, name: &str) -> Option<NoteEntry> {
+fn catalog_entry(root: &Dir, relative: &Path) -> Option<NoteEntry> {
     let path = NotePath(relative.to_str()?.to_owned());
     if !path.is_valid() {
         return None;
@@ -379,20 +402,10 @@ fn catalog_entry(root: &Dir, relative: &Path, name: &str) -> Option<NoteEntry> {
                 .replace("\r\n", "\n")
                 .replace('\r', "\n")
         });
-    let title = source
-        .as_deref()
-        .and_then(leading_heading)
-        .unwrap_or_else(|| name[..name.len() - 3].to_owned());
-    let yaml_frontmatter_lf = source.as_deref().and_then(read_catalog_properties);
-    Some(NoteEntry {
-        path,
-        title,
-        yaml_frontmatter_lf,
-    })
+    Some(NoteEntry::from_markdown(path, source.as_deref()))
 }
 
-fn leading_heading(source: &str) -> Option<String> {
-    let body = split_frontmatter(source).map_or(source, |(_, _, body)| body);
+fn leading_heading(body: &str) -> Option<String> {
     let mut parser = Parser::new(body);
     while let Some(event) = parser.next() {
         match event {
@@ -435,14 +448,14 @@ fn heading_text(parser: Parser<'_>) -> Option<String> {
     (!title.is_empty()).then(|| title.to_owned())
 }
 
-fn read_catalog_properties(markdown: &str) -> Option<String> {
-    let (yaml, header, _) = split_frontmatter(markdown)?;
-    yaml.then(|| header.to_owned())
+struct CatalogFrontmatter<'a> {
+    body: &'a str,
+    yaml_header: Option<&'a str>,
 }
 
 // Match the editor's leading frontmatter rules, including blank lines after the opener.
-fn split_frontmatter(source: &str) -> Option<(bool, &str, &str)> {
-    let (opening, content) = frontmatter_opening(source)?;
+fn read_catalog_properties(markdown: &str) -> Option<CatalogFrontmatter<'_>> {
+    let (opening, content) = frontmatter_opening(markdown)?;
     let yaml = match opening {
         "---" => true,
         "+++" => false,
@@ -450,7 +463,10 @@ fn split_frontmatter(source: &str) -> Option<(bool, &str, &str)> {
     };
 
     let (header, body) = frontmatter_parts(content, opening, yaml)?;
-    Some((yaml, header, body))
+    Some(CatalogFrontmatter {
+        body,
+        yaml_header: yaml.then_some(header),
+    })
 }
 
 fn frontmatter_parts<'a>(

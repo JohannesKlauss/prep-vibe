@@ -9,7 +9,7 @@ import {
   type CampaignWorkspace,
   type OpenOutcome,
 } from "../src/campaign-workspace";
-import { leadingTitle, yamlFrontmatter } from "../src/note-document";
+import { leadingTitle, readFrontmatter } from "../src/note-document";
 import { parseNoteProperties } from "../src/note-properties";
 import { pfmMarker } from "../src/note-protection";
 import { generalNoteMarkdown } from "../src/general-note";
@@ -37,11 +37,17 @@ const notes = new Map([
 
 const campaign: Campaign = {
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
-  notes: Array.from(notes, ([filename, markdownLf]) => ({
-    path: v.parse(notePath, filename),
-    title: leadingTitle(markdownLf) ?? filename.slice(filename.lastIndexOf("/") + 1, -3),
-    properties: parseNoteProperties(Option.some(yamlFrontmatter(markdownLf))),
-  })),
+  notes: Array.from(notes, ([filename, markdownLf]) => {
+    const metadata = readFrontmatter(markdownLf);
+
+    return {
+      path: v.parse(notePath, filename),
+      title: leadingTitle(markdownLf) ?? filename.slice(filename.lastIndexOf("/") + 1, -3),
+      properties: parseNoteProperties(
+        Option.some(metadata?.format === "yaml" ? metadata.header : undefined),
+      ),
+    };
+  }),
 };
 
 export function glassStationWorkspace(

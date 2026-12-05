@@ -36,6 +36,12 @@
     "html": "<h1>Session</h1>\n"
   },
   {
+    "name": "YAML front matter with a quoted Unicode separator",
+    "source": "---\ndescription: \"Text\u2029---\u2029more\"\ntype: session\n---\n# Session\n",
+    "title": "Session",
+    "html": "<h1>Session</h1>\n"
+  },
+  {
     "name": "TOML front matter with a table",
     "source": "+++\n[note]\ntype = \"session\"\n+++\n# Session\n",
     "title": "Session",
