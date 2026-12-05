@@ -1211,7 +1211,14 @@ export const CompactBlocksInDaylight: Story = {
     scroller.scrollTop = scroller.scrollHeight;
     const deck = await canvas.findByText("Deck:", { selector: ".note-field-label" });
     const deckValue = canvas.getByText("02", { selector: ".note-field-value" });
-    await expect(canvas.getByRole("heading", { name: /^Gallery access$/ })).toBeInTheDocument();
+    const heading = canvas.getByRole("heading", { name: /^Gallery access$/ });
+    const addField = canvas.getByRole("button", { name: "Add field to Gallery access" });
+    const headingBounds = heading.getBoundingClientRect();
+    const actionBounds = addField.getBoundingClientRect();
+    await expect(actionBounds.top).toBeGreaterThanOrEqual(headingBounds.top);
+    await expect(actionBounds.bottom).toBeLessThanOrEqual(headingBounds.bottom);
+    await expect(headingBounds.right - actionBounds.right).toBeCloseTo(16);
+    await expect(addField).toHaveStyle({ borderTopWidth: "0px", textDecorationLine: "underline" });
     await expect(deck.getBoundingClientRect().height).toBeLessThan(22);
     await expect(
       deckValue.getBoundingClientRect().left - deck.getBoundingClientRect().right,

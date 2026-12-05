@@ -188,21 +188,31 @@ body {
 }
 
 .note-field-action {
-  padding: 2px 16px 4px;
+  position: relative;
+  z-index: 1;
+  height: 0;
+}
+
+.cm-editor .cm-line.note-field-heading {
+  padding-inline-end: 6rem;
 }
 
 .note-field-action button {
-  padding: 3px 6px;
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 16px;
+  padding: 2px 0;
   border: 0;
-  border-radius: var(--control-radius);
   background: transparent;
-  color: var(--accent);
+  color: var(--secondary);
   font: 600 12px/1.35 var(--chrome-family);
   cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 
 .note-field-action button:hover {
-  background: var(--hover);
+  color: var(--ink);
 }
 
 .note-task {

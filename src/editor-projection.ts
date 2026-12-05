@@ -167,16 +167,16 @@ class AddFieldButton extends WidgetType {
 
   toDOM(view: EditorView) {
     const document = view.dom.ownerDocument;
-    const row = document.createElement("div");
-    row.className = "note-rich note-field-action";
+    const header = document.createElement("div");
+    header.className = "note-field-action";
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "Add field";
     button.setAttribute("aria-label", `Add field to ${this.title}`);
     button.addEventListener("click", () => this.addField(view, this.openingFrom));
-    row.append(button);
+    header.append(button);
 
-    return row;
+    return header;
   }
 }
 
@@ -444,18 +444,17 @@ function fieldButton(
   directive: PfmProjection["directives"][number],
   addField: BlockEditorActions["addField"],
 ) {
-  const rows = editableFieldRows(state, directive.value);
-
-  if (!rows) {
-    return undefined;
+  if (!editableFieldRows(state, directive.value)) {
+    return [];
   }
 
-  const last = rows.at(-1);
-  // Keep the widget outside the field's line so editing its value preserves the line break.
-  const from = state.doc.lineAt(last?.value.toUtf16 ?? directive.opening.toUtf16).to + 1;
+  const from = state.doc.lineAt(directive.opening.fromUtf16).from;
   const widget = new AddFieldButton(directive.value.label, directive.opening.fromUtf16, addField);
 
-  return Decoration.widget({ widget, block: true, side: -1 }).range(from);
+  return [
+    Decoration.widget({ widget, block: true, side: -1 }).range(from),
+    Decoration.line({ class: "note-field-heading" }).range(from),
+  ];
 }
 
 function fieldButtons(state: EditorState, projection: PfmProjection, actions?: BlockEditorActions) {
@@ -463,11 +462,9 @@ function fieldButtons(state: EditorState, projection: PfmProjection, actions?: B
     return [];
   }
 
-  return projection.directives.flatMap((directive) => {
-    const button = fieldButton(state, directive, actions.addField);
-
-    return button ? [button] : [];
-  });
+  return projection.directives.flatMap((directive) =>
+    fieldButton(state, directive, actions.addField),
+  );
 }
 
 function directiveDecorations(
