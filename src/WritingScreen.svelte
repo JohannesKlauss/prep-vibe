@@ -1,428 +1,272 @@
 <script lang="ts">
-  import { Result } from "@praha/byethrow";
-  import { Option } from "byenull";
-  import { flushSync, onMount, tick } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
-  import type { GoCommand, NavigationError } from "./go-command";
-  import { GoNavigation, keyboardGoCommand, type GoView } from "./go-navigation";
-  import type { EditorGoState } from "./note-editor";
+  import { onMount, tick } from "svelte";
+  import type { NavigationError } from "./go-command";
   import DraftDialogs from "./DraftDialogs.svelte";
   import NoteEditor from "./NoteEditor.svelte";
-  import NoteReader from "./NoteReader.svelte";
+  import WritingDocument from "./WritingDocument.svelte";
+  import WritingLayout from "./WritingLayout.svelte";
+  import { writingGo } from "./writing-go.svelte";
   import type { EditorMenuAction } from "./editor-menu";
-  import { NoteDraft, type DraftStatus } from "./draft";
-  import { draftRecovery, type ConflictReview } from "./draft-recovery";
-  import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
-  import NotesRail from "./NotesRail.svelte";
-  import UpdateControls, { type UpdateFeedback, type UpdateStage } from "./UpdateControls.svelte";
-  import type { AppUpdate, UpdateOffer } from "./tauri-update";
-  import {
-    chooseCampaign,
-    restoreLastCampaign,
-    selectNote,
-    type Campaign,
-    type CampaignWorkspace,
-    type ConflictChoice,
-    type CreatePlan,
-    type DraftChanges,
-    type EditStep,
-    type NotePath,
-    type Snapshot,
-  } from "./campaign-workspace";
+  import { writingDraftActions } from "./writing-draft-actions.svelte";
+  import { subscribeToWritingMenu, type WritingMenuSubscriptions } from "./writing-menu";
+  import { editingSession, type EditingSession } from "./editing-session.svelte";
+  import { writingRecovery } from "./writing-recovery.svelte";
+  import type { NoteFormat } from "./note-import";
+  import { appUpdateControls } from "./app-update-controls.svelte";
+  import { campaignBrowser } from "./campaign-browser.svelte";
+  import { documentExit, type RequestExit } from "./document-exit.svelte";
+  import type { AppUpdate } from "./tauri-update";
+  import { type CampaignWorkspace, type DraftOpen, type EditStep } from "./campaign-workspace";
 
-  type Subscribe = (openFolder: () => void) => Promise<() => void>;
-
-  type EditingSession = {
-    snapshot: Snapshot;
-    draft: NoteDraft;
-    importNotices: readonly string[];
-  };
-
-  type Props = {
+  type Props = WritingMenuSubscriptions & {
     workspace: CampaignWorkspace;
     appUpdate?: AppUpdate;
-    subscribeToCheckUpdate?: Subscribe;
-    subscribeToOpenFolder?: Subscribe;
-    subscribeToToggleRail?: Subscribe;
-    subscribeToClose?: Subscribe;
-    subscribeToGo?: (run: (command: GoCommand) => void) => Promise<() => void>;
-    subscribeToEditorMenu?: (run: (action: EditorMenuAction) => void) => Promise<() => void>;
-    requestExit?: (discard?: Pick<DraftChanges, "workspace" | "path">) => Promise<void>;
+    requestExit?: RequestExit;
   };
 
-  let {
-    workspace,
-    appUpdate,
-    subscribeToCheckUpdate,
-    subscribeToOpenFolder,
-    subscribeToToggleRail,
-    subscribeToClose,
-    subscribeToEditorMenu,
-    subscribeToGo,
-    requestExit,
-  }: Props = $props();
-
-  const id = $props.id();
-  const railId = `${id}-notes`;
-  const viewport = window.matchMedia("(width < 840px)");
-
-  let compact = $state(viewport.matches);
-  let railOpen = $state(!viewport.matches);
-  let campaign = $state<Campaign>();
-  let session = $state.raw<EditingSession>();
-  const snapshot = $derived(session?.snapshot);
-  const draft = $derived(session?.draft);
-  let goState = $state.raw<EditorGoState>();
-  const editors = new SvelteMap<EditingSession, NoteEditor>();
-  const editor = $derived(session && editors.get(session));
+  let { workspace, appUpdate, requestExit, ...menu }: Props = $props();
 
   let readingDocument = $state.raw<ReturnType<NoteEditor["readDocument"]>>();
-  let formatChoice = $state<Snapshot>();
-  let importError = $state("");
-  let formatHeading = $state<HTMLHeadingElement>();
-  let opening = $state(true);
-  let folderError = $state("");
   let noteError = $state("");
-  let saveError = $state("");
-  let createError = $state("");
-  let savingAgain = $state(false);
-  let review = $state.raw<ConflictReview>();
+  let blockedMessage = $state("");
+  let layout = $state<WritingLayout>();
+  let documentPane: WritingDocument;
 
-  const recovery = draftRecovery((current) => {
-    review = current;
+  const recovery = writingRecovery({
+    get target() {
+      if (!campaign || draftReviewBlocked) return;
+
+      return { workspace, handle: campaign.workspace, active: activeDraft };
+    },
+    get interactionSettled() {
+      return !goNavigation.isReturning() && !editor?.isComposing();
+    },
+    errorMessage,
+    applyResolution(resolution) {
+      noteOpening.applyConflictResolution(resolution);
+      blockedMessage = "";
+    },
+    focusAfterConflict,
   });
 
-  let recoveryWarning = $state("");
+  const review = $derived(recovery.review);
   const choosing = $derived(review?.kind === "choosing");
   const choiceError = $derived(review?.kind === "ready" ? (review.error ?? "") : "");
-  let closeBlocked = $state(false);
-  let blockedMessage = $state("");
-  let changingCampaign = false;
-  let closing = $state(false);
-  let exiting = false;
-  let noteRequest = 0;
-  let noteTransitions = 0;
-  let railToggle = $state<HTMLButtonElement>();
-  let documentPane: HTMLElement;
-  let updateOffer = $state<UpdateOffer>();
-  let updateStage = $state<UpdateStage>("available");
-  let updateFeedback = $state<UpdateFeedback>();
-  let updateOpen = $state(false);
-  let checkFeedback = $state<UpdateFeedback>();
-  let updateCheck: ReturnType<AppUpdate["check"]> | undefined;
+  const { showDeferredConflict } = recovery;
 
-  const goNavigation = new GoNavigation<EditingSession>({
-    current() {
-      if (!goInteractionAvailable() || !session || !editor || !campaign) {
-        return undefined;
-      }
-
-      const state = editor.goState();
-
-      if (!state?.available) {
-        return undefined;
-      }
-
-      return {
-        session,
-        editor,
-        handle: campaign.workspace,
-        workspace,
-        recoveryWarning,
-        target: state.target,
-      };
+  const exit = documentExit({
+    get closeUnavailable() {
+      return opening || choosing || going;
     },
-    findEditor: (parked) => editors.get(parked),
-    flushBeforeLeaving,
-    async showLinkedSnapshot(destination) {
-      noteError = "";
-      blockedMessage = "";
-      session = undefined;
-      openSnapshot(destination);
-      await tick();
-
-      if (formatChoice) {
-        formatHeading?.focus();
-      } else {
-        editor?.focus();
-      }
+    get draft() {
+      return draft;
     },
-    showSession(next, warning) {
-      flushSync(() => {
-        noteError = "";
-        blockedMessage = "";
-        session = next;
-        recoveryWarning = warning;
-      });
+    get editor() {
+      return editor;
     },
-    report(event) {
-      switch (event.kind) {
-        case "started":
-          noteRequest += 1;
-          break;
-        case "changed":
-          goView = event.view;
-
-          if (!event.view.running) {
-            goState = editor?.goState();
-          }
-
-          break;
-        case "outcome":
-          noteError = Result.isFailure(event.outcome) ? errorMessage(event.outcome.error) : "";
-          break;
-        case "return-settled":
-          if (event.typingStayed) {
-            blockedMessage = "Return stopped. Your typing stayed in this note.";
-          }
-
-          showDeferredConflict();
-          break;
-      }
+    get retainedReturnText() {
+      return retainedReturnText;
     },
+    get discardTarget() {
+      return noteContext && { workspace: noteContext.campaign.workspace, path: noteContext.path };
+    },
+    get requestExit() {
+      return requestExit;
+    },
+    showBlockedMessage: (message) => (blockedMessage = message),
+    invalidateSelection: () => browser.invalidateSelection(),
   });
 
-  let goView = $state.raw<GoView<EditingSession>>(goNavigation.view());
-  const going = $derived(goView.running);
-  const retainedReturnText = $derived(goView.retainedText);
+  const closing = $derived(exit.closing);
+  const closeBlocked = $derived(exit.closeBlocked);
+  const { flushBeforeLeaving } = exit;
 
-  const editorSessions = $derived(
-    [...new Set([session, ...goView.parkedSessions])].filter(
-      (opened): opened is EditingSession => opened !== undefined,
-    ),
+  const browser = campaignBrowser({
+    get workspace() {
+      return workspace;
+    },
+    get navigationBlocked() {
+      return leavingBlocked;
+    },
+    get closing() {
+      return closing;
+    },
+    get selectedPath() {
+      return snapshot?.path;
+    },
+    get overlayVisible() {
+      return overlayVisible;
+    },
+    flushBeforeLeaving,
+    resetDocument,
+    focusDocument,
+    closeOverlay,
+    reselectNote,
+    showSelectedDraft,
+    showNoteError: (error) => (noteError = errorMessage(error)),
+    focusSelectedNote,
+    errorMessage,
+  });
+
+  const campaign = $derived(browser.campaign);
+  const opening = $derived(browser.opening);
+
+  const noteOpening = editingSession({
+    get workspace() {
+      return workspace;
+    },
+    get handle() {
+      return campaign?.workspace;
+    },
+    onSaveStatus: recovery.handleSaveStatus,
+    focusNoteOrFormat,
+    clearPreview() {
+      readingDocument = undefined;
+    },
+    onMountSession() {
+      readingDocument = undefined;
+      recovery.warning = "";
+      draftActions.clearCreateError();
+    },
+    onRestoreSession(warning) {
+      noteError = "";
+      blockedMessage = "";
+      recovery.warning = warning;
+    },
+    removeNote: browser.removeNote,
+  });
+
+  const session = $derived(noteOpening.session);
+  const snapshot = $derived(session?.snapshot);
+  const draft = $derived(session?.draft);
+  const formatChoice = $derived(noteOpening.formatChoice);
+
+  const go = writingGo({
+    activeSession: () => session,
+    campaignHandle: () => campaign?.workspace,
+    campaignWorkspace: () => workspace,
+    recoveryWarning: () => recovery.warning,
+    isAvailable: () => editorMenuAvailable && !opening && !savingAgain,
+    usesNativeCommands: () => Boolean(menu.subscribeToGo),
+    flushBeforeLeaving,
+    showLinkedSnapshot,
+    restoreParkedSession: noteOpening.restoreParkedSession,
+    invalidateSelection: browser.invalidateSelection,
+    showError: (error) => (noteError = error ? errorMessage(error) : ""),
+    settleReturn,
+  });
+
+  const editor = $derived(go.editor);
+  const going = $derived(go.running);
+  const retainedReturnText = $derived(go.retainedText);
+  const goNavigation = go.navigation;
+
+  function showLinkedSnapshot(destination: Parameters<typeof noteOpening.openLinked>[0]) {
+    noteError = "";
+    blockedMessage = "";
+
+    return noteOpening.openLinked(destination);
+  }
+
+  function focusNoteOrFormat() {
+    if (formatChoice) {
+      documentPane.focusFormat();
+    } else {
+      editor?.focus();
+    }
+  }
+
+  function settleReturn(typingStayed: boolean) {
+    if (typingStayed) {
+      blockedMessage = "Return stopped. Your typing stayed in this note.";
+    }
+
+    showDeferredConflict();
+  }
+
+  const overlayVisible = $derived(layout?.isOverlayVisible() ?? false);
+  const leavingBlocked = $derived(Boolean(closing || review || closeBlocked || going));
+  const navigationBlocked = $derived(opening || leavingBlocked);
+  const draftReviewBlocked = $derived(closing || closeBlocked);
+  const noteActionsBlocked = $derived(opening || draftReviewBlocked || review);
+
+  const editorMenuAvailable = $derived(
+    !draftReviewBlocked && !readingDocument && !formatChoice && !overlayVisible && !review,
   );
 
-  const overlayVisible = $derived(compact && railOpen);
+  const canChooseFormat = $derived(!opening && !closing);
 
   const noteContext = $derived(
     campaign && snapshot ? { campaign, path: snapshot.path } : undefined,
   );
 
-  function goInteractionAvailable() {
-    return (
-      !opening &&
-      !closing &&
-      !readingDocument &&
-      !formatChoice &&
-      !overlayVisible &&
-      !review &&
-      !closeBlocked &&
-      !savingAgain
-    );
-  }
+  const draftActions = writingDraftActions({
+    get draft() {
+      return draft;
+    },
+    get context() {
+      return noteContext;
+    },
+    get createBlocked() {
+      return Boolean(noteActionsBlocked);
+    },
+    get retryBlocked() {
+      return draftReviewBlocked || going;
+    },
+    get refocusBlocked() {
+      return Boolean(review || closeBlocked);
+    },
+    focusEditor: () => editor?.focus(),
+    errorMessage,
+    addNote: browser.addNote,
+    onCreatedLink() {
+      blockedMessage = "";
+      recovery.warning = "";
+    },
+  });
 
-  const showGo = $derived(!going && goInteractionAvailable() && goState?.available);
-  const isMac = /Mac/.test(navigator.platform);
-  const goModifier = isMac ? "⌘" : "Ctrl+";
+  const savingAgain = $derived(draftActions.savingAgain);
 
-  function setCampaign(opened: Campaign) {
-    noteRequest += 1;
-    campaign = opened;
-    session = undefined;
+  function resetDocument() {
+    noteOpening.unmountEditor();
     goNavigation.clearReturn();
     readingDocument = undefined;
-    formatChoice = undefined;
-    importError = "";
-    saveError = "";
-    createError = "";
-    recoveryWarning = "";
+    noteOpening.clearFormatChoice();
+    recovery.clearSaveNotices();
+    draftActions.clearCreateError();
     noteError = "";
     blockedMessage = "";
-    railOpen = !compact;
+    layout?.resetRail();
   }
 
-  async function restore() {
-    const outcome = await restoreLastCampaign(workspace);
-
-    if (Result.isFailure(outcome)) {
-      folderError = errorMessage(outcome.error);
-    } else if (Option.isSome(outcome.value)) {
-      setCampaign(outcome.value.value);
-    }
-
-    opening = false;
+  function editorInteractionPending() {
+    return editor?.isCreating() || editor?.isComposing();
   }
 
-  async function checkForUpdate(source: "launch" | "menu") {
-    if (!appUpdate || closing) {
-      return;
-    }
+  const installTransitionBlocked = $derived(navigationBlocked || formatChoice || savingAgain);
 
-    if (updateStage === "downloading" && updateOffer) {
-      if (source === "menu") {
-        revealUpdate();
-      }
+  const updates = appUpdateControls({
+    getAppUpdate: () => appUpdate,
+    isClosing: () => closing,
+    revealInRail: () => layout?.revealRail() ?? false,
+    closeOverlay,
+    beginInstallation,
+    flushForInstallation,
+    finishInstallation: exit.finish,
+  });
 
-      return;
-    }
+  function beginInstallation() {
+    if (installTransitionBlocked || browser.selectingNote) return false;
 
-    const pending = (updateCheck ??= appUpdate.check());
-    const result = await pending;
+    if (retainedReturnText || editorInteractionPending()) return false;
 
-    if (updateCheck === pending) {
-      updateCheck = undefined;
-    }
+    exit.begin();
 
-    if (Result.isFailure(result)) {
-      if (source === "menu") {
-        showUpdateCheckStatus({
-          message: "Couldn’t check for updates. Check your connection and try again.",
-          action: "check",
-        });
-      }
-
-      return;
-    }
-
-    if (result.value.kind === "available") {
-      if (updateOffer?.id !== result.value.offer.id) {
-        updateOffer = result.value.offer;
-        updateStage = "available";
-        updateFeedback = undefined;
-      }
-
-      if (source === "menu") {
-        revealUpdate();
-      }
-    } else if (result.value.kind === "current") {
-      updateOpen = false;
-      updateOffer = undefined;
-
-      if (source === "menu") {
-        showUpdateCheckStatus({ message: `Prep Vibe ${result.value.version} is up to date.` });
-      }
-    }
+    return true;
   }
 
-  function showUpdateCheckStatus(feedback: UpdateFeedback) {
-    if (overlayVisible) {
-      closeRail();
-    }
-
-    checkFeedback = feedback;
-  }
-
-  function revealUpdate() {
-    checkFeedback = undefined;
-
-    if (campaign) {
-      railOpen = true;
-    } else {
-      updateOpen = true;
-    }
-  }
-
-  async function activateUpdate() {
-    if (!appUpdate || !updateOffer || closing || updateCheck) {
-      return;
-    }
-
-    checkFeedback = undefined;
-    updateOpen = true;
-
-    if (updateStage !== "available") {
-      return;
-    }
-
-    updateFeedback = undefined;
-    updateStage = "downloading";
-    const downloaded = await appUpdate.download(updateOffer.id);
-
-    if (Result.isSuccess(downloaded)) {
-      updateStage = "ready";
-    } else {
-      updateStage = "available";
-      updateFeedback =
-        downloaded.error.kind === "stale-offer"
-          ? {
-              message: "This update offer expired. Check for the current version.",
-              action: "check",
-            }
-          : {
-              message:
-                downloaded.error.kind === "verification-failed"
-                  ? "Couldn’t verify this update. Try downloading it again."
-                  : "Couldn’t download the update. Check your connection and try again.",
-              action: "download",
-            };
-    }
-  }
-
-  async function installAfterFlush(offer: UpdateOffer) {
-    if (!appUpdate || updateStage !== "ready" || offer.id !== updateOffer?.id || updateCheck) {
-      return;
-    }
-
-    if (
-      opening ||
-      closing ||
-      going ||
-      noteTransitions > 0 ||
-      formatChoice ||
-      savingAgain ||
-      review ||
-      closeBlocked ||
-      retainedReturnText ||
-      editor?.isCreating() ||
-      editor?.isComposing()
-    ) {
-      updateFeedback = { message: "Finish the current editor action, then try installing again." };
-
-      return;
-    }
-
-    closing = true;
-    exiting = true;
-    updateStage = "installing";
-    updateFeedback = undefined;
-
-    try {
-      if (!(await flushBeforeLeaving()) || review) {
-        updateOpen = false;
-
-        if (overlayVisible) {
-          closeRail();
-        }
-
-        return;
-      }
-
-      const installed = await appUpdate.install(offer.id);
-
-      if (Result.isSuccess(installed)) {
-        updateStage = "restarting";
-
-        return;
-      }
-
-      if (installed.error.kind === "stale-offer") {
-        updateStage = "available";
-        updateFeedback = {
-          message: "This update offer expired. Check for the current version.",
-          action: "check",
-        };
-
-        return;
-      }
-
-      const recoveryPath =
-        installed.error.kind === "previous-app-retained"
-          ? ` The previous app is at ${installed.error.path}.`
-          : "";
-
-      updateFeedback = {
-        message: `Couldn’t replace Prep Vibe.${recoveryPath} Download the DMG from Prep Vibe’s GitHub Releases to install it manually.`,
-      };
-    } finally {
-      if (updateStage !== "restarting") {
-        if (updateStage === "installing") {
-          updateStage = "ready";
-        }
-
-        exiting = false;
-        closing = false;
-      }
-    }
+  async function flushForInstallation() {
+    return (await flushBeforeLeaving()) && !review;
   }
 
   function appendEdit(step: EditStep, status: "pending" | "saved") {
@@ -433,30 +277,6 @@
     }
 
     goNavigation.recordEdit(step);
-  }
-
-  async function flushBeforeLeaving() {
-    if (editor?.isCreating()) {
-      blockedMessage = "Wait for the new note to finish.";
-
-      return false;
-    }
-
-    if (editor?.isComposing()) {
-      blockedMessage = "Finish composing text before leaving this note.";
-
-      return false;
-    }
-
-    const saved = await draft?.flush();
-
-    if (editor?.isComposing()) {
-      blockedMessage = "Finish composing text before leaving this note.";
-
-      return false;
-    }
-
-    return saved !== false && !editor?.isCreating();
   }
 
   function errorMessage(error: NavigationError) {
@@ -470,282 +290,24 @@
     }
   }
 
-  async function onCreateGeneralNote(plan: CreatePlan) {
-    if (!draft || !campaign || !snapshot || opening || closing || review || closeBlocked) {
-      return;
-    }
+  const activeDraft = $derived(session && { draft: session.draft, path: session.snapshot.path });
 
-    createError = "";
-    const result = await draft.createAndLink(plan);
-
-    if (Result.isFailure(result)) {
-      if (result.error.kind !== "conflict") {
-        createError = errorMessage(result.error);
-      }
-
-      return;
-    }
-
-    campaign = {
-      ...campaign,
-      notes: [...campaign.notes, { path: result.value.path, title: plan.title }],
-    };
-    blockedMessage = "";
-    recoveryWarning = "";
-
-    return { plan, context: { campaign, path: snapshot.path } };
-  }
-
-  function showDeferredConflict() {
-    if (!goNavigation.isReturning() && !editor?.isComposing()) {
-      recovery.revealDeferred();
-    }
-  }
-
-  function handleSaveStatus(status: DraftStatus) {
-    const error = recovery.trackSave(status);
-    saveError = error ? errorMessage(error) : "";
-
-    if (status.kind === "saved") {
-      recoveryWarning = status.recoveryWarning ?? "";
-    }
-
-    showDeferredConflict();
-  }
-
-  async function retrySave() {
-    if (!draft || savingAgain || closing || closeBlocked || going) {
-      return;
-    }
-
-    const currentDraft = draft;
-    const trigger = document.activeElement;
-    savingAgain = true;
-    await tick();
-    editor?.focus();
-
-    try {
-      await currentDraft.retry();
-      await tick();
-
-      if (
-        !review &&
-        !closeBlocked &&
-        draft === currentDraft &&
-        (document.activeElement === document.body || document.activeElement === trigger)
-      ) {
-        editor?.focus();
-      }
-    } finally {
-      savingAgain = false;
-    }
-  }
-
-  async function chooseConflict(choice: ConflictChoice) {
-    if (!campaign || closing || closeBlocked) {
-      return;
-    }
-
-    const currentCampaign = campaign;
-    const currentSession = session;
-
-    const accepted = await recovery.choose(
-      choice,
-      {
-        workspace,
-        handle: currentCampaign.workspace,
-        active: currentSession
-          ? { draft: currentSession.draft, path: currentSession.snapshot.path }
-          : undefined,
-      },
-      (resolution) => {
-        switch (resolution.kind) {
-          case "deleted":
-            if (campaign) {
-              campaign = {
-                ...campaign,
-                notes: campaign.notes.filter((note) => note.path !== resolution.path),
-              };
-            }
-
-            if (snapshot?.path === resolution.path) {
-              session = undefined;
-              readingDocument = undefined;
-            }
-
-            break;
-          case "kept-live":
-            readingDocument = undefined;
-            break;
-          case "open":
-            if (detectNoteFormat(resolution.snapshot.markdownLf) === "marked-pfm") {
-              mountSnapshot(resolution.snapshot, "pfm");
-            } else {
-              session = undefined;
-              readingDocument = undefined;
-              importError = "";
-              formatChoice = resolution.snapshot;
-            }
-
-            break;
-        }
-
-        recoveryWarning = resolution.warning;
-        blockedMessage = "";
-      },
-    );
-
-    if (accepted) {
-      await tick();
-
-      if (formatChoice) {
-        formatHeading?.focus();
-      } else if (!snapshot) {
-        documentPane.focus();
-      } else {
-        editor?.focus();
-      }
+  function focusAfterConflict() {
+    if (formatChoice) {
+      documentPane.focusFormat();
+    } else if (!snapshot) {
+      documentPane.focus();
+    } else {
+      editor?.focus();
     }
   }
 
   function keepEditing() {
-    closeBlocked = false;
+    exit.keepEditing();
 
     if (!review) {
       void tick().then(() => editor?.focus());
       void draft?.flush();
-    }
-  }
-
-  async function closeApp(discard = false) {
-    if (opening || closing || choosing || going || !requestExit || (closeBlocked && !discard)) {
-      return;
-    }
-
-    if (retainedReturnText) {
-      blockedMessage = "Copy or dismiss the retained typing before closing.";
-
-      return;
-    }
-
-    if (editor?.isCreating()) {
-      blockedMessage = "Wait for the new note to finish.";
-
-      return;
-    }
-
-    if (!discard && editor?.isComposing()) {
-      blockedMessage = "Finish composing text before closing this note.";
-
-      return;
-    }
-
-    closing = true;
-    exiting = true;
-    noteRequest += 1;
-
-    try {
-      if (discard && campaign && snapshot) {
-        await requestExit({ workspace: campaign.workspace, path: snapshot.path });
-      } else if (discard || (await draft?.recoverBeforeClose()) !== "keep-open") {
-        await requestExit();
-      } else {
-        closeBlocked = true;
-      }
-    } finally {
-      exiting = false;
-      closing = false;
-    }
-  }
-
-  async function openFolder() {
-    if (opening || closing || review || closeBlocked || going) {
-      return;
-    }
-
-    const focused = document.activeElement;
-    opening = true;
-    noteRequest += 1;
-
-    if (!(await flushBeforeLeaving())) {
-      opening = false;
-
-      if (overlayVisible) {
-        closeRail();
-      }
-
-      return;
-    }
-
-    changingCampaign = true;
-    const outcome = await chooseCampaign(workspace);
-    changingCampaign = false;
-    opening = false;
-
-    if (Result.isFailure(outcome)) {
-      folderError = errorMessage(outcome.error);
-
-      if (overlayVisible) {
-        closeRail();
-
-        return;
-      }
-    } else if (Option.isSome(outcome.value)) {
-      folderError = "";
-      setCampaign(outcome.value.value);
-      await tick();
-      documentPane.focus();
-
-      return;
-    }
-
-    await tick();
-
-    if (focused instanceof HTMLElement && focused.isConnected) {
-      focused.focus({ preventScroll: true });
-    }
-  }
-
-  function mountSnapshot(opened: Snapshot, format: NoteFormat) {
-    if (!campaign) {
-      return false;
-    }
-
-    const prepared = prepareNote(opened, format);
-
-    if (Result.isFailure(prepared)) {
-      importError = prepared.error;
-
-      return false;
-    }
-
-    session = {
-      snapshot: prepared.value.snapshot,
-      draft: new NoteDraft(
-        workspace,
-        campaign.workspace,
-        opened.path,
-        opened.revision,
-        handleSaveStatus,
-        prepared.value.preparation,
-      ),
-      importNotices: prepared.value.notices,
-    };
-    readingDocument = undefined;
-    formatChoice = undefined;
-    importError = "";
-    recoveryWarning = "";
-    createError = "";
-
-    return true;
-  }
-
-  function openSnapshot(opened: Snapshot) {
-    if (detectNoteFormat(opened.markdownLf) === "marked-pfm") {
-      mountSnapshot(opened, "pfm");
-    } else {
-      formatChoice = opened;
-      importError = "";
     }
   }
 
@@ -768,455 +330,133 @@
   }
 
   async function chooseFormat(format: NoteFormat) {
-    if (!formatChoice || opening || closing) {
+    if (!formatChoice || !canChooseFormat) {
       return;
     }
 
-    noteRequest += 1;
+    browser.invalidateSelection();
 
-    if (mountSnapshot(formatChoice, format)) {
+    if (noteOpening.chooseFormat(format)) {
       await tick();
       editor?.focus();
     }
   }
 
-  async function openNote(path: NotePath) {
-    if (!campaign || opening || closing || review || closeBlocked || going) {
-      return;
-    }
+  function focusSelectedNote(wasOverlay: boolean, succeeded: boolean) {
+    if (wasOverlay) layout?.hideRail();
 
-    noteTransitions += 1;
+    if (formatChoice) return tick().then(() => documentPane.focusFormat());
 
-    try {
-      const request = ++noteRequest;
-      const currentCampaign = campaign;
-      const wasOverlay = overlayVisible;
+    if (!wasOverlay) return;
 
-      if (path === snapshot?.path) {
-        noteError = "";
-        formatChoice = undefined;
-        importError = "";
-        railOpen = wasOverlay ? false : railOpen;
-        await tick();
-        editor?.focus();
-
-        return;
-      }
-
-      const outcome = await selectNote(workspace, currentCampaign, path);
-
-      if (request !== noteRequest || closing) {
-        return;
-      }
-
-      if (Result.isFailure(outcome)) {
-        noteError = errorMessage(outcome.error);
-      } else {
-        const saved = await flushBeforeLeaving();
-
-        if (request !== noteRequest || closing) {
-          return;
-        }
-
-        if (saved) {
-          goNavigation.clearReturn();
-          noteError = "";
-          blockedMessage = "";
-          const opened = outcome.value;
-
-          if (opened.kind === "needs-review") {
-            formatChoice = undefined;
-            recovery.openRecovered(opened.conflict);
-          } else {
-            openSnapshot(opened.snapshot);
-          }
-        }
-      }
-
-      if (wasOverlay) {
-        railOpen = false;
-      }
-
-      if (formatChoice) {
-        await tick();
-        formatHeading?.focus();
-      } else if (wasOverlay) {
-        await tick();
-
-        if (Result.isSuccess(outcome)) {
-          editor?.focus();
-        } else {
-          documentPane.focus({ preventScroll: true });
-        }
-      }
-    } finally {
-      noteTransitions -= 1;
-    }
+    return tick().then(() => {
+      if (succeeded) editor?.focus();
+      else documentPane.focus({ preventScroll: true });
+    });
   }
 
-  function handleGoKey(event: KeyboardEvent) {
-    if (subscribeToGo || !editor?.goState()) {
-      return;
-    }
+  function showSelectedDraft(opened: DraftOpen) {
+    goNavigation.clearReturn();
+    noteError = "";
+    blockedMessage = "";
 
-    const command = keyboardGoCommand(event, isMac);
-
-    if (!command) {
-      return;
-    }
-
-    if (!event.repeat) {
-      void goNavigation.run(command);
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-  }
-
-  function railHasFocus() {
-    return document.getElementById(railId)?.contains(document.activeElement);
-  }
-
-  function closeRail() {
-    railOpen = false;
-
-    if (compact) {
-      railToggle?.focus();
-    } else if (railHasFocus()) {
-      documentPane.focus({ preventScroll: true });
-    }
-  }
-
-  function toggleRail() {
-    if (!campaign) {
-      return;
-    }
-
-    if (railOpen) {
-      closeRail();
+    if (opened.kind === "needs-review") {
+      noteOpening.hideFormatChoice();
+      recovery.openRecovered(opened.conflict);
     } else {
-      railOpen = true;
-
-      if (compact) {
-        railToggle?.focus({ preventScroll: true });
-      }
+      noteOpening.open(opened.snapshot);
     }
   }
 
-  function handleEscape(event: KeyboardEvent) {
-    if (event.key === "Escape" && overlayVisible) {
-      closeRail();
+  async function reselectNote(wasOverlay: boolean) {
+    noteError = "";
+    noteOpening.clearFormatChoice();
+
+    if (wasOverlay) layout?.hideRail();
+    await tick();
+    editor?.focus();
+  }
+
+  function focusDocument(options?: FocusOptions) {
+    documentPane.focus(options);
+  }
+
+  function closeOverlay() {
+    return layout?.closeOverlay() ?? false;
+  }
+
+  function showBlockedEdit() {
+    blockedMessage = "This edit would change hidden metadata. Edit that text in the Markdown file.";
+  }
+
+  function canEdit(opened: EditingSession) {
+    return opened === session && !browser.choosingFolder && !closing && !review && !closeBlocked;
+  }
+
+  function dismissRetainedText() {
+    goNavigation.dismissRetainedText();
+    blockedMessage = "";
+  }
+
+  function applyEditorMenuAction(action: EditorMenuAction) {
+    if (editorMenuAvailable) {
+      goNavigation.interruptReturn();
+      editor?.runMenuAction(action);
     }
   }
 
   onMount(() => {
-    const adjust = () => {
-      const railHadFocus = railHasFocus();
-      compact = viewport.matches;
-      railOpen = !compact;
+    window.addEventListener("keydown", go.handleKey, true);
 
-      if (compact && railHadFocus) {
-        void tick().then(() => railToggle?.focus());
-      }
-    };
-
-    viewport.addEventListener("change", adjust);
-    window.addEventListener("keydown", handleGoKey, true);
-    const goSubscription = subscribeToGo?.((command) => void goNavigation.run(command));
-    const openSubscription = subscribeToOpenFolder?.(openFolder);
-    const railSubscription = subscribeToToggleRail?.(toggleRail);
-    const closeSubscription = subscribeToClose?.(() => void closeApp());
-    const updateSubscription = subscribeToCheckUpdate?.(() => void checkForUpdate("menu"));
-
-    const editorMenuSubscription = subscribeToEditorMenu?.((action) => {
-      if (
-        !closing &&
-        !readingDocument &&
-        !formatChoice &&
-        !overlayVisible &&
-        !review &&
-        !closeBlocked
-      ) {
-        goNavigation.interruptReturn();
-        editor?.runMenuAction(action);
-      }
+    const unsubscribeMenu = subscribeToWritingMenu(menu, {
+      go: (command) => void goNavigation.run(command),
+      openFolder: () => void browser.openFolder(),
+      toggleRail: () => layout?.toggleRail(),
+      close: () => void exit.closeApp(),
+      checkUpdate: () => void updates.check("menu"),
+      edit: applyEditorMenuAction,
     });
 
-    void restore().then(() => checkForUpdate("launch"));
+    void browser.restore().then(() => updates.check("launch"));
 
     return () => {
-      viewport.removeEventListener("change", adjust);
-      window.removeEventListener("keydown", handleGoKey, true);
-      void goSubscription?.then((unsubscribe) => unsubscribe());
-      void openSubscription?.then((unsubscribe) => unsubscribe());
-      void railSubscription?.then((unsubscribe) => unsubscribe());
-      void closeSubscription?.then((unsubscribe) => unsubscribe());
-      void updateSubscription?.then((unsubscribe) => unsubscribe());
-      void editorMenuSubscription?.then((unsubscribe) => unsubscribe());
+      window.removeEventListener("keydown", go.handleKey, true);
+      unsubscribeMenu();
     };
   });
 </script>
 
-<svelte:window onkeydown={handleEscape} />
-
-<div
-  class="window"
-  class:with-campaign={campaign}
-  class:with-wide-rail={campaign && !compact && railOpen}
+<WritingLayout
+  bind:this={layout}
+  {campaign}
+  selectedPath={review?.conflict.path ?? formatChoice?.path ?? snapshot?.path}
+  onSelect={browser.openNote}
+  {updates}
+  {focusDocument}
 >
-  {#if campaign}
-    <header>
-      <button
-        class="rail-toggle"
-        type="button"
-        aria-label="Notes rail"
-        aria-controls={railId}
-        aria-expanded={overlayVisible}
-        bind:this={railToggle}
-        onclick={toggleRail}
-      >
-        <span class="rail-icon" aria-hidden="true"></span>
-        Notes
-      </button>
-    </header>
-    <div id={railId} class="rail" class:overlay={overlayVisible} hidden={!railOpen}>
-      <NotesRail
-        hidden={!railOpen}
-        notes={campaign.notes}
-        current={review?.conflict.path ?? formatChoice?.path ?? snapshot?.path}
-        onSelect={openNote}
-      />
-      {#if updateOffer}
-        <UpdateControls
-          inRail
-          offer={updateOffer}
-          stage={updateStage}
-          feedback={updateFeedback}
-          open={updateOpen}
-          activate={activateUpdate}
-          check={() => void checkForUpdate("menu")}
-          install={() => updateOffer && void installAfterFlush(updateOffer)}
-          dismiss={() => (updateOpen = false)}
-        />
-      {/if}
-    </div>
-    {#if overlayVisible}
-      <button
-        class="scrim"
-        type="button"
-        aria-label="Close notes rail"
-        tabindex="-1"
-        onclick={closeRail}
-      ></button>
-    {/if}
-  {/if}
-  <div class="reading-pane" inert={overlayVisible}>
-    {#if checkFeedback}
-      <div class="update-status">
-        <UpdateControls
-          open
-          stage="available"
-          feedback={checkFeedback}
-          activate={activateUpdate}
-          check={() => void checkForUpdate("menu")}
-          install={() => undefined}
-          dismiss={() => (checkFeedback = undefined)}
-        />
-      </div>
-    {/if}
-    {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText)}
-      <div class="notices">
-        {#if folderError}
-          <div class="notice">
-            <p role="alert">{folderError}</p>
-            <button type="button" aria-disabled={opening} onclick={openFolder}
-              >Choose Folder…</button
-            >
-          </div>
-        {/if}
-        {#if noteError}
-          <p class="notice" role="alert">{noteError}</p>
-        {/if}
-        {#if retainedReturnText}
-          <div class="notice">
-            <label>
-              Copy the typing from Return
-              <textarea readonly value={retainedReturnText}></textarea>
-            </label>
-            <button
-              type="button"
-              onclick={() => {
-                goNavigation.dismissRetainedText();
-                blockedMessage = "";
-              }}>Dismiss</button
-            >
-          </div>
-        {/if}
-        {#if blockedMessage}
-          <p class="notice" role="status">{blockedMessage}</p>
-        {/if}
-      </div>
-    {/if}
-    <main
-      bind:this={documentPane}
-      tabindex="-1"
-      aria-label="Campaign document"
-      onbeforeinputcapture={goNavigation.bufferReturnInput}
-      onkeydowncapture={goNavigation.handleReturnKey}
-      oncompositionstartcapture={goNavigation.interruptReturn}
-      onpointerdowncapture={goNavigation.interruptReturn}
-      onpastecapture={goNavigation.interruptReturn}
-      oncutcapture={goNavigation.interruptReturn}
-    >
-      {#if !campaign}
-        <div class="start">
-          <h1>Prep Vibe</h1>
-          {#if folderError}
-            <p role="alert">{folderError}</p>
-          {/if}
-          {#if opening}
-            <p role="status">Opening campaign…</p>
-          {/if}
-          <button class="primary" type="button" aria-disabled={opening} onclick={openFolder}>
-            {folderError ? "Choose Folder…" : "Open Campaign Folder…"}
-          </button>
-          {#if updateOffer && updateOpen}
-            <UpdateControls
-              offer={updateOffer}
-              stage={updateStage}
-              feedback={updateFeedback}
-              open={updateOpen}
-              activate={activateUpdate}
-              check={() => void checkForUpdate("menu")}
-              install={() => updateOffer && void installAfterFlush(updateOffer)}
-              dismiss={() => (updateOpen = false)}
-            />
-          {/if}
-        </div>
-      {:else}
-        {#if formatChoice}
-          <section class="document" aria-labelledby={`${id}-note-format`}>
-            <h1 id={`${id}-note-format`} bind:this={formatHeading} tabindex="-1">
-              Choose note format
-            </h1>
-            <p>{campaign.notes.find((note) => note.path === formatChoice?.path)?.title}</p>
-            {#if importError}
-              <p role="alert">{importError}</p>
-            {/if}
-            <button type="button" disabled={opening || closing} onclick={() => chooseFormat("pfm")}>
-              Open as PFM
-            </button>
-            <button
-              type="button"
-              disabled={opening || closing}
-              onclick={() => chooseFormat("obsidian")}
-            >
-              Import Obsidian Markdown
-            </button>
-          </section>
-        {/if}
-        {#each editorSessions as opened (opened)}
-          {@const active = opened === session}
-          {@const context = { campaign, path: opened.snapshot.path }}
-          {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}
-          <div
-            class="editor-session"
-            class:parked={!active}
-            inert={!active}
-            hidden={active && !!formatChoice}
-          >
-            <div class="note-actions">
-              <button type="button" onclick={toggleReading}
-                >{readingDocument ? "Edit" : "Read"}</button
-              >
-            </div>
-            {#if opened.importNotices.length}
-              <details class="document import-notices">
-                <summary>Import notes</summary>
-                <ul>
-                  {#each opened.importNotices as notice}
-                    <li>{notice}</li>
-                  {/each}
-                </ul>
-              </details>
-            {/if}
-            <div class="note-body">
-              <div class="note-content" inert={active && !!readingDocument}>
-                <NoteEditor
-                  bind:this={
-                    () => editors.get(opened),
-                    (instance) => {
-                      if (instance) {
-                        editors.set(opened, instance);
-                      } else {
-                        editors.delete(opened);
-                      }
-                    }
-                  }
-                  snapshot={opened.snapshot}
-                  {context}
-                  {title}
-                  onEdit={appendEdit}
-                  onCreate={onCreateGeneralNote}
-                  onBlockedEdit={() => {
-                    blockedMessage =
-                      "This edit would change hidden metadata. Edit that text in the Markdown file.";
-                  }}
-                  onCompositionSettled={showDeferredConflict}
-                  onGoState={(state) => {
-                    if (opened === session) {
-                      goState = state;
-                    }
-                  }}
-                  canEdit={() =>
-                    opened === session && !changingCampaign && !exiting && !review && !closeBlocked}
-                />
-              </div>
-              {#if active && readingDocument && noteContext}
-                <div class="note-preview">
-                  <NoteReader {workspace} {context} document={readingDocument} />
-                </div>
-              {/if}
-            </div>
-          </div>
-        {/each}
-        {#if !session && !formatChoice}
-          <div class="document">
-            <p class="empty">
-              {campaign.notes.length === 0 ? "No notes in this folder" : "Choose a note to edit."}
-            </p>
-          </div>
-        {/if}
-      {/if}
-    </main>
-    {#if recoveryWarning}
-      <div class="notices save-notice">
-        <p class="notice" role="status">{recoveryWarning}</p>
-      </div>
-    {/if}
-    {#if createError}
-      <div class="notices save-notice">
-        <p class="notice" role="alert">{createError}</p>
-      </div>
-    {/if}
-    {#if saveError}
-      <div class="notices save-notice">
-        <div class="notice">
-          <p role="alert"><strong>Couldn’t save changes.</strong> {saveError}</p>
-          <button type="button" aria-disabled={savingAgain || closing} onclick={retrySave}
-            >Retry</button
-          >
-        </div>
-      </div>
-    {/if}
-    {#if showGo && (goState?.target || goView.canReturn)}
-      <footer aria-label="Go shortcuts">
-        {#if goState?.target}<span><kbd>{goModifier}↵</kbd> Follow</span>{/if}
-        {#if goView.canReturn}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
-      </footer>
-    {/if}
-  </div>
-</div>
+  <WritingDocument
+    bind:this={documentPane}
+    {workspace}
+    {browser}
+    {updates}
+    {noteOpening}
+    {draftActions}
+    {go}
+    {readingDocument}
+    {noteError}
+    {blockedMessage}
+    recoveryWarning={recovery.warning}
+    saveError={recovery.saveError}
+    {closing}
+    onEdit={appendEdit}
+    onBlockedEdit={showBlockedEdit}
+    onCompositionSettled={showDeferredConflict}
+    {canEdit}
+    onChooseFormat={chooseFormat}
+    onToggleReading={toggleReading}
+    onDismissRetainedText={dismissRetainedText}
+  />
+</WritingLayout>
 
 <DraftDialogs
   conflict={review?.conflict}
@@ -1224,294 +464,7 @@
   {choiceError}
   {choosing}
   {closeBlocked}
-  onChoose={chooseConflict}
+  onChoose={recovery.chooseConflict}
   onKeepEditing={keepEditing}
-  onDiscard={() => closeApp(true)}
+  onDiscard={() => exit.closeApp(true)}
 />
-
-<style>
-  .window {
-    background: var(--canvas);
-    display: grid;
-    grid-template-areas: "document";
-    grid-template-rows: minmax(0, 1fr);
-    height: 100dvh;
-    isolation: isolate;
-    position: relative;
-  }
-
-  .with-wide-rail {
-    grid-template-areas: "rail document";
-    grid-template-columns: var(--rail-width) minmax(0, 1fr);
-  }
-
-  header {
-    display: none;
-  }
-
-  button {
-    border: 1px solid var(--divider);
-    border-radius: var(--control-radius);
-    background: transparent;
-    color: var(--ink);
-    cursor: pointer;
-    font: inherit;
-    padding: 6px 11px;
-  }
-
-  button:hover {
-    background: var(--hover);
-  }
-
-  button[aria-disabled="true"] {
-    cursor: progress;
-  }
-
-  .rail-icon {
-    border: 1px solid currentColor;
-    border-radius: 2px;
-    display: inline-block;
-    height: 11px;
-    position: relative;
-    width: 14px;
-  }
-
-  .rail-icon::before {
-    border-inline-end: 1px solid currentColor;
-    content: "";
-    inset: 0 auto 0 4px;
-    position: absolute;
-  }
-
-  .rail {
-    background: var(--rail);
-    border-inline-end: 1px solid var(--divider);
-    display: grid;
-    grid-area: rail;
-    grid-template-rows: minmax(0, 1fr) auto;
-    min-height: 0;
-    width: var(--rail-width);
-  }
-
-  .update-status {
-    position: absolute;
-    inset: auto var(--footer-inset) 40px auto;
-    z-index: 1;
-  }
-
-  .reading-pane {
-    display: flex;
-    flex-direction: column;
-    grid-area: document;
-    min-height: 0;
-    min-width: 0;
-    position: relative;
-  }
-
-  main {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    scrollbar-width: thin;
-  }
-
-  main:focus {
-    outline: none;
-  }
-
-  .start {
-    align-content: center;
-    justify-items: center;
-    display: grid;
-    min-height: 100%;
-    padding: 24px;
-    text-align: center;
-  }
-
-  .start h1 {
-    margin: 0 0 20px;
-  }
-
-  .start p {
-    color: var(--secondary);
-    max-width: 46ch;
-    margin: 0 0 16px;
-  }
-
-  .primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--primary-ink);
-  }
-
-  .primary:hover {
-    background: var(--focus);
-  }
-
-  .document,
-  .notices {
-    margin-inline: auto;
-    max-width: calc(620px + 2 * var(--editor-gutter));
-    padding-inline: var(--editor-gutter);
-    width: 100%;
-  }
-
-  .document {
-    padding-block: var(--editor-top) 48px;
-  }
-
-  .notices {
-    display: grid;
-    gap: 8px;
-    padding-block-start: 12px;
-  }
-
-  h1 {
-    font: 500 var(--title-size)/1.17 var(--title-family);
-    letter-spacing: -0.032em;
-  }
-
-  .editor-session {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-  }
-
-  .editor-session.parked {
-    inset: 0;
-    position: absolute;
-    visibility: hidden;
-  }
-
-  footer {
-    bottom: 10px;
-    color: var(--secondary);
-    display: flex;
-    flex-wrap: wrap;
-    font-size: 11px;
-    gap: 12px;
-    justify-content: flex-end;
-    pointer-events: none;
-    position: absolute;
-    right: 24px;
-  }
-
-  footer span {
-    background: var(--canvas);
-    pointer-events: auto;
-    white-space: nowrap;
-  }
-
-  footer span:hover,
-  kbd {
-    color: var(--ink);
-  }
-
-  kbd {
-    font: inherit;
-    font-weight: 600;
-  }
-
-  .editor-session[hidden] {
-    display: none;
-  }
-
-  .note-actions {
-    align-self: end;
-    padding: 8px var(--editor-gutter) 0;
-  }
-
-  .note-body {
-    flex: 1;
-    min-height: 0;
-    position: relative;
-  }
-
-  .note-content {
-    height: 100%;
-  }
-
-  .note-content[inert] {
-    visibility: hidden;
-  }
-
-  .note-preview {
-    inset: 0;
-    overflow: auto;
-    position: absolute;
-  }
-
-  .import-notices {
-    padding-block: 12px;
-  }
-
-  .save-notice {
-    padding-block: 0 12px;
-  }
-
-  .save-notice:last-of-type {
-    padding-block-end: 32px;
-  }
-
-  .empty {
-    color: var(--secondary);
-    margin-top: 0;
-  }
-
-  .notice {
-    background: var(--elevated);
-    border-radius: var(--control-radius);
-    color: var(--danger);
-    margin: 0;
-    padding: 12px;
-  }
-
-  .notice > p {
-    margin: 0 0 8px;
-  }
-
-  @media (width < 840px) {
-    .with-campaign {
-      grid-template-areas: "toolbar" "document";
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: 45px minmax(0, 1fr);
-    }
-
-    header {
-      align-items: center;
-      border-bottom: 1px solid var(--divider);
-      display: flex;
-      grid-area: toolbar;
-      padding-inline: var(--footer-inset);
-      position: relative;
-      z-index: 3;
-    }
-
-    .rail-toggle {
-      align-items: center;
-      display: inline-flex;
-      gap: 6px;
-    }
-
-    .rail.overlay {
-      box-shadow: 12px 0 32px rgb(0 0 0 / 30%);
-      inset: 45px auto 0 0;
-      position: absolute;
-      z-index: 2;
-    }
-
-    .scrim {
-      background: rgb(0 0 0 / 24%);
-      border: 0;
-      border-radius: 0;
-      inset: 45px 0 0;
-      position: absolute;
-      z-index: 1;
-    }
-
-    .scrim:hover {
-      background: rgb(0 0 0 / 24%);
-    }
-  }
-</style>

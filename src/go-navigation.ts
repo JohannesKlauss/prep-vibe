@@ -16,7 +16,7 @@ import {
   type ReturnPoint,
 } from "./go-command";
 
-type GoEditor = {
+export type GoEditor = {
   captureReturnPoint(): CapturedReturnPoint | undefined;
   restoreReturnPoint(point: ReturnPoint): Result.ResultAsync<void, NavigationError> | undefined;
   focusReturnPoint(point: ReturnPoint): boolean;
@@ -51,19 +51,16 @@ export type GoView<Session> = {
 
 type Outcome = Result.Result<void, NavigationError>;
 
-type GoEvent<Session> =
-  | { kind: "started" }
-  | { kind: "changed"; view: GoView<Session> }
-  | { kind: "outcome"; outcome: Outcome }
-  | { kind: "return-settled"; typingStayed: boolean };
-
 type GoHost<Session> = {
   current(): GoLocation<Session> | undefined;
   findEditor(session: Session): GoEditor | undefined;
   flushBeforeLeaving(): Promise<boolean>;
   showLinkedSnapshot(snapshot: Snapshot): Promise<void>;
   showSession(session: Session, recoveryWarning: string): void;
-  report(event: GoEvent<Session>): void;
+  onStart(): void;
+  onViewChange(view: GoView<Session>): void;
+  onOutcome(outcome: Outcome): void;
+  onReturnSettled(typingStayed: boolean): void;
 };
 
 function isModifierKey(key: string) {
@@ -165,7 +162,7 @@ export class GoNavigation<Session extends object> {
   }
 
   private publish() {
-    this.host.report({ kind: "changed", view: this.view() });
+    this.host.onViewChange(this.view());
   }
 
   clearReturn() {
@@ -204,7 +201,7 @@ export class GoNavigation<Session extends object> {
       }
     }
 
-    this.host.report({ kind: "return-settled", typingStayed });
+    this.host.onReturnSettled(typingStayed);
   }
 
   interruptReturn = () => {
@@ -389,16 +386,16 @@ export class GoNavigation<Session extends object> {
 
     this.running = true;
     this.publish();
-    this.host.report({ kind: "started" });
+    this.host.onStart();
 
     try {
       const outcome = await go();
 
       if (outcome) {
-        this.host.report({ kind: "outcome", outcome });
+        this.host.onOutcome(outcome);
       }
     } catch {
-      this.host.report({ kind: "outcome", outcome: failedCommand(command) });
+      this.host.onOutcome(failedCommand(command));
     } finally {
       this.following = undefined;
       this.running = false;

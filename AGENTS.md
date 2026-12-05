@@ -15,3 +15,7 @@ Domain documentation uses a single-context layout: root `GLOSSARY.md` and `docs/
 ## Code Health
 
 Use the CodeScene CodeHealth MCP server for Code Health reviews. Use `code_health_review` for individual files and `analyze_change_set` to check a branch for regressions against its base. Pass paths from the current worktree.
+
+Before committing, `pnpm check:svelte-health` checks staged Svelte components with rsvelte and CodeScene. CodeScene does not analyze `.svelte` directly: the command reviews temporary JavaScript/TypeScript views containing only one script block, with positions preserved. Reported paths and lines refer to the original component; findings without a line apply to the script as a whole. Stage fixes before rerunning the check.
+
+The same check limits each component to 500 physical lines and seven `$state` or `$state.raw` calls in its instance script. Split responsibilities by ownership and keep state behind cohesive, substitutable interfaces.
