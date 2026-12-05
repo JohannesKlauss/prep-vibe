@@ -6,29 +6,10 @@ use super::super::{
     NotePath, WorkspaceError,
     draft::{RangeEdit, Source, range_text},
 };
-use super::NoteType;
-
-#[derive(Deserialize)]
-#[serde(transparent)]
-pub(super) struct NoteTitle(String);
-
-impl NoteTitle {
-    pub(super) fn matches_target(&self, target: &NotePath, directory: &str) -> bool {
-        query_title(&self.0) == Some(self.0.as_str())
-            && target.0 == format!("{directory}/{}.md", self.0)
-    }
-
-    pub(super) fn matches_preamble(&self, note_type: NoteType, markdown: &str) -> bool {
-        let heading = escape_pfm(&self.0).replace('#', "\\#");
-        let heading = format!("<!-- prep-vibe: pfm-v1 -->\n\n# {heading}\n\n");
-        let preamble = if note_type == NoteType::General {
-            heading
-        } else {
-            format!("---\ntype: {}\n---\n{heading}", note_type.slug())
-        };
-        markdown.starts_with(&preamble) && !markdown.contains('\r')
-    }
-}
+use super::{
+    NoteType,
+    title::{NoteTitle, escape_pfm, query_title},
+};
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -60,13 +41,9 @@ impl CreatePlan {
         if title != self.title.0 || self.target == *source {
             return Err(invalid());
         }
-        if !self.title.matches_target(&self.target, directory)
-            || !self
-                .title
-                .matches_preamble(self.note_type, &self.initial_markdown_lf)
-        {
-            return Err(invalid());
-        }
+        self.title.validate_target(&self.target, directory)?;
+        self.title
+            .validate_starter(self.note_type, &self.initial_markdown_lf)?;
 
         let destination = relative_destination(source, &self.target);
         if destination != self.destination.0 || !self.matches_link() {
@@ -79,15 +56,6 @@ impl CreatePlan {
         let link = format!("[{}](<{}>)", escape_pfm(&self.title.0), self.destination.0);
         self.link_edit.insert_lf == link && self.link_edit.line_endings.is_empty()
     }
-}
-
-fn query_title(query: &str) -> Option<&str> {
-    let title = query.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    let valid_title = !title.is_empty() && !title.starts_with('.');
-    let invalid_char = query
-        .chars()
-        .any(|c| matches!(c, '/' | '\\') || c.is_control());
-    (valid_title && !invalid_char).then_some(title)
 }
 
 fn relative_destination(source: &NotePath, target: &NotePath) -> String {
@@ -118,24 +86,4 @@ fn encode_segment(destination: &mut String, segment: &str) {
             write!(destination, "%{byte:02X}").expect("writing to a string cannot fail");
         }
     }
-}
-
-fn escape_pfm(text: &str) -> String {
-    let mut escaped = String::new();
-    for (offset, c) in text.char_indices() {
-        let entity = c == '&' && {
-            let tail = &text[offset + 1..];
-            tail.strip_prefix('#')
-                .unwrap_or(tail)
-                .split_once(';')
-                .is_some_and(|(name, _)| {
-                    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                })
-        };
-        if entity || "\\_`*~$[]{}<>^|:".contains(c) {
-            escaped.push('\\');
-        }
-        escaped.push(c);
-    }
-    escaped
 }

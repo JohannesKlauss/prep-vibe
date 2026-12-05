@@ -20,7 +20,12 @@ import NoteTypePopover from "./NoteTypePopover.svelte";
 import { noteContext } from "./editor-pfm-state";
 import type { ActiveQuery } from "./general-note";
 import type { NoteType } from "./note-properties";
-import { presentNoteTypes, stepNoteType, type TypePickerPresentation } from "./typed-note";
+import {
+  noteTypeOptionId,
+  presentNoteTypes,
+  stepNoteType,
+  type TypePickerPresentation,
+} from "./typed-note";
 
 type Picker = {
   query: ActiveQuery;
@@ -322,7 +327,7 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
       return {
         "aria-controls": listId,
         "aria-autocomplete": "list",
-        "aria-activedescendant": `${listId}-${current.selected.type}`,
+        "aria-activedescendant": noteTypeOptionId(listId, current.selected.type),
       };
     }),
     ViewPlugin.define((view) => {

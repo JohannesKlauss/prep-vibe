@@ -1,21 +1,23 @@
 <script lang="ts">
   import type { NoteType } from "./note-properties";
-  import type { NoteTypeOption } from "./typed-note";
+  import { noteTypeOptionId, type NoteTypeOption } from "./typed-note";
 
   type Props = {
     listId: string;
     options: readonly NoteTypeOption[];
     selected: NoteType;
     disabled?: boolean;
-    onSelect: (type: NoteType) => void;
+    onHover?: (type: NoteType) => void;
     onChoose: (type: NoteType) => void;
   };
 
-  let { listId, options, selected, disabled = false, onSelect, onChoose }: Props = $props();
+  let { listId, options, selected, disabled = false, onHover, onChoose }: Props = $props();
   let list = $state<HTMLDivElement>();
 
   $effect(() => {
-    const active = list?.querySelector<HTMLButtonElement>(`[id="${listId}-${selected}"]`);
+    const active = list?.querySelector<HTMLButtonElement>(
+      `[id="${noteTypeOptionId(listId, selected)}"]`,
+    );
 
     if (!active || !list) return;
 
@@ -29,7 +31,7 @@
 
 <div id={listId} class="types" role="listbox" aria-label="Note type" bind:this={list}>
   {#each options as option (option.type)}
-    {@const id = `${listId}-${option.type}`}
+    {@const id = noteTypeOptionId(listId, option.type)}
     <button
       {id}
       type="button"
@@ -40,7 +42,7 @@
       {disabled}
       aria-labelledby={`${id}-label`}
       aria-describedby={`${id}-summary`}
-      onpointermove={() => onSelect(option.type)}
+      onpointermove={() => onHover?.(option.type)}
       onmousedown={(event) => event.preventDefault()}
       onclick={() => onChoose(option.type)}
     >

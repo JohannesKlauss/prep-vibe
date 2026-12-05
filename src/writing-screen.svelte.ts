@@ -421,6 +421,17 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
+  function captureNewNoteFocus() {
+    if (editor?.hasFocus()) return editor.focus;
+
+    const focused = document.activeElement;
+
+    const trigger =
+      focused instanceof HTMLElement && focused !== document.body ? focused : documentPane;
+
+    return () => trigger.focus({ preventScroll: true });
+  }
+
   function showNewNote() {
     if (
       !campaign ||
@@ -445,14 +456,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
 
     noteRequest += 1;
-    const focused = document.activeElement;
-
-    const trigger =
-      focused instanceof HTMLElement && focused !== document.body ? focused : documentPane;
-
-    restoreNewNoteFocus = editor?.hasFocus()
-      ? editor.focus
-      : () => trigger.focus({ preventScroll: true });
+    restoreNewNoteFocus = captureNewNoteFocus();
     newNoteOpen = true;
   }
 

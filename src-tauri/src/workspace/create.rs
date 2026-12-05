@@ -18,10 +18,12 @@ use super::{
 mod directories;
 mod journal;
 mod plan;
+mod title;
 
 pub(super) use directories::{CreateDirectories, NoteType, create_directories};
 use journal::Journal;
-use plan::{CreatePlan, NoteTitle};
+use plan::CreatePlan;
+use title::NoteTitle;
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -105,12 +107,12 @@ pub(super) fn create_note_with_sync(
         .as_mut()
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    if operation_id.0.get_version() != Some(Version::Random)
-        || !title.matches_target(&target, &active.create_directories[&note_type])
-        || !title.matches_preamble(note_type, &initial_markdown_lf)
-    {
+    if operation_id.0.get_version() != Some(Version::Random) {
         return Err(WorkspaceError::invalid_request());
     }
+    let folder = &active.create_directories[&note_type];
+    title.validate_target(&target, folder)?;
+    title.validate_starter(note_type, &initial_markdown_lf)?;
 
     let directory = notes_directory(active, &target, Some(note_type), true)
         .map_err(|_| new_note_write_failed())?;
@@ -164,7 +166,7 @@ fn rollback_new_note(
 
 fn new_note_write_failed() -> WorkspaceError {
     WorkspaceError::WriteFailed {
-        message: "Prep Vibe couldn’t create the note. Check that the Notes folder is writable and try again.",
+        message: "Prep Vibe couldn’t create the note. Check that the destination folder is writable and try again.",
     }
 }
 

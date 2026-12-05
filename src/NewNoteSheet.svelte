@@ -5,7 +5,7 @@
   import type { Campaign, NewNoteRequest } from "./campaign-workspace";
   import { invalidTitlePrompt, titleFromQuery } from "./general-note";
   import { noteType, type NoteType } from "./note-properties";
-  import { noteTypeOptions, stepNoteType } from "./typed-note";
+  import { noteTypeOptionId, noteTypeOptions, stepNoteType } from "./typed-note";
 
   type Props = {
     campaign: Campaign;
@@ -134,7 +134,7 @@
         aria-invalid={invalidTitle}
         aria-describedby={error ? `${id}-error` : undefined}
         aria-controls={listId}
-        aria-activedescendant={`${listId}-${selected}`}
+        aria-activedescendant={noteTypeOptionId(listId, selected)}
         oninput={() => (writeError = "")}
         onkeydown={onTitleKeydown}
       />
@@ -144,7 +144,6 @@
       {options}
       {selected}
       disabled={creating}
-      onSelect={select}
       onChoose={(type) => {
         select(type);
         titleInput.focus();

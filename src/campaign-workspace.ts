@@ -122,17 +122,17 @@ export type DraftChanges = {
 
 export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
 
-export type GeneralNotePlan = {
+export type NoteTarget = {
   target: NotePath;
   title: v.InferOutput<typeof noteTitle>;
 };
 
-export type CreatePlan = GeneralNotePlan & {
+export type CreatePlan = NoteTarget & {
   destination: v.InferOutput<typeof markdownDestination>;
   linkEdit: RangeEdit;
 };
 
-export type TypedNotePlan = GeneralNotePlan & { noteType: NoteType; initialMarkdownLf: string };
+export type TypedNotePlan = NoteTarget & { noteType: NoteType; initialMarkdownLf: string };
 
 export type TypedCreatePlan = CreatePlan & TypedNotePlan;
 

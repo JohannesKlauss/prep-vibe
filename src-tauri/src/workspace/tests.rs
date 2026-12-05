@@ -732,6 +732,14 @@ fn new_note_validates_typed_target_and_preserves_a_late_collision() {
     assert_eq!(fs::read(&path).unwrap(), b"Claimed independently.");
 
     fs::remove_file(&path).unwrap();
+    let failed = create::create_note_with_sync(
+        &store,
+        serde_json::from_value(request.clone()).unwrap(),
+        |_| Err(draft::write_failed()),
+    );
+    assert!(matches!(failed, Err(WorkspaceError::WriteFailed { .. })));
+    assert_eq!(fs::read_dir(root.join("rooms")).unwrap().count(), 0);
+
     let created = create_note(&store, serde_json::from_value(request).unwrap()).unwrap();
     assert_eq!(created.markdown_lf, starter);
     assert_eq!(fs::read(&path).unwrap(), starter.as_bytes());

@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, mocked, waitFor } from "storybook/test";
+import { expect, fireEvent, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import {
@@ -236,6 +236,20 @@ export const CreateTypedNote: Story = {
 
     await userEvent.keyboard("A locked door.");
     await expect(canvas.getByText("A locked door.")).toBeVisible();
+  },
+};
+
+export const CreateTypedNoteWithPointer: Story = {
+  args: { workspace: glassStationWorkspace() },
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByRole("navigation", { name: "Campaign notes" });
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await userEvent.keyboard("Cold Storage");
+    await userEvent.click(canvas.getByRole("option", { name: "Room" }));
+    await fireEvent.pointerMove(canvas.getByRole("option", { name: "Faction" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Create" }));
+    await expect(await canvas.findByRole("heading", { name: "Features" })).toBeVisible();
   },
 };
 

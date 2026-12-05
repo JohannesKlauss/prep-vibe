@@ -1,9 +1,9 @@
 import { Result } from "@praha/byethrow";
 import type {
   Campaign,
-  GeneralNotePlan,
   NoteEntry,
   NotePath,
+  NoteTarget,
   Snapshot,
   TypedCreatePlan,
   TypedNotePlan,
@@ -11,6 +11,7 @@ import type {
 import {
   generalNoteMarkdown,
   invalidTitlePrompt,
+  occupiedNotePaths,
   planNoteLink,
   targetForTitle,
   titleFromQuery,
@@ -62,14 +63,16 @@ export function stepNoteType(type: NoteType, direction: -1 | 1): NoteType {
   return options[(index + direction + options.length) % options.length];
 }
 
+export function noteTypeOptionId(listId: string, type: NoteType): string {
+  return `${listId}-${type}`;
+}
+
 export function noteTypeOptions(
   campaign: Campaign,
-  title: GeneralNotePlan["title"] | undefined,
+  title: NoteTarget["title"] | undefined,
   sourcePath?: NotePath,
 ): NoteTypeOption[] {
-  const paths = new Set(campaign.notes.map((note) => note.path.normalize()));
-
-  if (sourcePath) paths.add(sourcePath.normalize());
+  const paths = occupiedNotePaths(campaign.notes, sourcePath);
 
   return noteType.options.map((type) => {
     const label = noteTypeLabel(type) ?? "General note";
@@ -136,7 +139,7 @@ function starterBody(type: NoteType): string {
     .join("\n\n");
 }
 
-function renderStarter(type: NoteType, title: GeneralNotePlan["title"]): string {
+function renderStarter(type: NoteType, title: NoteTarget["title"]): string {
   const markdown = generalNoteMarkdown(title);
 
   return type === "general"
@@ -144,7 +147,7 @@ function renderStarter(type: NoteType, title: GeneralNotePlan["title"]): string 
     : `---\ntype: ${type}\n---\n${markdown}${starterBody(type)}\n\n`;
 }
 
-function withStarter<T extends GeneralNotePlan>(plan: T, type: NoteType): T & TypedNotePlan {
+function withStarter<T extends NoteTarget>(plan: T, type: NoteType): T & TypedNotePlan {
   return { ...plan, noteType: type, initialMarkdownLf: renderStarter(type, plan.title) };
 }
 

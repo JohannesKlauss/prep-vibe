@@ -20,7 +20,7 @@
     {listId}
     options={choices.options}
     selected={choices.selected.type}
-    {onSelect}
+    onHover={onSelect}
     {onChoose}
   />
 {:else if presentation && presentation.kind !== "choices"}

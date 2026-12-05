@@ -5,7 +5,6 @@ import {
   notePath,
   noteTitle,
   type CreatePlan,
-  type GeneralNotePlan,
   type NoteEntry,
   type NotePath,
   type Snapshot,
@@ -52,24 +51,15 @@ export function invalidTitlePrompt(title: string): string {
     : "Type a note title";
 }
 
-function proposeNotePath(
-  queryTitle: string,
+export function occupiedNotePaths(
   notes: readonly NoteEntry[],
-  directory = "Notes",
-): Result.Result<GeneralNotePlan, "invalid-title" | "path-taken"> {
-  const title = titleFromQuery(queryTitle);
+  sourcePath?: NotePath,
+): ReadonlySet<string> {
+  const paths = new Set(notes.map((note) => note.path.normalize()));
 
-  if (Result.isFailure(title)) {
-    return title;
-  }
+  if (sourcePath) paths.add(sourcePath.normalize());
 
-  const target = targetForTitle(title.value, directory);
-
-  if (notes.some((note) => note.path.normalize() === target.normalize())) {
-    return Result.fail("path-taken");
-  }
-
-  return Result.succeed({ title: title.value, target });
+  return paths;
 }
 
 function matchesQuery(source: Pick<Snapshot, "markdownLf">, query: ActiveQuery) {
@@ -90,7 +80,7 @@ export function planNoteLink(
   source: Pick<Snapshot, "path" | "markdownLf">,
   query: ActiveQuery,
   notes: readonly NoteEntry[],
-  directory?: string,
+  directory = "Notes",
 ): Result.Result<CreatePlan, PlanError> {
   const { fromUtf16, toUtf16 } = query;
 
@@ -98,15 +88,16 @@ export function planNoteLink(
     return Result.fail("invalid-query-range");
   }
 
-  const proposal = proposeNotePath(query.title, notes, directory);
+  const parsedTitle = titleFromQuery(query.title);
 
-  if (Result.isFailure(proposal)) {
-    return proposal;
+  if (Result.isFailure(parsedTitle)) {
+    return parsedTitle;
   }
 
-  const { target, title } = proposal.value;
+  const title = parsedTitle.value;
+  const target = targetForTitle(title, directory);
 
-  if (target.normalize() === source.path.normalize()) {
+  if (occupiedNotePaths(notes, source.path).has(target.normalize())) {
     return Result.fail("path-taken");
   }
 
