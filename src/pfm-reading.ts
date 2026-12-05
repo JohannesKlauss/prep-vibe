@@ -4,6 +4,7 @@ import type { ParsePlugin } from "@mdsvex/parse";
 import { readingPlugin, type ReadingDecoration } from "./pfm-reading-plugin";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
 import { suppressStatTitle } from "./pfm-block-catalog";
+import { escapeMarkdownPunctuation } from "./note-document";
 import {
   replaceRanges,
   walk,
@@ -49,6 +50,11 @@ function readingDecorations(projection: PfmProjection, context: NoteContext) {
   }
 
   for (const item of projection.blocks) {
+    if (item.kind === "heading" && projection.blockPreviews.length) {
+      const start = item.range.fromUtf16;
+      decorations.push({ start, decoration: { kind: "heading-source", from: start } });
+    }
+
     if (item.kind === "list-item" && item.task) {
       decorations.push({
         start: item.range.fromUtf16,
@@ -130,10 +136,6 @@ const safeKinds = new Set([
   "definition",
 ]);
 
-function escapeLiteral(text: string) {
-  return text.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
-}
-
 function isSafeNode(kind: string, cursor: Cursor, context: NoteContext) {
   if (!safeKinds.has(kind)) {
     return false;
@@ -165,7 +167,7 @@ export function prepareReading(
   }
 
   const edits = [
-    ...projection.literal.map((span) => ({ span, replace: escapeLiteral })),
+    ...projection.literal.map((span) => ({ span, replace: escapeMarkdownPunctuation })),
     ...conceal,
   ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 

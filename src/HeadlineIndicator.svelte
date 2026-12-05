@@ -1,7 +1,13 @@
 <script lang="ts">
   import { observeHeadlines, type VisibleHeadlines, type WatchHeadlines } from "./note-headlines";
+  import type { PfmDocument } from "./pfm";
 
-  let { watchEditor, reader }: { watchEditor?: WatchHeadlines; reader?: HTMLElement } = $props();
+  let {
+    watchEditor,
+    reader,
+    readerDocument,
+  }: { watchEditor?: WatchHeadlines; reader?: HTMLElement; readerDocument?: PfmDocument } =
+    $props();
 
   const id = $props.id();
   let view = $state.raw<VisibleHeadlines>();
@@ -18,7 +24,9 @@
 
     const publish = (result: VisibleHeadlines) => (view = result);
 
-    return reader ? observeHeadlines({ reader }, publish) : watchEditor?.(publish);
+    return reader && readerDocument
+      ? observeHeadlines({ reader, document: readerDocument }, publish)
+      : watchEditor?.(publish);
   });
 
   function showPreview(index: number, button: HTMLButtonElement) {

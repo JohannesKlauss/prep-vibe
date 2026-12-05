@@ -75,11 +75,16 @@ export type DirectiveSpan = {
   closing: Option.Option<SourceRange>;
 };
 
+export type BlockPreview =
+  | Pick<DirectiveSpan, "range" | "title">
+  | { range: SourceRange; label: string };
+
 export type PfmProjection = Readonly<{
   passages: BlockIndex;
   inline: readonly InlineSpan[];
   blocks: readonly BlockSpan[];
   directives: readonly DirectiveSpan[];
+  blockPreviews: readonly BlockPreview[];
   protected: readonly SourceRange[];
   literal: readonly SourceRange[];
   verbatim: readonly SourceRange[];

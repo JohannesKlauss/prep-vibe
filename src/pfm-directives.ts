@@ -165,6 +165,30 @@ function readNpcLeaf(header: DirectiveHeader, context: NoteContext): Directive |
     : undefined;
 }
 
+export function readEmbedPreview(cursor: Cursor, kind: string, context: NoteContext) {
+  if (kind !== "directive_leaf") return undefined;
+
+  const header = directiveHeader(cursor);
+
+  if (
+    header?.name !== "NoteEmbed" ||
+    header.label !== "Summary" ||
+    !header.args.destination ||
+    Object.keys(header.args).length !== 1
+  ) {
+    return undefined;
+  }
+
+  const target = resolveNoteLink(context, header.args.destination);
+
+  const note =
+    target.kind === "campaign-note"
+      ? context.campaign.notes.find(({ path }) => path === target.path)
+      : undefined;
+
+  return { range: range(cursor.start, cursor.end), label: note?.title ?? header.label };
+}
+
 export function readDirectiveSpan(
   cursor: Cursor,
   kind: string,

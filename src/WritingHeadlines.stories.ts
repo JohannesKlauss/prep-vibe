@@ -127,9 +127,8 @@ export const CustomBlockTitles: Story = {
   },
 };
 
-function noteWithProtectedComments() {
+function noteWithMarkdown(markdownLf: string) {
   const workspace = glassStationWorkspace();
-  const markdownLf = `${pfmMarker}\n\n# Before %%secret title%% arrival\n\nCrew %%secret body%% arrives.\n`;
 
   return {
     ...workspace,
@@ -151,7 +150,11 @@ function noteWithProtectedComments() {
 }
 
 export const ProtectedComments: Story = {
-  args: { workspace: noteWithProtectedComments() },
+  args: {
+    workspace: noteWithMarkdown(
+      `${pfmMarker}\n\n# Before %%secret title%% arrival\n\nCrew %%secret body%% arrives.\n`,
+    ),
+  },
   beforeEach: () => setViewport(1080),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
@@ -160,5 +163,51 @@ export const ProtectedComments: Story = {
 
     await userEvent.hover(marker);
     await expect(await navigation.findByRole("tooltip")).toHaveTextContent("Crew arrives.");
+  },
+};
+
+export const CustomBlockTitlePunctuation: Story = {
+  args: {
+    workspace: noteWithMarkdown(
+      `${pfmMarker}\n\n# Arrival\n\nBefore.\n\n:::ReadAloud[---]\nPrivate body.\n:::\n\nAfter.\n`,
+    ),
+  },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
+    await userEvent.hover(await navigation.findByRole("button", { name: "Jump to Arrival" }));
+    await expect(await navigation.findByRole("tooltip")).toHaveTextContent("Before. --- After.");
+  },
+};
+
+export const LinkedSummaryTitles: Story = {
+  args: {
+    workspace: noteWithMarkdown(
+      [
+        pfmMarker,
+        "# Lore",
+        "Write the story behind this.",
+        '::NoteEmbed[Summary](destination="../Rooms/The%20Relay%20Gallery.md")',
+        '::NoteEmbed[Summary](destination="../NPCs/Relay%20Custodian.md")',
+        "Ask what the crew checks.",
+      ].join("\n\n"),
+    ),
+  },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+
+    async function expectSummaryTitles() {
+      const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
+      await userEvent.hover(await navigation.findByRole("button", { name: "Jump to Lore" }));
+      await expect(await navigation.findByRole("tooltip")).toHaveTextContent(
+        "Write the story behind this. The Relay Gallery Relay Custodian Ask what the crew checks.",
+      );
+    }
+
+    await expectSummaryTitles();
+    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await expectSummaryTitles();
   },
 };

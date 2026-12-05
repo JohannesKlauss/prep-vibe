@@ -4,6 +4,7 @@ import type { RichBlockKind } from "./pfm-block-catalog";
 type ParseNode = Parameters<NodeHandler["parse"]>[0];
 
 type ReadingDecoration =
+  | { kind: "heading-source"; from: number }
   | { kind: "task"; markerFrom: number }
   | { kind: "fields"; layout: "stat-sheet" | "info-box"; count: number }
   | { kind: "heading"; layout: RichBlockKind; repeatsTitle: boolean };
@@ -43,6 +44,15 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
   }
 
   return {
+    heading: {
+      parse(node) {
+        const heading = at(node);
+
+        if (heading?.kind === "heading-source") {
+          node.attrs["data-note-heading-source"] = heading.from;
+        }
+      },
+    },
     list_item: {
       parse(node) {
         const task = at(node);
