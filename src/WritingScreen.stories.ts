@@ -6,10 +6,11 @@ import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import {
   editorScroller,
+  keyboardCommand,
   primaryModifier,
   selectNodeText,
   setViewport,
-} from "../test/writing-screen-interactions";
+} from "../test/writing-screen";
 import { revision, type CampaignWorkspace, type NewNoteRequest } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 import { pfmMarker } from "./note-protection";
@@ -23,21 +24,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-
-function keyboardCommand(key: string) {
-  return async (invokeCommand: () => void) => {
-    const shortcut = (event: KeyboardEvent) => {
-      if (event.altKey && event.key === key) {
-        event.preventDefault();
-        invokeCommand();
-      }
-    };
-
-    window.addEventListener("keydown", shortcut);
-
-    return () => window.removeEventListener("keydown", shortcut);
-  };
-}
 
 export const Wide: Story = {
   args: {

@@ -37,13 +37,15 @@ export async function selectLines(
   await client.waitUntil(() =>
     client.execute(
       (text) =>
-        [...document.querySelectorAll(".cm-line")].some((line) => line.textContent === text),
+        [...document.querySelectorAll(".editor-session:not([inert]) .cm-line")].some(
+          (line) => line.textContent === text,
+        ),
       anchorText,
     ),
   );
 
   await client.execute((text) => {
-    const line = [...document.querySelectorAll(".cm-line")].find(
+    const line = [...document.querySelectorAll(".editor-session:not([inert]) .cm-line")].find(
       (item) => item.textContent === text,
     );
 
@@ -52,7 +54,7 @@ export async function selectLines(
 
   const [anchor, head] = await client.execute(
     (anchorText, anchorOffset, focusText, focusOffset) => {
-      const content = document.querySelector(".cm-content");
+      const content = document.querySelector(".editor-session:not([inert]) .cm-content");
       const lines = [...content.querySelectorAll(".cm-line")];
 
       const point = (text, offset) => {

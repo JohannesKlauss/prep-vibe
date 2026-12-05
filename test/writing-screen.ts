@@ -1,3 +1,5 @@
+import { fireEvent } from "storybook/test";
+
 export async function setViewport(width: number, height = 800) {
   if (import.meta.env.MODE === "test") {
     const { page } = await import("vitest/browser");
@@ -25,4 +27,25 @@ export function editorScroller(editor: HTMLElement) {
   }
 
   return scroller;
+}
+
+export function keyboardCommand(key: string) {
+  return async (invokeCommand: () => void) => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.altKey && event.key === key) {
+        event.preventDefault();
+        invokeCommand();
+      }
+    };
+
+    window.addEventListener("keydown", shortcut);
+
+    return () => window.removeEventListener("keydown", shortcut);
+  };
+}
+
+export async function commandClick(link: HTMLElement) {
+  await fireEvent.pointerDown(link, { metaKey: true });
+  await fireEvent.mouseDown(link, { metaKey: true });
+  await fireEvent.click(link, { metaKey: true });
 }

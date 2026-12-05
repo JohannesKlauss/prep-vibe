@@ -14,7 +14,9 @@ import {
 } from "./note-protection";
 import { rawHtmlRanges } from "./pfm";
 
-export type NoteFormat = "pfm" | "obsidian";
+export const noteFormats = ["pfm", "obsidian"] as const;
+
+export type NoteFormat = (typeof noteFormats)[number];
 
 type SourceChange = { from: number; to: number; insert: string };
 

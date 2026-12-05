@@ -1,13 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, waitFor } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import { selectionIsPainted } from "../test/selection-paint";
 import {
+  commandClick,
   editorScroller,
   primaryModifier,
   selectNodeText,
   setViewport,
-} from "../test/writing-screen-interactions";
+} from "../test/writing-screen";
 import WritingScreen from "./WritingScreen.svelte";
 
 const meta = {
@@ -103,6 +104,28 @@ export const BlockCatalog: Story = {
   },
 };
 
+export const ReadTasksAcrossTabs: Story = {
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    const check = () => canvas.getAllByRole("checkbox", { name: "Task completed" })[0];
+    await userEvent.click(check());
+    await expect(check()).toBeChecked();
+    await commandClick(await canvas.findByRole("link", { name: "Station Command" }));
+    await expect(
+      await canvas.findByRole("tab", { name: "Station Command", selected: true }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.click(canvas.getByRole("tab", { name: "Block catalog" }));
+    await expect(await canvas.findByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(check()).toBeChecked();
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(check()).not.toBeChecked();
+  },
+};
+
 export const CompactBlocksInDaylight: Story = {
   args: { workspace: glassStationWorkspace() },
   beforeEach: async () => {
@@ -137,11 +160,12 @@ export const CompactBlocksInDaylight: Story = {
 
     await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
 
-    const link = await canvas.findByText("Service corridor beyond the observation wing", {
-      selector: "[data-note-path]",
+    const box = await canvas.findByRole("complementary", { name: /^Gallery access$/ });
+
+    const link = await within(box).findByRole("link", {
+      name: "Service corridor beyond the observation wing",
     });
 
-    const box = await canvas.findByRole("complementary", { name: /^Gallery access$/ });
     await expect(link).toHaveAttribute("data-note-path", "Rooms/The Relay Gallery.md");
     const linkBounds = link.getBoundingClientRect();
     const boxBounds = box.getBoundingClientRect();

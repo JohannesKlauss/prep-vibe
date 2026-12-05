@@ -8,7 +8,12 @@
   const link = $derived(resolveNoteLink(context.note, href));
 </script>
 
-<span class="note-link" data-note-path={link.kind === "campaign-note" ? link.path : undefined}>
+<span
+  class="note-link"
+  role="link"
+  aria-disabled={link.kind !== "campaign-note"}
+  data-note-path={link.kind === "campaign-note" ? link.path : undefined}
+>
   {@render children?.()}
 </span>
 

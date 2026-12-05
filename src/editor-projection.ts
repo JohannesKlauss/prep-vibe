@@ -321,7 +321,6 @@ const inlineStyles = {
   strong: { class: "note-bold", tagName: "strong" },
   emphasis: { class: "note-italic", tagName: "em" },
   code: { class: "note-code", tagName: "code" },
-  link: { class: "note-link", attributes: { role: "link", "aria-disabled": "true" } },
 };
 
 const fieldLabelStyle = { class: "note-field-label", tagName: "strong" };
@@ -338,17 +337,36 @@ function fieldLabelEnds(projection: PfmProjection) {
   return ends;
 }
 
+function inlineStyle(
+  span: PfmProjection["inline"][number],
+  labels: ReadonlyMap<number, number>,
+): Parameters<typeof Decoration.mark>[0] {
+  const { kind, content } = span;
+
+  if (kind === "link") {
+    return {
+      class: "note-link",
+      attributes:
+        span.target.kind === "campaign-note"
+          ? { role: "link", "data-note-path": span.target.path }
+          : { role: "link", "aria-disabled": "true" },
+    };
+  }
+
+  return kind === "strong" && labels.get(content.fromUtf16) === content.toUtf16
+    ? fieldLabelStyle
+    : inlineStyles[kind];
+}
+
 function inlineDecorations(state: EditorState, projection: PfmProjection) {
   const labels = fieldLabelEnds(projection);
 
-  return projection.inline.flatMap(({ kind, range, content }) => {
-    const label = kind === "strong" && labels.get(content.fromUtf16) === content.toUtf16;
+  return projection.inline.flatMap((span) => {
+    const { range, content } = span;
+    const style = inlineStyle(span, labels);
 
     return [
-      Decoration.mark(label ? fieldLabelStyle : inlineStyles[kind]).range(
-        content.fromUtf16,
-        content.toUtf16,
-      ),
+      Decoration.mark(style).range(content.fromUtf16, content.toUtf16),
       hide(state, range.fromUtf16, content.fromUtf16),
       hide(state, content.toUtf16, range.toUtf16),
     ];

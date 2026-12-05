@@ -8,6 +8,7 @@ import {
   type ConflictChoiceError,
   type NotePath,
   type RecoveryError,
+  campaignKey,
   conflict,
   conflictChoice,
   conflictId,
@@ -25,6 +26,7 @@ import {
 const catalog = v.nullable(
   v.strictObject({
     workspace: workspaceHandle,
+    key: campaignKey,
     notes: v.array(v.strictObject({ path: notePath, title: v.pipe(v.string(), v.nonEmpty()) })),
     generalNotesDirectory: v.optional(generalNotesDirectory),
   }),
