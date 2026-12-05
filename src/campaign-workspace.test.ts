@@ -6,6 +6,7 @@ import { createCampaignWorkspace } from "./tauri-workspace";
 import { notePropertiesFromSnapshot } from "./note-properties";
 import {
   chooseCampaign,
+  defaultCreateDirectories,
   groupNotes,
   restoreLastCampaign,
   selectNote,
@@ -20,6 +21,7 @@ const sessionPath = "Sessions/Signal.md";
 const catalog = {
   workspace: workspaceId,
   key: "b".repeat(64),
+  createDirectories: { ...defaultCreateDirectories, room: "rooms" },
   notes: [
     { path: sessionPath, title: "Signal at Glass Station", yamlFrontmatterLf: "type: session\n" },
     { path: "Notes/Portability.md", title: "Portability" },
@@ -79,6 +81,7 @@ describe("campaign workspace", () => {
     const workspace = rememberedWorkspace();
     const campaign = await restoreRememberedCampaign(workspace);
     expect(campaign.key).toBe(catalog.key);
+    expect(campaign.createDirectories.room).toBe("rooms");
     expect(groupNotes(campaign.notes).map((group) => group.label)).toEqual([
       "Campaign",
       "Notes",
@@ -175,6 +178,22 @@ describe("campaign workspace", () => {
     const workspace = createCampaignWorkspace(async () => ({
       status: "ok",
       value: { ...catalog, notes: [{ path: sessionPath, title: "Signal", ...fields }] },
+    }));
+
+    expect(await restoreLastCampaign(workspace)).toBeFailure((error) => {
+      expect(error.kind).toBe("invalid-request");
+    });
+  });
+
+  it.each([
+    undefined,
+    { ...defaultCreateDirectories, room: "../Rooms" },
+    { ...defaultCreateDirectories, npc: "Rooms" },
+    { ...defaultCreateDirectories, custom: "Custom" },
+  ])("rejects an invalid create directory mapping %j", async (createDirectories) => {
+    const workspace = createCampaignWorkspace(async () => ({
+      status: "ok",
+      value: { ...catalog, createDirectories },
     }));
 
     expect(await restoreLastCampaign(workspace)).toBeFailure((error) => {

@@ -141,13 +141,20 @@ export async function paste(flavors, client = browser) {
   }, flavors);
 }
 
-export async function launchFixture(fixture) {
+export async function launchFixture(fixture, { offline = false } = {}) {
   const socket = createServer().listen(0, "127.0.0.1");
   await once(socket, "listening");
   const { port } = socket.address();
   await new Promise((resolve) => socket.close(resolve));
 
-  const child = spawn(application, {
+  // Keep the embedded WebDriver reachable while denying external network connections.
+  const profile =
+    '(version 1) (allow default) (deny network-outbound) (allow network-outbound (remote ip "localhost:*"))';
+
+  const executable = offline ? "/usr/bin/sandbox-exec" : application;
+  const args = offline ? ["-p", profile, application] : [];
+
+  const child = spawn(executable, args, {
     env: {
       ...process.env,
       PREP_VIBE_NATIVE_TEST_DIR: fixture,
