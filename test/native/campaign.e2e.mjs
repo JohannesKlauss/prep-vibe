@@ -661,9 +661,11 @@ describe("PFM reading and import in WKWebView", () => {
       const scroller = document.querySelector(".cm-scroller");
       scroller.scrollTop = scroller.scrollHeight;
     });
-    await $(".note-field-action button").click();
+    // The element click endpoint focuses the button after dispatching its click.
+    await $(".note-field-action button").click({ button: "left" });
     const inserted = checked.replace("- *Deck:* 02", "- *Deck:* 02\r\n- *Field:* Value");
     await expectBytes(file, inserted);
+    await expect($(".cm-content")).toBeFocused();
 
     for (const key of ["A", "i", "r", Key.Tab, "T", "h", "i", "n"]) {
       await browser.keys(key);

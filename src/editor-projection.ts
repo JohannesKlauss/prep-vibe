@@ -458,17 +458,13 @@ function fieldButton(
   return Decoration.widget({ widget, block: true, side: -1 }).range(from);
 }
 
-function fieldButtons(
-  state: EditorState,
-  projection: PfmProjection,
-  addField?: BlockEditorActions["addField"],
-) {
-  if (!addField) {
+function fieldButtons(state: EditorState, projection: PfmProjection, actions?: BlockEditorActions) {
+  if (!actions) {
     return [];
   }
 
   return projection.directives.flatMap((directive) => {
-    const button = fieldButton(state, directive, addField);
+    const button = fieldButton(state, directive, actions.addField);
 
     return button ? [button] : [];
   });
@@ -619,7 +615,7 @@ function formattedDecorations(
     );
   }
 
-  projected.push(...fieldButtons(state, projection, actions?.addField));
+  projected.push(...fieldButtons(state, projection, actions));
 
   return Decoration.set(projected, true);
 }
