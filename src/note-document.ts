@@ -9,45 +9,51 @@ markdown.renderer.rules.link_close = () => "</span>";
 
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 
-function hasFrontmatterProperties(line: string, yaml: boolean) {
-  if (yaml) {
+function hasFrontmatterProperties(line: string, format: "yaml" | "toml") {
+  if (format === "yaml") {
     return line.search(/:(?=[ \t]|$)/) > 0;
   }
 
   return line.indexOf("=") > 0 || (line.startsWith("[") && line.endsWith("]"));
 }
 
-export function frontmatterEnd(source: string): number {
+export function readFrontmatter(source: string) {
   const opening = /^(?:[ \t]*\n)*(---|\+\+\+)[ \t]*\n/.exec(source);
 
   if (!opening) {
-    return 0;
+    return undefined;
   }
 
   const content = source.slice(opening[0].length);
-  const yaml = opening[1] === "---";
-  const closing = (yaml ? /^(?:---|\.\.\.) *$/m : /^\+\+\+ *$/m).exec(content);
+  const format = opening[1] === "---" ? "yaml" : "toml";
+
+  const closing = (
+    format === "yaml" ? /(?<=^|\n)(?:---|\.\.\.) *(?=\n|$)/ : /(?<=^|\n)\+\+\+ *(?=\n|$)/
+  ).exec(content);
 
   if (!closing) {
-    return 0;
+    return undefined;
   }
 
-  // Keep this recognition rule in sync with leading_heading in the Rust catalog.
-  const first = content
-    .slice(0, closing.index)
+  // Keep this recognition rule in sync with read_catalog_properties in the Rust catalog.
+  const header = content.slice(0, closing.index);
+
+  const first = header
     .split("\n")
     .map((line) => line.trim())
     .find((line) => line !== "" && !line.startsWith("#"));
 
-  return first && hasFrontmatterProperties(first, yaml)
-    ? opening[0].length + closing.index + closing[0].length
-    : 0;
+  return first && hasFrontmatterProperties(first, format)
+    ? { format, header, end: opening[0].length + closing.index + closing[0].length }
+    : undefined;
 }
 
 function noteBody(source: string): string {
   const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
-  return normalized.slice(frontmatterEnd(normalized)).replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
+  return normalized
+    .slice(readFrontmatter(normalized)?.end ?? 0)
+    .replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/, "");
 }
 
 const headingBreaks = new Set(["softbreak", "hardbreak"]);

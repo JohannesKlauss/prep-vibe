@@ -9,7 +9,8 @@ import {
   type CampaignWorkspace,
   type OpenOutcome,
 } from "../src/campaign-workspace";
-import { leadingTitle } from "../src/note-document";
+import { leadingTitle, readFrontmatter } from "../src/note-document";
+import { parseNoteProperties } from "../src/note-properties";
 import { pfmMarker } from "../src/note-protection";
 import { generalNoteMarkdown } from "../src/general-note";
 import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
@@ -18,6 +19,7 @@ import fallbacks from "./fixtures/glass-station/Notes/Block source fallbacks.md?
 import custodian from "./fixtures/glass-station/NPCs/Relay Custodian.md?raw";
 import portability from "./fixtures/glass-station/Notes/Portability Exercise.md?raw";
 import gallery from "./fixtures/glass-station/Rooms/The Relay Gallery.md?raw";
+import location from "./fixtures/glass-station/Rooms/Glass Station and the outlying relay platforms.md?raw";
 import session from "./fixtures/glass-station/Sessions/Signal at Glass Station.md?raw";
 import pfmScene from "./fixtures/glass-station/Sessions/Signal Under Glass.md?raw";
 
@@ -28,16 +30,24 @@ const notes = new Map([
   ["Notes/Block catalog.md", catalog],
   ["Notes/Block source fallbacks.md", fallbacks],
   ["Rooms/The Relay Gallery.md", `${pfmMarker}\n\n${gallery}`],
+  ["Rooms/Glass Station and the outlying relay platforms.md", location],
   ["Sessions/Signal at Glass Station.md", `${pfmMarker}\n\n${session}`],
   ["Sessions/Signal Under Glass.md", pfmScene],
 ]);
 
 const campaign: Campaign = {
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
-  notes: Array.from(notes, ([filename, markdownLf]) => ({
-    path: v.parse(notePath, filename),
-    title: leadingTitle(markdownLf) ?? filename.slice(filename.lastIndexOf("/") + 1, -3),
-  })),
+  notes: Array.from(notes, ([filename, markdownLf]) => {
+    const metadata = readFrontmatter(markdownLf);
+
+    return {
+      path: v.parse(notePath, filename),
+      title: leadingTitle(markdownLf) ?? filename.slice(filename.lastIndexOf("/") + 1, -3),
+      properties: parseNoteProperties(
+        Option.some(metadata?.format === "yaml" ? metadata.header : undefined),
+      ),
+    };
+  }),
 };
 
 export function glassStationWorkspace(

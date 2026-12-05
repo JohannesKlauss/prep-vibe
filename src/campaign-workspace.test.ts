@@ -3,6 +3,7 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { createCampaignWorkspace } from "./tauri-workspace";
+import { notePropertiesFromSnapshot } from "./note-properties";
 import {
   chooseCampaign,
   groupNotes,
@@ -20,7 +21,7 @@ const catalog = {
   workspace: workspaceId,
   key: "b".repeat(64),
   notes: [
-    { path: sessionPath, title: "Signal at Glass Station" },
+    { path: sessionPath, title: "Signal at Glass Station", yamlFrontmatterLf: "type: session\n" },
     { path: "Notes/Portability.md", title: "Portability" },
     { path: "Welcome.md", title: "Welcome" },
     { path: "Notes/Archive/Hints.md", title: "Hints" },
@@ -86,6 +87,11 @@ describe("campaign workspace", () => {
     ]);
     const session = campaign.notes.find((note) => note.path === sessionPath);
     expect.assert(session, "Expected the session note in the restored campaign");
+    expect(session).toEqual({
+      path: sessionPath,
+      title: "Signal at Glass Station",
+      properties: { type: "session" },
+    });
 
     expect(await workspace.readNote(campaign.workspace, session.path)).toBeSuccess((value) => {
       expect(value).toEqual(snapshot);
@@ -106,10 +112,69 @@ describe("campaign workspace", () => {
     });
   });
 
-  it("rejects malformed catalog paths received over IPC before using them", async () => {
+  it.each([
+    ["untyped", undefined, "", "general"],
+    ["explicit General", "type: general\n", "---\ntype: general\n---\n", "general"],
+    ["NPC with unrelated fields", "type: 'npc' # cast\ntags: [glass]\n", undefined, "npc"],
+    ["Room", "type: room\n", undefined, "room"],
+    ["Location", 'type: "location"\n', undefined, "location"],
+    ["Item", "type: item\n", undefined, "item"],
+    ["Faction", "type: faction\n", undefined, "faction"],
+    ["unknown type", "type: encounter\n", undefined, "general"],
+    ["duplicate type", 'type: npc\n"type": room\n', undefined, "general"],
+    ["malformed YAML", "type: [npc\n", undefined, "general"],
+    [
+      "Unicode separators within YAML",
+      'description: "Text\u2028---\u2028more"\ntype: npc\n',
+      undefined,
+      "npc",
+    ],
+    ["non-string type", "type: [npc]\n", undefined, "general"],
+    ["nested type", "details:\n  type: npc\n", undefined, "general"],
+    ["TOML", undefined, '+++\ntype = "npc"\n+++\n', "general"],
+  ] as const)(
+    "reads %s consistently from the catalog and loaded note",
+    async (_, yaml, header, type) => {
+      const markdownLf = (header ?? `---\n${yaml}---\n`) + "# Signal\n";
+
+      const loaded = {
+        ...snapshot,
+        markdownLf,
+        lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf"),
+      };
+
+      const entry = {
+        path: sessionPath,
+        title: "Signal",
+        yamlFrontmatterLf: yaml,
+      };
+
+      const workspace = createCampaignWorkspace(async (command) =>
+        command === "open_last"
+          ? { status: "ok", value: { ...catalog, notes: [entry] } }
+          : { status: "ok", value: { kind: "ready", snapshot: loaded } },
+      );
+
+      const campaign = await restoreRememberedCampaign(workspace);
+      const [note] = campaign.notes;
+      expect(note.properties.type).toBe(type);
+
+      expect(await selectNote(workspace, campaign, note.path)).toBeSuccess((value) => {
+        expect.assert(value.kind === "ready");
+        expect(notePropertiesFromSnapshot(value.snapshot)).toEqual(note.properties);
+      });
+    },
+  );
+
+  it.each([
+    { path: "/outside.md" },
+    { yamlFrontmatterLf: null },
+    { yamlFrontmatterLf: "type: npc\r\n" },
+    { type: "npc" },
+  ])("rejects invalid IPC catalog entry fields %j", async (fields) => {
     const workspace = createCampaignWorkspace(async () => ({
       status: "ok",
-      value: { ...catalog, notes: [{ path: "/outside.md", title: "Outside" }] },
+      value: { ...catalog, notes: [{ path: sessionPath, title: "Signal", ...fields }] },
     }));
 
     expect(await restoreLastCampaign(workspace)).toBeFailure((error) => {

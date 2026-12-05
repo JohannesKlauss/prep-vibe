@@ -8,6 +8,7 @@ import {
   type ConflictChoiceError,
   type NotePath,
   type RecoveryError,
+  type TypedNoteEntry,
   campaignKey,
   conflict,
   conflictChoice,
@@ -22,12 +23,34 @@ import {
   revision,
   workspaceHandle,
 } from "./campaign-workspace";
+import { parseNoteProperties } from "./note-properties";
+
+const normalizedMarkdown = v.pipe(
+  v.string(),
+  v.check((markdown) => !markdown.includes("\r") && !/[\uD800-\uDFFF]/u.test(markdown)),
+);
+
+const catalogEntryWire = v.strictObject({
+  path: notePath,
+  title: v.pipe(v.string(), v.nonEmpty()),
+  yamlFrontmatterLf: v.optional(normalizedMarkdown),
+});
+
+type CatalogEntryWire = v.InferOutput<typeof catalogEntryWire>;
+
+function decodeNoteEntry({ path, title, yamlFrontmatterLf }: CatalogEntryWire): TypedNoteEntry {
+  return {
+    path,
+    title,
+    properties: parseNoteProperties(Option.some(yamlFrontmatterLf)),
+  };
+}
 
 const catalog = v.nullable(
   v.strictObject({
     workspace: workspaceHandle,
     key: campaignKey,
-    notes: v.array(v.strictObject({ path: notePath, title: v.pipe(v.string(), v.nonEmpty()) })),
+    notes: v.array(v.pipe(catalogEntryWire, v.transform(decodeNoteEntry))),
     generalNotesDirectory: v.optional(generalNotesDirectory),
   }),
 );
@@ -39,11 +62,6 @@ const conflictRequest = v.strictObject({
   conflictId,
   choice: conflictChoice,
 });
-
-const normalizedMarkdown = v.pipe(
-  v.string(),
-  v.check((markdown) => !markdown.includes("\r") && !/[\uD800-\uDFFF]/u.test(markdown)),
-);
 
 const utf16Offset = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffffffff));
 
@@ -232,7 +250,7 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
       return result;
     }
 
-    return Result.succeed(result.value === null ? Option.none() : Option.some(result.value));
+    return Result.succeed(Option.some(result.value));
   }
 
   return {

@@ -18,11 +18,12 @@
     workspace: CampaignWorkspace;
     context: NoteContext;
     document: PfmDocument;
+    typed: boolean;
     canToggleTasks: boolean;
     toggleTask: (from: number) => void;
   };
 
-  let { workspace, context, document, canToggleTasks, toggleTask }: Props = $props();
+  let { workspace, context, document, typed, canToggleTasks, toggleTask }: Props = $props();
 
   setContext(readerContext, {
     get workspace() {
@@ -38,6 +39,7 @@
   });
 
   const content = $derived(document.read());
+  const hasTitle = $derived(content.kind === "pfm" && document.titleHeading !== undefined);
 
   const markHeadings: ParsePlugin = {
     heading: {
@@ -67,6 +69,9 @@
 </script>
 
 <article class="note-reader" aria-label="Note preview">
+  {#if typed && !hasTitle && context.title}
+    <h1 class="note-document-title">{context.title}</h1>
+  {/if}
   {#if content.kind === "pfm"}
     <Markdown source={content.safeSource} {components} {directives} {plugins} />
   {:else}

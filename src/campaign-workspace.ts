@@ -1,6 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type { Option } from "byenull";
 import * as v from "valibot";
+import type { NoteProperties } from "./note-properties";
 
 export const notePath = v.pipe(
   v.string(),
@@ -72,10 +73,12 @@ export type LineEnding = v.InferOutput<typeof lineEnding>;
 
 export type NoteEntry = { path: NotePath; title: string };
 
+export type TypedNoteEntry = NoteEntry & { properties: NoteProperties };
+
 export type Campaign = {
   workspace: WorkspaceHandle;
   key?: CampaignKey;
-  notes: readonly NoteEntry[];
+  notes: readonly TypedNoteEntry[];
   generalNotesDirectory?: string;
 };
 

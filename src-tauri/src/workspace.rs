@@ -89,9 +89,35 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NoteEntry {
     path: NotePath,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    yaml_frontmatter_lf: Option<String>,
+}
+
+impl NoteEntry {
+    fn from_markdown(path: NotePath, source: Option<&str>) -> Self {
+        let source = source.unwrap_or("");
+        let frontmatter = read_catalog_properties(source);
+        let body = frontmatter
+            .as_ref()
+            .map_or(source, |metadata| metadata.body);
+        let title = leading_heading(body).unwrap_or_else(|| {
+            let name = path.0.rsplit('/').next().unwrap_or(&path.0);
+            name[..name.len() - 3].to_owned()
+        });
+        let yaml_frontmatter_lf = frontmatter
+            .and_then(|metadata| metadata.yaml_header)
+            .map(str::to_owned);
+
+        Self {
+            path,
+            title,
+            yaml_frontmatter_lf,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -340,7 +366,7 @@ fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::R
         if file_type.is_dir() {
             scan_subdirectory(root, &path, notes)?;
         } else if file_type.is_file() {
-            notes.extend(catalog_entry(root, &path, name));
+            notes.extend(catalog_entry(root, &path));
         }
     }
 
@@ -361,22 +387,26 @@ fn scan_subdirectory(root: &Dir, path: &Path, notes: &mut Vec<NoteEntry>) -> io:
     }
 }
 
-fn catalog_entry(root: &Dir, relative: &Path, name: &str) -> Option<NoteEntry> {
+fn catalog_entry(root: &Dir, relative: &Path) -> Option<NoteEntry> {
     let path = NotePath(relative.to_str()?.to_owned());
     if !path.is_valid() {
         return None;
     }
-    let title = read_markdown(root, &path)
+    let source = read_markdown(root, &path)
         .ok()
-        .and_then(|bytes| std::str::from_utf8(&bytes).ok().and_then(leading_heading))
-        .unwrap_or_else(|| name[..name.len() - 3].to_owned());
-    Some(NoteEntry { path, title })
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|source| {
+            source
+                .strip_prefix('\u{feff}')
+                .unwrap_or(&source)
+                .replace("\r\n", "\n")
+                .replace('\r', "\n")
+        });
+    Some(NoteEntry::from_markdown(path, source.as_deref()))
 }
 
-fn leading_heading(source: &str) -> Option<String> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let source = source.replace("\r\n", "\n").replace('\r', "\n");
-    let mut parser = Parser::new(strip_frontmatter(&source));
+fn leading_heading(body: &str) -> Option<String> {
+    let mut parser = Parser::new(body);
     while let Some(event) = parser.next() {
         match event {
             Event::Start(Tag::HtmlBlock) => {
@@ -418,21 +448,32 @@ fn heading_text(parser: Parser<'_>) -> Option<String> {
     (!title.is_empty()).then(|| title.to_owned())
 }
 
+struct CatalogFrontmatter<'a> {
+    body: &'a str,
+    yaml_header: Option<&'a str>,
+}
+
 // Match the editor's leading frontmatter rules, including blank lines after the opener.
-fn strip_frontmatter(source: &str) -> &str {
-    let Some((opening, content)) = frontmatter_opening(source) else {
-        return source;
-    };
+fn read_catalog_properties(markdown: &str) -> Option<CatalogFrontmatter<'_>> {
+    let (opening, content) = frontmatter_opening(markdown)?;
     let yaml = match opening {
         "---" => true,
         "+++" => false,
-        _ => return source,
+        _ => return None,
     };
 
-    frontmatter_body(content, opening, yaml).unwrap_or(source)
+    let (header, body) = frontmatter_parts(content, opening, yaml)?;
+    Some(CatalogFrontmatter {
+        body,
+        yaml_header: yaml.then_some(header),
+    })
 }
 
-fn frontmatter_body<'a>(content: &'a str, opening: &str, yaml: bool) -> Option<&'a str> {
+fn frontmatter_parts<'a>(
+    content: &'a str,
+    opening: &str,
+    yaml: bool,
+) -> Option<(&'a str, &'a str)> {
     let mut offset = 0;
     for line in content.split_inclusive('\n') {
         let marker = line.trim_end_matches([' ', '\n']);
@@ -444,7 +485,7 @@ fn frontmatter_body<'a>(content: &'a str, opening: &str, yaml: bool) -> Option<&
                 .find(|line| !line.is_empty() && !line.starts_with('#'));
             return first_property
                 .filter(|property| starts_with_metadata_property(property, yaml))
-                .map(|_| &content[offset + line.len()..]);
+                .map(|_| (&content[..offset], &content[offset + line.len()..]));
         }
         offset += line.len();
     }

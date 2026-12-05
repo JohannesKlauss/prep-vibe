@@ -281,6 +281,24 @@ function analyzeProjection(
   }
 }
 
+function leadingHeading(source: string, projection: PfmProjection) {
+  const heading = projection.blocks.find((block) => block.kind === "heading");
+
+  if (!heading) {
+    return undefined;
+  }
+
+  const start = heading.range.fromUtf16;
+
+  const visibleStart = projection.protected.reduce(
+    (offset, { fromUtf16, toUtf16 }) =>
+      fromUtf16 < start && !source.slice(offset, fromUtf16).trim() ? toUtf16 : offset,
+    0,
+  );
+
+  return source.slice(visibleStart, start).trim() ? undefined : heading;
+}
+
 export function projectPfm(markdownLf: string, context: NoteContext) {
   const base = protectPfm(markdownLf);
   const projection = analyzeProjection(markdownLf, context, base.ranges);
@@ -290,6 +308,7 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
   return {
     protection,
     projection,
+    titleHeading: leadingHeading(markdownLf, projection),
     read: () => prepareReading(markdownLf, projection, context, anchorRanges),
   } as const;
 }
