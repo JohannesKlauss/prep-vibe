@@ -6,6 +6,7 @@ import * as v from "valibot";
 import type { DraftChanges } from "./campaign-workspace";
 import { editorMenuAction, type EditorMenuAction } from "./editor-menu";
 import { goCommand, type GoCommand } from "./go-command";
+import { tauriUpdate } from "./tauri-update";
 import WritingScreen from "./WritingScreen.svelte";
 import { createCampaignWorkspace } from "./tauri-workspace";
 
@@ -16,6 +17,8 @@ if (target) {
     target,
     props: {
       workspace: createCampaignWorkspace(),
+      appUpdate: tauriUpdate,
+      subscribeToCheckUpdate: (check: () => void) => listen("check-update", check),
       subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", openFolder),
       requestExit: (discard?: Pick<DraftChanges, "workspace" | "path">) =>
         invoke<void>("close_after_flush", { discard }),

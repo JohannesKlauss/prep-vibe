@@ -14,6 +14,8 @@
   import { draftRecovery, type ConflictReview } from "./draft-recovery";
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NotesRail from "./NotesRail.svelte";
+  import UpdateControls, { type UpdateFeedback, type UpdateStage } from "./UpdateControls.svelte";
+  import type { AppUpdate, UpdateOffer } from "./tauri-update";
   import {
     chooseCampaign,
     restoreLastCampaign,
@@ -38,6 +40,8 @@
 
   type Props = {
     workspace: CampaignWorkspace;
+    appUpdate?: AppUpdate;
+    subscribeToCheckUpdate?: Subscribe;
     subscribeToOpenFolder?: Subscribe;
     subscribeToToggleRail?: Subscribe;
     subscribeToClose?: Subscribe;
@@ -48,6 +52,8 @@
 
   let {
     workspace,
+    appUpdate,
+    subscribeToCheckUpdate,
     subscribeToOpenFolder,
     subscribeToToggleRail,
     subscribeToClose,
@@ -95,8 +101,15 @@
   let closing = $state(false);
   let exiting = false;
   let noteRequest = 0;
+  let noteTransitions = 0;
   let railToggle = $state<HTMLButtonElement>();
   let documentPane: HTMLElement;
+  let updateOffer = $state<UpdateOffer>();
+  let updateStage = $state<UpdateStage>("available");
+  let updateFeedback = $state<UpdateFeedback>();
+  let updateOpen = $state(false);
+  let checkFeedback = $state<UpdateFeedback>();
+  let updateCheck: ReturnType<AppUpdate["check"]> | undefined;
 
   const goNavigation = new GoNavigation<EditingSession>({
     current() {
@@ -228,6 +241,188 @@
     }
 
     opening = false;
+  }
+
+  async function checkForUpdate(source: "launch" | "menu") {
+    if (!appUpdate || closing) {
+      return;
+    }
+
+    if (updateStage === "downloading" && updateOffer) {
+      if (source === "menu") {
+        revealUpdate();
+      }
+
+      return;
+    }
+
+    const pending = (updateCheck ??= appUpdate.check());
+    const result = await pending;
+
+    if (updateCheck === pending) {
+      updateCheck = undefined;
+    }
+
+    if (Result.isFailure(result)) {
+      if (source === "menu") {
+        showUpdateCheckStatus({
+          message: "Couldn’t check for updates. Check your connection and try again.",
+          action: "check",
+        });
+      }
+
+      return;
+    }
+
+    if (result.value.kind === "available") {
+      if (updateOffer?.id !== result.value.offer.id) {
+        updateOffer = result.value.offer;
+        updateStage = "available";
+        updateFeedback = undefined;
+      }
+
+      if (source === "menu") {
+        revealUpdate();
+      }
+    } else if (result.value.kind === "current") {
+      updateOpen = false;
+      updateOffer = undefined;
+
+      if (source === "menu") {
+        showUpdateCheckStatus({ message: `Prep Vibe ${result.value.version} is up to date.` });
+      }
+    }
+  }
+
+  function showUpdateCheckStatus(feedback: UpdateFeedback) {
+    if (overlayVisible) {
+      closeRail();
+    }
+
+    checkFeedback = feedback;
+  }
+
+  function revealUpdate() {
+    checkFeedback = undefined;
+
+    if (campaign) {
+      railOpen = true;
+    } else {
+      updateOpen = true;
+    }
+  }
+
+  async function activateUpdate() {
+    if (!appUpdate || !updateOffer || closing || updateCheck) {
+      return;
+    }
+
+    checkFeedback = undefined;
+    updateOpen = true;
+
+    if (updateStage !== "available") {
+      return;
+    }
+
+    updateFeedback = undefined;
+    updateStage = "downloading";
+    const downloaded = await appUpdate.download(updateOffer.id);
+
+    if (Result.isSuccess(downloaded)) {
+      updateStage = "ready";
+    } else {
+      updateStage = "available";
+      updateFeedback =
+        downloaded.error.kind === "stale-offer"
+          ? {
+              message: "This update offer expired. Check for the current version.",
+              action: "check",
+            }
+          : {
+              message:
+                downloaded.error.kind === "verification-failed"
+                  ? "Couldn’t verify this update. Try downloading it again."
+                  : "Couldn’t download the update. Check your connection and try again.",
+              action: "download",
+            };
+    }
+  }
+
+  async function installAfterFlush(offer: UpdateOffer) {
+    if (!appUpdate || updateStage !== "ready" || offer.id !== updateOffer?.id || updateCheck) {
+      return;
+    }
+
+    if (
+      opening ||
+      closing ||
+      going ||
+      noteTransitions > 0 ||
+      formatChoice ||
+      savingAgain ||
+      review ||
+      closeBlocked ||
+      retainedReturnText ||
+      editor?.isCreating() ||
+      editor?.isComposing()
+    ) {
+      updateFeedback = { message: "Finish the current editor action, then try installing again." };
+
+      return;
+    }
+
+    closing = true;
+    exiting = true;
+    updateStage = "installing";
+    updateFeedback = undefined;
+
+    try {
+      if (!(await flushBeforeLeaving()) || review) {
+        updateOpen = false;
+
+        if (overlayVisible) {
+          closeRail();
+        }
+
+        return;
+      }
+
+      const installed = await appUpdate.install(offer.id);
+
+      if (Result.isSuccess(installed)) {
+        updateStage = "restarting";
+
+        return;
+      }
+
+      if (installed.error.kind === "stale-offer") {
+        updateStage = "available";
+        updateFeedback = {
+          message: "This update offer expired. Check for the current version.",
+          action: "check",
+        };
+
+        return;
+      }
+
+      const recoveryPath =
+        installed.error.kind === "previous-app-retained"
+          ? ` The previous app is at ${installed.error.path}.`
+          : "";
+
+      updateFeedback = {
+        message: `Couldn’t replace Prep Vibe.${recoveryPath} Download the DMG from Prep Vibe’s GitHub Releases to install it manually.`,
+      };
+    } finally {
+      if (updateStage !== "restarting") {
+        if (updateStage === "installing") {
+          updateStage = "ready";
+        }
+
+        exiting = false;
+        closing = false;
+      }
+    }
   }
 
   function appendEdit(step: EditStep, status: "pending" | "saved") {
@@ -555,7 +750,7 @@
   }
 
   async function toggleReading() {
-    if (going) {
+    if (going || closing) {
       return;
     }
 
@@ -590,66 +785,72 @@
       return;
     }
 
-    const request = ++noteRequest;
-    const currentCampaign = campaign;
-    const wasOverlay = overlayVisible;
+    noteTransitions += 1;
 
-    if (path === snapshot?.path) {
-      noteError = "";
-      formatChoice = undefined;
-      importError = "";
-      railOpen = wasOverlay ? false : railOpen;
-      await tick();
-      editor?.focus();
+    try {
+      const request = ++noteRequest;
+      const currentCampaign = campaign;
+      const wasOverlay = overlayVisible;
 
-      return;
-    }
+      if (path === snapshot?.path) {
+        noteError = "";
+        formatChoice = undefined;
+        importError = "";
+        railOpen = wasOverlay ? false : railOpen;
+        await tick();
+        editor?.focus();
 
-    const outcome = await selectNote(workspace, currentCampaign, path);
+        return;
+      }
 
-    if (request !== noteRequest || closing) {
-      return;
-    }
-
-    if (Result.isFailure(outcome)) {
-      noteError = errorMessage(outcome.error);
-    } else {
-      const saved = await flushBeforeLeaving();
+      const outcome = await selectNote(workspace, currentCampaign, path);
 
       if (request !== noteRequest || closing) {
         return;
       }
 
-      if (saved) {
-        goNavigation.clearReturn();
-        noteError = "";
-        blockedMessage = "";
-        const opened = outcome.value;
+      if (Result.isFailure(outcome)) {
+        noteError = errorMessage(outcome.error);
+      } else {
+        const saved = await flushBeforeLeaving();
 
-        if (opened.kind === "needs-review") {
-          formatChoice = undefined;
-          recovery.openRecovered(opened.conflict);
-        } else {
-          openSnapshot(opened.snapshot);
+        if (request !== noteRequest || closing) {
+          return;
+        }
+
+        if (saved) {
+          goNavigation.clearReturn();
+          noteError = "";
+          blockedMessage = "";
+          const opened = outcome.value;
+
+          if (opened.kind === "needs-review") {
+            formatChoice = undefined;
+            recovery.openRecovered(opened.conflict);
+          } else {
+            openSnapshot(opened.snapshot);
+          }
         }
       }
-    }
 
-    if (wasOverlay) {
-      railOpen = false;
-    }
-
-    if (formatChoice) {
-      await tick();
-      formatHeading?.focus();
-    } else if (wasOverlay) {
-      await tick();
-
-      if (Result.isSuccess(outcome)) {
-        editor?.focus();
-      } else {
-        documentPane.focus({ preventScroll: true });
+      if (wasOverlay) {
+        railOpen = false;
       }
+
+      if (formatChoice) {
+        await tick();
+        formatHeading?.focus();
+      } else if (wasOverlay) {
+        await tick();
+
+        if (Result.isSuccess(outcome)) {
+          editor?.focus();
+        } else {
+          documentPane.focus({ preventScroll: true });
+        }
+      }
+    } finally {
+      noteTransitions -= 1;
     }
   }
 
@@ -725,15 +926,23 @@
     const openSubscription = subscribeToOpenFolder?.(openFolder);
     const railSubscription = subscribeToToggleRail?.(toggleRail);
     const closeSubscription = subscribeToClose?.(() => void closeApp());
+    const updateSubscription = subscribeToCheckUpdate?.(() => void checkForUpdate("menu"));
 
     const editorMenuSubscription = subscribeToEditorMenu?.((action) => {
-      if (!readingDocument && !formatChoice && !overlayVisible && !review && !closeBlocked) {
+      if (
+        !closing &&
+        !readingDocument &&
+        !formatChoice &&
+        !overlayVisible &&
+        !review &&
+        !closeBlocked
+      ) {
         goNavigation.interruptReturn();
         editor?.runMenuAction(action);
       }
     });
 
-    void restore();
+    void restore().then(() => checkForUpdate("launch"));
 
     return () => {
       viewport.removeEventListener("change", adjust);
@@ -742,6 +951,7 @@
       void openSubscription?.then((unsubscribe) => unsubscribe());
       void railSubscription?.then((unsubscribe) => unsubscribe());
       void closeSubscription?.then((unsubscribe) => unsubscribe());
+      void updateSubscription?.then((unsubscribe) => unsubscribe());
       void editorMenuSubscription?.then((unsubscribe) => unsubscribe());
     };
   });
@@ -769,14 +979,26 @@
         Notes
       </button>
     </header>
-    <div class="rail" class:overlay={overlayVisible} hidden={!railOpen}>
+    <div id={railId} class="rail" class:overlay={overlayVisible} hidden={!railOpen}>
       <NotesRail
-        id={railId}
         hidden={!railOpen}
         notes={campaign.notes}
         current={review?.conflict.path ?? formatChoice?.path ?? snapshot?.path}
         onSelect={openNote}
       />
+      {#if updateOffer}
+        <UpdateControls
+          inRail
+          offer={updateOffer}
+          stage={updateStage}
+          feedback={updateFeedback}
+          open={updateOpen}
+          activate={activateUpdate}
+          check={() => void checkForUpdate("menu")}
+          install={() => updateOffer && void installAfterFlush(updateOffer)}
+          dismiss={() => (updateOpen = false)}
+        />
+      {/if}
     </div>
     {#if overlayVisible}
       <button
@@ -789,6 +1011,19 @@
     {/if}
   {/if}
   <div class="reading-pane" inert={overlayVisible}>
+    {#if checkFeedback}
+      <div class="update-status">
+        <UpdateControls
+          open
+          stage="available"
+          feedback={checkFeedback}
+          activate={activateUpdate}
+          check={() => void checkForUpdate("menu")}
+          install={() => undefined}
+          dismiss={() => (checkFeedback = undefined)}
+        />
+      </div>
+    {/if}
     {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText)}
       <div class="notices">
         {#if folderError}
@@ -845,6 +1080,18 @@
           <button class="primary" type="button" aria-disabled={opening} onclick={openFolder}>
             {folderError ? "Choose Folder…" : "Open Campaign Folder…"}
           </button>
+          {#if updateOffer && updateOpen}
+            <UpdateControls
+              offer={updateOffer}
+              stage={updateStage}
+              feedback={updateFeedback}
+              open={updateOpen}
+              activate={activateUpdate}
+              check={() => void checkForUpdate("menu")}
+              install={() => updateOffer && void installAfterFlush(updateOffer)}
+              dismiss={() => (updateOpen = false)}
+            />
+          {/if}
         </div>
       {:else}
         {#if formatChoice}
@@ -1037,9 +1284,19 @@
   }
 
   .rail {
+    background: var(--rail);
+    border-inline-end: 1px solid var(--divider);
     display: grid;
     grid-area: rail;
+    grid-template-rows: minmax(0, 1fr) auto;
     min-height: 0;
+    width: var(--rail-width);
+  }
+
+  .update-status {
+    position: absolute;
+    inset: auto var(--footer-inset) 40px auto;
+    z-index: 1;
   }
 
   .reading-pane {
