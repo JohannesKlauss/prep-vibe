@@ -1,14 +1,27 @@
 import { EditorSelection, Prec, type EditorState, type Transaction } from "@codemirror/state";
 import { keymap, type EditorView } from "@codemirror/view";
 import { readPfmProjection } from "./editor-pfm-state";
-import { fieldGapAt, findFieldRow } from "./pfm-field-positions";
+import { fieldGapAt, findField } from "./pfm-field-positions";
 
-export function selectedFieldValue(state: EditorState) {
+export function fieldTabTarget(state: EditorState, forward: boolean) {
   const { from, to } = state.selection.main;
+  const field = findField(readPfmProjection(state), from, to);
 
-  const row = findFieldRow(readPfmProjection(state), from, to);
+  if (!field) {
+    return undefined;
+  }
 
-  return row && to <= row.label.toUtf16 ? row.value : undefined;
+  const { row, kind, rows, index } = field;
+
+  if (forward && to <= row.label.toUtf16) {
+    return row.value;
+  }
+
+  if (kind === "stat-sheet") {
+    const next = index + (forward ? 1 : -1);
+
+    return next >= 0 && next < rows.length ? rows[next].value : "focus";
+  }
 }
 
 function acrossFieldGap(state: EditorState, forward: boolean) {

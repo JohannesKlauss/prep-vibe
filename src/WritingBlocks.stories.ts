@@ -195,6 +195,20 @@ export const AddReferenceFields: Story = {
     const scroller = editorScroller(editor);
     scroller.scrollTop = scroller.scrollHeight;
 
+    const combat = await canvas.findByText("45", { selector: ".note-field-value" });
+    editor.focus();
+    selectNodeText(combat.firstChild, 0, 0);
+    await userEvent.keyboard("{Tab}");
+    await expect(getSelection()?.toString()).toBe("65");
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect(getSelection()?.toString()).toBe("45");
+
+    const instinct = canvas.getByText("65", { selector: ".note-field-value" });
+    selectNodeText(instinct.firstChild, 1, 1);
+    await userEvent.keyboard("{Tab}");
+    await expect(canvas.queryByText("65", { selector: ".note-field-value" })).toBeVisible();
+    await expect(getSelection()?.toString()).toBe("2");
+
     await userEvent.click(
       await canvas.findByRole("button", { name: "Add field to Block catalog" }),
     );
@@ -203,6 +217,8 @@ export const AddReferenceFields: Story = {
     await expect(getSelection()?.toString()).toBe("Value");
     await userEvent.keyboard("3");
     await expect(canvas.getByText("3", { selector: ".note-field-value" })).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    await expect(editor).not.toHaveFocus();
 
     await userEvent.click(canvas.getByRole("button", { name: "Add field to Gallery access" }));
     await expect(getSelection()?.toString()).toBe("Field");
