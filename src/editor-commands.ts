@@ -11,7 +11,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { LineEnding } from "./campaign-workspace";
 import { suppliedEndings } from "./editor-line-endings";
-import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-projection";
+import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-pfm-state";
 import { planListChanges } from "./editor-lists";
 import type { MenuFormatting } from "./editor-menu";
 import type { PfmProjection, SourceRange } from "./pfm";

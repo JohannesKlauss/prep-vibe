@@ -2,7 +2,7 @@ import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
 import type { Option } from "byenull";
-import type { BlockTarget } from "./pfm-blocks";
+import type { BlockIndex } from "./pfm-blocks";
 import type { Campaign, NotePath } from "./campaign-workspace";
 
 export type SourceRange = { readonly fromUtf16: number; readonly toUtf16: number };
@@ -33,18 +33,32 @@ export type BlockSpan =
   | { kind: "heading"; range: SourceRange; content: SourceRange; level: number }
   | ListItem;
 
-export type FieldRow = { label: SourceRange; value: SourceRange };
+export type FieldRow = {
+  labelMarkup: SourceRange;
+  label: SourceRange;
+  key: SourceRange;
+  value: SourceRange;
+};
+
+export type StructuredFields = {
+  kind: "fields";
+  list: SourceRange;
+  rows: readonly FieldRow[];
+  remainder: Option.Option<SourceRange>;
+};
+
+export type ReferenceBody = StructuredFields | { kind: "empty" } | { kind: "markdown" };
+
+export type ReferenceBlock = {
+  kind: "stat-sheet" | "info-box";
+  label: string;
+  body: SourceRange;
+  reference: ReferenceBody;
+};
 
 export type AuthoredDirective =
   | { kind: "read-aloud"; label: string; body: SourceRange }
-  | {
-      kind: "stat-sheet" | "info-box";
-      label: string;
-      body: SourceRange;
-      fields: Option.Option<readonly FieldRow[]>;
-      fieldList: Option.Option<SourceRange>;
-      remainingBody: Option.Option<SourceRange>;
-    };
+  | ReferenceBlock;
 
 export type Directive =
   | AuthoredDirective
@@ -62,7 +76,7 @@ export type DirectiveSpan = {
 };
 
 export type PfmProjection = Readonly<{
-  targets: readonly BlockTarget[];
+  passages: BlockIndex;
   inline: readonly InlineSpan[];
   blocks: readonly BlockSpan[];
   directives: readonly DirectiveSpan[];

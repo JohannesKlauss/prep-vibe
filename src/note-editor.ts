@@ -5,13 +5,8 @@ import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type { CreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
 import { editorLineEndings } from "./editor-line-endings";
-import {
-  firstVisiblePosition,
-  formattedNote,
-  noteContext,
-  readPfmDocument,
-  readPfmProjection,
-} from "./editor-projection";
+import { firstVisiblePosition, formattedNote } from "./editor-projection";
+import { noteContext, readPfmDocument, readPfmProjection } from "./editor-pfm-state";
 import {
   dispatchEditorChange,
   planFormatting,
@@ -20,7 +15,9 @@ import {
   type FormattingAction,
 } from "./editor-commands";
 import { blockAnchor } from "./pfm";
-import { fieldPointerSelection, planAddField, selectedFieldValue } from "./editor-fields";
+import { fieldPointerSelection } from "./editor-field-pointer";
+import { selectedFieldValue } from "./editor-field-navigation";
+import { planAddField } from "./editor-fields";
 import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
 import * as v from "valibot";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";

@@ -6,14 +6,9 @@ import { expect, it } from "vitest";
 import { notePath, workspaceHandle } from "./campaign-workspace";
 import { passageAtSelection, planBlockAnchor } from "./editor-blocks";
 import { editorLineEndings, endingState } from "./editor-line-endings";
-import { formattedNote, noteContext, readPfmDocument } from "./editor-projection";
-import {
-  blockAnchor,
-  projectPfm,
-  readBlockTargets,
-  resolveBlockAnchor,
-  serializeBuiltInBlock,
-} from "./pfm";
+import { formattedNote } from "./editor-projection";
+import { noteContext, readPfmDocument } from "./editor-pfm-state";
+import { blockAnchor, projectPfm, resolveBlockAnchor, serializeBuiltInBlock } from "./pfm";
 import { serializeBlockAnchor } from "./pfm-blocks";
 
 const context = {
@@ -33,7 +28,7 @@ function project(source: string) {
 }
 
 function resolved(source: string) {
-  const match = resolveBlockAnchor(readBlockTargets(project(source)), anchor);
+  const match = resolveBlockAnchor(project(source).projection.passages, anchor);
 
   if (Result.isFailure(match) || Option.isNone(match.value)) {
     throw new Error("Missing passage");
@@ -57,7 +52,7 @@ it("resolves moved and renamed passages at UTF-16 ranges, and refuses duplicate 
   const moved = `🐧 First paragraph.\n\n${marker}\n## New relay\n\nIntro.\n`;
   expect(resolved(moved).range.fromUtf16).toBe(moved.indexOf("## New relay"));
   expect(
-    resolveBlockAnchor(readBlockTargets(project(`${moved}\n${marker}\nOther`)), anchor),
+    resolveBlockAnchor(project(`${moved}\n${marker}\nOther`).projection.passages, anchor),
   ).toBeFailure((error) => expect(error).toBe("ambiguous-anchor"));
 });
 
@@ -73,7 +68,7 @@ it("preserves literal anchor lookalikes and leaves detached markers unresolved",
   ];
 
   for (const source of variants) {
-    expect(resolveBlockAnchor(readBlockTargets(project(source)), anchor)).toBeSuccess((match) =>
+    expect(resolveBlockAnchor(project(source).projection.passages, anchor)).toBeSuccess((match) =>
       expect(match).toBeNone(),
     );
   }
@@ -83,6 +78,14 @@ it("preserves literal anchor lookalikes and leaves detached markers unresolved",
     const text = reading.kind === "pfm" ? reading.safeSource : reading.text;
     expect(text.replaceAll("&#45;", "-")).toContain("prep-vibe");
   }
+});
+
+it.each(["\n", "\n\n"])("rejects a duplicate marker without a target", (separator) => {
+  const source = `${marker}${separator}${marker}\nKeep me.`;
+
+  expect(resolveBlockAnchor(project(source).projection.passages, anchor)).toBeFailure((error) =>
+    expect(error).toBe("ambiguous-anchor"),
+  );
 });
 
 it("selects paragraphs, sections and whole directives without crossing a target boundary", () => {
@@ -167,23 +170,48 @@ it("plans one source insertion, preserves mixed line endings, and reuses the sav
   );
 });
 
-it("keeps a deleted target's marker from attaching to the next paragraph", () => {
-  const doc = `${marker}\nDelete me.\n\nKeep me.`;
+it.each(["Keep me.", "## Keep me."])(
+  "targets the passage immediately after a directive",
+  (following) => {
+    const doc = `:::ReadAloud[Scene]\nSpeak.\n:::\n${following}`;
+    const from = doc.indexOf(following);
 
-  const state = EditorState.create({
-    doc,
-    extensions: [noteContext.of(context), formattedNote(undefined)],
-  });
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: from },
+      extensions: [noteContext.of(context), formattedNote(undefined)],
+    });
 
-  const next = state.update({
-    changes: { from: doc.indexOf("Delete"), to: doc.indexOf("Keep") },
-  }).state;
+    expect(passageAtSelection(state)?.range.fromUtf16).toBe(from);
+    const selected = state.update({ selection: { anchor: from, head: doc.length } }).state;
+    expect(passageAtSelection(selected)?.range.fromUtf16).toBe(from);
+  },
+);
 
-  expect(next.sliceDoc()).toBe(`${marker}\n\nKeep me.`);
-  expect(resolveBlockAnchor(readBlockTargets(readPfmDocument(next)), anchor)).toBeSuccess((match) =>
-    expect(match).toBeNone(),
-  );
-});
+it.each([
+  { indent: "", replacement: "" },
+  { indent: "  ", replacement: "" },
+  { indent: "  ", replacement: " " },
+])(
+  "keeps a deleted target's marker from attaching to the next paragraph",
+  ({ indent, replacement }) => {
+    const doc = `${marker}\n${indent}Delete me.\n\nKeep me.`;
+
+    const state = EditorState.create({
+      doc,
+      extensions: [noteContext.of(context), formattedNote(undefined)],
+    });
+
+    const next = state.update({
+      changes: { from: doc.indexOf("Delete"), to: doc.indexOf("Keep"), insert: replacement },
+    }).state;
+
+    expect(next.sliceDoc()).toBe(`${marker}\n${indent}\n${replacement}Keep me.`);
+    expect(resolveBlockAnchor(readPfmDocument(next).projection.passages, anchor)).toBeSuccess(
+      (match) => expect(match).toBeNone(),
+    );
+  },
+);
 
 it("projects template fields and preserves the exact linked value span and following content", () => {
   const source =
@@ -191,20 +219,21 @@ it("projects template fields and preserves the exact linked value span and follo
 
   const directive = project(source).projection.directives[0]?.value;
 
-  if (directive?.kind !== "info-box") {
+  if (directive?.kind !== "info-box" || directive.reference.kind !== "fields") {
     throw new Error("Missing Info Box");
   }
 
-  expect(directive.fields).toBeSome((fields) => {
-    const values = fields.map(({ value }) => sourceAt(source, value.fromUtf16, value.toUtf16));
-    expect(values).toEqual(["02", "[Hall](<Hall.md>)"]);
-  });
-  expect(directive.remainingBody).toBeSome(({ fromUtf16, toUtf16 }) =>
+  const values = directive.reference.rows.map(({ value }) =>
+    sourceAt(source, value.fromUtf16, value.toUtf16),
+  );
+
+  expect(values).toEqual(["02", "[Hall](<Hall.md>)"]);
+  expect(directive.reference.remainder).toBeSome(({ fromUtf16, toUtf16 }) =>
     expect(sourceAt(source, fromUtf16, toUtf16)).toContain("Keep this."),
   );
   expect(
     project(source.replace("- *Deck:* 02", "- *Deck:*")).projection.directives[0]?.value,
-  ).toMatchObject({ fields: Option.none() });
+  ).toMatchObject({ reference: { kind: "markdown" } });
 });
 
 it("serializes the Stat Sheet and Wants and Requests templates to PFM", () => {

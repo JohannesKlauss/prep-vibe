@@ -242,7 +242,8 @@ function analyzeProjection(
   try {
     const tree = parseProjection(markdownLf, protectedRanges);
     const projection = collectProjection(tree, context);
-    const { targets, markers } = collectBlockTargets(tree, markdownLf, projection.directives);
+    const passages = collectBlockTargets(tree, markdownLf, projection.directives);
+    const markers = passages.markers.map(({ range }) => range);
 
     const protectedWithAnchors = markers.length
       ? [...protectedRanges, ...markers].sort((a, b) => a.fromUtf16 - b.fromUtf16)
@@ -263,7 +264,7 @@ function analyzeProjection(
 
     return {
       ...projection,
-      targets,
+      passages,
       literal,
       inline: visibleRanges(projection.inline, hidden, (span) => span.range),
       escapes: visibleRanges(projection.escapes, projection.literal, (span) => span),
@@ -271,14 +272,19 @@ function analyzeProjection(
       failed: false,
     };
   } catch {
-    return { ...emptyProjection(), targets: [], protected: protectedRanges, failed: true };
+    return {
+      ...emptyProjection(),
+      passages: { targets: [], markers: [] },
+      protected: protectedRanges,
+      failed: true,
+    };
   }
 }
 
 export function projectPfm(markdownLf: string, context: NoteContext) {
   const base = protectPfm(markdownLf);
   const projection = analyzeProjection(markdownLf, context, base.ranges);
-  const anchorRanges = projection.protected.filter((span) => !base.ranges.includes(span));
+  const anchorRanges = projection.passages.markers.map(({ range }) => range);
   const protection = anchorRanges.length ? protectPfm(markdownLf, anchorRanges, base.ranges) : base;
 
   return {

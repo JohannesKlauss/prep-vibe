@@ -1,7 +1,6 @@
 import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import type { ParsePlugin } from "@mdsvex/parse";
-import { Option } from "byenull";
 import { readingPlugin, type ReadingDecoration } from "./pfm-reading-plugin";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
 import { suppressStatTitle } from "./pfm-block-catalog";
@@ -62,17 +61,15 @@ function readingDecorations(projection: PfmProjection, context: NoteContext) {
 }
 
 function fieldListDecoration(value: AuthoredDirective): PositionedDecoration | undefined {
-  if (!("fields" in value)) {
+  if (!("reference" in value) || value.reference.kind !== "fields") {
     return undefined;
   }
 
-  if (Option.isNone(value.fieldList) || Option.isNone(value.fields)) {
-    return undefined;
-  }
+  const fields = value.reference;
 
   return {
-    start: value.fieldList.value.fromUtf16,
-    decoration: { kind: "fields", layout: value.kind, count: value.fields.value.length },
+    start: fields.list.fromUtf16,
+    decoration: { kind: "fields", layout: value.kind, count: fields.rows.length },
   };
 }
 

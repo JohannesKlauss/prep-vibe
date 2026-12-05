@@ -82,15 +82,22 @@ function rootTarget(
 
 type Marker = NonNullable<ReturnType<typeof standaloneAnchor>>;
 
+export type BlockIndex = {
+  readonly targets: readonly BlockTarget[];
+  readonly markers: readonly Marker[];
+};
+
 type Section = { target: BlockTarget; level: number };
+
+type PassageNode = { target: BlockTarget | undefined; marker: Marker | undefined };
 
 export function collectBlockTargets(
   cursor: Cursor,
   source: string,
   directives: readonly DirectiveSpan[],
-) {
+): BlockIndex {
   const targets: BlockTarget[] = [];
-  const markers: SourceRange[] = [];
+  const markers: Marker[] = [];
 
   const directivesAt = new Map(
     directives.map((directive) => [directive.range.fromUtf16, directive]),
@@ -113,7 +120,7 @@ export function collectBlockTargets(
     const target = rootTarget(cursor, kind, directivesAt.get(cursor.start));
     const marker = kind === "html_comment" ? standaloneAnchor(cursor, source) : undefined;
 
-    bindMarker(previous, cursor, markers, target);
+    recordMarker(markers, previous, cursor, { target, marker });
 
     if (target) {
       recordSection(sections, target, cursor.extra, sectionEnd);
@@ -128,7 +135,7 @@ export function collectBlockTargets(
   }
 
   if (previous) {
-    markers.push(previous.range);
+    markers.push(previous);
   }
 
   for (const section of sections) {
@@ -140,11 +147,11 @@ export function collectBlockTargets(
   return { targets, markers };
 }
 
-function bindMarker(
+function recordMarker(
+  markers: Marker[],
   marker: Marker | undefined,
   cursor: Cursor,
-  markers: SourceRange[],
-  target?: BlockTarget,
+  { marker: nextMarker, target }: PassageNode,
 ) {
   if (!marker) {
     return;
@@ -152,15 +159,15 @@ function bindMarker(
 
   const nextStart = lineStart(cursor.source, cursor.start);
 
-  if (marker.range.toUtf16 !== nextStart) {
-    markers.push(marker.range);
+  if (nextMarker || marker.range.toUtf16 !== nextStart) {
+    markers.push(marker);
 
     return;
   }
 
   if (target) {
     target.anchor = Option.some(marker.anchor);
-    markers.push(marker.range);
+    markers.push(marker);
   }
 }
 
@@ -188,24 +195,20 @@ function finishSection(section: Section | undefined, end: number) {
 }
 
 export function readBlockTargets(document: PfmDocument): readonly BlockTarget[] {
-  return document.projection.targets;
+  return document.projection.passages.targets;
 }
 
 export function resolveBlockAnchor(
-  targets: readonly BlockTarget[],
+  { targets, markers }: BlockIndex,
   anchor: BlockAnchor,
 ): Result.Result<Option.Option<BlockTarget>, "ambiguous-anchor"> {
-  let found: BlockTarget | undefined;
-
-  for (const target of targets) {
-    if (Option.isSome(target.anchor) && target.anchor.value === anchor) {
-      if (found) {
-        return Result.fail("ambiguous-anchor");
-      }
-
-      found = target;
-    }
+  if (markers.filter((marker) => marker.anchor === anchor).length > 1) {
+    return Result.fail("ambiguous-anchor");
   }
+
+  const found = targets.find(
+    (target) => Option.isSome(target.anchor) && target.anchor.value === anchor,
+  );
 
   return Result.succeed(found ? Option.some(found) : Option.none());
 }

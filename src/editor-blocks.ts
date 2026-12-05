@@ -1,8 +1,8 @@
-import type { EditorState } from "@codemirror/state";
+import type { EditorState, Transaction } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { EditorChange } from "./editor-commands";
-import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-projection";
+import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-pfm-state";
 import {
   resolveBlockAnchor,
   serializeBlockAnchor,
@@ -14,17 +14,23 @@ export type AnchorError = "no-target" | "ambiguous-anchor" | "protected-range" |
 
 export function passageAtSelection(state: EditorState) {
   const { from, to } = state.selection.main;
-  const { targets } = readPfmProjection(state);
+  const { targets } = readPfmProjection(state).passages;
+
+  const onTargetLine = ({ kind, focusFromUtf16 }: BlockTarget) =>
+    kind !== "section" || state.doc.lineAt(from).number === state.doc.lineAt(focusFromUtf16).number;
 
   const target = targets.find(
-    ({ range, focusFromUtf16, kind }) =>
-      range.fromUtf16 <= from &&
-      from <= range.toUtf16 &&
-      (kind !== "section" ||
-        state.doc.lineAt(from).number === state.doc.lineAt(focusFromUtf16).number),
+    (target) =>
+      target.range.fromUtf16 <= from && from < target.range.toUtf16 && onTargetLine(target),
   );
 
-  return target && to <= target.range.toUtf16 ? target : undefined;
+  if (target) {
+    return to <= target.range.toUtf16 ? target : undefined;
+  }
+
+  if (from === to) {
+    return targets.findLast((target) => target.range.toUtf16 === from && onTargetLine(target));
+  }
 }
 
 export function planBlockAnchor(
@@ -35,7 +41,7 @@ export function planBlockAnchor(
   const projection = readPfmProjection(state);
   const { fromUtf16: from } = target.range;
 
-  if (!projection.targets.includes(target)) {
+  if (!projection.passages.targets.includes(target)) {
     return Result.fail("stale-source");
   }
 
@@ -45,7 +51,7 @@ export function planBlockAnchor(
 
   if (Option.isSome(target.anchor)) {
     const anchor = target.anchor.value;
-    const resolved = resolveBlockAnchor(projection.targets, anchor);
+    const resolved = resolveBlockAnchor(projection.passages, anchor);
 
     return Result.isFailure(resolved)
       ? resolved
@@ -60,7 +66,7 @@ export function planBlockAnchor(
   }
 
   const next = projectEditorChanges(state, changes);
-  const resolved = resolveBlockAnchor(next.targets, newAnchor);
+  const resolved = resolveBlockAnchor(next.passages, newAnchor);
 
   if (Result.isFailure(resolved)) {
     return resolved;
@@ -77,6 +83,48 @@ export function planBlockAnchor(
   const selection = { anchor: changes.mapPos(anchor, 1), head: changes.mapPos(head, 1) };
 
   return Result.succeed({ anchor: newAnchor, change: Option.some({ changes, selection }) });
+}
+
+function removesPassage(state: EditorState, target: BlockTarget, from: number, to: number) {
+  const { fromUtf16: start, toUtf16: end } = target.range;
+
+  return (
+    start <= from &&
+    from < end &&
+    !state.sliceDoc(start, from).trim() &&
+    (end <= to || !state.sliceDoc(to, end).trim())
+  );
+}
+
+export function separateOrphanedAnchors(tr: Transaction) {
+  const { startState } = tr;
+
+  const anchored = readPfmProjection(startState).passages.targets.filter(({ anchor }) =>
+    Option.isSome(anchor),
+  );
+
+  const separators: { from: number; insert: string }[] = [];
+
+  if (!anchored.length) {
+    return separators;
+  }
+
+  tr.changes.iterChanges((from, to, after, _toAfter, insert) => {
+    if (
+      insert.toString().trim() ||
+      !anchored.some((target) => removesPassage(startState, target, from, to))
+    ) {
+      return;
+    }
+
+    const remaining = tr.newDoc.lineAt(after);
+
+    if (remaining.text.trim() || remaining.to === tr.newDoc.length) {
+      separators.push({ from: after, insert: "\n" });
+    }
+  });
+
+  return separators;
 }
 
 export function planTaskToggle(state: EditorState, from: number): EditorChange | undefined {

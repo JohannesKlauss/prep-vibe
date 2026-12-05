@@ -6,7 +6,7 @@ import {
   type Line,
   type SelectionRange,
 } from "@codemirror/state";
-import { projectEditorChanges, readPfmProjection } from "./editor-projection";
+import { projectEditorChanges, readPfmProjection } from "./editor-pfm-state";
 import type { ListItem, PfmProjection } from "./pfm";
 import type { LineEnding } from "./campaign-workspace";
 import { endingState } from "./editor-line-endings";

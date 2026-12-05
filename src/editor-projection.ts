@@ -1,10 +1,8 @@
 import {
   EditorSelection,
   EditorState,
-  Facet,
   StateEffect,
   StateField,
-  type ChangeSet,
   type Range,
   type SelectionRange,
   type Transaction,
@@ -17,54 +15,21 @@ import {
   layer,
   type DecorationSet,
 } from "@codemirror/view";
-import {
-  projectPfm,
-  type ListItem,
-  type NoteContext,
-  type TaskMarker,
-  type PfmDocument,
-  type PfmProjection,
-  type SourceRange,
-} from "./pfm";
+import { type ListItem, type TaskMarker, type PfmProjection, type SourceRange } from "./pfm";
 import { Option } from "byenull";
 import { suppressStatTitle } from "./pfm-block-catalog";
-
-const pfmDocument = StateField.define<PfmDocument>({
-  create(state) {
-    return projectPfm(state.sliceDoc(), requiredContext(state));
-  },
-  update(value, tr) {
-    return tr.docChanged || tr.startState.facet(noteContext) !== tr.state.facet(noteContext)
-      ? projectPfm(tr.newDoc.toString(), requiredContext(tr.state))
-      : value;
-  },
-});
-
-export const noteContext = Facet.define<NoteContext, NoteContext | undefined>({
-  combine: (values) => values[0],
-});
-
-function requiredContext(state: EditorState) {
-  const context = state.facet(noteContext);
-
-  if (!context) {
-    throw new Error("Missing campaign note context");
-  }
-
-  return context;
-}
-
-export function readPfmDocument(state: EditorState) {
-  return state.field(pfmDocument);
-}
-
-export function readPfmProjection(state: EditorState) {
-  return readPfmDocument(state).projection;
-}
-
-export function projectEditorChanges(state: EditorState, changes: ChangeSet) {
-  return projectPfm(changes.apply(state.doc).toString(), requiredContext(state)).projection;
-}
+import { range } from "./pfm-tree";
+import {
+  noteContext,
+  pfmDocument,
+  readPfmDocument,
+  readPfmProjection,
+  touchesHiddenText,
+} from "./editor-pfm-state";
+import { separateOrphanedAnchors } from "./editor-blocks";
+import { fieldNavigation, selectionForFieldBoundaryDeletion } from "./editor-field-navigation";
+import { structuredFields } from "./pfm-field-positions";
+import type { ReferenceBlock } from "./pfm-tree";
 
 export const blockedEdit = StateEffect.define<null>();
 
@@ -84,17 +49,6 @@ class NoteTitle extends WidgetType {
 
     return heading;
   }
-}
-
-export function touchesHiddenText(state: EditorState, changes: ChangeSet) {
-  const { protection } = readPfmDocument(state);
-  let blocked = false;
-
-  changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
-    blocked ||= protection.blocksEdit({ fromUtf16: from, toUtf16: to }, insert.line(1).length > 0);
-  });
-
-  return blocked;
 }
 
 function hide(state: EditorState, from: number, to: number) {
@@ -309,8 +263,10 @@ function structuredLists(projection: PfmProjection) {
   const fieldLists = new Set<number>();
 
   for (const { value } of projection.directives) {
-    if ("fields" in value && Option.isSome(value.fieldList)) {
-      fieldLists.add(value.fieldList.value.fromUtf16);
+    const fields = structuredFields(value);
+
+    if (fields) {
+      fieldLists.add(fields.list.fromUtf16);
     }
   }
 
@@ -374,11 +330,7 @@ function fieldLabelEnds(projection: PfmProjection) {
   const ends = new Map<number, number>();
 
   for (const { value } of projection.directives) {
-    if (!("fields" in value) || Option.isNone(value.fields)) {
-      continue;
-    }
-
-    for (const { label } of value.fields.value) {
+    for (const { label } of structuredFields(value)?.rows ?? []) {
       ends.set(label.fromUtf16, label.toUtf16);
     }
   }
@@ -403,25 +355,22 @@ function inlineDecorations(state: EditorState, projection: PfmProjection) {
   });
 }
 
-function fieldDecorations(
-  state: EditorState,
-  value: Extract<PfmProjection["directives"][number]["value"], { fields: object }>,
-) {
+function fieldDecorations(state: EditorState, value: ReferenceBlock) {
   const decorations: Range<Decoration>[] = [];
 
-  if (Option.isNone(value.fields)) {
+  if (value.reference.kind !== "fields") {
     return decorations;
   }
 
   let previous: number | undefined;
 
-  for (const { label, value: content } of value.fields.value) {
+  for (const { labelMarkup, label, value: content } of value.reference.rows) {
     const line = state.doc.lineAt(label.fromUtf16);
     const from = value.kind === "stat-sheet" && previous !== undefined ? previous : line.from;
 
-    if (from < label.fromUtf16 - 1) {
+    if (from < labelMarkup.fromUtf16) {
       // Hide the list prefix, and join stat rows into a wrapping line of editable pairs.
-      decorations.push(Decoration.replace({}).range(from, label.fromUtf16 - 1));
+      decorations.push(Decoration.replace({}).range(from, labelMarkup.fromUtf16));
     }
 
     decorations.push(
@@ -435,27 +384,14 @@ function fieldDecorations(
   return decorations;
 }
 
-export function editableFieldRows(
-  state: EditorState,
-  value: PfmProjection["directives"][number]["value"],
-) {
-  if (!("fields" in value)) {
-    return undefined;
-  }
-
-  if (Option.isSome(value.fields)) {
-    return value.fields.value;
-  }
-
-  return state.sliceDoc(value.body.fromUtf16, value.body.toUtf16).trim() ? undefined : [];
-}
-
 function fieldButton(
   state: EditorState,
   directive: PfmProjection["directives"][number],
   addField: BlockEditorActions["addField"],
 ) {
-  if (!editableFieldRows(state, directive.value)) {
+  const { value } = directive;
+
+  if (!("reference" in value) || value.reference.kind === "markdown") {
     return [];
   }
 
@@ -486,7 +422,7 @@ function directiveTitleDecorations(
   const { opening, title, value } = directive;
   const mode = titleSelectionMode(state.selection.main, directive);
 
-  if ("body" in value && (mode === "title" || (mode === "outside" && label === value.label))) {
+  if (showsAuthoredTitle(directive, mode, label)) {
     return [
       hide(state, opening.fromUtf16, title.fromUtf16),
       Decoration.mark({ class: "note-directive-label" }).range(title.fromUtf16, title.toUtf16),
@@ -503,6 +439,25 @@ function directiveTitleDecorations(
     : [];
 }
 
+function directiveDisplayLabel(
+  value: PfmProjection["directives"][number]["value"],
+  noteTitle?: string,
+) {
+  if (suppressStatTitle(value, noteTitle)) {
+    return "Stat sheet";
+  }
+
+  return value.kind === "npc-stat-block" ? `NPC · ${value.label}` : value.label;
+}
+
+function showsAuthoredTitle(
+  { value }: PfmProjection["directives"][number],
+  mode: ReturnType<typeof titleSelectionMode>,
+  label: string,
+) {
+  return "body" in value && (mode === "title" || (mode === "outside" && label === value.label));
+}
+
 function directiveDecorations(
   state: EditorState,
   directive: PfmProjection["directives"][number],
@@ -512,12 +467,7 @@ function directiveDecorations(
   const selection = state.selection.main;
   const rich = "body" in value;
 
-  const label = suppressStatTitle(value, noteTitle)
-    ? "Stat sheet"
-    : value.kind === "npc-stat-block"
-      ? `NPC · ${value.label}`
-      : value.label;
-
+  const label = directiveDisplayLabel(value, noteTitle);
   const decorations = directiveTitleDecorations(state, directive, label);
   const openLine = state.doc.lineAt(opening.fromUtf16);
 
@@ -537,7 +487,7 @@ function directiveDecorations(
     }
   }
 
-  if ("fields" in value) {
+  if ("reference" in value) {
     decorations.push(...fieldDecorations(state, value));
   }
 
@@ -598,6 +548,23 @@ function richDirectiveLines(
   }
 }
 
+function directiveHiddenSpans(
+  projection: PfmProjection,
+  selection: SelectionRange,
+  noteTitle?: string,
+) {
+  return projection.directives.flatMap((directive) => {
+    const { opening, closing, title, value } = directive;
+    const mode = titleSelectionMode(selection, directive);
+
+    const header = showsAuthoredTitle(directive, mode, directiveDisplayLabel(value, noteTitle))
+      ? [range(opening.fromUtf16, title.fromUtf16), range(title.toUtf16, opening.toUtf16)]
+      : [opening];
+
+    return Option.isSome(closing) ? [...header, closing.value] : header;
+  });
+}
+
 function formattedDecorations(
   state: EditorState,
   fallbackTitle: string | undefined,
@@ -605,6 +572,7 @@ function formattedDecorations(
 ) {
   const projection = readPfmProjection(state);
   const hidden = projection.protected;
+  const noteTitle = state.facet(noteContext)?.title ?? fallbackTitle;
 
   const decorations = [
     ...blockDecorations(state, projection, fallbackTitle, actions?.toggleTask),
@@ -614,11 +582,9 @@ function formattedDecorations(
 
   const selection = state.selection.main;
 
-  const blockedSpans = projection.directives.flatMap(({ opening, closing }) =>
-    Option.isSome(closing) ? [opening, closing.value] : [opening],
-  );
+  const blockedSpans = directiveHiddenSpans(projection, selection, noteTitle);
 
-  // Header markups belong to their widgets. Drop inline decorations inside them.
+  // Keep the inline projection inside editable titles and suppress it under widgets or raw syntax.
   const projected = decorations.filter(
     ({ from, to }) => !blockedSpans.some((span) => span.fromUtf16 <= from && to <= span.toUtf16),
   );
@@ -636,9 +602,7 @@ function formattedDecorations(
   }
 
   for (const directive of projection.directives) {
-    projected.push(
-      ...directiveDecorations(state, directive, requiredContext(state).title ?? fallbackTitle),
-    );
+    projected.push(...directiveDecorations(state, directive, noteTitle));
   }
 
   projected.push(...fieldButtons(state, projection, actions));
@@ -647,20 +611,8 @@ function formattedDecorations(
 }
 
 function atomicHiddenRanges(state: EditorState): DecorationSet {
-  const { projection, protection } = readPfmDocument(state);
+  const { protection } = readPfmDocument(state);
   const ranges = protection.ranges.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16));
-
-  const inlineStarts = new Map(
-    projection.inline.map(({ range, content }) => [range.fromUtf16, content.fromUtf16]),
-  );
-
-  for (const { value } of projection.directives) {
-    for (const row of editableFieldRows(state, value) ?? []) {
-      // The trailing colon and Markdown delimiter share the visual gap before the value.
-      const start = inlineStarts.get(row.value.fromUtf16) ?? row.value.fromUtf16;
-      ranges.push(hide(state, row.label.toUtf16 - 1, start));
-    }
-  }
 
   return Decoration.set(ranges, true);
 }
@@ -727,36 +679,6 @@ function directiveVisibilityChanged(tr: Transaction) {
   });
 }
 
-function separateOrphanedAnchors(tr: Transaction) {
-  const ends = new Map<number, number>();
-
-  for (const { anchor, range } of readPfmProjection(tr.startState).targets) {
-    if (Option.isSome(anchor)) {
-      ends.set(range.fromUtf16, range.toUtf16);
-    }
-  }
-
-  const separators: { from: number; insert: string }[] = [];
-
-  if (!ends.size) {
-    return separators;
-  }
-
-  tr.changes.iterChanges((from, to, after, _toAfter, insert) => {
-    if (insert.length || to < (ends.get(from) ?? Infinity)) {
-      return;
-    }
-
-    const remaining = tr.newDoc.lineAt(after);
-
-    if (remaining.text.trim() || remaining.to === tr.newDoc.length) {
-      separators.push({ from: after, insert: "\n" });
-    }
-  });
-
-  return separators;
-}
-
 function filterProtectedEdit(tr: Transaction) {
   if (!tr.docChanged) {
     return tr;
@@ -764,6 +686,12 @@ function filterProtectedEdit(tr: Transaction) {
 
   if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
     return tr;
+  }
+
+  const fieldSelection = selectionForFieldBoundaryDeletion(tr);
+
+  if (fieldSelection) {
+    return { selection: fieldSelection, scrollIntoView: true };
   }
 
   if (touchesHiddenText(tr.startState, tr.changes)) {
@@ -791,6 +719,7 @@ export function formattedNote(fallbackTitle: string | undefined, actions?: Block
   return [
     pfmDocument,
     projection,
+    fieldNavigation,
     EditorView.editorAttributes.of((view) =>
       visibleSelection(view.state).eq(view.state.selection.main)
         ? null

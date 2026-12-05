@@ -1,7 +1,7 @@
 import type { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
 import { Option } from "byenull";
-import { range, type FieldRow, type SourceRange } from "./pfm-tree";
+import { range, type FieldRow, type ReferenceBody, type SourceRange } from "./pfm-tree";
 
 const inlineKinds = new Set([
   "text",
@@ -39,7 +39,8 @@ function readRow(cursor: Cursor, end: number): FieldRow | undefined {
     return undefined;
   }
 
-  const labelSyntaxEnd = cursor.end;
+  const labelMarkup = range(cursor.start, cursor.end);
+  const labelSyntaxEnd = labelMarkup.toUtf16;
   const tail = source.slice(labelSyntaxEnd, end).trimEnd();
   const match = /^[ \t]+(\S[^\n]*)$/.exec(tail);
 
@@ -49,7 +50,14 @@ function readRow(cursor: Cursor, end: number): FieldRow | undefined {
 
   const valueEnd = labelSyntaxEnd + tail.length;
 
-  return { label: range(labelStart, labelEnd), value: range(valueEnd - match[1].length, valueEnd) };
+  const escapesColon = /(?:^|[^\\])(?:\\\\)*\\:$/.test(label);
+
+  return {
+    labelMarkup,
+    label: range(labelStart, labelEnd),
+    key: range(labelStart, labelEnd - (escapesColon ? 2 : 1)),
+    value: range(valueEnd - match[1].length, valueEnd),
+  };
 }
 
 function hasInlineValue(cursor: Cursor) {
@@ -87,22 +95,24 @@ function readRows(cursor: Cursor) {
   return valid ? fields : undefined;
 }
 
-export function readFields(cursor: Cursor, body: SourceRange) {
-  const fallback = {
-    fields: Option.none(),
-    fieldList: Option.none(),
-    remainingBody: Option.some(body),
-  };
-
-  if (!cursor.goto_first_child()) {
-    return fallback;
-  }
-
+function skipBodyPreamble(cursor: Cursor) {
   while (["directive_label", "line_break"].includes(kind_to_string(cursor.kind))) {
     if (!cursor.goto_next_sibling()) {
       break;
     }
   }
+}
+
+export function readReferenceBody(cursor: Cursor, body: SourceRange): ReferenceBody {
+  const fallback = cursor.source.slice(body.fromUtf16, body.toUtf16).trim()
+    ? { kind: "markdown" as const }
+    : { kind: "empty" as const };
+
+  if (!cursor.goto_first_child()) {
+    return fallback;
+  }
+
+  skipBodyPreamble(cursor);
 
   const list = range(cursor.start, cursor.end);
 
@@ -118,9 +128,10 @@ export function readFields(cursor: Cursor, body: SourceRange) {
   }
 
   return {
-    fields: Option.some(fields),
-    fieldList: Option.some(list),
-    remainingBody: cursor.source.slice(list.toUtf16, body.toUtf16).trim()
+    kind: "fields",
+    rows: fields,
+    list,
+    remainder: cursor.source.slice(list.toUtf16, body.toUtf16).trim()
       ? Option.some(range(list.toUtf16, body.toUtf16))
       : Option.none(),
   };

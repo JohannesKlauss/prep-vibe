@@ -2,7 +2,7 @@ import { kind_to_string } from "@mdsvex/parse/utils";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import { Option } from "byenull";
 import * as v from "valibot";
-import { readFields } from "./pfm-fields";
+import { readReferenceBody } from "./pfm-fields";
 import { resolveNoteLink } from "./pfm-links";
 import {
   range,
@@ -111,7 +111,7 @@ function readAuthoredBody(
 
   const kind = fieldDirectiveNames.get(name);
 
-  return kind ? { kind, label, body, ...readFields(cursor, body) } : undefined;
+  return kind ? { kind, label, body, reference: readReferenceBody(cursor, body) } : undefined;
 }
 
 export function readAuthoredDirective(cursor: Cursor): Option.Option<AuthoredDirective> {

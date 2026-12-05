@@ -39,6 +39,38 @@ import {
   selection,
 } from "./webdriver-fixture.mjs";
 
+async function expectFieldBoundaryEditing(label, value) {
+  const selectedText = () => browser.execute(() => getSelection().toString());
+  await clickTextEdge(".note-field-value", value);
+  await browser.keys([Key.Alt, Key.Shift, Key.ArrowRight]);
+  await expect(await selectedText()).toBe(value);
+  await clickTextEdge(".note-field-value", value, true);
+  await browser.keys([Key.Alt, Key.Shift, Key.ArrowLeft]);
+  await expect(await selectedText()).toBe(value);
+
+  await clickTextEdge(".note-field-value", value);
+  await browser.keys(Key.Backspace);
+  await expect($(`.note-field-value=${value}`)).toBeDisplayed();
+  await clickTextEdge(".note-field-value", value);
+  await browser.keys(Key.ArrowLeft);
+  await browser.waitUntil(() =>
+    browser.execute((label) => {
+      const selected = getSelection();
+      const caret = document.querySelector(".cm-cursor-primary");
+
+      return (
+        selected.isCollapsed &&
+        selected.focusNode?.textContent === label &&
+        selected.focusOffset === label.length - 1 &&
+        parseFloat(caret?.style.height) > 0
+      );
+    }, label),
+  );
+
+  await browser.keys(Key.Delete);
+  await expect($(`.note-field-label=${label}`)).toBeDisplayed();
+}
+
 describe("installed campaign workspace in WKWebView", () => {
   it("creates the first note in an empty campaign and opens it ready to write", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-first-note-"));
@@ -675,30 +707,7 @@ describe("PFM reading and import in WKWebView", () => {
     const filled = inserted.replace("*Field:* Value", "*Air:* Thin");
     await expectBytes(file, filled);
 
-    const selectedText = () => browser.execute(() => getSelection().toString());
-    await clickTextEdge(".note-field-value", "Thin");
-    await browser.keys([Key.Alt, Key.Shift, Key.ArrowRight]);
-    await expect(await selectedText()).toBe("Thin");
-    await clickTextEdge(".note-field-value", "Thin", true);
-    await browser.keys([Key.Alt, Key.Shift, Key.ArrowLeft]);
-    await expect(await selectedText()).toBe("Thin");
-
-    await clickTextEdge(".note-field-value", "Thin");
-    await browser.keys(Key.ArrowLeft);
-    await browser.waitUntil(() =>
-      browser.execute(() => {
-        const selected = getSelection();
-        const caret = document.querySelector(".cm-cursor-primary");
-
-        return (
-          selected.isCollapsed &&
-          selected.focusNode?.textContent === "Air:" &&
-          selected.focusOffset === 3 &&
-          parseFloat(caret?.style.height) > 0
-        );
-      }),
-    );
-
+    await expectFieldBoundaryEditing("Air:", "Thin");
     await clickTextEdge(".note-field-label", "Air:");
     await browser.keys("H");
     const renamedField = filled.replace("*Air:* Thin", "*HAir:* Thin");
