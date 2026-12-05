@@ -258,6 +258,24 @@ export class GoNavigation<Session extends object> {
     return latest?.session === current.session ? latest : undefined;
   }
 
+  private async resolveDestination(
+    current: GoLocation<Session>,
+    target: NotePath,
+  ): Result.ResultAsync<GoDestination<Session>, NavigationError> {
+    const live = this.host.findSession(target);
+
+    if (live) {
+      return Result.succeed({ kind: "live", session: live });
+    }
+
+    const opened = await openLinkedDraft(current, target);
+
+    return Result.map((snapshot: Snapshot): GoDestination<Session> => ({
+      kind: "snapshot",
+      snapshot,
+    }))(opened);
+  }
+
   private async follow(
     current: GoLocation<Session>,
     target: NotePath,
@@ -275,32 +293,24 @@ export class GoNavigation<Session extends object> {
     };
 
     this.following = origin;
-    const live = this.host.findSession(target);
-    const opened = live ? undefined : await openLinkedDraft(current, target);
+    const destination = await this.resolveDestination(current, target);
 
-    if (opened && Result.isFailure(opened)) {
-      return opened;
+    if (Result.isFailure(destination)) {
+      return destination;
     }
 
     if (!this.stillCurrent(current) || !(await this.host.flushBeforeLeaving())) {
       return Result.succeed(undefined);
     }
 
-    const latest = this.stillCurrent(current);
-
-    if (!latest) {
+    if (!this.stillCurrent(current)) {
       return Result.succeed(undefined);
     }
 
     this.following = undefined;
     this.origin = origin;
     this.publish();
-
-    if (live) {
-      await this.host.showLinkedNote({ kind: "live", session: live });
-    } else if (opened) {
-      await this.host.showLinkedNote({ kind: "snapshot", snapshot: opened.value });
-    }
+    await this.host.showLinkedNote(destination.value);
 
     return Result.succeed(undefined);
   }
