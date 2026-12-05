@@ -208,18 +208,18 @@ export function mountNoteEditor(
       return false;
     }
 
-    const value = fieldTabTarget(target.state, forward);
+    const destination = fieldTabTarget(target.state, forward);
 
-    if (value === "focus") {
+    if (destination === "leave-editor") {
       return false;
     }
 
-    if (!value) {
+    if (!destination) {
       return runFormatting(forward ? "indent-list" : "outdent-list", target);
     }
 
     target.dispatch({
-      selection: { anchor: value.fromUtf16, head: value.toUtf16 },
+      selection: { anchor: destination.fromUtf16, head: destination.toUtf16 },
       scrollIntoView: true,
     });
 

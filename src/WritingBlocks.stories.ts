@@ -186,14 +186,14 @@ export const CompactBlocksInDaylight: Story = {
   },
 };
 
-export const AddReferenceFields: Story = {
+export const TabThroughStatValues: Story = {
   args: { workspace: glassStationWorkspace() },
   beforeEach: () => setViewport(1080),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     const scroller = editorScroller(editor);
-    scroller.scrollTop = scroller.scrollHeight;
+    scroller.scrollTop = scroller.scrollHeight / 2;
 
     const combat = await canvas.findByText("45", { selector: ".note-field-value" });
     editor.focus();
@@ -209,6 +209,24 @@ export const AddReferenceFields: Story = {
     await expect(canvas.queryByText("65", { selector: ".note-field-value" })).toBeVisible();
     await expect(getSelection()?.toString()).toBe("2");
 
+    const hits = canvas.getByText("2", { selector: ".note-field-value" });
+    selectNodeText(hits.firstChild, 1, 1);
+    await userEvent.keyboard(" {Tab}");
+    await expect(getSelection()?.toString()).toBe("Arc probe (1d10 damage)");
+    await userEvent.keyboard("{Tab}");
+    await expect(editor).not.toHaveFocus();
+  },
+};
+
+export const AddReferenceFields: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = editorScroller(editor);
+    scroller.scrollTop = scroller.scrollHeight;
+
     await userEvent.click(
       await canvas.findByRole("button", { name: "Add field to Block catalog" }),
     );
@@ -217,8 +235,6 @@ export const AddReferenceFields: Story = {
     await expect(getSelection()?.toString()).toBe("Value");
     await userEvent.keyboard("3");
     await expect(canvas.getByText("3", { selector: ".note-field-value" })).toBeVisible();
-    await userEvent.keyboard("{Tab}");
-    await expect(editor).not.toHaveFocus();
 
     await userEvent.click(canvas.getByRole("button", { name: "Add field to Gallery access" }));
     await expect(getSelection()?.toString()).toBe("Field");

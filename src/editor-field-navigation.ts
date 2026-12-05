@@ -5,7 +5,14 @@ import { fieldGapAt, findField } from "./pfm-field-positions";
 
 export function fieldTabTarget(state: EditorState, forward: boolean) {
   const { from, to } = state.selection.main;
-  const field = findField(readPfmProjection(state), from, to);
+  const line = state.doc.lineAt(to);
+  const contentEnd = line.from + line.text.trimEnd().length;
+
+  const field = findField(
+    readPfmProjection(state),
+    Math.min(from, contentEnd),
+    Math.min(to, contentEnd),
+  );
 
   if (!field) {
     return undefined;
@@ -20,7 +27,7 @@ export function fieldTabTarget(state: EditorState, forward: boolean) {
   if (kind === "stat-sheet") {
     const next = index + (forward ? 1 : -1);
 
-    return next >= 0 && next < rows.length ? rows[next].value : "focus";
+    return next >= 0 && next < rows.length ? rows[next].value : "leave-editor";
   }
 }
 
