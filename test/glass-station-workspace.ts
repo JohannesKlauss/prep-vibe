@@ -12,6 +12,9 @@ import {
 import { leadingTitle } from "../src/note-document";
 import { pfmMarker } from "../src/note-protection";
 import { generalNoteMarkdown } from "../src/general-note";
+import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
+import catalog from "./fixtures/glass-station/Notes/Block catalog.md?raw";
+import fallbacks from "./fixtures/glass-station/Notes/Block source fallbacks.md?raw";
 import custodian from "./fixtures/glass-station/NPCs/Relay Custodian.md?raw";
 import portability from "./fixtures/glass-station/Notes/Portability Exercise.md?raw";
 import gallery from "./fixtures/glass-station/Rooms/The Relay Gallery.md?raw";
@@ -19,8 +22,11 @@ import session from "./fixtures/glass-station/Sessions/Signal at Glass Station.m
 import pfmScene from "./fixtures/glass-station/Sessions/Signal Under Glass.md?raw";
 
 const notes = new Map([
+  ["Factions/Station Command.md", stationCommand],
   ["NPCs/Relay Custodian.md", `${pfmMarker}\n\n${custodian}`],
   ["Notes/Portability Exercise.md", portability],
+  ["Notes/Block catalog.md", catalog],
+  ["Notes/Block source fallbacks.md", fallbacks],
   ["Rooms/The Relay Gallery.md", `${pfmMarker}\n\n${gallery}`],
   ["Sessions/Signal at Glass Station.md", `${pfmMarker}\n\n${session}`],
   ["Sessions/Signal Under Glass.md", pfmScene],
@@ -44,6 +50,15 @@ export function glassStationWorkspace(
     v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
 
   return {
+    async createNote({ workspace, target, title }) {
+      if (documents.has(target)) {
+        return Result.fail({ kind: "path-taken", path: target });
+      }
+
+      documents.set(target, generalNoteMarkdown(title));
+
+      return this.readNote(workspace, target);
+    },
     async saveDraft(draft) {
       const before = documents.get(draft.path);
 

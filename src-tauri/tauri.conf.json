@@ -19,6 +19,9 @@
         "minWidth": 360,
         "minHeight": 360,
         "theme": "Dark",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 14, "y": 24 },
         "backgroundColor": "#242329"
       }
     ],

@@ -5,6 +5,7 @@ type Subscribe<Value> = (run: (value: Value) => void) => Promise<() => void>;
 
 export type WritingMenuSubscriptions = {
   subscribeToCheckUpdate?: Subscribe<void>;
+  subscribeToNewNote?: Subscribe<void>;
   subscribeToOpenFolder?: Subscribe<void>;
   subscribeToToggleRail?: Subscribe<void>;
   subscribeToClose?: Subscribe<void>;
@@ -15,6 +16,7 @@ export type WritingMenuSubscriptions = {
 type WritingMenuActions = {
   go(command: GoCommand): void;
   openFolder(): void;
+  newNote(): void;
   toggleRail(): void;
   close(): void;
   checkUpdate(): void;
@@ -34,6 +36,7 @@ export function subscribeToWritingMenu(
   const subscriptions = [
     menu.subscribeToGo?.((command) => actions.go(command)),
     menu.subscribeToOpenFolder?.(() => actions.openFolder()),
+    menu.subscribeToNewNote?.(() => actions.newNote()),
     menu.subscribeToToggleRail?.(() => actions.toggleRail()),
     menu.subscribeToClose?.(() => actions.close()),
     menu.subscribeToCheckUpdate?.(() => actions.checkUpdate()),

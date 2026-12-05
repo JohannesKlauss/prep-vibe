@@ -23,7 +23,7 @@ mod recovery;
 pub use commit::{SaveReceipt, save_draft};
 #[cfg(feature = "native-test")]
 pub use create::{CreateCheckpoint, create_with_checkpoint};
-pub use create::{CreateReceipt, CreateRequest, create_and_link};
+pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, create_note};
 pub use draft::DraftChanges;
 use recovery::{Conflict, PendingConflict};
 pub use recovery::{
@@ -98,6 +98,7 @@ pub struct NoteEntry {
 #[serde(rename_all = "camelCase")]
 pub struct Campaign {
     workspace: WorkspaceHandle,
+    key: String,
     notes: Vec<NoteEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     general_notes_directory: Option<String>,
@@ -314,6 +315,7 @@ fn load_campaign(
 
     let campaign = Campaign {
         workspace: handle.clone(),
+        key: active.recovery_key.clone(),
         notes,
         general_notes_directory: (active.general_notes_directory != "Notes")
             .then(|| active.general_notes_directory.clone()),

@@ -16,6 +16,7 @@ type Story = StoryObj<typeof meta>;
 export const GroupedNotes: Story = {
   play: async ({ canvas, userEvent, args }) => {
     await expect(canvas.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Factions",
       "Notes",
       "NPCs",
       "Rooms",

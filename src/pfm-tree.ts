@@ -2,11 +2,12 @@ import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
 import type { Option } from "byenull";
+import type { BlockIndex } from "./pfm-blocks";
 import type { Campaign, NotePath } from "./campaign-workspace";
 
 export type SourceRange = { readonly fromUtf16: number; readonly toUtf16: number };
 
-export type NoteContext = { campaign: Campaign; path: NotePath };
+export type NoteContext = { campaign: Campaign; path: NotePath; title?: string };
 
 export type NoteLink =
   | { kind: "campaign-note"; path: NotePath; fragment: string }
@@ -16,6 +17,8 @@ export type InlineSpan =
   | { kind: "strong" | "emphasis" | "code"; range: SourceRange; content: SourceRange }
   | { kind: "link"; range: SourceRange; content: SourceRange; target: NoteLink };
 
+export type TaskMarker = { range: SourceRange; checked: boolean };
+
 export type ListItem = {
   kind: "list-item";
   range: SourceRange;
@@ -23,13 +26,42 @@ export type ListItem = {
   ordered: boolean;
   listFrom: number;
   parentFrom: number | null;
+  task?: TaskMarker;
 };
 
 export type BlockSpan =
   | { kind: "heading"; range: SourceRange; content: SourceRange; level: number }
   | ListItem;
 
+export type FieldRow = {
+  labelMarkup: SourceRange;
+  label: SourceRange;
+  key: SourceRange;
+  value: SourceRange;
+};
+
+export type StructuredFields = {
+  kind: "fields";
+  list: SourceRange;
+  rows: readonly FieldRow[];
+  remainder: Option.Option<SourceRange>;
+};
+
+export type ReferenceBody = StructuredFields | { kind: "empty" } | { kind: "markdown" };
+
+export type ReferenceBlock = {
+  kind: "stat-sheet" | "info-box";
+  label: string;
+  body: SourceRange;
+  reference: ReferenceBody;
+};
+
+export type AuthoredDirective =
+  | { kind: "read-aloud"; label: string; body: SourceRange }
+  | ReferenceBlock;
+
 export type Directive =
+  | AuthoredDirective
   | { kind: "npc-stat-block"; label: string; note: NoteLink }
   | { kind: "callout"; label: string; tone: "info" | "warning" }
   | { kind: "timeline"; label: string };
@@ -38,11 +70,13 @@ export type DirectiveSpan = {
   value: Directive;
   range: SourceRange;
   opening: SourceRange;
+  title: SourceRange;
   body: Option.Option<SourceRange>;
   closing: Option.Option<SourceRange>;
 };
 
 export type PfmProjection = Readonly<{
+  passages: BlockIndex;
   inline: readonly InlineSpan[];
   blocks: readonly BlockSpan[];
   directives: readonly DirectiveSpan[];

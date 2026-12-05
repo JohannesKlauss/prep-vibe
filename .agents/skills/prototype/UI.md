@@ -1,9 +1,24 @@
-# UI Prototype
+# Prep Vibe UI prototype
 
-Use this branch to explore what an interface should look and feel like. Create runnable alternatives in OpenDesign so the user can compare them and try the relevant interactions.
+## Start from the app
 
-1. State the design question and gather the surrounding product context: the existing page, navigation, data, density, and design conventions where relevant. Recreate enough context in OpenDesign to judge the design realistically.
-2. Unless the request calls for a different number, create three alternatives. Make them structurally distinct in layout, information hierarchy, or primary affordance, rather than only changing color or copy.
-3. Make the alternatives easy to compare in the OpenDesign prototype, with clear labels and a switcher or distinct linked views as appropriate. Show relevant state changes; use representative data and stub mutations.
-4. Verify the interactions, then share the OpenDesign Preview or Studio link. Invite feedback on individual alternatives or combinations of their elements.
-5. Record the chosen direction, the reason, and the reviewed version. When implementation is requested, use the validated design to guide production work; keep the throwaway alternatives and comparison controls out of production.
+1. Read the feature issue when one is available. Identify the interaction to explore and what the GM should be able to do. Follow `$impeccable` for design, starting with `.agents/skills/impeccable/scripts/impeccable context --target docs/design/preview/index.html`. Use the root `PRODUCT.md`, `DESIGN.md`, and the preview’s surface brief.
+2. Open the [shared preview](../../../docs/design/preview/README.md) with `pnpm design:dev`. It renders the production writing screen, app styles, and synthetic Glass Station campaign inside the frame derived from the native window. Add the feature to the relevant component in the prototype worktree. Keep the existing app regions around it.
+3. Use the same starting fixture across iterations. Try the main interaction and a relevant edge case, such as a long note title, a compact window, or a full tab strip. When testing alternatives, vary the feature through Page versions. Leave the feature title, version labels, and review controls in Paradev’s interface. The Page document shows only Prep Vibe.
+
+## Review one Page per feature
+
+Build the preview into a stable directory named for the feature issue. For issue 42, run:
+
+```sh
+pnpm design:build --outDir dist/issue-42
+paradev pages publish docs/design/preview/dist/issue-42 --title "#42 · Feature name" --label "First review"
+```
+
+Share the Page link with the user and retain its Page ID. On feedback, reproduce the requested state, edit the source, verify the interaction, and publish to the same Page with `--page <id>` and a short version label. For a substantive visual correction, compare the same viewport, fixture, and focus state before and after the edit. Reply to and resolve pinned comments through the `paradev-page` workflow.
+
+## Hand off on approval
+
+After the user approves, add a comment to the feature’s GitHub issue using the [repo’s issue workflow](../../../docs/agents/issue-tracker.md). Include the approved Page version and one or two steps the implementer can follow to reproduce the interaction. Use the signed-in Page URL with `?v=<version>` for the exact revision and name that version in the comment. Verify the link against Page history. If the implementer cannot access the Page, preserve the runnable source and fixtures on an accessible Git branch and link to the specific commit with the preview command. The implementation uses the approved interaction and its relevant states as the design reference.
+
+When the Page link works for the implementer, the issue comment completes the handoff. Leave the prototype edits uncommitted in the worktree.

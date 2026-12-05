@@ -1,12 +1,17 @@
 import { markerEnd, metadataEnd, protectedComments, wholeCommentLine } from "./note-protection";
+import { blockAnchorFromComment } from "./pfm-blocks";
 import { range, type SourceRange } from "./pfm-tree";
 
 function concealedRanges(source: string, marker: number): readonly SourceRange[] {
-  const ranges = protectedComments(source).map((comment) => {
-    const { from, to } = wholeCommentLine(source, comment);
+  const ranges: SourceRange[] = [];
 
-    return range(from, to);
-  });
+  for (const comment of protectedComments(source)) {
+    if (!blockAnchorFromComment(source.slice(comment.from, comment.to))) {
+      const { from, to } = wholeCommentLine(source, comment);
+
+      ranges.push(range(from, to));
+    }
+  }
 
   if (marker) {
     ranges.unshift(range(0, marker));
@@ -55,9 +60,18 @@ function visibleEndpoint(position: number, ranges: readonly SourceRange[]) {
   return position - fromUtf16 < toUtf16 - position ? fromUtf16 : toUtf16;
 }
 
-export function protectPfm(source: string) {
+export function protectPfm(
+  source: string,
+  anchorRanges: readonly SourceRange[] = [],
+  baseRanges?: readonly SourceRange[],
+) {
   const end = markerEnd(source) || metadataEnd(source);
-  const ranges = concealedRanges(source, end);
+  const base = baseRanges ?? concealedRanges(source, end);
+
+  const ranges = anchorRanges.length
+    ? [...base, ...anchorRanges].sort((a, b) => a.fromUtf16 - b.fromUtf16)
+    : base;
+
   const unfinishedDelimiter = end > 0 && end === source.length && !source.endsWith("\n");
 
   return {

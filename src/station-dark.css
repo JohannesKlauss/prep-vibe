@@ -61,7 +61,266 @@ body {
   display: none !important;
 }
 
+.general-note-panel,
+.cm-editor .cm-tooltip.general-note-panel {
+  background: var(--elevated);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  color: var(--ink);
+  font: 13px/1.4 var(--chrome-family);
+  overflow: auto;
+  padding: 12px;
+}
+
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+.note-rich {
+  overflow-wrap: anywhere;
+}
+
+.note-reader .note-rich,
+.cm-editor .cm-line.note-rich::before {
+  background: color-mix(in srgb, var(--elevated) 78%, var(--canvas));
+}
+
+.note-reader .note-rich {
+  margin-block: 1em;
+  padding: 10px 16px;
+  min-width: 0;
+}
+
+.note-rich-heading,
+.cm-line.note-rich-opening {
+  font: 600 18px/1.35 var(--chrome-family);
+}
+
+.note-rich-heading {
+  margin: 0 0 7px;
+}
+
+.note-rich-opening .note-directive-label {
+  cursor: text;
+}
+
+.note-rich-body > :first-child {
+  margin-block-start: 0;
+}
+
+.note-rich-body > :last-child {
+  margin-block-end: 0;
+}
+
+.note-rich-read-aloud .note-rich-body,
+.cm-line.note-rich-read-aloud:not(.note-rich-opening) {
+  font-style: italic;
+}
+
+.note-rich-stat-sheet .note-rich-body,
+.note-rich-info-box .note-rich-body,
+.cm-line:is(.note-rich-stat-sheet, .note-rich-info-box):not(.note-rich-opening) {
+  font: 14px/1.5 var(--chrome-family);
+}
+
+.note-rich-stat-sheet {
+  font-variant-numeric: tabular-nums;
+}
+
+.note-rich-stat-sheet .note-rich-body :is(h2, h3, h4, h5, h6) {
+  font: 600 14px/1.35 var(--chrome-family);
+}
+
+.note-fields,
+.note-fields dd {
+  margin: 0;
+}
+
+.note-fields .note-field {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.note-fields dt,
+.note-field-label {
+  color: var(--secondary);
+  font-weight: 600;
+}
+
+.note-fields dt {
+  max-width: 40%;
+  flex: 0 0 auto;
+}
+
+.note-fields dd {
+  min-width: 0;
+}
+
+.note-stats {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 18px;
+}
+
+.note-stats .note-field {
+  gap: 6px;
+}
+
+.note-stats dt {
+  max-width: none;
+  flex-shrink: 1;
+}
+
+.cm-editor .cm-line.note-rich {
+  padding-inline: 16px;
+  position: relative;
+}
+
+/* Keep the block surface below both CodeMirror selection layers. */
+.cm-editor .cm-line.note-rich::before {
+  content: "";
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: -10;
+}
+
+.cm-editor .cm-line.note-rich-opening {
+  padding-block-start: 10px;
+}
+
+.cm-editor .cm-line.note-rich-closing {
+  padding-block-end: 4px;
+}
+
+.cm-line.note-rich-stat-sheet .note-field {
+  display: inline-block;
+  max-width: 100%;
+  padding-inline-end: 18px;
+}
+
+.note-field-action {
+  position: relative;
+  z-index: 1;
+  height: 0;
+}
+
+.cm-editor .cm-line.note-field-heading {
+  padding-inline-end: 6rem;
+}
+
+.note-field-action button {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 16px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  font: 600 12px/1.35 var(--chrome-family);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.note-field-action button:hover {
+  color: var(--ink);
+}
+
+.note-task {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.note-reader :is(ul, ol):has(> .note-task) {
+  padding-inline-start: 1.2em;
+}
+
+.note-task-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  vertical-align: baseline;
+  flex-shrink: 0;
+}
+
+.note-task-checkbox:enabled {
+  cursor: pointer;
+}
+
+.note-task-complete {
+  text-decoration: line-through;
+}
+
+:root[data-palette="daylight"] {
+  color-scheme: light;
+  --desktop: #dfdbe3;
+  --chrome: #efecef;
+  --rail: #eeebf0;
+  --canvas: #f7f5f8;
+  --elevated: #fdfbfd;
+  --ink: #2b2730;
+  --secondary: #61596a;
+  --divider: #ada5b5;
+  --hover: #e2dfe5;
+  --selection: #e8e0ef;
+  --accent: #655077;
+  --focus: #73598b;
+  --danger: #8e301f;
+  --primary-ink: #fff;
+}
+
+.note-reader :is(h2, h3, h4, h5, h6):not(.note-rich-heading) {
+  font: 600 18px/1.35 var(--chrome-family);
+}
+
+.note-reader .note-rich-stat-sheet .note-rich-body :is(h2, h3, h4, h5, h6),
+.cm-editor .note-rich-stat-sheet.note-heading:not(.note-rich-opening) {
+  font: 600 14px/1.35 var(--chrome-family);
+}
+
+.cm-editor .cm-line.note-rich-padding {
+  font-size: 0;
+  line-height: 7px;
+}
+
+.cm-editor .cm-line.note-rich-closing.note-rich-padding {
+  padding-block-end: 3px;
+}
+
+.cm-line:is(.note-rich-stat-sheet, .note-rich-info-box) .note-field {
+  align-items: baseline;
+  max-width: 100%;
+  position: relative;
+}
+
+.cm-line.note-rich-info-box .note-field {
+  display: inline-grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+  vertical-align: top;
+}
+
+.cm-line.note-rich-info-box .note-field-label {
+  min-width: 0;
+}
+
+.note-field > :is(.cm-widgetBuffer, span[contenteditable="false"]:empty) {
+  position: absolute;
+  pointer-events: none;
+}
+
+.cm-line.note-rich-stat-sheet .note-field {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.note-field-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

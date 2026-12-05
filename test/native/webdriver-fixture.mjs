@@ -37,13 +37,15 @@ export async function selectLines(
   await client.waitUntil(() =>
     client.execute(
       (text) =>
-        [...document.querySelectorAll(".cm-line")].some((line) => line.textContent === text),
+        [...document.querySelectorAll(".editor-session:not([inert]) .cm-line")].some(
+          (line) => line.textContent === text,
+        ),
       anchorText,
     ),
   );
 
   await client.execute((text) => {
-    const line = [...document.querySelectorAll(".cm-line")].find(
+    const line = [...document.querySelectorAll(".editor-session:not([inert]) .cm-line")].find(
       (item) => item.textContent === text,
     );
 
@@ -52,7 +54,7 @@ export async function selectLines(
 
   const [anchor, head] = await client.execute(
     (anchorText, anchorOffset, focusText, focusOffset) => {
-      const content = document.querySelector(".cm-content");
+      const content = document.querySelector(".editor-session:not([inert]) .cm-content");
       const lines = [...content.querySelectorAll(".cm-line")];
 
       const point = (text, offset) => {
@@ -102,6 +104,27 @@ export async function selection() {
       headOffset: selected.focusOffset,
     };
   });
+}
+
+export async function clickTextEdge(selector, text, end = false) {
+  const point = await browser.execute(
+    (selector, text, end) => {
+      const element = [...document.querySelectorAll(selector)].find(
+        (element) => element.textContent === text,
+      );
+
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+
+      return { x: Math.round(end ? right - 1 : left + 1), y: Math.round((top + bottom) / 2) };
+    },
+    selector,
+    text,
+    end,
+  );
+
+  await browser.action("pointer").move(point).down({ button: 0 }).up({ button: 0 }).perform();
 }
 
 export async function paste(flavors, client = browser) {

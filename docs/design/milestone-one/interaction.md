@@ -6,11 +6,12 @@ Implementation handoff for [approved design r4](README.md) on [issue #28](https:
 
 Use the native macOS window, menu bar, folder chooser, and conflict sheet. Place a full-height notes rail beside the continuous editor. Give the editor’s title area the same background as its canvas. The canvas owns heading, paragraph, list, emphasis, link, and inline-code editing. NPC, Location, and General notes share the canvas and preserve their document order.
 
-The empty window offers **Open Campaign Folder…**. Open an existing folder in place. If it contains no Markdown, show **No notes in this folder** with **New Note…** available. If access fails, put the reason and **Choose Folder…** beside the empty state. A cancelled chooser leaves the previous window and focus intact.
+The empty window offers **Open Campaign Folder…**. Open an existing folder in place. If it contains no Markdown, center **No notes yet** and the active shortcut list in the window. **⌘N** opens the centered **New Note** dialog with the creation option from the inline `@` picker. If access fails, put the reason and **Choose Folder…** beside the empty state. A cancelled chooser leaves the previous window and focus intact.
 
 | Action                            | Key                    | Where to find it                                         |
 | --------------------------------- | ---------------------- | -------------------------------------------------------- |
 | Open campaign folder              | ⌘O                     | File menu and empty window                               |
+| Create a General note             | ⌘N                     | File menu and empty campaign shortcut list               |
 | Search notes by title or path     | ⌘⇧K                    | Go menu and contextual footer                            |
 | Show Markdown or formatted editor | ⌘⇧M                    | View menu and contextual footer                          |
 | Link a note while writing         | @                      | At the insertion point and in Edit → Link Note           |

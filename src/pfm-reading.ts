@@ -1,9 +1,104 @@
 import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
+import type { ParsePlugin } from "@mdsvex/parse";
+import { readingPlugin, type ReadingDecoration } from "./pfm-reading-plugin";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
-import { replaceRanges, walk, type NoteContext, type PfmProjection } from "./pfm-tree";
+import { suppressStatTitle } from "./pfm-block-catalog";
+import {
+  replaceRanges,
+  walk,
+  type AuthoredDirective,
+  type NoteContext,
+  type PfmProjection,
+  type SourceRange,
+} from "./pfm-tree";
 
-type ReadingInput = { kind: "pfm"; safeSource: string } | { kind: "literal"; text: string };
+type ReadingInput =
+  | { kind: "pfm"; safeSource: string; plugins?: ParsePlugin[] }
+  | { kind: "literal"; text: string };
+
+type ReadingEdit = { span: SourceRange; replace: (text: string) => string };
+
+type PositionedDecoration = { start: number; decoration: ReadingDecoration };
+
+function readingDecorations(projection: PfmProjection, context: NoteContext) {
+  const decorations: PositionedDecoration[] = [];
+
+  const title =
+    context.title ?? context.campaign.notes.find((note) => note.path === context.path)?.title;
+
+  for (const { value, opening } of projection.directives) {
+    if (!("body" in value)) {
+      continue;
+    }
+
+    decorations.push({
+      start: opening.fromUtf16,
+      decoration: {
+        kind: "heading",
+        layout: value.kind,
+        repeatsTitle: suppressStatTitle(value, title),
+      },
+    });
+
+    const fieldList = fieldListDecoration(value);
+
+    if (fieldList) {
+      decorations.push(fieldList);
+    }
+  }
+
+  for (const item of projection.blocks) {
+    if (item.kind === "list-item" && item.task) {
+      decorations.push({
+        start: item.range.fromUtf16,
+        decoration: { kind: "task", markerFrom: item.task.range.fromUtf16 },
+      });
+    }
+  }
+
+  return decorations.sort((a, b) => a.start - b.start);
+}
+
+function fieldListDecoration(value: AuthoredDirective): PositionedDecoration | undefined {
+  if (!("reference" in value) || value.reference.kind !== "fields") {
+    return undefined;
+  }
+
+  const fields = value.reference;
+
+  return {
+    start: fields.list.fromUtf16,
+    decoration: { kind: "fields", layout: value.kind, count: fields.rows.length },
+  };
+}
+
+function readingPlugins(
+  source: string,
+  edits: readonly ReadingEdit[],
+  positions: readonly PositionedDecoration[],
+) {
+  const mapped = new Map<number, ReadingDecoration>();
+  let next = 0;
+  let shift = 0;
+
+  for (const { start, decoration } of positions) {
+    let edit = edits[next];
+
+    while (edit && edit.span.toUtf16 <= start) {
+      const text = source.slice(edit.span.fromUtf16, edit.span.toUtf16);
+      shift += edit.replace(text).length - text.length;
+      next += 1;
+      edit = edits[next];
+    }
+
+    if (!edit || start < edit.span.fromUtf16) {
+      mapped.set(start + shift, decoration);
+    }
+  }
+
+  return mapped.size ? [readingPlugin(mapped)] : undefined;
+}
 
 const safeKinds = new Set([
   "text",
@@ -51,8 +146,14 @@ export function prepareReading(
   markdownLf: string,
   projection: PfmProjection,
   context: NoteContext,
+  anchorRanges: readonly SourceRange[],
 ): ReadingInput {
-  const conceal = projection.protected.map((span) => ({ span, replace: () => "" }));
+  const anchors = new Set(anchorRanges);
+
+  const conceal = projection.protected.map((span) => ({
+    span,
+    replace: (text: string) => (anchors.has(span) && text.endsWith("\n") ? "\n" : ""),
+  }));
 
   const fallback: ReadingInput = {
     kind: "literal",
@@ -84,7 +185,13 @@ export function prepareReading(
       return valid;
     });
 
-    return valid ? { kind: "pfm", safeSource } : fallback;
+    if (!valid) {
+      return fallback;
+    }
+
+    const plugins = readingPlugins(markdownLf, edits, readingDecorations(projection, context));
+
+    return plugins ? { kind: "pfm", safeSource, plugins } : { kind: "pfm", safeSource };
   } catch {
     return fallback;
   }

@@ -20,7 +20,9 @@ export const notePath = v.pipe(
 );
 
 export const workspaceHandle = v.pipe(v.string(), v.uuid(), v.brand("WorkspaceHandle"));
-export const revision = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/), v.brand("Revision"));
+const sha256 = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/));
+export const campaignKey = v.pipe(sha256, v.brand("CampaignKey"));
+export const revision = v.pipe(sha256, v.brand("Revision"));
 export const conflictId = v.pipe(v.string(), v.uuid());
 export const conflictChoice = v.picklist(["external", "prep-vibe"]);
 export const generalNotesDirectory = v.pipe(v.string(), v.regex(/^notes$/i));
@@ -62,6 +64,8 @@ export type NotePath = v.InferOutput<typeof notePath>;
 
 export type WorkspaceHandle = v.InferOutput<typeof workspaceHandle>;
 
+export type CampaignKey = v.InferOutput<typeof campaignKey>;
+
 export type Revision = v.InferOutput<typeof revision>;
 
 export type LineEnding = v.InferOutput<typeof lineEnding>;
@@ -70,6 +74,7 @@ export type NoteEntry = { path: NotePath; title: string };
 
 export type Campaign = {
   workspace: WorkspaceHandle;
+  key?: CampaignKey;
   notes: readonly NoteEntry[];
   generalNotesDirectory?: string;
 };
@@ -103,14 +108,19 @@ export type DraftChanges = {
 
 export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
 
-export type CreatePlan = {
+export type GeneralNotePlan = {
   target: NotePath;
   title: v.InferOutput<typeof noteTitle>;
+};
+
+export type CreatePlan = GeneralNotePlan & {
   destination: v.InferOutput<typeof markdownDestination>;
   linkEdit: RangeEdit;
 };
 
 export type CreateRequest = { operationId: string; draft: DraftChanges; plan: CreatePlan };
+
+export type NewNoteRequest = GeneralNotePlan & { workspace: WorkspaceHandle; operationId: string };
 
 export type CreateReceipt = { path: NotePath; revision: Revision };
 
@@ -141,6 +151,7 @@ export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
+  createNote(input: NewNoteRequest): Result.ResultAsync<Snapshot, WorkspaceError>;
   createAndLink(input: CreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
   recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
   applyConflictChoice(

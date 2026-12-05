@@ -16,7 +16,7 @@ import {
   type ReturnPoint,
 } from "./go-command";
 
-export type GoEditor = {
+type GoEditor = {
   captureReturnPoint(): CapturedReturnPoint | undefined;
   restoreReturnPoint(point: ReturnPoint): Result.ResultAsync<void, NavigationError> | undefined;
   focusReturnPoint(point: ReturnPoint): boolean;
@@ -29,7 +29,6 @@ type GoLocation<Session> = {
   editor: GoEditor;
   handle: WorkspaceHandle;
   workspace: Pick<CampaignWorkspace, "readNote" | "openDraft">;
-  recoveryWarning: string;
   target?: NotePath;
 };
 
@@ -37,8 +36,11 @@ type ReturnSession<Session> = {
   session: Session;
   position: CapturedReturnPoint;
   edits: EditStep[];
-  recoveryWarning: string;
 };
+
+type GoDestination<Session> =
+  | { kind: "live"; session: Session }
+  | { kind: "snapshot"; snapshot: Snapshot };
 
 type ReturnAttempt = { destination: GoEditor; text: string };
 
@@ -55,8 +57,9 @@ type GoHost<Session> = {
   current(): GoLocation<Session> | undefined;
   findEditor(session: Session): GoEditor | undefined;
   flushBeforeLeaving(): Promise<boolean>;
-  showLinkedSnapshot(snapshot: Snapshot): Promise<void>;
-  showSession(session: Session, recoveryWarning: string): void;
+  findSession(path: NotePath): Session | undefined;
+  showLinkedNote(destination: GoDestination<Session>): Promise<void>;
+  showSession(session: Session): void;
   onStart(): void;
   onViewChange(view: GoView<Session>): void;
   onOutcome(outcome: Outcome): void;
@@ -134,7 +137,7 @@ function failedCommand(command: GoCommand): Outcome {
 
 export class GoNavigation<Session extends object> {
   private origin?: ReturnSession<Session>;
-  private restoring?: Session;
+  private transitionSession?: Session;
   private following?: ReturnSession<Session>;
   private returning?: ReturnAttempt;
   private retainedText = "";
@@ -149,8 +152,8 @@ export class GoNavigation<Session extends object> {
       parkedSessions.push(this.origin.session);
     }
 
-    if (this.restoring) {
-      parkedSessions.push(this.restoring);
+    if (this.transitionSession) {
+      parkedSessions.push(this.transitionSession);
     }
 
     return {
@@ -179,8 +182,15 @@ export class GoNavigation<Session extends object> {
     return this.returning !== undefined;
   }
 
-  recordEdit(step: EditStep) {
-    this.following?.edits.push(step);
+  recordEdit(session: Session, step: EditStep) {
+    if (this.following?.session === session) {
+      this.following.edits.push(step);
+    }
+
+    if (this.origin?.session === session) {
+      this.origin.edits.push(step);
+    }
+
     this.interruptReturn();
   }
 
@@ -245,6 +255,24 @@ export class GoNavigation<Session extends object> {
     return latest?.session === current.session ? latest : undefined;
   }
 
+  private async resolveDestination(
+    current: GoLocation<Session>,
+    target: NotePath,
+  ): Result.ResultAsync<GoDestination<Session>, NavigationError> {
+    const live = this.host.findSession(target);
+
+    if (live) {
+      return Result.succeed({ kind: "live", session: live });
+    }
+
+    const opened = await openLinkedDraft(current, target);
+
+    return Result.map((snapshot: Snapshot): GoDestination<Session> => ({
+      kind: "snapshot",
+      snapshot,
+    }))(opened);
+  }
+
   private async follow(
     current: GoLocation<Session>,
     target: NotePath,
@@ -259,31 +287,29 @@ export class GoNavigation<Session extends object> {
       session: current.session,
       position,
       edits: [],
-      recoveryWarning: current.recoveryWarning,
     };
 
     this.following = origin;
-    const opened = await openLinkedDraft(current, target);
+    const destination = await this.resolveDestination(current, target);
 
-    if (Result.isFailure(opened)) {
-      return opened;
+    if (Result.isFailure(destination)) {
+      return destination;
     }
 
     if (!this.stillCurrent(current) || !(await this.host.flushBeforeLeaving())) {
       return Result.succeed(undefined);
     }
 
-    const latest = this.stillCurrent(current);
-
-    if (!latest) {
+    if (!this.stillCurrent(current)) {
       return Result.succeed(undefined);
     }
 
-    origin.recoveryWarning = latest.recoveryWarning;
     this.following = undefined;
+    this.transitionSession =
+      destination.value.kind === "live" ? destination.value.session : undefined;
     this.origin = origin;
     this.publish();
-    await this.host.showLinkedSnapshot(opened.value);
+    await this.host.showLinkedNote(destination.value);
 
     return Result.succeed(undefined);
   }
@@ -294,12 +320,12 @@ export class GoNavigation<Session extends object> {
     editor: GoEditor,
     point: ReturnPoint,
   ) {
-    this.restoring = current.session;
+    this.transitionSession = current.session;
     this.publish();
     let focused = false;
 
     try {
-      this.host.showSession(origin.session, origin.recoveryWarning);
+      this.host.showSession(origin.session);
       focused = editor.focusReturnPoint(point);
 
       return focused;
@@ -307,11 +333,11 @@ export class GoNavigation<Session extends object> {
       if (focused) {
         this.origin = undefined;
       } else {
-        this.host.showSession(current.session, current.recoveryWarning);
+        this.host.showSession(current.session);
         current.editor.focus();
       }
 
-      this.restoring = undefined;
+      this.transitionSession = undefined;
       this.publish();
     }
   }
@@ -398,6 +424,7 @@ export class GoNavigation<Session extends object> {
       this.host.onOutcome(failedCommand(command));
     } finally {
       this.following = undefined;
+      this.transitionSession = undefined;
       this.running = false;
       this.publish();
     }

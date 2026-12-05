@@ -1,5 +1,6 @@
 import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
+import { collectBlockTargets } from "./pfm-blocks";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
 import { protectPfm } from "./pfm-protection";
@@ -12,19 +13,33 @@ import {
   type NoteContext,
   type PfmProjection,
   type SourceRange,
+  type TaskMarker,
 } from "./pfm-tree";
+
+export { blockAnchor, readBlockTargets, resolveBlockAnchor } from "./pfm-blocks";
+
+export type { BlockAnchor, BlockTarget } from "./pfm-blocks";
+
+export { serializeBuiltInBlock } from "./pfm-block-catalog";
+
+export type { BuiltInBlockKind, PlainBlockKind, RichBlockKind } from "./pfm-block-catalog";
+
+export { readAuthoredDirective } from "./pfm-directives";
 
 export { resolveNoteLink } from "./pfm-links";
 
 export { rawHtmlRanges } from "./pfm-tree";
 
 export type {
+  AuthoredDirective,
   Directive,
+  FieldRow,
   ListItem,
   NoteContext,
   NoteLink,
   PfmProjection,
   SourceRange,
+  TaskMarker,
 } from "./pfm-tree";
 
 // These nodes can represent source syntax whose default runtime rendering is
@@ -127,6 +142,20 @@ function visitDirective(
   projection.literal.push(range(cursor.start, end));
 }
 
+function taskMarker(cursor: Cursor, start: number): TaskMarker | undefined {
+  const checked = cursor.meta()?.checked;
+
+  if (checked !== true && checked !== false) {
+    return undefined;
+  }
+
+  const marker = /^\[(?:[ xX])\](?=[ \t\n]|$)/.exec(cursor.source.slice(start, cursor.end));
+
+  if (marker) {
+    return { range: range(start, start + marker[0].length), checked };
+  }
+}
+
 function visitBlock(
   blocks: CollectedProjection["blocks"],
   cursor: Cursor,
@@ -153,6 +182,7 @@ function visitBlock(
       ordered: /^\d/.test(mark[2]),
       listFrom,
       parentFrom,
+      task: taskMarker(cursor, cursor.start + mark[0].length),
     });
   }
 }
@@ -212,28 +242,55 @@ function analyzeProjection(
   try {
     const tree = parseProjection(markdownLf, protectedRanges);
     const projection = collectProjection(tree, context);
-    const hidden = [...projection.literal, ...protectedRanges];
+    const passages = collectBlockTargets(tree, markdownLf, projection.directives);
+    const markers = passages.markers.map(({ range }) => range);
+
+    const protectedWithAnchors = markers.length
+      ? [...protectedRanges, ...markers].sort((a, b) => a.fromUtf16 - b.fromUtf16)
+      : protectedRanges;
+
+    const markerStarts = new Set(markers.map(({ fromUtf16 }) => fromUtf16));
+
+    const literal = projection.literal.filter(({ fromUtf16, toUtf16 }) => {
+      const start = markdownLf.lastIndexOf("\n", fromUtf16 - 1) + 1;
+
+      return (
+        !markerStarts.has(start) ||
+        !/^<!-- prep-vibe:block /i.test(markdownLf.slice(fromUtf16, toUtf16))
+      );
+    });
+
+    const hidden = [...literal, ...protectedWithAnchors];
 
     return {
       ...projection,
+      passages,
+      literal,
       inline: visibleRanges(projection.inline, hidden, (span) => span.range),
       escapes: visibleRanges(projection.escapes, projection.literal, (span) => span),
-      protected: protectedRanges,
+      protected: protectedWithAnchors,
       failed: false,
     };
   } catch {
-    return { ...emptyProjection(), protected: protectedRanges, failed: true };
+    return {
+      ...emptyProjection(),
+      passages: { targets: [], markers: [] },
+      protected: protectedRanges,
+      failed: true,
+    };
   }
 }
 
 export function projectPfm(markdownLf: string, context: NoteContext) {
-  const protection = protectPfm(markdownLf);
-  const projection = analyzeProjection(markdownLf, context, protection.ranges);
+  const base = protectPfm(markdownLf);
+  const projection = analyzeProjection(markdownLf, context, base.ranges);
+  const anchorRanges = projection.passages.markers.map(({ range }) => range);
+  const protection = anchorRanges.length ? protectPfm(markdownLf, anchorRanges, base.ranges) : base;
 
   return {
     protection,
     projection,
-    read: () => prepareReading(markdownLf, projection, context),
+    read: () => prepareReading(markdownLf, projection, context, anchorRanges),
   } as const;
 }
 

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use uuid::{Uuid, Version};
 
 use super::{
-    ActiveWorkspace, DraftChanges, NotePath, Revision, WorkspaceError, WorkspaceStore,
+    ActiveWorkspace, DraftChanges, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle,
+    WorkspaceStore,
     draft::{self, EditStep, ReplaceNote, Source, sync_directory},
     recovery,
 };
@@ -18,7 +19,7 @@ mod journal;
 mod plan;
 
 use journal::Journal;
-use plan::CreatePlan;
+use plan::{CreatePlan, NoteTitle};
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -30,6 +31,15 @@ pub struct CreateRequest {
     operation_id: OperationId,
     draft: DraftChanges,
     plan: CreatePlan,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewNoteRequest {
+    operation_id: OperationId,
+    workspace: WorkspaceHandle,
+    target: NotePath,
+    title: NoteTitle,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,6 +72,91 @@ struct CreateIntent {
     linked: Source,
     target: NotePath,
     target_markdown: String,
+}
+
+pub fn create_note(
+    store: &WorkspaceStore,
+    request: NewNoteRequest,
+) -> Result<Snapshot, WorkspaceError> {
+    create_note_with_sync(store, request, sync_directory)
+}
+
+pub(super) fn create_note_with_sync(
+    store: &WorkspaceStore,
+    request: NewNoteRequest,
+    sync: impl FnOnce(&Dir) -> Result<(), WorkspaceError>,
+) -> Result<Snapshot, WorkspaceError> {
+    let NewNoteRequest {
+        operation_id,
+        workspace,
+        target,
+        title,
+    } = request;
+    let mut active = store.active()?;
+    let active = active
+        .as_mut()
+        .filter(|active| active.handle == workspace)
+        .ok_or_else(WorkspaceError::invalid_request)?;
+    if operation_id.0.get_version() != Some(Version::Random)
+        || !title.matches_target(&target, &active.general_notes_directory)
+    {
+        return Err(WorkspaceError::invalid_request());
+    }
+
+    let directory = notes_directory(active, &target, true).map_err(|_| new_note_write_failed())?;
+    let name = target_name(&target)?;
+    if metadata(&directory, name)?.is_none()
+        && recovery::review_recovery(store, active, &target, None)?.is_some()
+    {
+        return Err(WorkspaceError::RecoveryNeeded {
+            message: "A recovered draft uses this note’s path. Choose another title to keep the draft safe.",
+        });
+    }
+
+    let stage = PathBuf::from(format!(".prep-vibe-new-{}.tmp", operation_id.0));
+    let markdown = title.markdown();
+    let bytes = markdown.as_bytes();
+    let source = Source::from_bytes(bytes)?;
+    if let Err(error) = publish_target(&directory, &stage, &target, bytes) {
+        let _ = directory.remove_file(&stage);
+        return Err(match error {
+            WorkspaceError::PathTaken { .. } => error,
+            _ => new_note_write_failed(),
+        });
+    }
+    if sync(&directory).is_err() {
+        rollback_new_note(&directory, name, &stage, bytes)?;
+        return Err(new_note_write_failed());
+    }
+    let _ = directory.remove_file(&stage);
+    let revision = Revision::of(bytes);
+    active.remember_source(&target, source.clone(), revision.clone());
+    Ok(source.into_snapshot(target, revision))
+}
+
+fn rollback_new_note(
+    directory: &Dir,
+    name: &Path,
+    stage: &Path,
+    bytes: &[u8],
+) -> Result<(), WorkspaceError> {
+    let incomplete = || WorkspaceError::RecoveryNeeded {
+        message: "Prep Vibe couldn’t confirm the new note was removed. Reopen the campaign to check the file.",
+    };
+    // Keep the ownership marker if the target cannot be removed, so a retry can identify it.
+    let owned = owns_target(directory, name, stage, bytes).map_err(|_| incomplete())?;
+    if owned {
+        directory.remove_file(name).map_err(|_| incomplete())?;
+    }
+    directory.remove_file(stage).map_err(|_| incomplete())?;
+    sync_directory(directory).map_err(|_| incomplete())?;
+    owned.then_some(()).ok_or_else(incomplete)
+}
+
+fn new_note_write_failed() -> WorkspaceError {
+    WorkspaceError::WriteFailed {
+        message: "Prep Vibe couldn’t create the note. Check that the Notes folder is writable and try again.",
+    }
 }
 
 pub fn create_and_link(
@@ -159,19 +254,17 @@ fn resume_intent(
     }
 
     let target_dir = notes_directory(active, &intent.target, intent.phase == Phase::Prepared)?;
-    let target = Path::new(&intent.target.0)
-        .file_name()
-        .map(Path::new)
-        .ok_or_else(WorkspaceError::invalid_request)?;
+    let target = target_name(&intent.target)?;
     let stage = intent.stage_name();
+    let bytes = intent.target_markdown.as_bytes();
     if intent.phase == Phase::Prepared {
-        publish_target(&target_dir, target, &stage, intent)?;
+        publish_target(&target_dir, &stage, &intent.target, bytes)?;
         sync_directory(&target_dir)?;
         intent.phase = Phase::Published;
         journal.persist(intent, true)?;
         checkpoint(CreateCheckpoint::TargetPublished)?;
     }
-    if !owns_target(&target_dir, target, &stage, intent)? {
+    if !owns_target(&target_dir, target, &stage, bytes)? {
         return Err(interrupted());
     }
 
@@ -180,7 +273,7 @@ fn resume_intent(
     }
     sync_directory(&directory)?;
     checkpoint(CreateCheckpoint::SourceWritten)?;
-    if !owns_target(&target_dir, target, &stage, intent)? {
+    if !owns_target(&target_dir, target, &stage, bytes)? {
         return Err(interrupted());
     }
 
@@ -266,11 +359,18 @@ fn metadata(directory: &Dir, name: &Path) -> Result<Option<Metadata>, WorkspaceE
     }
 }
 
+fn target_name(target: &NotePath) -> Result<&Path, WorkspaceError> {
+    Path::new(&target.0)
+        .file_name()
+        .map(Path::new)
+        .ok_or_else(WorkspaceError::invalid_request)
+}
+
 fn owns_target(
     directory: &Dir,
     target: &Path,
     stage: &Path,
-    intent: &CreateIntent,
+    bytes: &[u8],
 ) -> Result<bool, WorkspaceError> {
     let (Some(target_meta), Some(stage_meta)) =
         (metadata(directory, target)?, metadata(directory, stage)?)
@@ -281,30 +381,27 @@ fn owns_target(
         && stage_meta.is_file()
         && target_meta.dev() == stage_meta.dev()
         && target_meta.ino() == stage_meta.ino()
-        && directory
-            .read(target)
-            .is_ok_and(|bytes| bytes == intent.target_markdown.as_bytes()))
+        && directory.read(target).is_ok_and(|current| current == bytes))
 }
 
 fn publish_target(
     directory: &Dir,
-    target: &Path,
     stage: &Path,
-    intent: &CreateIntent,
+    path: &NotePath,
+    bytes: &[u8],
 ) -> Result<(), WorkspaceError> {
-    let taken = || WorkspaceError::PathTaken {
-        path: intent.target.clone(),
-    };
+    let target = target_name(path)?;
+    let taken = || WorkspaceError::PathTaken { path: path.clone() };
     if metadata(directory, target)?.is_some() {
         // A crash between publishing the hard link and recording its phase still leaves proof of ownership.
-        return if owns_target(directory, target, stage, intent)? {
+        return if owns_target(directory, target, stage, bytes)? {
             Ok(())
         } else {
             Err(taken())
         };
     }
 
-    stage_target(directory, stage, intent.target_markdown.as_bytes())?;
+    stage_target(directory, stage, bytes)?;
     match directory.hard_link(stage, directory, target) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(taken()),

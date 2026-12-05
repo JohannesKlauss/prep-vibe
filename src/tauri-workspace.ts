@@ -8,6 +8,7 @@ import {
   type ConflictChoiceError,
   type NotePath,
   type RecoveryError,
+  campaignKey,
   conflict,
   conflictChoice,
   conflictId,
@@ -25,6 +26,7 @@ import {
 const catalog = v.nullable(
   v.strictObject({
     workspace: workspaceHandle,
+    key: campaignKey,
     notes: v.array(v.strictObject({ path: notePath, title: v.pipe(v.string(), v.nonEmpty()) })),
     generalNotesDirectory: v.optional(generalNotesDirectory),
   }),
@@ -81,12 +83,19 @@ const draftRequest = v.strictObject({
   steps: v.pipe(v.array(editStep), v.nonEmpty()),
 });
 
+const generalNoteFields = { target: notePath, title: noteTitle };
+
+const newNoteRequest = v.strictObject({
+  workspace: workspaceHandle,
+  operationId,
+  ...generalNoteFields,
+});
+
 const createRequest = v.strictObject({
   operationId,
   draft: v.strictObject({ ...draftFields, steps: v.array(editStep) }),
   plan: v.strictObject({
-    target: notePath,
-    title: noteTitle,
+    ...generalNoteFields,
     destination: markdownDestination,
     linkEdit: rangeEdit,
   }),
@@ -147,6 +156,7 @@ const replyEnvelope = v.variant("status", [
 type CommandArgs =
   | v.InferOutput<typeof readRequest>
   | v.InferOutput<typeof conflictRequest>
+  | { request: v.InferOutput<typeof newNoteRequest> }
   | { request: v.InferOutput<typeof createRequest> }
   | { draft: v.InferOutput<typeof draftRequest> };
 
@@ -228,6 +238,23 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
   return {
     openLast: () => open("open_last"),
     chooseAndOpen: () => open("choose_and_open"),
+    async createNote(input) {
+      const parsed = v.safeParse(newNoteRequest, input);
+
+      if (!parsed.success) {
+        return Result.fail(invalidReply);
+      }
+
+      const result = await call("create_note", snapshot, { request: parsed.output });
+
+      const path = Result.isSuccess(result)
+        ? result.value.path
+        : result.error.kind === "path-taken"
+          ? result.error.path
+          : input.target;
+
+      return path === input.target ? result : Result.fail(invalidReply);
+    },
     async createAndLink(input) {
       const parsed = v.safeParse(createRequest, input);
 

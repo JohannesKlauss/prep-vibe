@@ -153,6 +153,12 @@ export function draftRecovery(onReviewChange: (review: ConflictReview | undefine
     publish(forReview({ conflict, origin: "recovered" }));
   }
 
+  function dismissRecovered() {
+    if (review?.kind === "ready" && review.origin === "recovered") {
+      publish();
+    }
+  }
+
   async function choose(
     choice: ConflictChoice,
     target: ConflictTarget,
@@ -207,5 +213,5 @@ export function draftRecovery(onReviewChange: (review: ConflictReview | undefine
     }
   }
 
-  return { trackSave, revealDeferred, openRecovered, choose };
+  return { trackSave, revealDeferred, openRecovered, dismissRecovered, choose };
 }

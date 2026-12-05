@@ -104,7 +104,9 @@ export function registerCreateAndLinkSuite() {
         await interrupt();
         const reopened = await openFixture("restore");
         await reopened.$("button=Read").click();
-        await reopened.$(`[data-note-path="${folder}/Écho [船] #2?.md"]`).waitForDisplayed();
+        await reopened
+          .$(`.note-reader [data-note-path="${folder}/Écho [船] #2?.md"]`)
+          .waitForDisplayed();
         expect(readFileSync(source)).toEqual(Buffer.from(sourceText));
         expect(readFileSync(target)).toEqual(Buffer.from(targetText));
       });

@@ -13,6 +13,7 @@
     onEdit: (step: EditStep, status: "pending" | "saved") => void;
     onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
+    onAnchorMessage: (message: string) => void;
     onCompositionSettled: () => void;
     canEdit: () => boolean;
     onGoState: (state: EditorGoState | undefined) => void;
@@ -25,6 +26,7 @@
     onEdit,
     onCreate,
     onBlockedEdit,
+    onAnchorMessage,
     onCompositionSettled,
     canEdit,
     onGoState,
@@ -54,12 +56,20 @@
     return editor?.insertTypedText(text) ?? false;
   }
 
-  export function focus() {
-    editor?.focus();
+  export function focus(at?: "end") {
+    editor?.focus(at);
   }
 
   export function runMenuAction(action: EditorMenuAction) {
     editor?.runMenuAction(action);
+  }
+
+  export function toggleTask(from: number) {
+    return editor?.toggleTask(from) ?? false;
+  }
+
+  export function runHistory(redoing: boolean) {
+    return editor?.runHistory(redoing) ?? false;
   }
 
   export function readDocument() {
@@ -85,6 +95,7 @@
       onEdit,
       onCreate,
       onBlockedEdit,
+      onAnchorMessage,
       onCompositionSettled,
       canEdit,
       onGoState,
