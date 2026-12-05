@@ -61,6 +61,17 @@ body {
   display: none !important;
 }
 
+.general-note-panel,
+.cm-editor .cm-tooltip.general-note-panel {
+  background: var(--elevated);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  color: var(--ink);
+  font: 13px/1.4 var(--chrome-family);
+  overflow: auto;
+  padding: 12px;
+}
+
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;

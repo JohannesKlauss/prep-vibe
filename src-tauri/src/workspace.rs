@@ -23,7 +23,7 @@ mod recovery;
 pub use commit::{SaveReceipt, save_draft};
 #[cfg(feature = "native-test")]
 pub use create::{CreateCheckpoint, create_with_checkpoint};
-pub use create::{CreateReceipt, CreateRequest, create_and_link};
+pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, create_note};
 pub use draft::DraftChanges;
 use recovery::{Conflict, PendingConflict};
 pub use recovery::{

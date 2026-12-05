@@ -26,7 +26,7 @@ import {
   restoreSelectionAndViewport,
   type ReturnPoint,
 } from "./go-command";
-import { generalNotePicker } from "./general-note-picker";
+import { generalNotePicker } from "./general-note-picker.svelte";
 import { editorTransactions, type CreatedLink } from "./editor-transactions";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
@@ -270,7 +270,11 @@ export function mountNoteEditor(
 
       return view.state.doc !== before;
     },
-    focus() {
+    focus(at?: "end") {
+      if (at === "end") {
+        view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+      }
+
       view.focus();
       callbacks.onGoState(goState(view));
     },

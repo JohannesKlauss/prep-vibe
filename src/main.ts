@@ -20,6 +20,7 @@ if (target) {
       appUpdate: tauriUpdate,
       subscribeToCheckUpdate: (check: () => void) => listen("check-update", check),
       subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", openFolder),
+      subscribeToNewNote: (newNote: () => void) => listen("new-note", newNote),
       requestExit: (discard?: Pick<DraftChanges, "workspace" | "path">) =>
         invoke<void>("close_after_flush", { discard }),
       subscribeToClose: (close: () => void) => listen("check-close", close),

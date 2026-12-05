@@ -4,7 +4,7 @@ import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
-import { revision, type CampaignWorkspace } from "./campaign-workspace";
+import { revision, type CampaignWorkspace, type NewNoteRequest } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 import { pfmMarker } from "./note-protection";
 
@@ -107,8 +107,18 @@ export const Compact: Story = {
     toggle.focus();
     await userEvent.keyboard("{Enter}{Tab}");
     const rail = canvas.getByRole("navigation", { name: "Campaign notes" });
+    const firstNote = rail.getElementsByTagName("button")[0];
     await expect(rail).toBeVisible();
-    await expect(rail.getElementsByTagName("button")[0]).toHaveFocus();
+    await expect(firstNote).toHaveFocus();
+
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await expect(await canvas.findByRole("textbox", { name: "Title" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(firstNote).toHaveFocus();
+
     await userEvent.keyboard("{End}{ArrowUp}{Enter}");
     await expect(
       await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
@@ -132,6 +142,83 @@ export const LostFolder: Story = {
     await expect(
       await canvas.findByRole("button", { name: "Signal at Glass Station" }),
     ).toBeVisible();
+  },
+};
+
+const emptyCampaignWorkspace = glassStationWorkspace();
+
+export const CreateFirstNote: Story = {
+  args: {
+    subscribeToNewNote: keyboardCommand("n"),
+    workspace: {
+      ...emptyCampaignWorkspace,
+      async openLast() {
+        return Result.succeed(Option.none());
+      },
+      async chooseAndOpen() {
+        const restored = await emptyCampaignWorkspace.openLast();
+
+        return Result.isSuccess(restored) && Option.isSome(restored.value)
+          ? Result.succeed(Option.some({ ...restored.value.value, notes: [] }))
+          : restored;
+      },
+      createNote: fn<CampaignWorkspace["createNote"]>(),
+    },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ args, canvas, userEvent }) => {
+    const createNote = mocked(args.workspace.createNote);
+    createNote.mockImplementationOnce(async () =>
+      Result.fail({ kind: "write-failed", message: "The Notes folder is read-only." }),
+    );
+    createNote.mockImplementation((request: NewNoteRequest) =>
+      emptyCampaignWorkspace.createNote(request),
+    );
+
+    await userEvent.click(await canvas.findByRole("button", { name: "Open Campaign Folder…" }));
+    await expect(await canvas.findByRole("heading", { name: "No notes yet" })).toBeVisible();
+    const shortcuts = canvas.getByRole("list", { name: "Active shortcuts" });
+    const mod = primaryModifier();
+    await expect(shortcuts).toHaveTextContent(mod === "Meta" ? "⌘N" : "Ctrl+N");
+    await expect(shortcuts).toHaveTextContent("New Note");
+    await expect(canvas.queryByRole("button", { name: "New Note…" })).toBeNull();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    const title = await canvas.findByRole("textbox", { name: "Title" });
+    await expect(title).toHaveFocus();
+    const dialog = canvas.getByRole("dialog", { name: "New Note" });
+    const bounds = dialog.getBoundingClientRect();
+    await expect(Math.abs(bounds.left + bounds.right - window.innerWidth)).toBeLessThan(2);
+    await expect(Math.abs(bounds.top + bounds.bottom - window.innerHeight)).toBeLessThan(2);
+    await expect(canvas.queryByRole("button", { name: /^Create/ })).toBeNull();
+    await userEvent.keyboard("Invalid/title");
+    await expect(canvas.getByRole("alert")).toHaveTextContent("without slashes");
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.getByRole("main")).toHaveFocus();
+    await expect(createNote).not.toHaveBeenCalled();
+
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await userEvent.keyboard("Opening Scene{Enter}");
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("read-only");
+    await expect(canvas.getByRole("textbox", { name: "Title" })).toHaveValue("Opening Scene");
+    await userEvent.keyboard("{Enter}");
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await expect(editor).toHaveFocus();
+    await expect(canvas.getByRole("button", { name: "Opening Scene" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(createNote.mock.calls[0]?.[0]).toEqual(createNote.mock.calls[1]?.[0]);
+    await userEvent.keyboard("The crew arrives.");
+    await expect(canvas.getByRole("heading", { name: "Opening Scene" })).toBeVisible();
+    await expect(canvas.getByText("The crew arrives.")).toBeVisible();
+
+    await userEvent.keyboard("{Alt>}n{/Alt}");
+    await expect(await canvas.findByRole("dialog", { name: "New Note" })).toBeVisible();
+    await userEvent.keyboard("Opening Scene");
+    await expect(canvas.getByRole("alert")).toHaveTextContent("Notes/Opening Scene.md");
+    await expect(canvas.queryByRole("button", { name: /^Create/ })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect(editor).toHaveFocus();
   },
 };
 
@@ -505,13 +592,22 @@ const importWorkspace = glassStationWorkspace();
 
 export const ImportOnFirstEdit: Story = {
   args: {
+    subscribeToNewNote: keyboardCommand("n"),
     workspace: { ...importWorkspace, saveDraft: fn((draft) => importWorkspace.saveDraft(draft)) },
   },
   beforeEach: () => setViewport(1280),
   play: async ({ args, canvas, userEvent }) => {
     const note = await canvas.findByRole("button", { name: "Portability Exercise" });
     await userEvent.click(note);
-    await userEvent.click(await canvas.findByRole("button", { name: "Import Obsidian Markdown" }));
+    const format = await canvas.findByRole("heading", { name: "Choose note format" });
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
+    await userEvent.keyboard("{Alt>}n{/Alt}");
+    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
+    await expect(format).toHaveFocus();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Import Obsidian Markdown" }));
     const heading = await canvas.findByRole("heading", { name: "Portability Exercise" });
     await expect(heading).toBeVisible();
     await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
@@ -725,7 +821,7 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await userEvent.keyboard(" @Portability Exercise");
     await expect(
       canvas.getByText(/Portability Exercise\.md.*already exists/, {
-        selector: ".general-note-picker [id] > div",
+        selector: ".general-note-picker [id] > p",
       }),
     ).toBeVisible();
     await expect(canvas.queryByRole("option")).toBeNull();

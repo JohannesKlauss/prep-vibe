@@ -577,6 +577,109 @@ fn a_legacy_recovery_copy_can_still_be_reviewed_and_kept() {
 }
 
 #[test]
+fn a_missing_note_with_a_recovered_draft_reports_recovery_when_creating() {
+    let (area, root) = temporary_campaign("Campaign");
+    let path = NotePath("Notes/Opening Scene.md".into());
+    let file = root.join(&path.0);
+    fs::create_dir(root.join("Notes")).unwrap();
+    fs::write(&file, "Opening").unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+    recover_draft(
+        &store,
+        DraftChanges {
+            workspace: campaign.workspace.clone(),
+            path: path.clone(),
+            base: base.revision,
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 7,
+                    to_utf16: 7,
+                    insert_lf: "!".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    )
+    .unwrap();
+    fs::remove_file(&file).unwrap();
+
+    let request = new_note_request(&campaign.workspace, Uuid::new_v4());
+    assert!(matches!(
+        create_note(&store, request),
+        Err(WorkspaceError::RecoveryNeeded { message }) if message.contains("recovered draft")
+    ));
+    assert!(!file.exists());
+    let DraftOpen::NeedsReview { conflict } = open_draft(&store, campaign.workspace, path).unwrap()
+    else {
+        panic!("expected a recovered draft");
+    };
+    assert_eq!(
+        serde_json::to_value(conflict).unwrap()["draftMarkdown"],
+        "Opening!"
+    );
+}
+
+#[test]
+fn new_note_sync_failure_rolls_back_both_files_and_allows_retry() {
+    let (area, root) = temporary_campaign("Campaign");
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root.clone()).unwrap();
+    let id = Uuid::new_v4();
+    let request = new_note_request(&campaign.workspace, id);
+    let result = create::create_note_with_sync(&store, request, |directory| {
+        assert!(directory.symlink_metadata("Opening Scene.md").is_ok());
+        assert!(
+            directory
+                .symlink_metadata(format!(".prep-vibe-new-{id}.tmp"))
+                .is_ok()
+        );
+        Err(draft::write_failed())
+    });
+
+    assert!(matches!(result, Err(WorkspaceError::WriteFailed { .. })));
+    assert_eq!(fs::read_dir(root.join("Notes")).unwrap().count(), 0);
+    let created = create_note(&store, new_note_request(&campaign.workspace, id)).unwrap();
+    assert_eq!(
+        fs::read(root.join(&created.path.0)).unwrap(),
+        created.markdown_lf.as_bytes()
+    );
+    assert_eq!(fs::read_dir(root.join("Notes")).unwrap().count(), 1);
+}
+
+#[test]
+fn new_note_rollback_preserves_an_external_edit() {
+    let (area, root) = temporary_campaign("Campaign");
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root.clone()).unwrap();
+    let request = new_note_request(&campaign.workspace, Uuid::new_v4());
+    let result = create::create_note_with_sync(&store, request, |directory| {
+        directory
+            .write("Opening Scene.md", b"External edit")
+            .unwrap();
+        Err(draft::write_failed())
+    });
+
+    assert!(matches!(result, Err(WorkspaceError::RecoveryNeeded { .. })));
+    assert_eq!(
+        fs::read(root.join("Notes/Opening Scene.md")).unwrap(),
+        b"External edit"
+    );
+    assert_eq!(fs::read_dir(root.join("Notes")).unwrap().count(), 1);
+}
+
+fn new_note_request(workspace: &WorkspaceHandle, id: Uuid) -> NewNoteRequest {
+    serde_json::from_value(serde_json::json!({
+        "operationId": id,
+        "workspace": workspace,
+        "title": "Opening Scene",
+        "target": "Notes/Opening Scene.md"
+    }))
+    .unwrap()
+}
+
+#[test]
 fn create_and_link_writes_an_encoded_relative_link_and_a_plain_pfm_note() {
     let (area, root) = temporary_campaign("Campaign");
     fs::create_dir_all(root.join("Sessions")).unwrap();

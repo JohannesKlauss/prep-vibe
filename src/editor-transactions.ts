@@ -17,7 +17,7 @@ import {
   touchesHiddenText,
 } from "./editor-projection";
 import { planGeneralNote, type ActiveQuery } from "./general-note";
-import { clearPicker, pickerMessage, suspendPicker } from "./general-note-picker";
+import { clearPicker, pickerMessage, suspendPicker } from "./general-note-picker.svelte";
 import type { NoteContext } from "./pfm";
 
 type Composition = {

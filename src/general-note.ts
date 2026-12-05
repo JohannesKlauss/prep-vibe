@@ -5,6 +5,7 @@ import {
   notePath,
   noteTitle,
   type CreatePlan,
+  type GeneralNotePlan,
   type NoteEntry,
   type Snapshot,
 } from "./campaign-workspace";
@@ -14,6 +15,8 @@ import { escapePfmText, serializePfmLink } from "./pfm-serialization";
 export type ActiveQuery = { fromUtf16: number; toUtf16: number; title: string };
 
 export type PlanError = "invalid-title" | "invalid-query-range" | "path-taken";
+
+export type GeneralNotePresentation = { label: string; canCreate: boolean };
 
 function encodeSegment(segment: string) {
   return encodeURIComponent(segment).replace(
@@ -32,7 +35,7 @@ export function proposeGeneralNote(
   queryTitle: string,
   notes: readonly NoteEntry[],
   directory = "Notes",
-): Result.Result<Pick<CreatePlan, "target" | "title">, "invalid-title" | "path-taken"> {
+): Result.Result<GeneralNotePlan, "invalid-title" | "path-taken"> {
   const title = v.safeParse(noteTitle, queryTitle.trim());
 
   if (!title.success || /\p{Cc}/u.test(queryTitle)) {
@@ -46,6 +49,27 @@ export function proposeGeneralNote(
   }
 
   return Result.succeed({ title: title.output, target });
+}
+
+export function describeGeneralNote(
+  title: string,
+  proposal: ReturnType<typeof proposeGeneralNote>,
+  directory: string,
+): GeneralNotePresentation {
+  if (Result.isSuccess(proposal)) {
+    return { label: `Create “${proposal.value.title}” as General note`, canCreate: true };
+  }
+
+  if (!title.trim()) {
+    return { label: "Type a note title", canCreate: false };
+  }
+
+  const label =
+    proposal.error === "path-taken"
+      ? `“${directory}/${title.trim()}.md” already exists. Edit the title to try again.`
+      : "Use a visible note title without slashes or control characters.";
+
+  return { label, canCreate: false };
 }
 
 function matchesQuery(source: Pick<Snapshot, "markdownLf">, query: ActiveQuery) {

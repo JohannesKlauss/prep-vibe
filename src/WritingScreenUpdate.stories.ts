@@ -190,3 +190,33 @@ export const OfflineCheckStaysQuiet: Story = {
     await waitFor(() => expect(args.appUpdate?.check).toHaveBeenCalledTimes(3));
   },
 };
+
+const emptyUpdateWorkspace = glassStationWorkspace();
+
+export const UpdateAvailableInEmptyCampaign: Story = {
+  args: {
+    appUpdate: { check: available, download: succeed, install: succeed },
+    subscribeToCheckUpdate: subscribeToShortcut("u"),
+    workspace: {
+      ...emptyUpdateWorkspace,
+      async openLast() {
+        const result = await emptyUpdateWorkspace.openLast();
+
+        if (Result.isSuccess(result) && Option.isSome(result.value)) {
+          return Result.succeed(Option.some({ ...result.value.value, notes: [] }));
+        }
+
+        return result;
+      },
+    },
+  },
+  beforeEach: () => setViewport(700, 500),
+  play: async ({ canvas, userEvent }) => {
+    await expect(await canvas.findByRole("heading", { name: "No notes yet" })).toBeVisible();
+    await expect(await canvas.findByRole("button", { name: iconName })).toBeVisible();
+    await expect(canvas.queryByRole("navigation", { name: "Campaign notes" })).toBeNull();
+    await userEvent.keyboard("{Alt>}u{/Alt}");
+    await userEvent.click(await canvas.findByRole("button", { name: "Download" }));
+    await expect(await canvas.findByRole("button", { name: "Install and Restart" })).toBeVisible();
+  },
+};

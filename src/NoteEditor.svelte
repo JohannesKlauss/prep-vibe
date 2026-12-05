@@ -54,8 +54,8 @@
     return editor?.insertTypedText(text) ?? false;
   }
 
-  export function focus() {
-    editor?.focus();
+  export function focus(at?: "end") {
+    editor?.focus(at);
   }
 
   export function runMenuAction(action: EditorMenuAction) {

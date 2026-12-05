@@ -7,6 +7,7 @@
   import { GoNavigation, keyboardGoCommand, type GoView } from "./go-navigation";
   import type { EditorGoState } from "./note-editor";
   import DraftDialogs from "./DraftDialogs.svelte";
+  import NewNoteSheet from "./NewNoteSheet.svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
   import type { EditorMenuAction } from "./editor-menu";
@@ -26,6 +27,7 @@
     type CreatePlan,
     type DraftChanges,
     type EditStep,
+    type NewNoteRequest,
     type NotePath,
     type Snapshot,
   } from "./campaign-workspace";
@@ -43,6 +45,7 @@
     appUpdate?: AppUpdate;
     subscribeToCheckUpdate?: Subscribe;
     subscribeToOpenFolder?: Subscribe;
+    subscribeToNewNote?: Subscribe;
     subscribeToToggleRail?: Subscribe;
     subscribeToClose?: Subscribe;
     subscribeToGo?: (run: (command: GoCommand) => void) => Promise<() => void>;
@@ -55,6 +58,7 @@
     appUpdate,
     subscribeToCheckUpdate,
     subscribeToOpenFolder,
+    subscribeToNewNote,
     subscribeToToggleRail,
     subscribeToClose,
     subscribeToEditorMenu,
@@ -85,6 +89,8 @@
   let noteError = $state("");
   let saveError = $state("");
   let createError = $state("");
+  let newNoteOpen = $state(false);
+  let creatingNote = $state(false);
   let savingAgain = $state(false);
   let review = $state.raw<ConflictReview>();
 
@@ -102,6 +108,7 @@
   let exiting = false;
   let noteRequest = 0;
   let noteTransitions = 0;
+  let newNoteTrigger: HTMLElement | undefined;
   let railToggle = $state<HTMLButtonElement>();
   let documentPane: HTMLElement;
   let updateOffer = $state<UpdateOffer>();
@@ -192,7 +199,8 @@
     ),
   );
 
-  const overlayVisible = $derived(compact && railOpen);
+  const emptyCampaign = $derived(campaign?.notes.length === 0);
+  const overlayVisible = $derived(!emptyCampaign && compact && railOpen);
 
   const noteContext = $derived(
     campaign && snapshot ? { campaign, path: snapshot.path } : undefined,
@@ -202,6 +210,7 @@
     return (
       !opening &&
       !closing &&
+      !newNoteOpen &&
       !readingDocument &&
       !formatChoice &&
       !overlayVisible &&
@@ -213,7 +222,7 @@
 
   const showGo = $derived(!going && goInteractionAvailable() && goState?.available);
   const isMac = /Mac/.test(navigator.platform);
-  const goModifier = isMac ? "⌘" : "Ctrl+";
+  const commandModifier = isMac ? "⌘" : "Ctrl+";
 
   function setCampaign(opened: Campaign) {
     noteRequest += 1;
@@ -305,7 +314,7 @@
   function revealUpdate() {
     checkFeedback = undefined;
 
-    if (campaign) {
+    if (campaign && !emptyCampaign) {
       railOpen = true;
     } else {
       updateOpen = true;
@@ -356,6 +365,7 @@
     if (
       opening ||
       closing ||
+      newNoteOpen ||
       going ||
       noteTransitions > 0 ||
       formatChoice ||
@@ -470,6 +480,81 @@
     }
   }
 
+  function showNewNote() {
+    if (
+      !campaign ||
+      opening ||
+      closing ||
+      newNoteOpen ||
+      formatChoice ||
+      review ||
+      closeBlocked ||
+      going
+    ) {
+      return;
+    }
+
+    if (editor?.isCreating() || editor?.isComposing()) {
+      blockedMessage = editor.isCreating()
+        ? "Wait for the new note to finish."
+        : "Finish composing text before creating a note.";
+
+      return;
+    }
+
+    noteRequest += 1;
+    const focused = document.activeElement;
+
+    newNoteTrigger =
+      focused instanceof HTMLElement && focused !== document.body ? focused : documentPane;
+    newNoteOpen = true;
+  }
+
+  function dismissNewNote() {
+    newNoteOpen = false;
+    newNoteTrigger?.focus({ preventScroll: true });
+    newNoteTrigger = undefined;
+    showDeferredConflict();
+  }
+
+  async function createNote(request: NewNoteRequest): Promise<string> {
+    if (!campaign || campaign.workspace !== request.workspace || creatingNote) {
+      return "Prep Vibe couldn’t create the note. Try again.";
+    }
+
+    creatingNote = true;
+
+    try {
+      if (!(await flushBeforeLeaving())) {
+        return "The current note couldn’t be saved. Cancel to review it before creating another note.";
+      }
+
+      const result = await workspace.createNote(request);
+
+      if (Result.isFailure(result)) {
+        return errorMessage(result.error);
+      }
+
+      campaign = {
+        ...campaign,
+        notes: [...campaign.notes, { path: result.value.path, title: request.title }],
+      };
+      goNavigation.clearReturn();
+      noteError = "";
+      blockedMessage = "";
+      railOpen = compact ? false : railOpen;
+      mountSnapshot(result.value, "pfm");
+      newNoteOpen = false;
+      newNoteTrigger = undefined;
+      await tick();
+      editor?.focus("end");
+
+      return "";
+    } finally {
+      creatingNote = false;
+    }
+  }
+
   async function onCreateGeneralNote(plan: CreatePlan) {
     if (!draft || !campaign || !snapshot || opening || closing || review || closeBlocked) {
       return;
@@ -497,7 +582,7 @@
   }
 
   function showDeferredConflict() {
-    if (!goNavigation.isReturning() && !editor?.isComposing()) {
+    if (!newNoteOpen && !goNavigation.isReturning() && !editor?.isComposing()) {
       recovery.revealDeferred();
     }
   }
@@ -618,7 +703,15 @@
   }
 
   async function closeApp(discard = false) {
-    if (opening || closing || choosing || going || !requestExit || (closeBlocked && !discard)) {
+    if (
+      opening ||
+      closing ||
+      newNoteOpen ||
+      choosing ||
+      going ||
+      !requestExit ||
+      (closeBlocked && !discard)
+    ) {
       return;
     }
 
@@ -659,7 +752,7 @@
   }
 
   async function openFolder() {
-    if (opening || closing || review || closeBlocked || going) {
+    if (opening || closing || newNoteOpen || review || closeBlocked || going) {
       return;
     }
 
@@ -781,7 +874,7 @@
   }
 
   async function openNote(path: NotePath) {
-    if (!campaign || opening || closing || review || closeBlocked || going) {
+    if (!campaign || opening || closing || newNoteOpen || review || closeBlocked || going) {
       return;
     }
 
@@ -888,7 +981,7 @@
   }
 
   function toggleRail() {
-    if (!campaign) {
+    if (!campaign || emptyCampaign || newNoteOpen) {
       return;
     }
 
@@ -903,9 +996,27 @@
     }
   }
 
-  function handleEscape(event: KeyboardEvent) {
-    if (event.key === "Escape" && overlayVisible) {
+  function handleWindowKey(event: KeyboardEvent) {
+    if (event.key === "Escape" && overlayVisible && !newNoteOpen) {
       closeRail();
+    }
+
+    const primaryModifier = isMac
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+
+    if (
+      campaign &&
+      primaryModifier &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "n"
+    ) {
+      event.preventDefault();
+
+      if (!event.repeat && !event.isComposing) {
+        showNewNote();
+      }
     }
   }
 
@@ -924,6 +1035,7 @@
     window.addEventListener("keydown", handleGoKey, true);
     const goSubscription = subscribeToGo?.((command) => void goNavigation.run(command));
     const openSubscription = subscribeToOpenFolder?.(openFolder);
+    const newNoteSubscription = subscribeToNewNote?.(showNewNote);
     const railSubscription = subscribeToToggleRail?.(toggleRail);
     const closeSubscription = subscribeToClose?.(() => void closeApp());
     const updateSubscription = subscribeToCheckUpdate?.(() => void checkForUpdate("menu"));
@@ -949,6 +1061,7 @@
       window.removeEventListener("keydown", handleGoKey, true);
       void goSubscription?.then((unsubscribe) => unsubscribe());
       void openSubscription?.then((unsubscribe) => unsubscribe());
+      void newNoteSubscription?.then((unsubscribe) => unsubscribe());
       void railSubscription?.then((unsubscribe) => unsubscribe());
       void closeSubscription?.then((unsubscribe) => unsubscribe());
       void updateSubscription?.then((unsubscribe) => unsubscribe());
@@ -957,14 +1070,28 @@
   });
 </script>
 
-<svelte:window onkeydown={handleEscape} />
+<svelte:window onkeydown={handleWindowKey} />
+
+{#snippet updateControls(offer: UpdateOffer, inRail = false)}
+  <UpdateControls
+    {inRail}
+    {offer}
+    stage={updateStage}
+    feedback={updateFeedback}
+    open={updateOpen}
+    activate={activateUpdate}
+    check={() => void checkForUpdate("menu")}
+    install={() => void installAfterFlush(offer)}
+    dismiss={() => (updateOpen = false)}
+  />
+{/snippet}
 
 <div
   class="window"
-  class:with-campaign={campaign}
-  class:with-wide-rail={campaign && !compact && railOpen}
+  class:with-campaign={campaign && !emptyCampaign}
+  class:with-wide-rail={campaign && !emptyCampaign && !compact && railOpen}
 >
-  {#if campaign}
+  {#if campaign && !emptyCampaign}
     <header>
       <button
         class="rail-toggle"
@@ -987,17 +1114,7 @@
         onSelect={openNote}
       />
       {#if updateOffer}
-        <UpdateControls
-          inRail
-          offer={updateOffer}
-          stage={updateStage}
-          feedback={updateFeedback}
-          open={updateOpen}
-          activate={activateUpdate}
-          check={() => void checkForUpdate("menu")}
-          install={() => updateOffer && void installAfterFlush(updateOffer)}
-          dismiss={() => (updateOpen = false)}
-        />
+        {@render updateControls(updateOffer, true)}
       {/if}
     </div>
     {#if overlayVisible}
@@ -1022,6 +1139,10 @@
           install={() => undefined}
           dismiss={() => (checkFeedback = undefined)}
         />
+      </div>
+    {:else if emptyCampaign && updateOffer}
+      <div class="update-status empty-update">
+        {@render updateControls(updateOffer, true)}
       </div>
     {/if}
     {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText)}
@@ -1081,16 +1202,7 @@
             {folderError ? "Choose Folder…" : "Open Campaign Folder…"}
           </button>
           {#if updateOffer && updateOpen}
-            <UpdateControls
-              offer={updateOffer}
-              stage={updateStage}
-              feedback={updateFeedback}
-              open={updateOpen}
-              activate={activateUpdate}
-              check={() => void checkForUpdate("menu")}
-              install={() => updateOffer && void installAfterFlush(updateOffer)}
-              dismiss={() => (updateOpen = false)}
-            />
+            {@render updateControls(updateOffer)}
           {/if}
         </div>
       {:else}
@@ -1181,11 +1293,30 @@
           </div>
         {/each}
         {#if !session && !formatChoice}
-          <div class="document">
-            <p class="empty">
-              {campaign.notes.length === 0 ? "No notes in this folder" : "Choose a note to edit."}
-            </p>
-          </div>
+          {#if emptyCampaign}
+            <section class="empty-campaign" aria-labelledby={`${id}-empty-campaign`}>
+              <span class="empty-icon" aria-hidden="true">
+                <svg
+                  width="22"
+                  height="22"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M6 3.5h8l4 4.5v12.5H6zM14 3.5V8h4M9 12h6m-6 4h6" />
+                </svg>
+              </span>
+              <h1 id={`${id}-empty-campaign`}>No notes yet</h1>
+              <ul class="shortcuts" aria-label="Active shortcuts">
+                <li><kbd>{commandModifier}N</kbd><span>New Note</span></li>
+              </ul>
+            </section>
+          {:else}
+            <div class="document"><p class="empty">Choose a note to edit.</p></div>
+          {/if}
         {/if}
       {/if}
     </main>
@@ -1211,12 +1342,21 @@
     {/if}
     {#if showGo && (goState?.target || goView.canReturn)}
       <footer aria-label="Go shortcuts">
-        {#if goState?.target}<span><kbd>{goModifier}↵</kbd> Follow</span>{/if}
-        {#if goView.canReturn}<span><kbd>{goModifier}⇧↵</kbd> Return</span>{/if}
+        {#if goState?.target}<span><kbd>{commandModifier}↵</kbd> Follow</span>{/if}
+        {#if goView.canReturn}<span><kbd>{commandModifier}⇧↵</kbd> Return</span>{/if}
       </footer>
     {/if}
   </div>
 </div>
+
+{#if campaign && newNoteOpen}
+  <NewNoteSheet
+    {campaign}
+    creating={creatingNote}
+    onCreate={createNote}
+    onDismiss={dismissNewNote}
+  />
+{/if}
 
 <DraftDialogs
   conflict={review?.conflict}
@@ -1297,6 +1437,10 @@
     position: absolute;
     inset: auto var(--footer-inset) 40px auto;
     z-index: 1;
+  }
+
+  .empty-update {
+    width: min(var(--rail-width), calc(100% - 2 * var(--footer-inset)));
   }
 
   .reading-pane {
@@ -1457,6 +1601,55 @@
   .empty {
     color: var(--secondary);
     margin-top: 0;
+  }
+
+  .empty-campaign {
+    display: grid;
+    justify-items: center;
+    min-height: 100%;
+    padding: 24px;
+    place-content: center;
+    text-align: center;
+  }
+
+  .empty-icon {
+    background: var(--elevated);
+    border-radius: 6px;
+    color: var(--secondary);
+    display: grid;
+    height: 44px;
+    margin-bottom: 20px;
+    place-items: center;
+    width: 44px;
+  }
+
+  .empty-campaign h1 {
+    font: 600 20px/1.3 var(--chrome-family);
+    letter-spacing: 0;
+    margin: 0 0 14px;
+  }
+
+  .shortcuts {
+    color: var(--secondary);
+    display: grid;
+    gap: 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .shortcuts li {
+    align-items: center;
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+  }
+
+  .shortcuts kbd {
+    background: var(--elevated);
+    border: 1px solid var(--divider);
+    border-radius: var(--control-radius);
+    padding: 2px 6px;
   }
 
   .notice {

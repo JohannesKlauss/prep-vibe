@@ -44,6 +44,15 @@ export function glassStationWorkspace(
     v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
 
   return {
+    async createNote({ workspace, target, title }) {
+      if (documents.has(target)) {
+        return Result.fail({ kind: "path-taken", path: target });
+      }
+
+      documents.set(target, generalNoteMarkdown(title));
+
+      return this.readNote(workspace, target);
+    },
     async saveDraft(draft) {
       const before = documents.get(draft.path);
 

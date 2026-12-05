@@ -12,12 +12,13 @@ use tauri_plugin_dialog::DialogExt;
 
 use workspace::{
     Campaign, ConflictChoice, ConflictId, ConflictResolution, CreateReceipt, CreateRequest,
-    DraftChanges, DraftOpen, NotePath, Outcome, SaveReceipt, Snapshot, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore,
+    DraftChanges, DraftOpen, NewNoteRequest, NotePath, Outcome, SaveReceipt, Snapshot,
+    WorkspaceError, WorkspaceHandle, WorkspaceStore,
 };
 
 type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
+const NEW_NOTE: &str = "new-note";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
 const CHECK_CLOSE: &str = "check-close";
 #[cfg(all(
@@ -26,6 +27,8 @@ const CHECK_CLOSE: &str = "check-close";
     target_arch = "aarch64"
 ))]
 const CHECK_UPDATE: &str = "check-update";
+
+struct NewNoteMenu(MenuItem<tauri::Wry>);
 
 const EDITOR_MENU: &str = "editor-menu";
 const GO_COMMAND: &str = "go-command";
@@ -162,7 +165,17 @@ async fn run_workspace<T: Send + 'static>(
 #[tauri::command]
 async fn open_last(app: AppHandle) -> Outcome<Option<Campaign>> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
-    run_workspace(move || workspace::restore_campaign(&store)).await
+    let outcome = run_workspace(move || workspace::restore_campaign(&store)).await;
+    enable_new_note_menu(&app, &outcome);
+    outcome
+}
+
+fn enable_new_note_menu(app: &AppHandle, outcome: &Outcome<Option<Campaign>>) {
+    if let Outcome::Ok { value: Some(_) } = outcome
+        && let Some(menu) = app.try_state::<NewNoteMenu>()
+    {
+        let _ = menu.0.set_enabled(true);
+    }
 }
 
 fn choose_folder(window: &WebviewWindow) -> Result<Option<PathBuf>, WorkspaceError> {
@@ -187,12 +200,15 @@ fn choose_folder(window: &WebviewWindow) -> Result<Option<PathBuf>, WorkspaceErr
 #[tauri::command]
 async fn choose_and_open(window: WebviewWindow) -> Outcome<Option<Campaign>> {
     let store = Arc::clone(window.state::<SharedStore>().inner());
-    run_workspace(move || {
-        choose_folder(&window)?
+    let chooser = window.clone();
+    let outcome = run_workspace(move || {
+        choose_folder(&chooser)?
             .map(|root| workspace::open_campaign(&store, root))
             .transpose()
     })
-    .await
+    .await;
+    enable_new_note_menu(window.app_handle(), &outcome);
+    outcome
 }
 
 #[tauri::command]
@@ -225,6 +241,12 @@ async fn save_draft(app: AppHandle, draft: DraftChanges) -> Outcome<SaveReceipt>
         workspace::save_draft(&store, draft)
     })
     .await
+}
+
+#[tauri::command]
+async fn create_note(app: AppHandle, request: NewNoteRequest) -> Outcome<Snapshot> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || workspace::create_note(&store, request)).await
 }
 
 #[tauri::command]
@@ -373,22 +395,21 @@ fn insert_update_menu(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result
     Ok(())
 }
 
-fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::default(app)?;
-    #[cfg(all(
-        feature = "release-updater",
-        target_os = "macos",
-        target_arch = "aarch64"
-    ))]
-    insert_update_menu(app, &menu)?;
-    let open = MenuItem::with_id(
+fn insert_file_commands(app: &AppHandle, file: &Submenu<tauri::Wry>) -> tauri::Result<()> {
+    file.prepend(&MenuItem::with_id(
         app,
         OPEN_FOLDER,
         "Open Campaign Folder…",
         true,
         Some("CmdOrCtrl+O"),
-    )?;
-    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
+    )?)?;
+    let new_note = MenuItem::with_id(app, NEW_NOTE, "New Note…", false, Some("CmdOrCtrl+N"))?;
+    file.prepend(&new_note)?;
+    app.manage(NewNoteMenu(new_note));
+    Ok(())
+}
+
+fn format_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     let format = Submenu::new(app, "Format", true)?;
     for item in format_menu_items().map_err(tauri::Error::Json)? {
         let accelerator = item
@@ -403,6 +424,19 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             Some(accelerator),
         )?)?;
     }
+    Ok(format)
+}
+
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    #[cfg(all(
+        feature = "release-updater",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    insert_update_menu(app, &menu)?;
+    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
+    let format = format_menu(app)?;
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
         app,
@@ -422,7 +456,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     for (index, item) in menu.items()?.into_iter().enumerate() {
         if let Some(submenu) = item.as_submenu() {
             match submenu.text()?.as_str() {
-                "File" => submenu.prepend(&open)?,
+                "File" => insert_file_commands(app, submenu)?,
                 "View" => {
                     menu.insert(&format, index)?;
                     menu.insert(&go, index + 2)?;
@@ -446,7 +480,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
     match command {
-        OPEN_FOLDER | TOGGLE_RAIL => app.emit(command, ()),
+        OPEN_FOLDER | NEW_NOTE | TOGGLE_RAIL => app.emit(command, ()),
         #[cfg(all(
             feature = "release-updater",
             target_os = "macos",
@@ -542,6 +576,7 @@ fn main() {
             read_note,
             open_draft,
             save_draft,
+            create_note,
             create_and_link,
             recover_draft,
             apply_conflict_choice,
