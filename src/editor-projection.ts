@@ -20,6 +20,7 @@ import { Option } from "byenull";
 import { suppressStatTitle } from "./pfm-block-catalog";
 import { range } from "./pfm-tree";
 import {
+  completeLinkDeletions,
   noteContext,
   pfmDocument,
   readPfmDocument,
@@ -690,6 +691,8 @@ function filterProtectedEdit(tr: Transaction) {
   if (fieldSelection) {
     return { selection: fieldSelection, scrollIntoView: true };
   }
+
+  tr = completeLinkDeletions(tr);
 
   if (touchesHiddenText(tr.startState, tr.changes)) {
     return { effects: blockedEdit.of(null) };

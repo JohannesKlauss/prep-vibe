@@ -1,5 +1,20 @@
-import { Facet, StateField, type ChangeSet, type EditorState } from "@codemirror/state";
+import {
+  Facet,
+  StateField,
+  type ChangeSet,
+  type EditorState,
+  type Transaction,
+} from "@codemirror/state";
 import { projectPfm, type NoteContext, type PfmDocument } from "./pfm";
+import {
+  intersects,
+  range,
+  visibleInlineEnd,
+  visibleInlineStart,
+  type InlineSpan,
+  type PfmProjection,
+  type SourceRange,
+} from "./pfm-tree";
 
 export const pfmDocument = StateField.define<PfmDocument>({
   create(state) {
@@ -36,6 +51,52 @@ export function readPfmProjection(state: EditorState) {
 
 export function projectEditorChanges(state: EditorState, changes: ChangeSet) {
   return projectPfm(changes.apply(state.doc).toString(), requiredContext(state)).projection;
+}
+
+function leavesEmptyLink(projection: PfmProjection, span: InlineSpan, deletion: SourceRange) {
+  if (span.kind !== "link") {
+    return false;
+  }
+
+  const { content, range } = span;
+  const { fromUtf16: from, toUtf16: to } = deletion;
+  const leavesMarkup = range.fromUtf16 < from || to < range.toUtf16;
+
+  if (!leavesMarkup || !intersects(content, deletion)) {
+    return false;
+  }
+
+  return (
+    from <= visibleInlineStart(projection, content) && visibleInlineEnd(projection, content) <= to
+  );
+}
+
+export function completeLinkDeletions(tr: Transaction) {
+  if (!tr.isUserEvent("delete")) {
+    return tr;
+  }
+
+  const { startState } = tr;
+  const projection = readPfmProjection(startState);
+  const linkDeletions: { from: number; to: number }[] = [];
+
+  tr.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
+    if (insert.length) {
+      return;
+    }
+
+    const deletion = range(from, to);
+
+    for (const span of projection.inline) {
+      if (leavesEmptyLink(projection, span, deletion)) {
+        linkDeletions.push({ from: span.range.fromUtf16, to: span.range.toUtf16 });
+      }
+    }
+  });
+
+  return linkDeletions.length
+    ? startState.update(tr, { changes: linkDeletions, filter: false })
+    : tr;
 }
 
 export function touchesHiddenText(state: EditorState, changes: ChangeSet) {

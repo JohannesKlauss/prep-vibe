@@ -95,6 +95,26 @@ export function intersects(first: SourceRange, second: SourceRange) {
   return first.fromUtf16 < second.toUtf16 && second.fromUtf16 < first.toUtf16;
 }
 
+export function visibleInlineStart(projection: PfmProjection, source: SourceRange) {
+  const start = projection.inline.reduce(
+    (start, { range, content }) =>
+      range.fromUtf16 === start && range.toUtf16 <= source.toUtf16 ? content.fromUtf16 : start,
+    source.fromUtf16,
+  );
+
+  const escape = projection.escapes.find(({ fromUtf16 }) => fromUtf16 === start);
+
+  return escape?.toUtf16 ?? start;
+}
+
+export function visibleInlineEnd(projection: PfmProjection, source: SourceRange) {
+  return projection.inline.reduce(
+    (end, { range, content }) =>
+      range.toUtf16 === end && source.fromUtf16 <= range.fromUtf16 ? content.toUtf16 : end,
+    source.toUtf16,
+  );
+}
+
 type SourceReplacement = { span: SourceRange; replace: (value: string) => string };
 
 export function replaceRanges(source: string, replacements: readonly SourceReplacement[]) {
