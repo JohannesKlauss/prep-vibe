@@ -39,6 +39,58 @@ import {
 } from "./webdriver-fixture.mjs";
 
 describe("installed campaign workspace in WKWebView", () => {
+  it("creates the first note in an empty campaign and opens it ready to write", async () => {
+    const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-first-note-"));
+    const root = join(fixture, "Glass Station");
+    const notes = join(root, "Notes");
+    mkdirSync(root);
+    let app;
+
+    try {
+      app = await launchFixture(fixture);
+      const { client } = app;
+      const open = client.$("button=Open Campaign Folder…");
+      await client.waitUntil(async () => (await open.getAttribute("aria-disabled")) === "false");
+      await open.click();
+      await client.$("h1=No notes yet").waitForDisplayed();
+      await expect(client.$('[aria-label="Active shortcuts"]')).toHaveText(
+        expect.stringContaining("⌘N"),
+      );
+      await client.keys([Key.Command, "n"]);
+      await client.$("dialog[open]").waitForDisplayed();
+
+      mkdirSync(notes);
+      const existing = join(notes, "Existing.md");
+      writeFileSync(existing, "# External note\n");
+      await client.keys("Existing");
+      await client.$('dialog button[type="submit"]').click();
+      await expect(client.$("dialog [role=alert]")).toHaveText(
+        expect.stringContaining("Notes/Existing.md"),
+      );
+      expect(readFileSync(existing, "utf8")).toBe("# External note\n");
+      unlinkSync(existing);
+      rmSync(notes, { recursive: true });
+
+      const title = client.$("dialog input");
+      await expect(title).toHaveValue("Existing");
+      await client.keys([Key.Command, "a"]);
+      await client.keys("Opening Scene");
+      await client.$('dialog button[type="submit"]').click();
+      await expect(client.$("button=Opening Scene")).toHaveAttribute("aria-current", "true");
+      await expect(client.$(".cm-content")).toBeFocused();
+      await client.keys("The crew arrives.");
+      const created = join(notes, "Opening Scene.md");
+      await client.waitUntil(
+        () => readFileSync(created, "utf8") === `${pfmHeader}# Opening Scene\n\nThe crew arrives.`,
+      );
+      await expect(client.$('.cm-line[role="heading"]')).toHaveText("Opening Scene");
+    } finally {
+      app?.child.kill();
+      await app?.exited;
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   it("opens a Markdown-only campaign and reads the measured session through the writing screen", async () => {
     // Select the only window through WebDriver. The service's automatic focus
     // recovery requires the separate WDIO command plugin.

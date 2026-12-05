@@ -9,7 +9,19 @@ use super::super::{
 
 #[derive(Deserialize)]
 #[serde(transparent)]
-struct NoteTitle(String);
+pub(super) struct NoteTitle(String);
+
+impl NoteTitle {
+    pub(super) fn matches_target(&self, target: &NotePath, directory: &str) -> bool {
+        query_title(&self.0) == Some(self.0.as_str())
+            && target.0 == format!("{directory}/{}.md", self.0)
+    }
+
+    pub(super) fn markdown(&self) -> String {
+        let heading = escape_pfm(&self.0).replace('#', "\\#");
+        format!("<!-- prep-vibe: pfm-v1 -->\n\n# {heading}\n\n")
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -36,7 +48,10 @@ impl CreatePlan {
             .strip_prefix('@')
             .ok_or_else(invalid)?;
         let title = query_title(query).ok_or_else(invalid)?;
-        if title != self.title.0 || !self.matches_target(source, general_directory) {
+        if title != self.title.0
+            || self.target == *source
+            || !self.title.matches_target(&self.target, general_directory)
+        {
             return Err(invalid());
         }
 
@@ -47,19 +62,13 @@ impl CreatePlan {
         Ok(())
     }
 
-    fn matches_target(&self, source: &NotePath, general_directory: &str) -> bool {
-        self.target != *source
-            && self.target.0 == format!("{general_directory}/{}.md", self.title.0)
-    }
-
     fn matches_link(&self) -> bool {
         let link = format!("[{}](<{}>)", escape_pfm(&self.title.0), self.destination.0);
         self.link_edit.insert_lf == link && self.link_edit.line_endings.is_empty()
     }
 
     pub(super) fn markdown(&self) -> String {
-        let heading = escape_pfm(&self.title.0).replace('#', "\\#");
-        format!("<!-- prep-vibe: pfm-v1 -->\n\n# {heading}\n\n")
+        self.title.markdown()
     }
 }
 

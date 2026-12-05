@@ -14,9 +14,10 @@ import {
   ViewPlugin,
   type TooltipView,
 } from "@codemirror/view";
-import { Result } from "@praha/byethrow";
+import { mount, unmount } from "svelte";
+import GeneralNoteOptions from "./GeneralNoteOptions.svelte";
 import { noteContext } from "./editor-projection";
-import { proposeGeneralNote, type ActiveQuery } from "./general-note";
+import { describeGeneralNote, proposeGeneralNote, type ActiveQuery } from "./general-note";
 
 type Picker = { query: ActiveQuery; dismissed: boolean; message?: string } | null;
 
@@ -138,18 +139,12 @@ function updatePicker(value: PickerState, tr: Transaction): PickerState {
 function proposedPresentation(state: EditorState, title: string) {
   const campaign = state.facet(noteContext)?.campaign;
   const directory = campaign?.generalNotesDirectory ?? "Notes";
-  const proposed = proposeGeneralNote(title, campaign?.notes ?? [], directory);
 
-  if (Result.isSuccess(proposed)) {
-    return { label: `Create “${proposed.value.title}” as General note`, canCreate: true };
-  }
-
-  const label =
-    proposed.error === "path-taken"
-      ? `“${directory}/${title.trim()}.md” already exists. Edit the title to try again.`
-      : "Use a visible note title without slashes or control characters.";
-
-  return { label, canCreate: false };
+  return describeGeneralNote(
+    title,
+    proposeGeneralNote(title, campaign?.notes ?? [], directory),
+    directory,
+  );
 }
 
 export function generalNotePicker(id: string, submit: (query: ActiveQuery) => boolean) {
@@ -174,8 +169,8 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       return undefined;
     }
 
-    if (active.message || !active.query.title.trim()) {
-      return { label: active.message ?? "Type a note title", canCreate: false };
+    if (active.message) {
+      return { label: active.message, canCreate: false };
     }
 
     return proposedPresentation(state, active.query.title);
@@ -208,43 +203,36 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
   }
 
   function makeTooltip(view: EditorView): TooltipView {
-    const document = view.dom.ownerDocument;
-    const dom = document.createElement("div");
-    const list = document.createElement("div");
-    const option = document.createElement("div");
-    const hints = document.createElement("div");
-    dom.className = "general-note-picker";
-    list.id = listId;
-    list.setAttribute("aria-label", "Create a note");
-    option.id = optionId;
-    hints.className = "general-note-keys";
-    hints.setAttribute("aria-hidden", "true");
-    list.append(option);
-    dom.append(list, hints);
+    const dom = view.dom.ownerDocument.createElement("div");
+    dom.className = "general-note-picker general-note-panel";
 
-    function render() {
-      const current = presentation(view.state);
-      option.textContent = current?.label ?? "";
-      hints.textContent = current?.canCreate
-        ? "↑↓ Select    ↵ Create and Link    Esc Dismiss"
-        : "Esc Dismiss";
+    let current = $state(presentation(view.state));
 
-      if (current?.canCreate) {
-        list.setAttribute("role", "listbox");
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", "true");
-      } else {
-        list.removeAttribute("role");
-        option.removeAttribute("role");
-        option.removeAttribute("aria-selected");
-      }
-    }
+    const options = mount(GeneralNoteOptions, {
+      target: dom,
+      props: {
+        listId,
+        optionId,
+        get presentation() {
+          return current;
+        },
+        onChoose: () => {
+          enter(view);
+        },
+      },
+    });
 
     dom.addEventListener("mousedown", (event) => event.preventDefault());
-    option.addEventListener("click", () => enter(view));
-    render();
 
-    return { dom, update: render };
+    return {
+      dom,
+      update(update) {
+        current = presentation(update.state);
+      },
+      destroy: () => {
+        void unmount(options);
+      },
+    };
   }
 
   function canNavigateOptions(view: EditorView) {
@@ -322,27 +310,6 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
       "&": { containerType: "inline-size" },
       "& .cm-tooltip.general-note-picker": {
         width: "min(364px, calc(100cqw - 16px))",
-        background: "var(--elevated)",
-        border: "1px solid var(--divider)",
-        borderRadius: "8px",
-        color: "var(--ink)",
-        font: "13px/1.4 var(--chrome-family)",
-        overflow: "auto",
-        overflowWrap: "anywhere",
-        padding: "12px",
-      },
-      ".general-note-picker [id] > div": { padding: "5px 8px" },
-      ".general-note-keys": {
-        color: "var(--secondary)",
-        fontSize: "11px",
-        padding: "8px 8px 0",
-        whiteSpace: "pre-wrap",
-      },
-      ".general-note-picker [aria-selected=true]": {
-        background: "var(--selection)",
-        borderRadius: "6px",
-        boxShadow: "inset 0 0 0 1px var(--focus)",
-        cursor: "pointer",
       },
       ".general-note-announcement": {
         clipPath: "inset(50%)",
