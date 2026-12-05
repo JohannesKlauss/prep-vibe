@@ -113,7 +113,7 @@ jobs:
           MACOS_SDK: ${{ needs.build.outputs.sdk }}
         run: |
           require_verified_tag() {
-            live_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$RELEASE_TAG" --jq .sha)
+            live_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)
             if [ "$live_sha" != "$RELEASE_SHA" ]; then
               echo "Tag no longer points at the verified commit." >&2
               exit 1
