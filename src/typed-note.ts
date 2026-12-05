@@ -1,20 +1,35 @@
 import { Result } from "@praha/byethrow";
-import type { Campaign, Snapshot, TypedCreatePlan } from "./campaign-workspace";
+import type {
+  Campaign,
+  NoteEntry,
+  NotePath,
+  Snapshot,
+  TypedCreatePlan,
+} from "./campaign-workspace";
 import {
   generalNoteMarkdown,
+  invalidTitlePrompt,
   planNoteLink,
+  targetForTitle,
+  titleFromQuery,
   type ActiveQuery,
   type PlanError,
 } from "./general-note";
-import type { NoteType } from "./note-properties";
+import { noteType, noteTypeLabel, type NoteType } from "./note-properties";
 
 type StarterSection = { heading: string; fields?: readonly string[] };
 
-export type TypeOption = { type: NoteType; label: string; summary: string; available: boolean };
+type TypeOption = { type: NoteType; label: string; summary: string; available: boolean };
 
 export type TypePickerPresentation =
-  | { kind: "message"; label: string }
-  | { kind: "choices"; title: string; selected: NoteType; options: readonly TypeOption[] };
+  | { kind: "message" | "match"; label: string }
+  | {
+      kind: "choices";
+      query: ActiveQuery;
+      title: string;
+      selected: TypeOption;
+      options: readonly TypeOption[];
+    };
 
 const starters: Readonly<Record<NoteType, readonly StarterSection[]>> = {
   general: [],
@@ -26,8 +41,61 @@ const starters: Readonly<Record<NoteType, readonly StarterSection[]>> = {
   faction: [{ heading: "Agenda" }, { heading: "Resources" }, { heading: "Relationships" }],
 };
 
-export function starterSummary(type: NoteType): string {
+function starterSummary(type: NoteType): string {
   return starters[type].map(({ heading }) => heading).join(", ") || "Title, blank paragraph";
+}
+
+function matchingNoteTitle(title: string, notes: readonly NoteEntry[]): NoteEntry | undefined {
+  const key = title.normalize().toLowerCase();
+
+  return notes.find((note) => note.title.normalize().toLowerCase() === key);
+}
+
+export function presentNoteTypes(
+  campaign: Campaign,
+  path: NotePath,
+  query: ActiveQuery,
+  type: NoteType,
+): TypePickerPresentation {
+  const { title } = query;
+  const proposedTitle = titleFromQuery(title);
+
+  if (Result.isFailure(proposedTitle)) {
+    return { kind: "message", label: invalidTitlePrompt(title) };
+  }
+
+  const name = proposedTitle.value;
+  const match = matchingNoteTitle(name, campaign.notes);
+
+  if (match) {
+    return {
+      kind: "match",
+      label: `“${match.path}” already exists. Edit the title to create a note.`,
+    };
+  }
+
+  const paths = new Set(campaign.notes.map((note) => note.path.normalize()));
+  paths.add(path.normalize());
+
+  const options = noteType.options.map((type): TypeOption => {
+    const target = targetForTitle(name, campaign.createDirectories[type]);
+    const available = !paths.has(target.normalize());
+
+    return {
+      type,
+      label: noteTypeLabel(type) ?? "General note",
+      summary: available ? starterSummary(type) : `“${target}” already exists`,
+      available,
+    };
+  });
+
+  return {
+    kind: "choices",
+    query,
+    title: name,
+    selected: options[noteType.options.indexOf(type)],
+    options,
+  };
 }
 
 function renderStarter(type: NoteType, title: TypedCreatePlan["title"]): string {
@@ -56,6 +124,10 @@ export function planTypedNote(
 
   if (Result.isFailure(plan)) {
     return plan;
+  }
+
+  if (matchingNoteTitle(plan.value.title, catalog.notes)) {
+    return Result.fail("path-taken");
   }
 
   return Result.succeed({

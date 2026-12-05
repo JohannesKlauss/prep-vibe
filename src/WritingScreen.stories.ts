@@ -782,11 +782,13 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await userEvent.keyboard(" alice@example.org");
     await expect(canvas.queryByRole("listbox")).toBeNull();
     await userEvent.keyboard(" @Portability Exercise");
-    const taken = canvas.getByRole("option", { name: "General note" });
-    await expect(taken).toHaveAttribute("aria-disabled", "true");
-    await expect(taken).toHaveAccessibleDescription(
-      "“Notes/Portability Exercise.md” already exists",
-    );
+    await expect(
+      canvas.getByText(
+        "“Notes/Portability Exercise.md” already exists. Edit the title to create a note.",
+        { selector: "p" },
+      ),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("listbox")).toBeNull();
     await userEvent.keyboard("{Enter}");
     await expect(editor).toHaveTextContent("@Portability Exercise");
     await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
@@ -824,6 +826,17 @@ export const CreateRoomFromDraft: Story = {
     await expect(link).toHaveAttribute("data-note-path", "Rooms/Cold Storage.md");
     await expect(editor).toHaveTextContent("@Leave this query and Cold Storage continue");
     await expect(editor).toHaveFocus();
+
+    await userEvent.keyboard(" @relay custodian");
+    await expect(
+      canvas.getByText(
+        "“NPCs/Relay Custodian.md” already exists. Edit the title to create a note.",
+        { selector: "p" },
+      ),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await userEvent.keyboard("{Enter}{Escape}");
+    await expect(editor).toHaveTextContent("continue @relay custodian");
   },
 };
 

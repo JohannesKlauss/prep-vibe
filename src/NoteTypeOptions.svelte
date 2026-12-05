@@ -12,7 +12,7 @@
   let { listId, presentation, onSelect, onChoose }: Props = $props();
   let list = $state<HTMLDivElement>();
   const choices = $derived(presentation?.kind === "choices" ? presentation : undefined);
-  const selected = $derived(choices?.options.find((option) => option.type === choices?.selected));
+  const selected = $derived(choices?.selected);
 
   $effect(() => {
     if (!selected || !list) return;
@@ -39,7 +39,7 @@
         type="button"
         role="option"
         tabindex="-1"
-        aria-selected={option.type === choices.selected}
+        aria-selected={option.type === selected?.type}
         aria-disabled={!option.available || undefined}
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-summary`}
@@ -56,7 +56,7 @@
       </button>
     {/each}
   </div>
-{:else if presentation?.kind === "message"}
+{:else if presentation && presentation.kind !== "choices"}
   <p class="message">{presentation.label}</p>
 {/if}
 

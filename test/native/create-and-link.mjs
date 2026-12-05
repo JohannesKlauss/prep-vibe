@@ -86,7 +86,8 @@ export function registerCreateAndLinkSuite() {
         renameSync(join(root, "Staging"), join(root, folder));
         const target = join(root, folder, title + ".md");
         const targetText = pfmHeader + "# Écho \\[船\\] \\#2?\n\n";
-        writeFileSync(npc, pfmHeader + "# " + title);
+        const npcText = pfmHeader + "# An existing NPC";
+        writeFileSync(npc, npcText);
         const client = await openFixture();
 
         await startCreate(client, title);
@@ -104,7 +105,7 @@ export function registerCreateAndLinkSuite() {
 
         await client.waitUntil(() => readFileSync(source, "utf8") === sourceText);
         expect(readFileSync(target)).toEqual(Buffer.from(targetText));
-        expect(readFileSync(npc, "utf8")).toBe(pfmHeader + "# " + title);
+        expect(readFileSync(npc, "utf8")).toBe(npcText);
 
         await interrupt();
         const reopened = await openFixture("restore");

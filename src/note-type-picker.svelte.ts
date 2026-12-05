@@ -15,18 +15,12 @@ import {
   ViewPlugin,
   type TooltipView,
 } from "@codemirror/view";
-import { Result } from "@praha/byethrow";
 import { mount, unmount } from "svelte";
 import NoteTypeOptions from "./NoteTypeOptions.svelte";
 import { noteContext } from "./editor-pfm-state";
-import {
-  invalidTitlePrompt,
-  targetForTitle,
-  titleFromQuery,
-  type ActiveQuery,
-} from "./general-note";
-import { noteType, noteTypeLabel, type NoteType } from "./note-properties";
-import { starterSummary, type TypeOption, type TypePickerPresentation } from "./typed-note";
+import type { ActiveQuery } from "./general-note";
+import { noteType, type NoteType } from "./note-properties";
+import { presentNoteTypes, type TypePickerPresentation } from "./typed-note";
 
 type Picker = {
   query: ActiveQuery;
@@ -159,43 +153,6 @@ function updatePicker(value: PickerState, tr: Transaction): PickerState {
   };
 }
 
-function proposedPresentation(
-  state: EditorState,
-  active: NonNullable<Picker>,
-): TypePickerPresentation | undefined {
-  const context = state.facet(noteContext);
-
-  if (!context) {
-    return undefined;
-  }
-
-  const { campaign } = context;
-  const { title } = active.query;
-  const proposedTitle = titleFromQuery(title);
-
-  if (Result.isFailure(proposedTitle)) {
-    return { kind: "message", label: invalidTitlePrompt(title) };
-  }
-
-  const name = proposedTitle.value;
-  const paths = new Set(campaign.notes.map((note) => note.path.normalize()));
-  paths.add(context.path.normalize());
-
-  const options = noteType.options.map((type): TypeOption => {
-    const target = targetForTitle(name, campaign.createDirectories[type]);
-    const available = !paths.has(target.normalize());
-
-    return {
-      type,
-      label: noteTypeLabel(type) ?? "General note",
-      summary: available ? starterSummary(type) : `“${target}” already exists`,
-      available,
-    };
-  });
-
-  return { kind: "choices", title: name, selected: active.selected, options };
-}
-
 export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: NoteType) => void) {
   const listId = `${id}-note-picker`;
 
@@ -224,7 +181,11 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
       return { kind: "message", label: active.message };
     }
 
-    return active ? proposedPresentation(state, active) : undefined;
+    const context = state.facet(noteContext);
+
+    return active && context
+      ? presentNoteTypes(context.campaign, context.path, active.query, active.selected)
+      : undefined;
   }
 
   function close(view: EditorView) {
@@ -237,14 +198,22 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
     return true;
   }
 
-  function choose(view: EditorView, type?: NoteType) {
-    const active = activePicker(view.state);
+  function select(view: EditorView, type: NoteType) {
+    if (activePicker(view.state)?.selected !== type) {
+      view.dispatch({ effects: selectType.of(type) });
+    }
+  }
 
-    if (!active || view.composing) {
+  function choose(view: EditorView) {
+    if (view.composing) {
       return false;
     }
 
     const current = view.state.facet(presentation);
+
+    if (current?.kind === "match") {
+      return true;
+    }
 
     if (current?.kind !== "choices") {
       close(view);
@@ -252,11 +221,8 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
       return false;
     }
 
-    const selection = type ?? current.selected;
-    const option = current.options.find(({ type }) => type === selection);
-
-    if (option?.available) {
-      submit(active.query, selection);
+    if (current.selected.available) {
+      submit(current.query, current.selected.type);
     }
 
     // Consume Enter on an unavailable path so the query stays editable.
@@ -276,13 +242,10 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
         get presentation() {
           return current;
         },
-        onSelect: (type: NoteType) => {
-          if (activePicker(view.state)?.selected !== type) {
-            view.dispatch({ effects: selectType.of(type) });
-          }
-        },
+        onSelect: (type: NoteType) => select(view, type),
         onChoose: (type: NoteType) => {
-          choose(view, type);
+          select(view, type);
+          choose(view);
         },
       },
     });
@@ -301,14 +264,14 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
   }
 
   function navigate(view: EditorView, direction: -1 | 1) {
-    const active = activePicker(view.state);
+    const current = view.state.facet(presentation);
 
-    if (!active || view.composing || view.state.facet(presentation)?.kind !== "choices") {
+    if (view.composing || current?.kind !== "choices") {
       return false;
     }
 
     const types = noteType.options;
-    const index = types.indexOf(active.selected);
+    const index = types.indexOf(current.selected.type);
     view.dispatch({
       effects: selectType.of(types[(index + direction + types.length) % types.length]),
     });
@@ -322,7 +285,7 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
     Prec.high(
       keymap.of([
         { key: "Escape", run: close },
-        { key: "Enter", run: (view) => choose(view) },
+        { key: "Enter", run: choose },
         { key: "ArrowUp", run: (view) => navigate(view, -1) },
         { key: "ArrowDown", run: (view) => navigate(view, 1) },
       ]),
@@ -361,7 +324,7 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
       return {
         "aria-controls": listId,
         "aria-autocomplete": "list",
-        "aria-activedescendant": `${listId}-${current.selected}`,
+        "aria-activedescendant": `${listId}-${current.selected.type}`,
       };
     }),
     ViewPlugin.define((view) => {
@@ -374,16 +337,10 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
         update() {
           const current = view.state.facet(presentation);
 
-          const selected =
+          const label =
             current?.kind === "choices"
-              ? current.options.find(({ type }) => type === current.selected)
-              : undefined;
-
-          const label = selected
-            ? `${selected.label}. ${selected.summary}`
-            : current?.kind === "message"
-              ? current.label
-              : "";
+              ? `${current.selected.label}. ${current.selected.summary}`
+              : (current?.label ?? "");
 
           if (status.textContent !== label) {
             status.textContent = label;
