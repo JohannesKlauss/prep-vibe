@@ -66,12 +66,11 @@
 <style>
   nav {
     background: var(--rail);
-    border-inline-end: 1px solid var(--divider);
     min-height: 0;
     overflow: auto;
     padding: 40px 12px 44px;
     scrollbar-width: thin;
-    width: var(--rail-width);
+    width: 100%;
   }
 
   @media (width < 840px) {

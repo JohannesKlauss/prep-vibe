@@ -1,3 +1,4 @@
+mod updater;
 mod workspace;
 
 use std::{path::PathBuf, sync::Arc};
@@ -19,6 +20,12 @@ type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
 const CHECK_CLOSE: &str = "check-close";
+#[cfg(all(
+    feature = "release-updater",
+    target_os = "macos",
+    target_arch = "aarch64"
+))]
+const CHECK_UPDATE: &str = "check-update";
 
 const EDITOR_MENU: &str = "editor-menu";
 const GO_COMMAND: &str = "go-command";
@@ -347,8 +354,33 @@ fn emit_test_go_command(window: WebviewWindow, command: GoCommand) -> Result<(),
     emit_go_to_window(&window, command).map_err(|error| error.to_string())
 }
 
+#[cfg(all(
+    feature = "release-updater",
+    target_os = "macos",
+    target_arch = "aarch64"
+))]
+fn insert_update_menu(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    if let Some(item) = menu
+        .items()?
+        .first()
+        .and_then(|item| item.as_submenu().cloned())
+    {
+        item.insert(
+            &MenuItem::with_id(app, CHECK_UPDATE, "Check for Updates…", true, None::<&str>)?,
+            1,
+        )?;
+    }
+    Ok(())
+}
+
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
+    #[cfg(all(
+        feature = "release-updater",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    insert_update_menu(app, &menu)?;
     let open = MenuItem::with_id(
         app,
         OPEN_FOLDER,
@@ -415,6 +447,12 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
     match command {
         OPEN_FOLDER | TOGGLE_RAIL => app.emit(command, ()),
+        #[cfg(all(
+            feature = "release-updater",
+            target_os = "macos",
+            target_arch = "aarch64"
+        ))]
+        CHECK_UPDATE => app.emit_to(tauri::EventTarget::webview_window("main"), CHECK_UPDATE, ()),
         GO_FOLLOW => emit_go_command(app, GoCommand::Follow),
         GO_RETURN => emit_go_command(app, GoCommand::Return),
         #[cfg(target_os = "macos")]
@@ -454,6 +492,15 @@ fn paste_plain(app: &AppHandle) -> tauri::Result<()> {
 fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
 
+    #[cfg(all(
+        feature = "release-updater",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdateSession::default());
+
     #[cfg(feature = "native-test")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
 
@@ -477,6 +524,19 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updater::check_for_update,
+            #[cfg(all(
+                feature = "release-updater",
+                target_os = "macos",
+                target_arch = "aarch64"
+            ))]
+            updater::download_update,
+            #[cfg(all(
+                feature = "release-updater",
+                target_os = "macos",
+                target_arch = "aarch64"
+            ))]
+            updater::install_update,
             open_last,
             choose_and_open,
             read_note,
@@ -491,22 +551,26 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("Prep Vibe could not start")
-        .run(|app, event| match event {
-            RunEvent::WindowEvent {
-                event: WindowEvent::CloseRequested { api, .. },
-                ..
-            } => {
-                api.prevent_close();
-                let _ = app.emit(CHECK_CLOSE, ());
-            }
-            RunEvent::ExitRequested {
-                code: None, api, ..
-            } => {
-                api.prevent_exit();
-                let _ = app.emit(CHECK_CLOSE, ());
-            }
-            _ => {}
-        });
+        .run(handle_run_event);
+}
+
+fn handle_run_event(app: &AppHandle, event: RunEvent) {
+    match event {
+        RunEvent::WindowEvent {
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } => {
+            api.prevent_close();
+            let _ = app.emit(CHECK_CLOSE, ());
+        }
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
+            api.prevent_exit();
+            let _ = app.emit(CHECK_CLOSE, ());
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
