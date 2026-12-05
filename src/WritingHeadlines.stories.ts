@@ -106,25 +106,36 @@ export const ReadHeadlines: Story = {
   },
 };
 
-export const CustomBlockTitles: Story = {
-  args: { workspace: glassStationWorkspace() },
-  beforeEach: () => setViewport(1080),
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+function expectTitlesInBothModes(
+  note: string,
+  heading: string,
+  excerpt: string,
+): NonNullable<Story["play"]> {
+  return async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: note }));
 
     async function expectBlockTitles() {
       const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
-      const marker = await navigation.findByRole("button", { name: "Jump to Signal Under Glass" });
+      const marker = await navigation.findByRole("button", { name: `Jump to ${heading}` });
       await userEvent.hover(marker);
-      await expect(await navigation.findByRole("tooltip")).toHaveTextContent(
-        "from the far side of the door. Mara Relay hazard Shift change The station is quiet.",
-      );
+      await expect(await navigation.findByRole("tooltip")).toHaveTextContent(excerpt);
     }
 
     await expectBlockTitles();
     await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await canvas.findByRole("article", { name: "Note preview" });
     await expectBlockTitles();
-  },
+  };
+}
+
+export const CustomBlockTitles: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: expectTitlesInBothModes(
+    "Signal Under Glass",
+    "Signal Under Glass",
+    "from the far side of the door. Mara Relay hazard Shift change The station is quiet.",
+  ),
 };
 
 function noteWithMarkdown(markdownLf: string) {
@@ -173,15 +184,10 @@ export const CustomBlockTitlePunctuation: Story = {
     ),
   },
   beforeEach: () => setViewport(1080),
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
-    const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
-    await userEvent.hover(await navigation.findByRole("button", { name: "Jump to Arrival" }));
-    await expect(await navigation.findByRole("tooltip")).toHaveTextContent("Before. --- After.");
-  },
+  play: expectTitlesInBothModes("Signal at Glass Station", "Arrival", "Before. --- After."),
 };
 
-export const LinkedSummaryTitles: Story = {
+export const LinkedNoteTitles: Story = {
   args: {
     workspace: noteWithMarkdown(
       [
@@ -191,23 +197,19 @@ export const LinkedSummaryTitles: Story = {
         '::NoteEmbed[Summary](destination="../Rooms/The%20Relay%20Gallery.md")',
         '::NoteEmbed[Summary](destination="../NPCs/Relay%20Custodian.md")',
         "Ask what the crew checks.",
+        '::NoteEmbed[Block](destination="../Factions/Station%20Command.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
+        "Continue.",
+        "Check H~2~O.",
       ].join("\n\n"),
     ),
   },
   beforeEach: () => setViewport(1080),
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
-
-    async function expectSummaryTitles() {
-      const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
-      await userEvent.hover(await navigation.findByRole("button", { name: "Jump to Lore" }));
-      await expect(await navigation.findByRole("tooltip")).toHaveTextContent(
-        "Write the story behind this. The Relay Gallery Relay Custodian Ask what the crew checks.",
-      );
-    }
-
-    await expectSummaryTitles();
-    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
-    await expectSummaryTitles();
+  play: async (context) => {
+    await expectTitlesInBothModes(
+      "Signal at Glass Station",
+      "Lore",
+      "Write the story behind this. The Relay Gallery Relay Custodian Ask what the crew checks. Station Command Continue.",
+    )(context);
+    await expect(await context.canvas.findByRole("tooltip")).toHaveTextContent("Check H2O.");
   },
 };

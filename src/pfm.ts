@@ -1,7 +1,8 @@
 import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { collectBlockTargets } from "./pfm-blocks";
-import { directiveKinds, readDirectiveSpan, readEmbedPreview } from "./pfm-directives";
+import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
+import { readEmbedPreview } from "./pfm-embed-preview";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
 import { protectPfm } from "./pfm-protection";
 import { prepareReading } from "./pfm-reading";
@@ -320,7 +321,6 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
   const protection = anchorRanges.length ? protectPfm(markdownLf, anchorRanges, base.ranges) : base;
 
   return {
-    source: markdownLf,
     protection,
     projection,
     titleHeading: leadingHeading(markdownLf, projection),

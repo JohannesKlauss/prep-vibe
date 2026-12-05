@@ -219,7 +219,6 @@
           <HeadlineIndicator
             watchEditor={reading ? undefined : editors.get(opened)?.headlineObserver()}
             reader={reading ? readers.get(opened) : undefined}
-            readerDocument={reading}
           />
         {/if}
       </div>

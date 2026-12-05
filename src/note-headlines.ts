@@ -17,6 +17,7 @@ type Headline = {
 
 const jumpInset = 24;
 const readerHeading = "[data-note-heading]";
+const readerBlock = "[data-note-block]";
 
 function compactText(text: string) {
   return text.replace(/\s+/g, " ").trim();
@@ -59,7 +60,8 @@ function sourceExcerpt(
   return shortExcerpt(markdownText(text + visibleText(start, to)));
 }
 
-function sourceHeadlines({ source, projection }: PfmDocument) {
+function editorHeadlines(view: EditorView, { projection }: PfmDocument): Headline[] {
+  const { state } = view;
   const { blocks, blockPreviews, protected: concealed } = projection;
   const headings = blocks.filter((block) => block.kind === "heading");
 
@@ -75,50 +77,40 @@ function sourceHeadlines({ source, projection }: PfmDocument) {
       const hiddenStart = Math.max(start, fromUtf16);
       const hiddenEnd = Math.min(to, toUtf16);
       text +=
-        source.slice(start, hiddenStart) +
-        source.slice(hiddenStart, hiddenEnd).replace(/[^\n]/g, "");
+        state.sliceDoc(start, hiddenStart) +
+        state.sliceDoc(hiddenStart, hiddenEnd).replace(/[^\n]/g, "");
       start = hiddenEnd;
     }
 
-    return text + source.slice(start, to);
+    return text + state.sliceDoc(start, to);
   }
 
   return headings.map(({ range, content }, index) => {
     const { fromUtf16: from, toUtf16: end } = range;
-    const next = headings[index + 1]?.range.fromUtf16 ?? source.length;
+    const next = headings[index + 1]?.range.fromUtf16 ?? state.doc.length;
+
+    const title =
+      leadingTitle(visibleText(from, end)) ?? visibleText(content.fromUtf16, content.toUtf16);
 
     return {
-      from,
-      contentEnd: content.toUtf16,
-      title: () =>
-        leadingTitle(visibleText(from, end)) ?? visibleText(content.fromUtf16, content.toUtf16),
+      title: compactText(title) || "Untitled heading",
       excerpt: () => sourceExcerpt(visibleText, blockPreviews, { fromUtf16: end, toUtf16: next }),
-      hasBlock: () =>
-        blockPreviews.some(({ range }) => range.fromUtf16 < next && range.toUtf16 > end),
-    };
-  });
-}
-
-function editorHeadlines(view: EditorView): Headline[] {
-  return sourceHeadlines(readPfmDocument(view.state)).map(
-    ({ from, contentEnd, title, excerpt }) => ({
-      title: compactText(title()) || "Untitled heading",
-      excerpt,
       bounds: () => ({
         top: view.documentTop + view.lineBlockAt(from).top,
-        bottom: view.documentTop + view.lineBlockAt(Math.max(from, contentEnd - 1)).bottom,
+        bottom: view.documentTop + view.lineBlockAt(Math.max(from, content.toUtf16 - 1)).bottom,
       }),
       jump: () =>
         view.dispatch({
           effects: EditorView.scrollIntoView(from, { y: "start", yMargin: jumpInset }),
         }),
-    }),
-  );
+    };
+  });
 }
 
 function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElement) {
   const passage = article.ownerDocument.createRange();
-  passage.setStartAfter(heading);
+  const enclosingBlock = heading.closest(`${readerBlock}:not(${readerBlock} *)`);
+  passage.setStartAfter(enclosingBlock ?? heading);
 
   if (next) {
     passage.setEndBefore(next);
@@ -128,6 +120,14 @@ function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElemen
 
   const content = passage.cloneContents();
 
+  for (const block of content.querySelectorAll(readerBlock)) {
+    const title =
+      block.getAttribute("data-note-block-label") ??
+      block.querySelector(":scope > h2")?.textContent;
+
+    block.replaceWith(` ${title ?? ""} `);
+  }
+
   for (const block of content.querySelectorAll("p, li, pre, blockquote, div, br")) {
     block.after(" ");
   }
@@ -135,27 +135,12 @@ function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElemen
   return shortExcerpt(wikiLinkLabels(content.textContent ?? ""));
 }
 
-function readerHeadlines(
-  viewport: HTMLElement,
-  article: Element,
-  document: PfmDocument,
-): Headline[] {
+function readerHeadlines(viewport: HTMLElement, article: Element): Headline[] {
   const headings = Array.from(article.querySelectorAll<HTMLElement>(readerHeading));
-
-  const source = document.projection.blockPreviews.length
-    ? new Map(sourceHeadlines(document).map((heading) => [heading.from, heading]))
-    : undefined;
 
   return headings.map((heading, index) => ({
     title: compactText(heading.textContent ?? "") || "Untitled heading",
-    excerpt: () => {
-      const start = heading.getAttribute("data-note-heading-source");
-      const projected = start === null ? undefined : source?.get(Number(start));
-
-      return projected?.hasBlock()
-        ? projected.excerpt()
-        : readerExcerpt(article, heading, headings[index + 1]);
-    },
+    excerpt: () => readerExcerpt(article, heading, headings[index + 1]),
     bounds: () => heading.getBoundingClientRect(),
     jump() {
       viewport.scrollTop +=
@@ -202,7 +187,7 @@ type PublishHeadlines = (result: VisibleHeadlines) => void;
 export type WatchHeadlines = (publish: PublishHeadlines) => (() => void) | undefined;
 
 export function observeHeadlines(
-  source: { editor: EditorView } | { reader: HTMLElement; document: PfmDocument },
+  source: { editor: EditorView } | { reader: HTMLElement },
   publish: PublishHeadlines,
 ) {
   const editor = "editor" in source ? source.editor : undefined;
@@ -225,9 +210,7 @@ export function observeHeadlines(
 
     if (editor ? editorDoc !== document : changed) {
       headings =
-        "editor" in source
-          ? editorHeadlines(source.editor)
-          : readerHeadlines(viewport, content, source.document);
+        editor && document ? editorHeadlines(editor, document) : readerHeadlines(viewport, content);
       editorDoc = document;
       landing = undefined;
     }

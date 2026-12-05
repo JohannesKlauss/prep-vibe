@@ -22,8 +22,23 @@ type ReadingEdit = { span: SourceRange; replace: (text: string) => string };
 
 type PositionedDecoration = { start: number; decoration: ReadingDecoration };
 
-function readingDecorations(projection: PfmProjection, context: NoteContext) {
+function embedDecorations(previews: PfmProjection["blockPreviews"]) {
   const decorations: PositionedDecoration[] = [];
+
+  for (const preview of previews) {
+    if ("label" in preview) {
+      decorations.push({
+        start: preview.range.fromUtf16,
+        decoration: { kind: "embed-preview", label: preview.label },
+      });
+    }
+  }
+
+  return decorations;
+}
+
+function readingDecorations(projection: PfmProjection, context: NoteContext) {
+  const decorations = embedDecorations(projection.blockPreviews);
 
   const title =
     context.title ?? context.campaign.notes.find((note) => note.path === context.path)?.title;
@@ -50,11 +65,6 @@ function readingDecorations(projection: PfmProjection, context: NoteContext) {
   }
 
   for (const item of projection.blocks) {
-    if (item.kind === "heading" && projection.blockPreviews.length) {
-      const start = item.range.fromUtf16;
-      decorations.push({ start, decoration: { kind: "heading-source", from: start } });
-    }
-
     if (item.kind === "list-item" && item.task) {
       decorations.push({
         start: item.range.fromUtf16,
@@ -98,7 +108,7 @@ function readingPlugins(
       edit = edits[next];
     }
 
-    if (!edit || start < edit.span.fromUtf16) {
+    if (!edit || start <= edit.span.fromUtf16) {
       mapped.set(start + shift, decoration);
     }
   }

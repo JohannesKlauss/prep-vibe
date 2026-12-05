@@ -4,7 +4,7 @@ import type { RichBlockKind } from "./pfm-block-catalog";
 type ParseNode = Parameters<NodeHandler["parse"]>[0];
 
 type ReadingDecoration =
-  | { kind: "heading-source"; from: number }
+  | { kind: "embed-preview"; label: string }
   | { kind: "task"; markerFrom: number }
   | { kind: "fields"; layout: "stat-sheet" | "info-box"; count: number }
   | { kind: "heading"; layout: RichBlockKind; repeatsTitle: boolean };
@@ -36,7 +36,18 @@ function readFieldNodes(list: ParseNode) {
   return rows;
 }
 
+function markEmbed(node: ParseNode, tag: "span" | "div", label: string) {
+  node
+    .wrap_from("html", {
+      tag,
+      attributes: { "data-note-block": "", "data-note-block-label": label },
+    })
+    .close();
+}
+
 export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration>): ParsePlugin {
+  const hasEmbeds = Array.from(decorations.values()).some(({ kind }) => kind === "embed-preview");
+
   function at(node: ParseNode) {
     const start = node.position?.start.offset;
 
@@ -44,12 +55,32 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
   }
 
   return {
-    heading: {
+    paragraph: {
       parse(node) {
-        const heading = at(node);
+        if (!hasEmbeds) return;
 
-        if (heading?.kind === "heading-source") {
-          node.attrs["data-note-heading-source"] = heading.from;
+        return () => {
+          if (node.pending) return;
+
+          for (let child = node.first_child; child;) {
+            const next = child.next;
+            const preview = at(child);
+
+            if (child.type === "text" && preview?.kind === "embed-preview") {
+              markEmbed(child, "span", preview.label);
+            }
+
+            child = next;
+          }
+        };
+      },
+    },
+    directive_leaf: {
+      parse(node) {
+        const preview = at(node);
+
+        if (preview?.kind === "embed-preview") {
+          return () => markEmbed(node, "div", preview.label);
         }
       },
     },
