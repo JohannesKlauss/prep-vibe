@@ -24,7 +24,7 @@ type ConflictTarget = {
   active?: ActiveDraft;
 };
 
-type AcceptedResolution = (
+export type AcceptedResolution = (
   | { kind: "deleted"; path: NotePath }
   | { kind: "kept-live" }
   | { kind: "open"; snapshot: Snapshot }

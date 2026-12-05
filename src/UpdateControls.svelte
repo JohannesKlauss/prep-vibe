@@ -1,11 +1,6 @@
-<script module lang="ts">
-  export type UpdateStage = "available" | "downloading" | "ready" | "installing" | "restarting";
-
-  export type UpdateFeedback = { message: string; action?: "check" | "download" };
-</script>
-
 <script lang="ts">
   import { tick } from "svelte";
+  import type { UpdateFeedback, UpdateStage } from "./app-update-controls.svelte";
   import type { UpdateOffer } from "./tauri-update";
 
   type Props = {
@@ -35,6 +30,7 @@
   const controlsId = $props.id();
   let icon = $state<HTMLButtonElement>();
   const busy = $derived(stage === "installing" || stage === "restarting");
+  const canDismiss = $derived(open && !busy);
   const label = $derived(offer ? `Update Prep Vibe to ${offer.version}` : "Prep Vibe update");
 
   function close() {
@@ -43,7 +39,7 @@
   }
 
   function escape(event: KeyboardEvent) {
-    if (event.key === "Escape" && open && !busy) {
+    if (event.key === "Escape" && canDismiss) {
       event.stopPropagation();
       close();
     }
@@ -60,7 +56,7 @@
       title={label}
       aria-expanded={open}
       aria-controls={open ? controlsId : undefined}
-      onclick={open && !busy ? close : activate}
+      onclick={canDismiss ? close : activate}
       onkeydown={escape}
     >
       <svg

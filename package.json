@@ -14,6 +14,7 @@
     "check:native": "node tools/check-cargo-age.mjs",
     "check:native:all": "sh tools/check-native.sh",
     "check:lint-policy": "node tools/check-lint-policy.mjs",
+    "check:svelte-health": "node tools/check-svelte-health.mjs",
     "test:native": "wdio run test/native/wdio.conf.mjs"
   },
   "dependencies": {
@@ -36,6 +37,7 @@
   "devDependencies": {
     "@praha/byethrow-oxlint": "0.13.0",
     "@praha/byethrow-testing": "0.13.0",
+    "@rsvelte/cli": "0.7.6",
     "@storybook/addon-vitest": "10.6.9",
     "@storybook/svelte-vite": "10.6.9",
     "@sveltejs/vite-plugin-svelte": "7.3.2",

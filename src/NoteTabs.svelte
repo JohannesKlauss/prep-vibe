@@ -34,10 +34,20 @@
     }
   });
 
-  function navigate(event: KeyboardEvent, index: number) {
-    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+  function arrowStep(key: string) {
+    if (key === "ArrowRight") return 1;
 
-    if (!step || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+    return key === "ArrowLeft" ? -1 : 0;
+  }
+
+  function hasModifiers(event: KeyboardEvent) {
+    return event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+  }
+
+  function navigate(event: KeyboardEvent, index: number) {
+    const step = arrowStep(event.key);
+
+    if (!step || hasModifiers(event)) {
       return;
     }
 

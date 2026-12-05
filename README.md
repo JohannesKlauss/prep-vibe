@@ -26,6 +26,10 @@ pnpm install --frozen-lockfile
 pnpm check:native:all
 ```
 
+The pre-commit hook runs `pnpm check:svelte-health` on all staged versions of tracked Svelte components. It runs rsvelte and reviews generated script-only views with the locally installed and authenticated `cs-mcp` server. Every finding fails the check. Reported paths and line numbers point to the original components; CodeScene does not review the template. Stage any fixes before rerunning it. This local check does not run in CI.
+
+The check also limits a component to 500 physical lines and seven `$state` or `$state.raw` calls in its instance script. A trailing newline does not add a line; module scripts and `$state.snapshot` calls do not count toward the state limit.
+
 Check hook installation with `pnpm exec vp hooks status`; if another hooks directory is configured, Vite+ preserves it and you must resolve that conflict and enable the hook with `pnpm exec vp hooks enable`. The hook requires an Apple Silicon Mac with macOS 26 and SDK 26 or newer, and checks the current working tree, so commit the changes you intend to push and keep it clean. Git hooks can be bypassed and do not run for server-side changes. PR CI checks the Cargo dependency cooldown on Linux. Release CI runs the native suite before packaging.
 
 The seven-day cooldown applies to the complete npm and Cargo dependency graphs. The Cargo lockfile check must pass before compilation. The pinned Storybook release declares an optional Vite+ peer range that excludes Vite+ 1.8.0. The scoped override adds that exact version for Storybook 10.6.9. Chromium Storybook tests exercise the combination.

@@ -33,7 +33,7 @@ type UpdateOfferId = v.InferOutput<typeof updateOfferId>;
 
 export type UpdateOffer = v.InferOutput<typeof updateOffer>;
 
-type UpdateCheck = v.InferOutput<typeof updateCheck>;
+export type UpdateCheck = v.InferOutput<typeof updateCheck>;
 
 export type UpdateError = v.InferOutput<typeof updateError>;
 
