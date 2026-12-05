@@ -107,8 +107,18 @@ export const Compact: Story = {
     toggle.focus();
     await userEvent.keyboard("{Enter}{Tab}");
     const rail = canvas.getByRole("navigation", { name: "Campaign notes" });
+    const firstNote = rail.getElementsByTagName("button")[0];
     await expect(rail).toBeVisible();
-    await expect(rail.getElementsByTagName("button")[0]).toHaveFocus();
+    await expect(firstNote).toHaveFocus();
+
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await expect(await canvas.findByRole("textbox", { name: "Title" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(firstNote).toHaveFocus();
+
     await userEvent.keyboard("{End}{ArrowUp}{Enter}");
     await expect(
       await canvas.findByRole("heading", { name: "Signal at Glass Station" }),

@@ -1,55 +1,60 @@
 <script lang="ts">
   import type { GeneralNotePresentation } from "./general-note";
 
-  type Props = {
-    presentation?: GeneralNotePresentation;
-    listId?: string;
-    optionId?: string;
-    messageId?: string;
-    error?: string;
-    creating?: boolean;
-    onChoose?: () => void;
-    onDismiss?: () => void;
-  };
+  type Props =
+    | {
+        mode: "inline";
+        presentation: GeneralNotePresentation | undefined;
+        listId: string;
+        optionId: string;
+        onChoose: () => void;
+      }
+    | {
+        mode: "dialog";
+        presentation: GeneralNotePresentation;
+        messageId: string;
+        error: string;
+        creating: boolean;
+        onDismiss: () => void;
+      };
 
-  let { presentation, listId, optionId, messageId, error, creating, onChoose, onDismiss }: Props =
-    $props();
-
-  const linked = $derived(Boolean(listId));
-  const canCreate = $derived(presentation?.canCreate && !creating);
+  let props: Props = $props();
+  const inline = $derived(props.mode === "inline" ? props : undefined);
+  const dialog = $derived(props.mode === "dialog" ? props : undefined);
+  const canCreate = $derived(props.presentation?.canCreate && !dialog?.creating);
 </script>
 
-{#if error}
-  <p id={messageId} class="message error" role="alert">{error}</p>
+{#if dialog?.error}
+  <p id={dialog.messageId} class="message error" role="alert">{dialog.error}</p>
 {/if}
 <div
-  id={listId}
-  role={linked && canCreate ? "listbox" : undefined}
-  aria-label={linked && canCreate ? "Create a note" : undefined}
+  id={inline?.listId}
+  role={inline && canCreate ? "listbox" : undefined}
+  aria-label={inline && canCreate ? "Create a note" : undefined}
 >
   {#if canCreate}
     <button
-      id={optionId}
+      id={inline?.optionId}
       class="option"
-      type={linked ? "button" : "submit"}
-      role={linked ? "option" : undefined}
-      aria-selected={linked ? true : undefined}
-      tabindex={linked ? -1 : undefined}
-      onclick={onChoose}>{presentation?.label}</button
+      type={inline ? "button" : "submit"}
+      role={inline ? "option" : undefined}
+      aria-selected={inline ? true : undefined}
+      tabindex={inline ? -1 : undefined}
+      onclick={inline?.onChoose}>{props.presentation?.label}</button
     >
-  {:else if creating}
+  {:else if dialog?.creating}
     <p class="message" role="status">Creating…</p>
-  {:else if presentation && presentation.label !== error}
-    <p class="message">{presentation.label}</p>
+  {:else if props.presentation && props.presentation.label !== dialog?.error}
+    <p class="message">{props.presentation.label}</p>
   {/if}
 </div>
-<div class="keys" aria-hidden={linked || undefined}>
+<div class="keys" aria-hidden={inline ? true : undefined}>
   {#if canCreate}
-    {#if linked}<span>↑↓ Select</span>{/if}
-    <span>↵ {linked ? "Create and Link" : "Create"}</span>
+    {#if inline}<span>↑↓ Select</span>{/if}
+    <span>↵ {inline ? "Create and Link" : "Create"}</span>
   {/if}
-  {#if onDismiss}
-    <button class="cancel" type="button" disabled={creating} onclick={onDismiss}>
+  {#if dialog}
+    <button class="cancel" type="button" disabled={dialog.creating} onclick={dialog.onDismiss}>
       <span aria-hidden="true">Esc</span> Cancel
     </button>
   {:else}

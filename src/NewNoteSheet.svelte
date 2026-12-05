@@ -68,6 +68,7 @@
   onkeydown={(event) => {
     if (event.key === "Escape" && !event.isComposing) {
       event.preventDefault();
+      event.stopPropagation();
       dismiss();
     }
   }}
@@ -88,6 +89,7 @@
       />
     </div>
     <GeneralNoteOptions
+      mode="dialog"
       {presentation}
       {error}
       {creating}

@@ -211,6 +211,7 @@ export function generalNotePicker(id: string, submit: (query: ActiveQuery) => bo
     const options = mount(GeneralNoteOptions, {
       target: dom,
       props: {
+        mode: "inline",
         listId,
         optionId,
         get presentation() {
