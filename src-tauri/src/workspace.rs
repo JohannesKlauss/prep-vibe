@@ -98,6 +98,7 @@ pub struct NoteEntry {
 #[serde(rename_all = "camelCase")]
 pub struct Campaign {
     workspace: WorkspaceHandle,
+    key: String,
     notes: Vec<NoteEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     general_notes_directory: Option<String>,
@@ -314,6 +315,7 @@ fn load_campaign(
 
     let campaign = Campaign {
         workspace: handle.clone(),
+        key: active.recovery_key.clone(),
         notes,
         general_notes_directory: (active.general_notes_directory != "Notes")
             .then(|| active.general_notes_directory.clone()),

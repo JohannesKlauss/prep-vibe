@@ -18,6 +18,7 @@ const sessionPath = "Sessions/Signal.md";
 
 const catalog = {
   workspace: workspaceId,
+  key: "b".repeat(64),
   notes: [
     { path: sessionPath, title: "Signal at Glass Station" },
     { path: "Notes/Portability.md", title: "Portability" },
@@ -76,6 +77,7 @@ describe("campaign workspace", () => {
   it("restores and groups the relative note catalog and reads a normalized snapshot", async () => {
     const workspace = rememberedWorkspace();
     const campaign = await restoreRememberedCampaign(workspace);
+    expect(campaign.key).toBe(catalog.key);
     expect(groupNotes(campaign.notes).map((group) => group.label)).toEqual([
       "Campaign",
       "Notes",

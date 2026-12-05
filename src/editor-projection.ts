@@ -197,15 +197,29 @@ const inlineStyles = {
   strong: { class: "note-bold", tagName: "strong" },
   emphasis: { class: "note-italic", tagName: "em" },
   code: { class: "note-code", tagName: "code" },
-  link: { class: "note-link", attributes: { role: "link", "aria-disabled": "true" } },
 };
 
 function inlineDecorations(state: EditorState, projection: PfmProjection) {
-  return projection.inline.flatMap(({ kind, range, content }) => [
-    Decoration.mark(inlineStyles[kind]).range(content.fromUtf16, content.toUtf16),
-    hide(state, range.fromUtf16, content.fromUtf16),
-    hide(state, content.toUtf16, range.toUtf16),
-  ]);
+  return projection.inline.flatMap((span) => {
+    const { kind, range, content } = span;
+
+    const style: Parameters<typeof Decoration.mark>[0] =
+      kind === "link"
+        ? {
+            class: "note-link",
+            attributes:
+              span.target.kind === "campaign-note"
+                ? { role: "link", "data-note-path": span.target.path }
+                : { role: "link", "aria-disabled": "true" },
+          }
+        : inlineStyles[kind];
+
+    return [
+      Decoration.mark(style).range(content.fromUtf16, content.toUtf16),
+      hide(state, range.fromUtf16, content.fromUtf16),
+      hide(state, content.toUtf16, range.toUtf16),
+    ];
+  });
 }
 
 function directiveDecorations(

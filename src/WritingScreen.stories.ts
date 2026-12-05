@@ -4,6 +4,13 @@ import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
+import {
+  editorScroller,
+  keyboardCommand,
+  primaryModifier,
+  selectNodeText,
+  setViewport,
+} from "../test/writing-screen";
 import { revision, type CampaignWorkspace, type NewNoteRequest } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 import { pfmMarker } from "./note-protection";
@@ -17,50 +24,6 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
-
-async function setViewport(width: number, height = 800) {
-  if (import.meta.env.MODE === "test") {
-    const { page } = await import("vitest/browser");
-    await page.viewport(width, height);
-  }
-}
-
-function primaryModifier() {
-  return navigator.platform.includes("Mac") ? "Meta" : "Control";
-}
-
-function selectNodeText(text: Node | null, anchor: number, focus: number) {
-  if (!text) {
-    throw new Error("Missing selectable text.");
-  }
-
-  getSelection()?.setBaseAndExtent(text, anchor, text, focus);
-}
-
-function editorScroller(editor: HTMLElement) {
-  const scroller = editor.closest<HTMLElement>(".cm-scroller");
-
-  if (!scroller) {
-    throw new Error("Missing editor scroller.");
-  }
-
-  return scroller;
-}
-
-function keyboardCommand(key: string) {
-  return async (invokeCommand: () => void) => {
-    const shortcut = (event: KeyboardEvent) => {
-      if (event.altKey && event.key === key) {
-        event.preventDefault();
-        invokeCommand();
-      }
-    };
-
-    window.addEventListener("keydown", shortcut);
-
-    return () => window.removeEventListener("keydown", shortcut);
-  };
-}
 
 export const Wide: Story = {
   args: {

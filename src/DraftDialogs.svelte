@@ -7,6 +7,8 @@
     choiceError: string;
     choosing: boolean;
     closeBlocked: boolean;
+    closeBlockedPath?: string;
+    onCancelRecovered: () => void;
     onChoose: (choice: ConflictChoice) => void;
     onKeepEditing: () => void;
     onDiscard: () => void;
@@ -18,6 +20,8 @@
     choiceError,
     choosing,
     closeBlocked,
+    closeBlockedPath,
+    onCancelRecovered,
     onChoose,
     onKeepEditing,
     onDiscard,
@@ -52,7 +56,13 @@
     class="conflict-sheet"
     aria-labelledby={`${id}-conflict`}
     aria-describedby={`${id}-path`}
-    oncancel={(event) => event.preventDefault()}
+    oncancel={(event) => {
+      event.preventDefault();
+
+      if (recovered && !choosing) {
+        onCancelRecovered();
+      }
+    }}
   >
     <h2 id={`${id}-conflict`} tabindex="-1">
       {recovered ? "Review recovered changes" : "This note changed outside Prep Vibe"}
@@ -82,6 +92,9 @@
       <p class="error" role="alert">{choiceError}</p>
     {/if}
     <div class="actions">
+      {#if recovered}
+        <button type="button" disabled={choosing} onclick={onCancelRecovered}>Cancel</button>
+      {/if}
       <button type="button" aria-disabled={choosing} onclick={() => onChoose("external")}>
         {conflict.externalState === "missing" ? "Keep Note Deleted" : "Keep External Change"}
       </button>
@@ -104,7 +117,11 @@
     }}
   >
     <h2 id={`${id}-close`}>Couldn’t recover unsaved changes</h2>
-    <p id={`${id}-close-reason`}>Keep editing or discard your unsaved changes and close.</p>
+    <p id={`${id}-close-reason`} aria-live="polite">
+      {#if closeBlockedPath}<strong>{closeBlockedPath}</strong> still has unsaved changes.
+      {/if}
+      Keep editing or discard these changes and close.
+    </p>
     <div class="actions">
       <button type="button" onclick={onKeepEditing}>Keep Editing</button>
       <button class="error" type="button" onclick={onDiscard}>Discard Changes and Close</button>
@@ -129,9 +146,9 @@
 
   .conflict-sheet {
     border-radius: 0 0 10px 10px;
-    inset: 0 0 auto;
+    inset: var(--window-title-bar-height, 0px) 0 auto;
     margin: 0 auto;
-    max-height: calc(100dvh - 24px);
+    max-height: calc(100dvh - var(--window-title-bar-height, 0px) - 24px);
     position: fixed;
     width: min(648px, calc(100% - 48px));
   }
