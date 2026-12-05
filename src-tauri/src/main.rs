@@ -289,12 +289,15 @@ struct DiscardedDraft {
 }
 
 #[tauri::command]
-async fn close_after_flush(app: AppHandle, discard: Option<DiscardedDraft>) {
-    if let Some(discard) = discard {
+async fn close_after_flush(app: AppHandle, discard: Option<Vec<DiscardedDraft>>) {
+    if let Some(discarded) = discard {
         let store = Arc::clone(app.state::<SharedStore>().inner());
         // Explicit discard allows exit even when app support storage is unavailable.
         let _ = run_workspace(move || {
-            workspace::discard_recovery(&store, discard.workspace, discard.path)
+            for draft in discarded {
+                let _ = workspace::discard_recovery(&store, draft.workspace, draft.path);
+            }
+            Ok(())
         })
         .await;
     }

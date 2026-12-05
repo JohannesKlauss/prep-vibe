@@ -91,12 +91,14 @@
     gap: 3px;
     min-width: 0;
     overflow-x: auto;
+    padding-block: 4px;
     scrollbar-width: none;
   }
 
   .tab-card {
     border-radius: var(--control-radius);
     color: var(--secondary);
+    display: flex;
     flex: 0 1 auto;
     min-width: 92px;
     position: relative;
@@ -122,19 +124,15 @@
     font: inherit;
   }
 
-  button:focus-visible {
-    outline-offset: -2px;
-  }
-
   .tab {
     align-items: center;
     display: flex;
+    flex: 1;
     gap: 5px;
     height: 30px;
     min-width: 0;
     padding: 0 4px 0 9px;
     text-align: left;
-    width: 100%;
   }
 
   .tab-label {
@@ -146,6 +144,7 @@
   }
 
   .tab-number {
+    color: var(--ink);
     display: grid;
     flex: 0 0 22px;
     font-size: 11px;

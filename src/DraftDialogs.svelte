@@ -117,7 +117,7 @@
     }}
   >
     <h2 id={`${id}-close`}>Couldn’t recover unsaved changes</h2>
-    <p id={`${id}-close-reason`}>
+    <p id={`${id}-close-reason`} aria-live="polite">
       {#if closeBlockedPath}<strong>{closeBlockedPath}</strong> still has unsaved changes.
       {/if}
       Keep editing or discard these changes and close.
@@ -146,9 +146,9 @@
 
   .conflict-sheet {
     border-radius: 0 0 10px 10px;
-    inset: 0 0 auto;
+    inset: var(--window-title-bar-height, 0px) 0 auto;
     margin: 0 auto;
-    max-height: calc(100dvh - 24px);
+    max-height: calc(100dvh - var(--window-title-bar-height, 0px) - 24px);
     position: fixed;
     width: min(648px, calc(100% - 48px));
   }

@@ -10,6 +10,7 @@ import {
   workspaceHandle,
   type CampaignWorkspace,
   type NewNoteRequest,
+  type NotePath,
 } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 import { pfmMarker } from "./note-protection";
@@ -1190,6 +1191,25 @@ const tabCampaign = {
   })),
 };
 
+function tabSnapshot(path: NotePath) {
+  const index = tabCampaign.notes.findIndex((note) => note.path === path);
+  const note = tabCampaign.notes[index];
+  const next = index === 8 ? tabCampaign.notes[7] : tabCampaign.notes[index + 1];
+
+  if (!note) {
+    return Result.fail({ kind: "note-unavailable", message: noteUnavailable } as const);
+  }
+
+  const markdownLf = `${testMarker}# ${note.title}\n\n[Open ${next.title}](${encodeURIComponent(next.path)})`;
+
+  return Result.succeed({
+    path,
+    markdownLf,
+    lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf" as const),
+    revision: v.parse(revision, "0".repeat(64)),
+  });
+}
+
 function evictionWorkspace() {
   let failing = true;
 
@@ -1203,38 +1223,33 @@ function evictionWorkspace() {
     async recoverDraft() {
       return Result.fail({ kind: "write-failed", message: "Recovery unavailable." });
     },
+    async readNote(_handle, path) {
+      return tabSnapshot(path);
+    },
     async openDraft(_handle, path) {
-      const index = tabCampaign.notes.findIndex((note) => note.path === path);
-      const note = tabCampaign.notes[index];
-      const next = tabCampaign.notes[index + 1];
+      const read = tabSnapshot(path);
 
-      if (!note) {
-        return Result.fail({ kind: "note-unavailable", message: noteUnavailable });
-      }
-
-      const link = next ? `\n\n[Open ${next.title}](${encodeURIComponent(next.path)})` : "";
-      const markdownLf = `${testMarker}# ${note.title}${link}`;
-
-      return Result.succeed({
-        kind: "ready",
-        snapshot: {
-          path,
-          markdownLf,
-          lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf"),
-          revision: v.parse(revision, "0".repeat(64)),
-        },
-      });
+      return Result.isSuccess(read)
+        ? Result.succeed({ kind: "ready", snapshot: read.value })
+        : read;
     },
   };
 
-  return { workspace, allowSave: () => (failing = false) };
+  return {
+    workspace,
+    blockSave: () => (failing = true),
+    allowSave: () => (failing = false),
+  };
 }
 
 const eviction = evictionWorkspace();
 
 export const RetainTabWhenEvictionFails: Story = {
   args: { workspace: eviction.workspace },
-  beforeEach: () => setViewport(1080),
+  beforeEach: async () => {
+    eviction.blockSave();
+    await setViewport(1080);
+  },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Tab 1" }));
     await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
@@ -1268,5 +1283,118 @@ export const RetainTabWhenEvictionFails: Story = {
     await userEvent.keyboard("{Meta>}w{/Meta}");
     await expect(await canvas.findByRole("tab", { name: "Tab 8", selected: true })).toBeVisible();
     await expect(canvas.getAllByRole("tab")).toHaveLength(7);
+  },
+};
+
+export const ReopenParkedGoOriginAtCapacity: Story = {
+  args: { workspace: evictionWorkspace().workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Tab 1" }));
+
+    for (let index = 2; index <= 8; index += 1) {
+      await commandClick(await canvas.findByRole("link", { name: `Open Tab ${index}` }));
+      await expect(
+        await canvas.findByRole("tab", { name: `Tab ${index}`, selected: true }),
+      ).toBeVisible();
+    }
+
+    await userEvent.keyboard("{Meta>}1{/Meta}");
+    await userEvent.keyboard("Draft ");
+    await userEvent.keyboard("{Meta>}8{/Meta}");
+    const link = await canvas.findByRole("link", { name: "Open Tab 9" });
+    selectNodeText(link.firstChild, 2, 2);
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+    await expect(await canvas.findByRole("tab", { name: "Tab 9", selected: true })).toBeVisible();
+
+    await commandClick(await canvas.findByRole("link", { name: "Open Tab 8" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+      "Couldn’t save or recover “Tab 1”. Its tab is still open.",
+    );
+    await expect(canvas.getByRole("tab", { name: "Tab 9", selected: true })).toBeVisible();
+    await expect(canvas.getByRole("tab", { name: "Tab 1" })).toBeVisible();
+  },
+};
+
+const pausingLinkedOpen = glassStationWorkspace();
+let finishLinkedOpen: (() => void) | undefined;
+
+export const FinishCompositionBeforeOpeningATab: Story = {
+  args: {
+    workspace: {
+      ...pausingLinkedOpen,
+      openDraft: fn<CampaignWorkspace["openDraft"]>(async (handle, path) => {
+        if (path === "Rooms/The Relay Gallery.md") {
+          await new Promise<void>((resolve) => (finishLinkedOpen = resolve));
+        }
+
+        return pausingLinkedOpen.openDraft(handle, path);
+      }),
+    },
+  },
+  beforeEach: async () => {
+    finishLinkedOpen = undefined;
+    await setViewport(1080);
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await commandClick(await canvas.findByRole("link", { name: "The Relay Gallery" }));
+    await waitFor(() => expect(finishLinkedOpen).toBeDefined());
+    await fireEvent.compositionStart(editor);
+    finishLinkedOpen?.();
+    await expect(
+      await canvas.findByText("Finish composing text before leaving this note."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("tab", { name: "Signal Under Glass", selected: true }),
+    ).toBeVisible();
+    await expect(editor).toHaveFocus();
+    await fireEvent.compositionEnd(editor);
+  },
+};
+
+export const ConfirmDiscardForEachBlockedTab: Story = {
+  args: {
+    subscribeToClose: keyboardCommand("q"),
+    requestExit: fn(),
+    workspace: {
+      ...glassStationWorkspace(),
+      async saveDraft() {
+        return Result.fail({ kind: "write-failed", message: "Disk unavailable." });
+      },
+      async recoverDraft() {
+        return Result.fail({ kind: "write-failed", message: "Recovery unavailable." });
+      },
+    },
+  },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const origin = await canvas.findByRole("textbox", { name: "Campaign note" });
+    origin.focus();
+    await userEvent.keyboard("Draft ");
+    await commandClick(await canvas.findByRole("link", { name: "The Relay Gallery" }));
+    const destination = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await waitFor(() => expect(destination).toHaveFocus());
+    await userEvent.keyboard("Gallery ");
+    await userEvent.keyboard("{Alt>}q{/Alt}");
+
+    const dialog = await canvas.findByRole("dialog", { name: "Couldn’t recover unsaved changes" });
+    await expect(dialog).toHaveTextContent("Sessions/Signal Under Glass.md");
+    const discard = canvas.getByRole("button", { name: "Discard Changes and Close" });
+    await userEvent.click(discard);
+    await waitFor(() => expect(dialog).toHaveTextContent("Rooms/The Relay Gallery.md"));
+    await expect(args.requestExit).not.toHaveBeenCalled();
+    await userEvent.click(discard);
+    await waitFor(() =>
+      expect(args.requestExit).toHaveBeenCalledWith([
+        expect.objectContaining({ path: "Sessions/Signal Under Glass.md" }),
+        expect.objectContaining({ path: "Rooms/The Relay Gallery.md" }),
+      ]),
+    );
   },
 };

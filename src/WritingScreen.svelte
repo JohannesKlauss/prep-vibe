@@ -80,7 +80,7 @@
     subscribeToClose?: Subscribe;
     subscribeToGo?: (run: (command: GoCommand) => void) => Promise<() => void>;
     subscribeToEditorMenu?: (run: (action: EditorMenuAction) => void) => Promise<() => void>;
-    requestExit?: (discard?: Pick<DraftChanges, "workspace" | "path">) => Promise<void>;
+    requestExit?: (discard?: readonly Pick<DraftChanges, "workspace" | "path">[]) => Promise<void>;
   };
 
   let {
@@ -118,9 +118,11 @@
   const readingDocument = $derived(session?.view.reading);
   let formatChoice = $state.raw<NoteOpening>();
   let recoveredMode: OpenMode | undefined;
-  let settlingTab = $state(false);
+  let settlingSession = $state.raw<EditingSession>();
+  const settlingTab = $derived(!!settlingSession);
   let tabFailure = $state.raw<{ path: NotePath; retry: () => void }>();
   let exitBlockedSession = $state.raw<EditingSession>();
+  const approvedDiscards = new Set<EditingSession>();
   let importError = $state("");
   let formatHeading = $state<HTMLHeadingElement>();
   let opening = $state(true);
@@ -488,6 +490,7 @@
 
         exiting = false;
         closing = false;
+        showDeferredConflict();
       }
     }
   }
@@ -546,9 +549,9 @@
     return true;
   }
 
-  async function saveOpenSessions(discard?: EditingSession, retry = false) {
+  async function saveOpenSessions(retry = false, skip?: ReadonlySet<EditingSession>) {
     for (const opened of sessions.values()) {
-      if (opened !== discard && !(await saveOrRecover(opened, retry))) {
+      if (!skip?.has(opened) && !(await saveOrRecover(opened, retry))) {
         return opened;
       }
     }
@@ -814,6 +817,7 @@
   }
 
   function keepEditing() {
+    approvedDiscards.clear();
     closeBlocked = false;
     const blockedTab = tabs.tabs.find((tab) => tab.path === exitBlockedSession?.snapshot.path);
 
@@ -853,8 +857,11 @@
     noteRequest += 1;
 
     try {
-      const dropped = discard ? exitBlockedSession : undefined;
-      const blocked = await saveOpenSessions(dropped);
+      if (discard && exitBlockedSession) {
+        approvedDiscards.add(exitBlockedSession);
+      }
+
+      const blocked = await saveOpenSessions(false, approvedDiscards);
 
       if (blocked) {
         exitBlockedSession = blocked;
@@ -863,8 +870,15 @@
         return;
       }
 
-      if (dropped && campaign) {
-        await requestExit({ workspace: campaign.workspace, path: dropped.snapshot.path });
+      const handle = campaign?.workspace;
+
+      if (approvedDiscards.size && handle) {
+        await requestExit(
+          Array.from(approvedDiscards, (opened) => ({
+            workspace: handle,
+            path: opened.snapshot.path,
+          })),
+        );
       } else {
         await requestExit();
       }
@@ -893,7 +907,7 @@
     changingCampaign = true;
     noteRequest += 1;
 
-    const blocked = await saveOpenSessions(undefined, retry);
+    const blocked = await saveOpenSessions(retry);
 
     if (blocked) {
       tabFailure = { path: blocked.snapshot.path, retry: () => void openFolder(true) };
@@ -917,6 +931,7 @@
 
       if (overlayVisible) {
         closeRail();
+        showDeferredConflict();
 
         return;
       }
@@ -931,7 +946,9 @@
 
     await tick();
 
-    if (focused instanceof HTMLElement && focused.isConnected) {
+    showDeferredConflict();
+
+    if (!review && focused instanceof HTMLElement && focused.isConnected) {
       focused.focus({ preventScroll: true });
     }
   }
@@ -1055,6 +1072,16 @@
       return;
     }
 
+    if (!sessions.has(opened.path)) {
+      if (formatChoice?.snapshot.path === opened.path) {
+        void focusNote();
+      } else {
+        void openNote(opened.path);
+      }
+
+      return;
+    }
+
     noteRequest += 1;
     tabFailure = undefined;
 
@@ -1077,7 +1104,7 @@
       return true;
     }
 
-    settlingTab = true;
+    settlingSession = opened;
 
     try {
       const safe = await saveOrRecover(opened, retrySave);
@@ -1088,7 +1115,7 @@
 
       return safe;
     } finally {
-      settlingTab = false;
+      settlingSession = undefined;
     }
   }
 
@@ -1113,13 +1140,56 @@
         if (!activeTab && !compact) {
           railOpen = true;
         }
-
-        await focusNote();
       }
+
+      await focusNote();
     }
   }
 
-  async function finishOpen(pending: NoteOpening, format?: NoteFormat, retry = false) {
+  async function placeNote(
+    path: NotePath,
+    mode: OpenMode,
+    mount: () => boolean,
+    focus: boolean,
+    retry = false,
+  ) {
+    if (
+      mode === "append" &&
+      tabs.tabs.length === maxNoteTabs &&
+      !tabs.tabs.some((tab) => tab.path === path)
+    ) {
+      const [oldest] = tabs.tabs;
+
+      const retryOpen = () => {
+        if (canNavigate()) {
+          noteRequest += 1;
+          void placeNote(path, mode, mount, focus, true);
+        }
+      };
+
+      if (!(await settleTab(oldest, retryOpen, retry))) {
+        formatChoice = undefined;
+
+        return;
+      }
+    }
+
+    if (!canLeave(session) || !mount()) {
+      return;
+    }
+
+    if (mode === "replace" && !going) {
+      goNavigation.clearReturn();
+    }
+
+    if (focus) {
+      await focusNote();
+    } else {
+      showDeferredConflict();
+    }
+  }
+
+  async function finishOpen(pending: NoteOpening, format?: NoteFormat) {
     const { snapshot: opened, mode, warning, preserveRailFocus } = pending;
 
     const chosen =
@@ -1133,34 +1203,12 @@
       return;
     }
 
-    if (mode === "append" && tabs.tabs.length === maxNoteTabs) {
-      const [oldest] = tabs.tabs;
-
-      if (
-        !(await settleTab(
-          oldest,
-          () => {
-            if (canNavigate()) {
-              noteRequest += 1;
-              void finishOpen(pending, chosen, true);
-            }
-          },
-          retry,
-        ))
-      ) {
-        formatChoice = undefined;
-
-        return;
-      }
-    }
-
-    if (mountSnapshot(opened, chosen, mode, warning)) {
-      if (!preserveRailFocus || format) {
-        await focusNote();
-      } else {
-        showDeferredConflict();
-      }
-    }
+    await placeNote(
+      opened.path,
+      mode,
+      () => mountSnapshot(opened, chosen, mode, warning),
+      !!format || !preserveRailFocus,
+    );
   }
 
   async function chooseFormat(format: NoteFormat) {
@@ -1170,6 +1218,15 @@
 
     noteRequest += 1;
     await finishOpen(formatChoice, format);
+  }
+
+  function dismissFormat() {
+    if (activeTab && !session && activeTab.path === formatChoice?.snapshot.path) {
+      tabs = removeNoteTab(tabs, activeTab.id);
+    }
+
+    formatChoice = undefined;
+    void focusNote();
   }
 
   async function openNote(path: NotePath, mode: OpenMode = "replace") {
@@ -1201,7 +1258,7 @@
         ? undefined
         : await selectNote(workspace, currentCampaign, path);
 
-      if (request !== noteRequest || !canNavigate()) {
+      if (request !== noteRequest || !canNavigate() || !canLeave(session)) {
         return;
       }
 
@@ -1245,18 +1302,17 @@
           mode,
           preserveRailFocus: mode === "replace" && !wasOverlay,
         });
-
-        if (mode === "replace") {
-          goNavigation.clearReturn();
-        }
       } else {
-        showNote(path, mode);
+        await placeNote(
+          path,
+          mode,
+          () => {
+            showNote(path, mode);
 
-        if (mode === "replace") {
-          goNavigation.clearReturn();
-        }
-
-        await focusNote();
+            return true;
+          },
+          true,
+        );
       }
     } finally {
       noteTransitions -= 1;
@@ -1362,8 +1418,7 @@
           if (indexedTab) {
             activateNoteTab(indexedTab.id);
           } else if (formatChoice && canNavigate()) {
-            formatChoice = undefined;
-            void focusNote();
+            dismissFormat();
           } else if (activeTab) {
             void closeNoteTab(activeTab.id);
           }
@@ -1373,9 +1428,8 @@
       }
     }
 
-    if (event.key === "Escape" && formatChoice && !overlayVisible) {
-      formatChoice = undefined;
-      void focusNote();
+    if (event.key === "Escape" && formatChoice && !overlayVisible && canNavigate()) {
+      dismissFormat();
     }
 
     if (event.key === "Escape" && overlayVisible && !newNoteOpen) {
@@ -1711,7 +1765,7 @@
                     !formatChoice &&
                     !changingCampaign &&
                     !exiting &&
-                    !settlingTab &&
+                    opened !== settlingSession &&
                     !review &&
                     !closeBlocked}
                 />
@@ -1779,6 +1833,18 @@
       </footer>
     {/if}
   </div>
+  <DraftDialogs
+    conflict={review?.conflict}
+    recovered={review?.origin === "recovered"}
+    {choiceError}
+    {choosing}
+    {closeBlocked}
+    closeBlockedPath={exitBlockedSession?.snapshot.path}
+    onCancelRecovered={cancelRecovered}
+    onChoose={chooseConflict}
+    onKeepEditing={keepEditing}
+    onDiscard={() => closeApp(true)}
+  />
 </div>
 
 {#if campaign && newNoteOpen}
@@ -1789,19 +1855,6 @@
     onDismiss={dismissNewNote}
   />
 {/if}
-
-<DraftDialogs
-  conflict={review?.conflict}
-  recovered={review?.origin === "recovered"}
-  {choiceError}
-  {choosing}
-  {closeBlocked}
-  closeBlockedPath={exitBlockedSession?.snapshot.path}
-  onCancelRecovered={cancelRecovered}
-  onChoose={chooseConflict}
-  onKeepEditing={keepEditing}
-  onDiscard={() => closeApp(true)}
-/>
 
 <style>
   .window {
@@ -1815,8 +1868,9 @@
   }
 
   .with-toolbar {
+    --window-title-bar-height: 44px;
     grid-template-areas: "toolbar" "document";
-    grid-template-rows: 44px minmax(0, 1fr);
+    grid-template-rows: var(--window-title-bar-height) minmax(0, 1fr);
   }
 
   .with-wide-rail {
@@ -2151,7 +2205,7 @@
 
     .rail.overlay {
       box-shadow: 12px 0 32px rgb(0 0 0 / 30%);
-      inset: 44px auto 0 0;
+      inset: var(--window-title-bar-height) auto 0 0;
       position: absolute;
       z-index: 2;
     }
@@ -2160,7 +2214,7 @@
       background: rgb(0 0 0 / 24%);
       border: 0;
       border-radius: 0;
-      inset: 44px 0 0;
+      inset: var(--window-title-bar-height) 0 0;
       position: absolute;
       z-index: 1;
     }
