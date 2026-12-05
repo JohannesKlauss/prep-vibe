@@ -1,7 +1,9 @@
+import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import { editorScroller, setViewport } from "../test/writing-screen";
+import { pfmMarker } from "./note-protection";
 import WritingScreen from "./WritingScreen.svelte";
 
 const meta = {
@@ -45,6 +47,13 @@ export const ReadHeadlines: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
     const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
     const reader = within(await canvas.findByRole("article", { name: "Note preview" }));
+    const gallery = await navigation.findByRole("button", { name: "Jump to Explore the Gallery" });
+
+    await userEvent.hover(gallery);
+    await expect(await navigation.findByRole("tooltip")).toHaveTextContent(
+      "The Relay Gallery Ask what the crew checks",
+    );
+
     const title = "Relay Record 006";
     const jump = await navigation.findByRole("button", { name: `Jump to ${title}` });
 
@@ -84,5 +93,51 @@ export const ReadHeadlines: Story = {
       await expect(markerIsWhite(jump)).toBe(false);
       await expect(markerIsWhite(next)).toBe(true);
     });
+
+    await setViewport(1080, 910);
+    const last = navigation.getByRole("button", { name: "Jump to Relay Record 008" });
+
+    await userEvent.click(last);
+    canvas.getByRole("button", { name: "Edit" }).focus();
+    await waitFor(async () => {
+      await expect(last).toHaveAttribute("aria-current", "location");
+      await expect(last).toHaveAttribute("tabindex", "0");
+    });
+  },
+};
+
+function noteWithProtectedComments() {
+  const workspace = glassStationWorkspace();
+  const markdownLf = `${pfmMarker}\n\n# Before %%secret title%% arrival\n\nCrew %%secret body%% arrives.\n`;
+
+  return {
+    ...workspace,
+    async openDraft(...args: Parameters<typeof workspace.openDraft>) {
+      const result = await workspace.openDraft(...args);
+
+      if (Result.isFailure(result) || result.value.kind !== "ready") return result;
+
+      return Result.succeed({
+        kind: "ready" as const,
+        snapshot: {
+          ...result.value.snapshot,
+          markdownLf,
+          lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf" as const),
+        },
+      });
+    },
+  };
+}
+
+export const ProtectedComments: Story = {
+  args: { workspace: noteWithProtectedComments() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
+    const marker = await navigation.findByRole("button", { name: "Jump to Before arrival" });
+
+    await userEvent.hover(marker);
+    await expect(await navigation.findByRole("tooltip")).toHaveTextContent("Crew arrives.");
   },
 };

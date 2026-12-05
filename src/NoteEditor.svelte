@@ -36,8 +36,8 @@
   let host: HTMLDivElement;
   let editor = $state.raw<ReturnType<typeof mountNoteEditor>>();
 
-  export function editorView() {
-    return editor?.view;
+  export function headlineObserver() {
+    return editor?.watchHeadlines;
   }
 
   export function goState() {

@@ -58,24 +58,23 @@ function inlineText(tokens: import("markdown-it/lib/token.mjs").default[] | null
   );
 }
 
-export function noteExcerpt(source: string): string {
-  const readable = source.replace(/\[\[([^\]\n]+)\]\]/g, (_, reference: string) => {
+export function wikiLinkLabels(source: string): string {
+  return source.replace(/\[\[([^\]\n]+)\]\]/g, (_, reference: string) => {
     const [path, label] = reference.split("|", 2);
 
     return label ?? path.slice(path.lastIndexOf("/") + 1);
   });
+}
 
+export function markdownText(source: string): string {
   return markdown
-    .parse(readable, {})
+    .parse(wikiLinkLabels(source), {})
     .flatMap((token) => {
       if (token.type === "inline") return [inlineText(token.children)];
 
       return token.type === "fence" || token.type === "code_block" ? [token.content] : [];
     })
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 360);
+    .join(" ");
 }
 
 export function leadingTitle(source: string): string | undefined {

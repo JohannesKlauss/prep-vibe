@@ -1,7 +1,7 @@
 import type { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { readPfmProjection } from "./editor-pfm-state";
-import { leadingTitle, noteExcerpt } from "./note-document";
+import { leadingTitle, markdownText, wikiLinkLabels } from "./note-document";
 
 type Headline = {
   title: string;
@@ -13,35 +13,49 @@ type Headline = {
 const jumpInset = 24;
 const readerHeading = "[data-note-heading]";
 
+function compactText(text: string) {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function shortExcerpt(text: string) {
+  return compactText(text).slice(0, 360);
+}
+
 function editorHeadlines(view: EditorView): Headline[] {
   const { state } = view;
   const { blocks, protected: concealed } = readPfmProjection(state);
   const headings = blocks.filter((block) => block.kind === "heading");
 
+  function visibleText(from: number, to: number) {
+    let start = from;
+    let text = "";
+
+    for (const { fromUtf16, toUtf16 } of concealed) {
+      if (toUtf16 <= start) continue;
+
+      if (fromUtf16 >= to) break;
+
+      const hiddenStart = Math.max(start, fromUtf16);
+      const hiddenEnd = Math.min(to, toUtf16);
+      text +=
+        state.sliceDoc(start, hiddenStart) +
+        state.sliceDoc(hiddenStart, hiddenEnd).replace(/[^\n]/g, "");
+      start = hiddenEnd;
+    }
+
+    return text + state.sliceDoc(start, to);
+  }
+
   return headings.map(({ range, content }, index) => {
     const { fromUtf16: from, toUtf16: end } = range;
     const next = headings[index + 1]?.range.fromUtf16 ?? state.doc.length;
 
+    const title =
+      leadingTitle(visibleText(from, end)) ?? visibleText(content.fromUtf16, content.toUtf16);
+
     return {
-      title:
-        leadingTitle(state.sliceDoc(from, end)) ||
-        state.sliceDoc(content.fromUtf16, content.toUtf16).trim() ||
-        "Untitled heading",
-      excerpt() {
-        let start = end;
-        let text = "";
-
-        for (const { fromUtf16, toUtf16 } of concealed) {
-          if (toUtf16 <= start) continue;
-
-          if (fromUtf16 >= next) break;
-
-          text += state.sliceDoc(start, Math.max(start, fromUtf16)) + " ";
-          start = Math.min(next, toUtf16);
-        }
-
-        return noteExcerpt(text + state.sliceDoc(start, next));
-      },
+      title: compactText(title) || "Untitled heading",
+      excerpt: () => shortExcerpt(markdownText(visibleText(end, next))),
       bounds: () => ({
         top: view.documentTop + view.lineBlockAt(from).top,
         bottom: view.documentTop + view.lineBlockAt(Math.max(from, content.toUtf16 - 1)).bottom,
@@ -70,14 +84,14 @@ function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElemen
     block.after(" ");
   }
 
-  return (content.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 360);
+  return shortExcerpt(wikiLinkLabels(content.textContent ?? ""));
 }
 
 function readerHeadlines(viewport: HTMLElement, article: Element): Headline[] {
   const headings = Array.from(article.querySelectorAll<HTMLElement>(readerHeading));
 
   return headings.map((heading, index) => ({
-    title: heading.textContent?.trim() || "Untitled heading",
+    title: compactText(heading.textContent ?? "") || "Untitled heading",
     excerpt: () => readerExcerpt(article, heading, headings[index + 1]),
     bounds: () => heading.getBoundingClientRect(),
     jump() {
@@ -90,17 +104,23 @@ function readerHeadlines(viewport: HTMLElement, article: Element): Headline[] {
 export type VisibleHeadlines = {
   headings: readonly Headline[];
   inView: ReadonlySet<number>;
+  current: number;
+  jump: (index: number) => void;
 };
 
-export function observeHeadlines(
-  editor: EditorView | undefined,
-  reader: HTMLElement | undefined,
-  publish: (result: VisibleHeadlines) => void,
-) {
-  const viewport = editor?.scrollDOM ?? reader;
-  const content = editor?.contentDOM ?? reader?.firstElementChild;
+type PublishHeadlines = (result: VisibleHeadlines) => void;
 
-  if (!viewport || !content) {
+export type WatchHeadlines = (publish: PublishHeadlines) => (() => void) | undefined;
+
+export function observeHeadlines(
+  source: { editor: EditorView } | { reader: HTMLElement },
+  publish: PublishHeadlines,
+) {
+  const editor = "editor" in source ? source.editor : undefined;
+  const viewport = "editor" in source ? source.editor.scrollDOM : source.reader;
+  const content = editor?.contentDOM ?? viewport.firstElementChild;
+
+  if (!content) {
     return;
   }
 
@@ -108,6 +128,7 @@ export function observeHeadlines(
   let changed = true;
   let editorDoc: Text | undefined;
   let headings: Headline[] = [];
+  let landing: { index: number; scrollTop?: number } | undefined;
 
   const measure = () => {
     frame = 0;
@@ -115,12 +136,15 @@ export function observeHeadlines(
     if (editor ? editorDoc !== editor.state.doc : changed) {
       headings = editor ? editorHeadlines(editor) : readerHeadlines(viewport, content);
       editorDoc = editor?.state.doc;
+      landing = undefined;
     }
 
     changed = false;
     const { top } = viewport.getBoundingClientRect();
-    const bottom = top + viewport.clientHeight;
+    const { scrollTop, scrollHeight, clientHeight } = viewport;
+    const bottom = top + clientHeight;
     const inView = new Set<number>();
+    let current = 0;
 
     for (const [index, headline] of headings.entries()) {
       const bounds = headline.bounds();
@@ -128,15 +152,37 @@ export function observeHeadlines(
       if (bounds.top < bottom && bounds.bottom > top) {
         inView.add(index);
       }
+
+      if (bounds.top <= top + jumpInset + 2) {
+        current = index;
+      }
     }
 
-    publish({ headings, inView });
+    // Keep an explicit jump current even when the last headings cannot reach the top.
+    if (landing?.scrollTop !== undefined && Math.abs(landing.scrollTop - scrollTop) > 1) {
+      landing = undefined;
+    }
+
+    if (landing && inView.has(landing.index)) {
+      landing.scrollTop = scrollTop;
+      current = landing.index;
+    } else if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
+      current = Math.max(0, headings.length - 1);
+    }
+
+    publish({ headings, inView, current, jump });
   };
 
   function schedule() {
     if (!frame) {
       frame = requestAnimationFrame(measure);
     }
+  }
+
+  function jump(index: number) {
+    landing = { index };
+    headings[index]?.jump();
+    schedule();
   }
 
   const mutations = new MutationObserver(() => {

@@ -205,7 +205,7 @@
         </div>
         {#if active}
           <HeadlineIndicator
-            editor={reading ? undefined : editors.get(opened)?.editorView()}
+            watchEditor={reading ? undefined : editors.get(opened)?.headlineObserver()}
             reader={reading ? readers.get(opened) : undefined}
           />
         {/if}

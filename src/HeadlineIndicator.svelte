@@ -1,24 +1,24 @@
 <script lang="ts">
-  import type { EditorView } from "@codemirror/view";
-  import { observeHeadlines, type VisibleHeadlines } from "./note-headlines";
+  import { observeHeadlines, type VisibleHeadlines, type WatchHeadlines } from "./note-headlines";
 
-  let { editor, reader }: { editor?: EditorView; reader?: HTMLElement } = $props();
+  let { watchEditor, reader }: { watchEditor?: WatchHeadlines; reader?: HTMLElement } = $props();
 
   const id = $props.id();
-  let view = $state.raw<VisibleHeadlines>({ headings: [], inView: new Set() });
+  let view = $state.raw<VisibleHeadlines>();
   let preview = $state<{ index: number; anchor: number }>();
   let focused = $state<number>();
   let navigation = $state<HTMLElement>();
-  const current = $derived(view.inView.values().next().value ?? 0);
-  const headline = $derived(preview && view.headings[preview.index]);
+  const headline = $derived(preview && view?.headings[preview.index]);
   const excerpt = $derived(headline?.excerpt());
 
   $effect(() => {
-    view = { headings: [], inView: new Set() };
+    view = undefined;
     preview = undefined;
     focused = undefined;
 
-    return observeHeadlines(editor, reader, (result) => (view = result));
+    const publish = (result: VisibleHeadlines) => (view = result);
+
+    return reader ? observeHeadlines({ reader }, publish) : watchEditor?.(publish);
   });
 
   function showPreview(index: number, button: HTMLButtonElement) {
@@ -30,10 +30,12 @@
 
   function jump(index: number) {
     preview = undefined;
-    view.headings[index]?.jump();
+    view?.jump(index);
   }
 
   function moveFocus(event: KeyboardEvent, index: number) {
+    if (!view) return;
+
     const last = view.headings.length - 1;
     let next: number;
 
@@ -65,7 +67,7 @@
   }}
 />
 
-{#if view.headings.length}
+{#if view?.headings.length}
   <nav
     class="headline-navigation"
     aria-label="Note headings"
@@ -79,9 +81,9 @@
           class:in-view={view.inView.has(index)}
           class:previewed={preview?.index === index}
           aria-label={`Jump to ${heading.title}`}
-          aria-current={view.inView.has(index) && current === index ? "location" : undefined}
+          aria-current={view.current === index ? "location" : undefined}
           aria-describedby={preview?.index === index ? id : undefined}
-          tabindex={(focused ?? current) === index ? 0 : -1}
+          tabindex={(focused ?? view.current) === index ? 0 : -1}
           onpointerenter={(event) => showPreview(index, event.currentTarget)}
           onfocus={(event) => {
             focused = index;
