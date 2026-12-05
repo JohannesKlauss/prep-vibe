@@ -1,10 +1,5 @@
-import {
-  range,
-  type Directive,
-  type FieldRow,
-  type PfmProjection,
-  type SourceRange,
-} from "./pfm-tree";
+import { visibleInlineStart } from "./pfm-inline";
+import { range, type Directive, type FieldRow, type PfmProjection } from "./pfm-tree";
 
 export function structuredFields(value: Directive) {
   return "reference" in value && value.reference.kind === "fields" ? value.reference : undefined;
@@ -37,7 +32,7 @@ export function fieldGapAt(projection: PfmProjection, position: number) {
     return undefined;
   }
 
-  const visibleStart = visibleValueStart(projection, row.value);
+  const visibleStart = visibleInlineStart(projection, row.value);
 
   return row.key.toUtf16 <= position && position <= visibleStart
     ? range(row.key.toUtf16, visibleStart)
@@ -53,18 +48,4 @@ export function fieldValueEndsAt(projection: PfmProjection, row: FieldRow, posit
       ({ content, range }) => content.toUtf16 === position && range.toUtf16 === end,
     )
   );
-}
-
-function visibleValueStart(projection: PfmProjection, value: SourceRange) {
-  const start = projection.inline.reduce(
-    (start, inline) =>
-      inline.range.fromUtf16 === start && inline.range.toUtf16 <= value.toUtf16
-        ? inline.content.fromUtf16
-        : start,
-    value.fromUtf16,
-  );
-
-  const escape = projection.escapes.find(({ fromUtf16 }) => fromUtf16 === start);
-
-  return escape?.toUtf16 ?? start;
 }

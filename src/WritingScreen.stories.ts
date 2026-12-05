@@ -867,10 +867,16 @@ export const EraseLinkText: Story = {
           kind: "ready",
           snapshot: {
             ...opened.value,
-            markdownLf: `${testMarker}Before [test](<../Rooms/The Relay Gallery.md>) after.`,
-            lineEndings: ["lf", "lf"],
+            markdownLf:
+              `${testMarker}Before [test](<../Rooms/The Relay Gallery.md>) after.\n\n` +
+              "See [**A**](<../Rooms/The Relay Gallery.md>) next.\n\n" +
+              "Read [\\]](<../Rooms/The Relay Gallery.md>) last.",
+            lineEndings: ["lf", "lf", "lf", "lf", "lf", "lf"],
           },
         });
+      },
+      async saveDraft() {
+        return Result.succeed({ revision: v.parse(revision, "b".repeat(64)) });
       },
     } satisfies CampaignWorkspace,
   },
@@ -887,6 +893,19 @@ export const EraseLinkText: Story = {
 
     await userEvent.keyboard("{Backspace}");
     await expect(editor).toHaveTextContent("Before after.");
+
+    const formattedLink = await canvas.findByRole("link", { name: "A" });
+    const formattedLabel = formattedLink.querySelector("strong");
+    selectNodeText(formattedLabel?.firstChild ?? null, 1, 1);
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Backspace}");
+    await expect(editor).toHaveTextContent("See next.");
+
+    const escapedLink = await canvas.findByRole("link", { name: "]" });
+    selectNodeText(escapedLink.firstChild, 1, 1);
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Backspace}");
+    await expect(editor).toHaveTextContent("Read last.");
   },
 };
 
