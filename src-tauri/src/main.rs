@@ -427,6 +427,25 @@ fn format_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     Ok(format)
 }
 
+#[cfg(target_os = "macos")]
+fn reserve_close_tab_shortcut(app: &AppHandle, submenu: &Submenu<tauri::Wry>) -> tauri::Result<()> {
+    for (index, item) in submenu.items()?.into_iter().enumerate() {
+        if let Some(predefined) = item.as_predefined_menuitem()
+            && predefined.text()? == "Close"
+        {
+            // Reserve Command-W for the webview and keep window close on its existing route.
+            submenu.remove(&item)?;
+            submenu.insert(
+                &MenuItem::with_id(app, CHECK_CLOSE, "Close Window", true, None::<&str>)?,
+                index,
+            )?;
+            break;
+        }
+    }
+
+    Ok(())
+}
+
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
     #[cfg(all(
@@ -456,7 +475,13 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     for (index, item) in menu.items()?.into_iter().enumerate() {
         if let Some(submenu) = item.as_submenu() {
             match submenu.text()?.as_str() {
-                "File" => insert_file_commands(app, submenu)?,
+                "File" => {
+                    #[cfg(target_os = "macos")]
+                    reserve_close_tab_shortcut(app, submenu)?;
+                    insert_file_commands(app, submenu)?;
+                }
+                #[cfg(target_os = "macos")]
+                "Window" => reserve_close_tab_shortcut(app, submenu)?,
                 "View" => {
                     menu.insert(&format, index)?;
                     menu.insert(&go, index + 2)?;
@@ -480,7 +505,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
     match command {
-        OPEN_FOLDER | NEW_NOTE | TOGGLE_RAIL => app.emit(command, ()),
+        OPEN_FOLDER | NEW_NOTE | TOGGLE_RAIL | CHECK_CLOSE => app.emit(command, ()),
         #[cfg(all(
             feature = "release-updater",
             target_os = "macos",

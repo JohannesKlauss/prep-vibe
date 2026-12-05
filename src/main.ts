@@ -17,6 +17,7 @@ if (target) {
     target,
     props: {
       workspace: createCampaignWorkspace(),
+      nativeTitleBar: /Mac/.test(navigator.platform),
       appUpdate: tauriUpdate,
       subscribeToCheckUpdate: (check: () => void) => listen("check-update", check),
       subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", openFolder),

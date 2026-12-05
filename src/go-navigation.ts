@@ -29,7 +29,6 @@ type GoLocation<Session> = {
   editor: GoEditor;
   handle: WorkspaceHandle;
   workspace: Pick<CampaignWorkspace, "readNote" | "openDraft">;
-  recoveryWarning: string;
   target?: NotePath;
 };
 
@@ -37,8 +36,11 @@ type ReturnSession<Session> = {
   session: Session;
   position: CapturedReturnPoint;
   edits: EditStep[];
-  recoveryWarning: string;
 };
+
+type GoDestination<Session> =
+  | { kind: "live"; session: Session }
+  | { kind: "snapshot"; snapshot: Snapshot };
 
 type ReturnAttempt = { destination: GoEditor; text: string };
 
@@ -61,8 +63,9 @@ type GoHost<Session> = {
   current(): GoLocation<Session> | undefined;
   findEditor(session: Session): GoEditor | undefined;
   flushBeforeLeaving(): Promise<boolean>;
-  showLinkedSnapshot(snapshot: Snapshot): Promise<void>;
-  showSession(session: Session, recoveryWarning: string): void;
+  findSession(path: NotePath): Session | undefined;
+  showLinkedNote(destination: GoDestination<Session>): Promise<void>;
+  showSession(session: Session): void;
   report(event: GoEvent<Session>): void;
 };
 
@@ -182,8 +185,15 @@ export class GoNavigation<Session extends object> {
     return this.returning !== undefined;
   }
 
-  recordEdit(step: EditStep) {
-    this.following?.edits.push(step);
+  recordEdit(session: Session, step: EditStep) {
+    if (this.following?.session === session) {
+      this.following.edits.push(step);
+    }
+
+    if (this.origin?.session === session) {
+      this.origin.edits.push(step);
+    }
+
     this.interruptReturn();
   }
 
@@ -262,13 +272,13 @@ export class GoNavigation<Session extends object> {
       session: current.session,
       position,
       edits: [],
-      recoveryWarning: current.recoveryWarning,
     };
 
     this.following = origin;
-    const opened = await openLinkedDraft(current, target);
+    const live = this.host.findSession(target);
+    const opened = live ? undefined : await openLinkedDraft(current, target);
 
-    if (Result.isFailure(opened)) {
+    if (opened && Result.isFailure(opened)) {
       return opened;
     }
 
@@ -282,11 +292,15 @@ export class GoNavigation<Session extends object> {
       return Result.succeed(undefined);
     }
 
-    origin.recoveryWarning = latest.recoveryWarning;
     this.following = undefined;
     this.origin = origin;
     this.publish();
-    await this.host.showLinkedSnapshot(opened.value);
+
+    if (live) {
+      await this.host.showLinkedNote({ kind: "live", session: live });
+    } else if (opened) {
+      await this.host.showLinkedNote({ kind: "snapshot", snapshot: opened.value });
+    }
 
     return Result.succeed(undefined);
   }
@@ -302,7 +316,7 @@ export class GoNavigation<Session extends object> {
     let focused = false;
 
     try {
-      this.host.showSession(origin.session, origin.recoveryWarning);
+      this.host.showSession(origin.session);
       focused = editor.focusReturnPoint(point);
 
       return focused;
@@ -310,7 +324,7 @@ export class GoNavigation<Session extends object> {
       if (focused) {
         this.origin = undefined;
       } else {
-        this.host.showSession(current.session, current.recoveryWarning);
+        this.host.showSession(current.session);
         current.editor.focus();
       }
 

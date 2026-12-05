@@ -29,6 +29,7 @@ import {
 } from "./draft-fixture.mjs";
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
+import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import {
   expectBytes,
   fixtureDirectory,
@@ -898,3 +899,5 @@ describe("save recovery and external edits in bundled WKWebView", () => {
 });
 
 registerCreateAndLinkSuite();
+
+registerNoteTabsSuite();
