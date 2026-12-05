@@ -10,20 +10,28 @@ export function structuredFields(value: Directive) {
   return "reference" in value && value.reference.kind === "fields" ? value.reference : undefined;
 }
 
-export function findFieldRow(projection: PfmProjection, from: number, to = from) {
+export function findField(projection: PfmProjection, from: number, to = from) {
   for (const { value } of projection.directives) {
-    const row = structuredFields(value)?.rows.find(
+    const fields = structuredFields(value);
+
+    if (!fields) {
+      continue;
+    }
+
+    const { rows } = fields;
+
+    const index = rows.findIndex(
       ({ label, value }) => label.fromUtf16 <= from && to <= value.toUtf16,
     );
 
-    if (row) {
-      return row;
+    if (index >= 0) {
+      return { kind: value.kind, row: rows[index], rows, index };
     }
   }
 }
 
 export function fieldPartAt(projection: PfmProjection, position: number) {
-  const row = findFieldRow(projection, position);
+  const row = findField(projection, position)?.row;
 
   if (row) {
     return position <= row.label.toUtf16 ? row.key : row.value;
@@ -31,7 +39,7 @@ export function fieldPartAt(projection: PfmProjection, position: number) {
 }
 
 export function fieldGapAt(projection: PfmProjection, position: number) {
-  const row = findFieldRow(projection, position);
+  const row = findField(projection, position)?.row;
 
   if (!row) {
     return undefined;

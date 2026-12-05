@@ -16,7 +16,7 @@ import {
 } from "./editor-commands";
 import { blockAnchor } from "./pfm";
 import { fieldPointerSelection } from "./editor-field-pointer";
-import { selectedFieldValue } from "./editor-field-navigation";
+import { fieldTabTarget } from "./editor-field-navigation";
 import { planAddField } from "./editor-fields";
 import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
 import * as v from "valibot";
@@ -203,19 +203,23 @@ export function mountNoteEditor(
     return true;
   }
 
-  function selectFieldValue(target: EditorView) {
+  function tabFieldOrIndent(target: EditorView, forward: boolean) {
     if (!transactions.canFormat(target)) {
       return false;
     }
 
-    const value = selectedFieldValue(target.state);
+    const destination = fieldTabTarget(target.state, forward);
 
-    if (!value) {
+    if (destination === "leave-editor") {
       return false;
     }
 
+    if (!destination) {
+      return runFormatting(forward ? "indent-list" : "outdent-list", target);
+    }
+
     target.dispatch({
-      selection: { anchor: value.fromUtf16, head: value.toUtf16 },
+      selection: { anchor: destination.fromUtf16, head: destination.toUtf16 },
       scrollIntoView: true,
     });
 
@@ -288,12 +292,6 @@ export function mountNoteEditor(
     };
   }
 
-  const listShortcuts = [
-    { shortcut: "Enter", action: "continue-list" },
-    { shortcut: "Tab", action: "indent-list" },
-    { shortcut: "Shift-Tab", action: "outdent-list" },
-  ] as const;
-
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
@@ -301,8 +299,13 @@ export function mountNoteEditor(
       history(),
       keymap.of([
         { key: "Enter", run: addField },
-        { key: "Tab", run: selectFieldValue },
-        ...[...formatShortcuts, ...listShortcuts].map(({ shortcut, action }) => ({
+        { key: "Enter", run: (view) => runFormatting("continue-list", view) },
+        {
+          key: "Tab",
+          run: (view) => tabFieldOrIndent(view, true),
+          shift: (view) => tabFieldOrIndent(view, false),
+        },
+        ...formatShortcuts.map(({ shortcut, action }) => ({
           key: shortcut,
           run: (view: EditorView) => runFormatting(action, view),
           preventDefault: shortcut.startsWith("Mod-"),
