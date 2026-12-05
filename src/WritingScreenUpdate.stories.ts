@@ -1,9 +1,10 @@
 import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { Option } from "byenull";
-import { expect, fireEvent, fn, waitFor } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
+import { commandClick, keyboardCommand, setViewport } from "../test/writing-screen";
 import { notePath, type CampaignWorkspace, type DraftChanges } from "./campaign-workspace";
 import { updateOfferId, type AppUpdate } from "./tauri-update";
 import WritingScreen from "./WritingScreen.svelte";
@@ -25,13 +26,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-async function setViewport(width: number, height = 800) {
-  if (import.meta.env.MODE === "test") {
-    const { page } = await import("vitest/browser");
-    await page.viewport(width, height);
-  }
-}
-
 function waitUntilReleased() {
   let release = () => {};
 
@@ -40,21 +34,6 @@ function waitUntilReleased() {
   });
 
   return { pending, release: () => release() };
-}
-
-function subscribeToShortcut(key: string) {
-  return async (invokeCommand: () => void) => {
-    const shortcut = (event: KeyboardEvent) => {
-      if (event.altKey && event.key === key) {
-        event.preventDefault();
-        invokeCommand();
-      }
-    };
-
-    window.addEventListener("keydown", shortcut);
-
-    return () => window.removeEventListener("keydown", shortcut);
-  };
 }
 
 const available = () => Promise.resolve(Result.succeed({ kind: "available", offer } as const));
@@ -91,7 +70,7 @@ export const SaveBeforeRestart: Story = {
     appUpdate,
     workspace: { ...updateWorkspace, saveDraft },
     requestExit: fn(() => Promise.resolve()),
-    subscribeToClose: subscribeToShortcut("q"),
+    subscribeToClose: keyboardCommand("q"),
   },
   beforeEach: () => {
     failSave = true;
@@ -151,7 +130,7 @@ export const UpdateAtBottomOfCompactRail: Story = {
         return result;
       },
     },
-    subscribeToCheckUpdate: subscribeToShortcut("u"),
+    subscribeToCheckUpdate: keyboardCommand("u"),
   },
   beforeEach: () => setViewport(700, 500),
   play: async ({ canvas, userEvent }) => {
@@ -178,7 +157,7 @@ export const OfflineCheckStaysQuiet: Story = {
       download: succeed,
       install: succeed,
     },
-    subscribeToCheckUpdate: subscribeToShortcut("u"),
+    subscribeToCheckUpdate: keyboardCommand("u"),
   },
   beforeEach: () => setViewport(1080),
   play: async ({ args, canvas, userEvent }) => {
@@ -196,7 +175,7 @@ const emptyUpdateWorkspace = glassStationWorkspace();
 export const UpdateAvailableInEmptyCampaign: Story = {
   args: {
     appUpdate: { check: available, download: succeed, install: succeed },
-    subscribeToCheckUpdate: subscribeToShortcut("u"),
+    subscribeToCheckUpdate: keyboardCommand("u"),
     workspace: {
       ...emptyUpdateWorkspace,
       async openLast() {
@@ -244,7 +223,7 @@ export const RevealBackgroundDraftBlockingRestart: Story = {
     editor.focus();
     await userEvent.keyboard("Draft ");
     const link = await canvas.findByRole("link", { name: "The Relay Gallery" });
-    await fireEvent.click(link, { metaKey: true });
+    await commandClick(link);
     await expect(
       await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true }),
     ).toBeVisible();
