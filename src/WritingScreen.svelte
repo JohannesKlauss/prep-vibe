@@ -54,6 +54,7 @@
     mode: OpenMode;
     warning?: string;
     preserveRailFocus?: boolean;
+    preserveGoReturn?: boolean;
   };
 
   type SessionPresentation = {
@@ -194,7 +195,11 @@
       if (destination.kind === "live") {
         showNote(destination.session.snapshot.path, "replace");
       } else {
-        await finishOpen({ snapshot: destination.snapshot, mode: "replace" });
+        await finishOpen({
+          snapshot: destination.snapshot,
+          mode: "replace",
+          preserveGoReturn: true,
+        });
 
         return;
       }
@@ -742,6 +747,7 @@
     const path = review.conflict.path;
     const opened = sessions.get(path);
     const mode = recoveredMode ?? "replace";
+    const preserveGoReturn = recoveredMode === undefined;
     let resolved: Snapshot | undefined;
     let warning = "";
 
@@ -803,7 +809,7 @@
       recoveredMode = undefined;
 
       if (resolved) {
-        await finishOpen({ snapshot: resolved, mode, warning });
+        await finishOpen({ snapshot: resolved, mode, warning, preserveGoReturn });
       } else {
         await focusNote();
       }
@@ -1178,10 +1184,6 @@
       return;
     }
 
-    if (mode === "replace" && !going) {
-      goNavigation.clearReturn();
-    }
-
     if (focus) {
       await focusNote();
     } else {
@@ -1190,7 +1192,7 @@
   }
 
   async function finishOpen(pending: NoteOpening, format?: NoteFormat) {
-    const { snapshot: opened, mode, warning, preserveRailFocus } = pending;
+    const { snapshot: opened, mode, warning, preserveRailFocus, preserveGoReturn } = pending;
 
     const chosen =
       format ?? (detectNoteFormat(opened.markdownLf) === "marked-pfm" ? "pfm" : undefined);
@@ -1206,7 +1208,17 @@
     await placeNote(
       opened.path,
       mode,
-      () => mountSnapshot(opened, chosen, mode, warning),
+      () => {
+        if (!mountSnapshot(opened, chosen, mode, warning)) {
+          return false;
+        }
+
+        if (mode === "replace" && !preserveGoReturn) {
+          goNavigation.clearReturn();
+        }
+
+        return true;
+      },
       !!format || !preserveRailFocus,
     );
   }
@@ -1308,6 +1320,10 @@
           mode,
           () => {
             showNote(path, mode);
+
+            if (mode === "replace") {
+              goNavigation.clearReturn();
+            }
 
             return true;
           },
