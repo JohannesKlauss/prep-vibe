@@ -1,8 +1,8 @@
 import { Result } from "@praha/byethrow";
-import type { Campaign, CreateDirectories, Snapshot, TypedCreatePlan } from "./campaign-workspace";
+import type { Campaign, Snapshot, TypedCreatePlan } from "./campaign-workspace";
 import {
   generalNoteMarkdown,
-  planGeneralNote,
+  planNoteLink,
   type ActiveQuery,
   type PlanError,
 } from "./general-note";
@@ -51,9 +51,8 @@ export function planTypedNote(
   query: ActiveQuery,
   type: NoteType,
   catalog: Campaign,
-  directories: CreateDirectories,
 ): Result.Result<TypedCreatePlan, PlanError> {
-  const plan = planGeneralNote(source, query, catalog.notes, directories[type]);
+  const plan = planNoteLink(source, query, catalog.notes, catalog.createDirectories[type]);
 
   if (Result.isFailure(plan)) {
     return plan;

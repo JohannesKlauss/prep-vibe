@@ -5,10 +5,11 @@
   type Props = {
     listId: string;
     presentation: TypePickerPresentation | undefined;
+    onSelect: (type: NoteType) => void;
     onChoose: (type: NoteType) => void;
   };
 
-  let { listId, presentation, onChoose }: Props = $props();
+  let { listId, presentation, onSelect, onChoose }: Props = $props();
   let list = $state<HTMLDivElement>();
   const choices = $derived(presentation?.kind === "choices" ? presentation : undefined);
   const selected = $derived(choices?.options.find((option) => option.type === choices?.selected));
@@ -42,6 +43,7 @@
         aria-disabled={!option.available || undefined}
         aria-labelledby={`${id}-label`}
         aria-describedby={`${id}-summary`}
+        onpointermove={() => onSelect(option.type)}
         onclick={() => onChoose(option.type)}
       >
         <span id={`${id}-label`} class="label">{option.label}</span>

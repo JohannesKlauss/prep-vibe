@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import * as v from "valibot";
 import { notePath, workspaceHandle } from "./campaign-workspace";
-import { planGeneralNote } from "./general-note";
+import { planNoteLink } from "./general-note";
 import { planTypedNote } from "./typed-note";
 
 test("plans a Room using the campaign directory and its built-in starter", () => {
@@ -29,7 +29,6 @@ test("plans a Room using the campaign directory and its built-in starter", () =>
       { fromUtf16: 3, toUtf16: markdownLf.length, title: "Écho [船] #2?" },
       "room",
       campaign,
-      directories,
     ),
   ).toBeSuccess((value) => {
     expect(value.target).toBe("rooms/Écho [船] #2?.md");
@@ -46,7 +45,7 @@ test("plans a General note in Notes with an escaped label and a relative encoded
   const pos = 3;
 
   expect(
-    planGeneralNote(
+    planNoteLink(
       { path: v.parse(notePath, "Sessions/Act 1/Draft.md"), markdownLf },
       { fromUtf16: pos, toUtf16: pos + 1 + title.length, title },
       [{ path: v.parse(notePath, "NPCs/Écho [船] #2?.md"), title }],
@@ -73,11 +72,7 @@ test.each([".hidden", "outside/Archive", "outside\\Archive", "Archive\u0007"])(
     const markdownLf = "@" + title;
 
     expect(
-      planGeneralNote(
-        { path, markdownLf },
-        { fromUtf16: 0, toUtf16: markdownLf.length, title },
-        [],
-      ),
+      planNoteLink({ path, markdownLf }, { fromUtf16: 0, toUtf16: markdownLf.length, title }, []),
     ).toBeFailure((error) => expect(error).toBe("invalid-title"));
   },
 );
@@ -88,10 +83,10 @@ test("rejects a stale query range and an occupied General-note path", () => {
   const query = { fromUtf16: 3, toUtf16: 11, title: "Archive" };
   const existing = [{ path: v.parse(notePath, "Notes/Archive.md"), title: "Different heading" }];
 
-  expect(planGeneralNote(source, query, existing)).toBeFailure((error) =>
+  expect(planNoteLink(source, query, existing)).toBeFailure((error) =>
     expect(error).toBe("path-taken"),
   );
-  expect(planGeneralNote(source, { ...query, fromUtf16: 1 }, [])).toBeFailure((error) =>
+  expect(planNoteLink(source, { ...query, fromUtf16: 1 }, [])).toBeFailure((error) =>
     expect(error).toBe("invalid-query-range"),
   );
 });

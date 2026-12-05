@@ -17,23 +17,27 @@ pub(in crate::workspace) enum NoteType {
 
 use NoteType::*;
 
-const TYPES: [(NoteType, &str, &str); 7] = [
-    (General, "general", "Notes"),
-    (Session, "session", "Sessions"),
-    (Npc, "npc", "NPCs"),
-    (Room, "room", "Rooms"),
-    (Location, "location", "Locations"),
-    (Item, "item", "Items"),
-    (Faction, "faction", "Factions"),
-];
+const TYPES: [NoteType; 7] = [General, Session, Npc, Room, Location, Item, Faction];
 
 impl NoteType {
     pub(super) fn slug(self) -> &'static str {
-        TYPES[self as usize].1
+        self.details().0
     }
 
     pub(super) fn default_directory(self) -> &'static str {
-        TYPES[self as usize].2
+        self.details().1
+    }
+
+    fn details(self) -> (&'static str, &'static str) {
+        match self {
+            General => ("general", "Notes"),
+            Session => ("session", "Sessions"),
+            Npc => ("npc", "NPCs"),
+            Room => ("room", "Rooms"),
+            Location => ("location", "Locations"),
+            Item => ("item", "Items"),
+            Faction => ("faction", "Factions"),
+        }
     }
 }
 
@@ -42,7 +46,7 @@ pub(in crate::workspace) type CreateDirectories = BTreeMap<NoteType, String>;
 pub(in crate::workspace) fn create_directories(root: &Dir) -> CreateDirectories {
     let mut directories: CreateDirectories = TYPES
         .iter()
-        .map(|&(kind, _, name)| (kind, name.to_owned()))
+        .map(|&kind| (kind, kind.default_directory().to_owned()))
         .collect();
     let mut existing = BTreeMap::<NoteType, String>::new();
     for entry in root
@@ -55,15 +59,16 @@ pub(in crate::workspace) fn create_directories(root: &Dir) -> CreateDirectories 
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        let Some(&(kind, _, canonical)) = TYPES
+        let Some(&kind) = TYPES
             .iter()
-            .find(|&&(_, _, canonical)| name.eq_ignore_ascii_case(canonical))
+            .find(|kind| name.eq_ignore_ascii_case(kind.default_directory()))
         else {
             continue;
         };
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
+        let canonical = kind.default_directory();
         let alternate = name != canonical;
         if existing
             .get(&kind)

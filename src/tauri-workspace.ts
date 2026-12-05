@@ -46,22 +46,14 @@ function decodeNoteEntry({ path, title, yamlFrontmatterLf }: CatalogEntryWire): 
   };
 }
 
-function directorySpelling(defaultName: string) {
-  return v.pipe(
-    v.string(),
-    v.check((name) => name.toLowerCase() === defaultName.toLowerCase()),
-  );
-}
-
-const createDirectories = v.strictObject({
-  general: directorySpelling(defaultCreateDirectories.general),
-  session: directorySpelling(defaultCreateDirectories.session),
-  npc: directorySpelling(defaultCreateDirectories.npc),
-  room: directorySpelling(defaultCreateDirectories.room),
-  location: directorySpelling(defaultCreateDirectories.location),
-  item: directorySpelling(defaultCreateDirectories.item),
-  faction: directorySpelling(defaultCreateDirectories.faction),
-});
+const createDirectories = v.pipe(
+  v.strictObject(v.entriesFromList(noteType.options, v.string())),
+  v.check((directories) =>
+    noteType.options.every(
+      (type) => directories[type].toLowerCase() === defaultCreateDirectories[type].toLowerCase(),
+    ),
+  ),
+);
 
 const catalog = v.nullable(
   v.strictObject({

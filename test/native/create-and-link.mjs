@@ -62,13 +62,17 @@ async function withCreationFixture(run) {
   }
 }
 
-async function startCreate(client, title, { line = "Record.", type = "General note" } = {}) {
-  await selectLines(line, line.length, { client });
+async function submitCreateAtCaret(client, title, type = "General note") {
   await client.keys([" ", "@"]);
   await paste({ "text/plain": title }, client);
   const steps = ["General note", "Session", "NPC", "Room"].indexOf(type);
   await client.$('[role="option"][aria-selected="true"]').waitForDisplayed();
   await client.keys([...Array(steps).fill(Key.ArrowDown), Key.Enter]);
+}
+
+async function startCreate(client, title, type) {
+  await selectLines("Record.", 7, { client });
+  await submitCreateAtCaret(client, title, type);
 }
 
 export function registerCreateAndLinkSuite() {
@@ -121,9 +125,9 @@ export function registerCreateAndLinkSuite() {
         const client = await openFixture();
         const npc = "Écho 船";
         const room = "Dépôt 冷蔵";
-        await startCreate(client, npc, { type: "NPC" });
+        await startCreate(client, npc, "NPC");
         await client.$(".cm-line=Record. Écho 船").waitForDisplayed();
-        await startCreate(client, room, { type: "Room", line: `Record. ${npc}` });
+        await submitCreateAtCaret(client, room, "Room");
         await client.$(".cm-line=Record. Écho 船 Dépôt 冷蔵").waitForDisplayed();
 
         const npcPath = `npcs/${npc}.md`;

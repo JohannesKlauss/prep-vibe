@@ -1,6 +1,7 @@
 import { isolateHistory } from "@codemirror/commands";
 import {
   ChangeSet,
+  EditorSelection,
   Transaction,
   type ChangeSpec,
   type Compartment,
@@ -243,30 +244,24 @@ export function editorTransactions(
 
   function startCreation(view: EditorView, query: ActiveQuery, type: NoteType) {
     if (creation || composition) {
-      return false;
+      return;
     }
 
     if (!callbacks.canEdit()) {
-      return false;
+      return;
     }
 
     const start = view.state;
     const { campaign, path } = start.facet(noteContext) ?? initialContext;
 
-    if (!start.selection.main.empty || start.selection.main.head !== query.toUtf16) {
-      return false;
+    if (!start.selection.main.eq(EditorSelection.cursor(query.toUtf16))) {
+      return;
     }
 
-    const plan = planTypedNote(
-      { path, markdownLf: start.sliceDoc() },
-      query,
-      type,
-      campaign,
-      campaign.createDirectories,
-    );
+    const plan = planTypedNote({ path, markdownLf: start.sliceDoc() }, query, type, campaign);
 
     if (Result.isFailure(plan)) {
-      return false;
+      return;
     }
 
     if (!rendersCreatedLink(start, plan.value.linkEdit)) {
@@ -274,7 +269,7 @@ export function editorTransactions(
         effects: pickerMessage.of("Choose a place in the note’s prose for this link."),
       });
 
-      return true;
+      return;
     }
 
     const pending: Creation = { start, later: [] };
@@ -286,8 +281,6 @@ export function editorTransactions(
         finishCreation(view);
       }
     });
-
-    return true;
   }
 
   function trackTransaction(tr: Transaction) {

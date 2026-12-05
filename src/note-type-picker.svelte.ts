@@ -19,7 +19,12 @@ import { Result } from "@praha/byethrow";
 import { mount, unmount } from "svelte";
 import NoteTypeOptions from "./NoteTypeOptions.svelte";
 import { noteContext } from "./editor-pfm-state";
-import { describeGeneralNote, proposeGeneralNote, type ActiveQuery } from "./general-note";
+import {
+  invalidTitlePrompt,
+  targetForTitle,
+  titleFromQuery,
+  type ActiveQuery,
+} from "./general-note";
 import { noteType, noteTypeLabel, type NoteType } from "./note-properties";
 import { starterSummary, type TypeOption, type TypePickerPresentation } from "./typed-note";
 
@@ -81,10 +86,6 @@ function previousMarker(tr: Transaction, picker: Picker, line: Line) {
 }
 
 function findNewMarker(tr: Transaction, line: Line, previousStart?: number) {
-  if (!tr.docChanged) {
-    return previousStart;
-  }
-
   let start = previousStart;
 
   tr.changes.iterChangedRanges((_from, _to, fromAfter, toAfter) => {
@@ -105,11 +106,10 @@ function findNewMarker(tr: Transaction, line: Line, previousStart?: number) {
 }
 
 function canUpdateQuery(tr: Transaction) {
-  if (!tr.newSelection.main.empty || tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
-    return false;
-  }
+  const history = tr.isUserEvent("undo") || tr.isUserEvent("redo");
+  const selectionFits = tr.docChanged || tr.newSelection.eq(tr.startState.selection);
 
-  return tr.docChanged || tr.newSelection.eq(tr.startState.selection);
+  return tr.newSelection.main.empty && !history && selectionFits;
 }
 
 const defaultChoice = { selected: "general", dismissed: false } as const;
@@ -171,19 +171,18 @@ function proposedPresentation(
 
   const { campaign } = context;
   const { title } = active.query;
-  const directory = campaign.createDirectories.general;
-  const proposal = proposeGeneralNote(title, [], directory);
+  const proposedTitle = titleFromQuery(title);
 
-  if (Result.isFailure(proposal)) {
-    return { kind: "message", label: describeGeneralNote(title, proposal, directory).label };
+  if (Result.isFailure(proposedTitle)) {
+    return { kind: "message", label: invalidTitlePrompt(title) };
   }
 
-  const name = proposal.value.title;
+  const name = proposedTitle.value;
   const paths = new Set(campaign.notes.map((note) => note.path.normalize()));
   paths.add(context.path.normalize());
 
   const options = noteType.options.map((type): TypeOption => {
-    const target = `${campaign.createDirectories[type]}/${name}.md`;
+    const target = targetForTitle(name, campaign.createDirectories[type]);
     const available = !paths.has(target.normalize());
 
     return {
@@ -197,10 +196,7 @@ function proposedPresentation(
   return { kind: "choices", title: name, selected: active.selected, options };
 }
 
-export function noteTypePicker(
-  id: string,
-  submit: (query: ActiveQuery, type: NoteType) => boolean,
-) {
+export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: NoteType) => void) {
   const listId = `${id}-note-picker`;
 
   const field = StateField.define<PickerState>({
@@ -279,6 +275,11 @@ export function noteTypePicker(
         listId,
         get presentation() {
           return current;
+        },
+        onSelect: (type: NoteType) => {
+          if (activePicker(view.state)?.selected !== type) {
+            view.dispatch({ effects: selectType.of(type) });
+          }
         },
         onChoose: (type: NoteType) => {
           choose(view, type);

@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import GeneralNoteOptions from "./GeneralNoteOptions.svelte";
   import type { Campaign, NewNoteRequest } from "./campaign-workspace";
-  import { describeGeneralNote, proposeGeneralNote } from "./general-note";
+  import { describeGeneralNote, proposeNotePath } from "./general-note";
 
   type Props = {
     campaign: Campaign;
@@ -20,7 +20,7 @@
   let writeError = $state("");
   let lastRequest: NewNoteRequest | undefined;
   const directory = $derived(campaign.createDirectories.general);
-  const proposal = $derived(proposeGeneralNote(title, campaign.notes, directory));
+  const proposal = $derived(proposeNotePath(title, campaign.notes, directory));
   const presentation = $derived(describeGeneralNote(title, proposal, directory));
   const validation = $derived(title.trim() && !presentation.canCreate ? presentation.label : "");
   const error = $derived(validation || writeError);

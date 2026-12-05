@@ -321,7 +321,7 @@ fn load_campaign(
     let root = Dir::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|_| WorkspaceError::folder_unavailable())?;
     let handle = WorkspaceHandle::new();
-    let active = ActiveWorkspace {
+    let mut active = ActiveWorkspace {
         handle: handle.clone(),
         create_directories: create::create_directories(&root),
         root,
@@ -331,6 +331,7 @@ fn load_campaign(
         last_resolution: None,
     };
     create::resume_on_open(store, &active)?;
+    active.create_directories = create::create_directories(&active.root);
 
     let mut notes = Vec::new();
     scan_notes(&active.root, Path::new("."), &mut notes)
