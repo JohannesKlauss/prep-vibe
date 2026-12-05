@@ -113,6 +113,7 @@ const workspaceWithLongRail = glassStationWorkspace();
 const placeholderNotes = Array.from({ length: 60 }, (_, index) => ({
   path: v.parse(notePath, `Notes/Update test note ${index}.md`),
   title: `Update test note ${index}`,
+  properties: { type: "general" as const },
 }));
 
 export const UpdateAtBottomOfCompactRail: Story = {

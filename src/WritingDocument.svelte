@@ -4,6 +4,7 @@
   import WritingUpdateControls from "./WritingUpdateControls.svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
+  import { notePropertiesFromSnapshot, noteTypeLabel } from "./note-properties";
   import type { WritingScreenModel } from "./writing-screen.svelte";
 
   let { screen }: { screen: WritingScreenModel } = $props();
@@ -126,6 +127,8 @@
       {@const reading = opened.view.reading}
       {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}
       {@const context = { campaign, path: opened.snapshot.path, title }}
+      {@const typeLabel = noteTypeLabel(notePropertiesFromSnapshot(opened.snapshot).type)}
+      {@const description = tab && typeLabel ? `${id}-note-type-${tab.id}` : undefined}
       <div
         class="editor-session"
         class:parked={!active}
@@ -133,6 +136,7 @@
         id={tab ? `${id}-panel-${tab.id}` : undefined}
         role={tab ? "tabpanel" : undefined}
         aria-labelledby={tab ? `${id}-tab-${tab.id}` : undefined}
+        aria-describedby={description}
       >
         <div class="note-actions">
           <button type="button" onclick={toggleReading}>{reading ? "Edit" : "Read"}</button>
@@ -147,7 +151,14 @@
             </ul>
           </details>
         {/if}
-        <div class="note-body">
+        <div
+          class="note-body"
+          data-note-type={typeLabel}
+          style:--note-type-label={typeLabel && JSON.stringify(typeLabel)}
+        >
+          {#if description}
+            <span id={description} hidden>Note type: {typeLabel}</span>
+          {/if}
           <div class="note-content" inert={!!reading}>
             <NoteEditor
               bind:this={
@@ -197,6 +208,7 @@
                 workspace={screen.workspace()}
                 {context}
                 document={reading}
+                typed={typeLabel !== undefined}
                 canToggleTasks={canEditNote(opened)}
                 toggleTask={(from) => updateReadingTask(opened, from)}
               />

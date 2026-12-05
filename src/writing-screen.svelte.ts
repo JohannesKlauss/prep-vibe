@@ -478,7 +478,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
       campaign = {
         ...campaign,
-        notes: [...campaign.notes, { path: result.value.path, title: request.title }],
+        notes: [
+          ...campaign.notes,
+          { path: result.value.path, title: request.title, properties: { type: "general" } },
+        ],
       };
       goNavigation.clearReturn();
       noteError = "";
@@ -516,7 +519,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
     campaign = {
       ...campaign,
-      notes: [...campaign.notes, { path: result.value.path, title: plan.title }],
+      notes: [
+        ...campaign.notes,
+        { path: result.value.path, title: plan.title, properties: { type: "general" } },
+      ],
     };
     blockedMessage = "";
     opened.view.recoveryWarning = "";

@@ -8,6 +8,7 @@ import {
   type ConflictChoiceError,
   type NotePath,
   type RecoveryError,
+  type TypedNoteEntry,
   campaignKey,
   conflict,
   conflictChoice,
@@ -22,12 +23,41 @@ import {
   revision,
   workspaceHandle,
 } from "./campaign-workspace";
+import { parseNoteProperties } from "./note-properties";
+
+const normalizedMarkdown = v.pipe(
+  v.string(),
+  v.check((markdown) => !markdown.includes("\r") && !/[\uD800-\uDFFF]/u.test(markdown)),
+);
+
+const catalogEntryWire = v.strictObject({
+  path: notePath,
+  title: v.pipe(v.string(), v.nonEmpty()),
+  yamlFrontmatterLf: v.optional(normalizedMarkdown),
+});
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- This decoder validates raw IPC input.
+export function decodeNoteEntry(raw: unknown): Result.Result<TypedNoteEntry, WorkspaceError> {
+  const parsed = v.safeParse(catalogEntryWire, raw);
+
+  if (!parsed.success) {
+    return Result.fail(invalidReply);
+  }
+
+  const { path, title, yamlFrontmatterLf } = parsed.output;
+
+  return Result.succeed({
+    path,
+    title,
+    properties: parseNoteProperties(Option.some(yamlFrontmatterLf)),
+  });
+}
 
 const catalog = v.nullable(
   v.strictObject({
     workspace: workspaceHandle,
     key: campaignKey,
-    notes: v.array(v.strictObject({ path: notePath, title: v.pipe(v.string(), v.nonEmpty()) })),
+    notes: v.array(v.unknown()),
     generalNotesDirectory: v.optional(generalNotesDirectory),
   }),
 );
@@ -39,11 +69,6 @@ const conflictRequest = v.strictObject({
   conflictId,
   choice: conflictChoice,
 });
-
-const normalizedMarkdown = v.pipe(
-  v.string(),
-  v.check((markdown) => !markdown.includes("\r") && !/[\uD800-\uDFFF]/u.test(markdown)),
-);
 
 const utf16Offset = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffffffff));
 
@@ -232,7 +257,15 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
       return result;
     }
 
-    return Result.succeed(result.value === null ? Option.none() : Option.some(result.value));
+    if (result.value === null) {
+      return Result.succeed(Option.none());
+    }
+
+    const notes = Result.sequence(result.value.notes, decodeNoteEntry);
+
+    return Result.isSuccess(notes)
+      ? Result.succeed(Option.some({ ...result.value, notes: notes.value }))
+      : notes;
   }
 
   return {

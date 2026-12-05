@@ -42,20 +42,26 @@ fn a_new_store_restores_a_campaign_from_markdown_and_reports_lost_access() {
 
     let store = WorkspaceStore::new(store_path);
     let restored = restore_campaign(&store).unwrap().unwrap();
+    let wire = serde_json::to_value(&restored).unwrap();
+    assert_eq!(wire["notes"][1]["yamlFrontmatterLf"], "type: session\n");
+    assert!(wire["notes"][0].get("yamlFrontmatterLf").is_none());
     assert_eq!(
         restored.notes,
         [
             NoteEntry {
                 path: NotePath("Fallback.MD".into()),
-                title: "Fallback".into()
+                title: "Fallback".into(),
+                yaml_frontmatter_lf: None,
             },
             NoteEntry {
                 path: NotePath("Sessions/session.md".into()),
                 title: "Signal at Glass Station".into(),
+                yaml_frontmatter_lf: Some("type: session\n".into()),
             },
             NoteEntry {
                 path: NotePath("Setext.md".into()),
                 title: "First <span>Second</span>".into(),
+                yaml_frontmatter_lf: None,
             },
         ],
     );

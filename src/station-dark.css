@@ -61,6 +61,35 @@ body {
   display: none !important;
 }
 
+.note-body[data-note-type] {
+  --note-margin-extra: max(0px, calc(62px - var(--editor-gutter)));
+}
+
+.note-body[data-note-type] :is(.cm-editor .cm-content, .note-reader) {
+  max-width: calc(620px + 2 * var(--editor-gutter) + var(--note-margin-extra));
+  padding-inline-start: calc(var(--editor-gutter) + var(--note-margin-extra));
+}
+
+/* A zero-width inline box shares the first line's baseline even when the title wraps. */
+.note-body[data-note-type]
+  :is(
+    .cm-content > .note-document-title,
+    .note-reader > :first-child:is(.note-document-title, [data-note-heading])
+  )::before {
+  content: var(--note-type-label) / "";
+  display: inline-block;
+  inline-size: 0;
+  vertical-align: baseline;
+  direction: rtl;
+  text-align: start;
+  white-space: nowrap;
+  transform: translateX(-12px);
+  color: color-mix(in srgb, var(--secondary) 90%, var(--canvas));
+  font: 11px/14px var(--chrome-family);
+  letter-spacing: normal;
+  pointer-events: none;
+}
+
 .general-note-panel,
 .cm-editor .cm-tooltip.general-note-panel {
   background: var(--elevated);

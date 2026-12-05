@@ -89,9 +89,12 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NoteEntry {
     path: NotePath,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    yaml_frontmatter_lf: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -366,17 +369,31 @@ fn catalog_entry(root: &Dir, relative: &Path, name: &str) -> Option<NoteEntry> {
     if !path.is_valid() {
         return None;
     }
-    let title = read_markdown(root, &path)
+    let source = read_markdown(root, &path)
         .ok()
-        .and_then(|bytes| std::str::from_utf8(&bytes).ok().and_then(leading_heading))
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .map(|source| {
+            source
+                .strip_prefix('\u{feff}')
+                .unwrap_or(&source)
+                .replace("\r\n", "\n")
+                .replace('\r', "\n")
+        });
+    let title = source
+        .as_deref()
+        .and_then(leading_heading)
         .unwrap_or_else(|| name[..name.len() - 3].to_owned());
-    Some(NoteEntry { path, title })
+    let yaml_frontmatter_lf = source.as_deref().and_then(read_catalog_properties);
+    Some(NoteEntry {
+        path,
+        title,
+        yaml_frontmatter_lf,
+    })
 }
 
 fn leading_heading(source: &str) -> Option<String> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let source = source.replace("\r\n", "\n").replace('\r', "\n");
-    let mut parser = Parser::new(strip_frontmatter(&source));
+    let body = split_frontmatter(source).map_or(source, |(_, _, body)| body);
+    let mut parser = Parser::new(body);
     while let Some(event) = parser.next() {
         match event {
             Event::Start(Tag::HtmlBlock) => {
@@ -418,21 +435,29 @@ fn heading_text(parser: Parser<'_>) -> Option<String> {
     (!title.is_empty()).then(|| title.to_owned())
 }
 
+fn read_catalog_properties(markdown: &str) -> Option<String> {
+    let (yaml, header, _) = split_frontmatter(markdown)?;
+    yaml.then(|| header.to_owned())
+}
+
 // Match the editor's leading frontmatter rules, including blank lines after the opener.
-fn strip_frontmatter(source: &str) -> &str {
-    let Some((opening, content)) = frontmatter_opening(source) else {
-        return source;
-    };
+fn split_frontmatter(source: &str) -> Option<(bool, &str, &str)> {
+    let (opening, content) = frontmatter_opening(source)?;
     let yaml = match opening {
         "---" => true,
         "+++" => false,
-        _ => return source,
+        _ => return None,
     };
 
-    frontmatter_body(content, opening, yaml).unwrap_or(source)
+    let (header, body) = frontmatter_parts(content, opening, yaml)?;
+    Some((yaml, header, body))
 }
 
-fn frontmatter_body<'a>(content: &'a str, opening: &str, yaml: bool) -> Option<&'a str> {
+fn frontmatter_parts<'a>(
+    content: &'a str,
+    opening: &str,
+    yaml: bool,
+) -> Option<(&'a str, &'a str)> {
     let mut offset = 0;
     for line in content.split_inclusive('\n') {
         let marker = line.trim_end_matches([' ', '\n']);
@@ -444,7 +469,7 @@ fn frontmatter_body<'a>(content: &'a str, opening: &str, yaml: bool) -> Option<&
                 .find(|line| !line.is_empty() && !line.starts_with('#'));
             return first_property
                 .filter(|property| starts_with_metadata_property(property, yaml))
-                .map(|_| &content[offset + line.len()..]);
+                .map(|_| (&content[..offset], &content[offset + line.len()..]));
         }
         offset += line.len();
     }

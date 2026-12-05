@@ -30,6 +30,7 @@ import {
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
+import { registerNoteTypeSuite } from "./note-types.mjs";
 import {
   clickTextEdge,
   expectBytes,
@@ -1047,3 +1048,5 @@ describe("save recovery and external edits in bundled WKWebView", () => {
 registerCreateAndLinkSuite();
 
 registerNoteTabsSuite();
+
+registerNoteTypeSuite();

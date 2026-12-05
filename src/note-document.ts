@@ -17,11 +17,11 @@ function hasFrontmatterProperties(line: string, yaml: boolean) {
   return line.indexOf("=") > 0 || (line.startsWith("[") && line.endsWith("]"));
 }
 
-export function frontmatterEnd(source: string): number {
+function frontmatter(source: string) {
   const opening = /^(?:[ \t]*\n)*(---|\+\+\+)[ \t]*\n/.exec(source);
 
   if (!opening) {
-    return 0;
+    return undefined;
   }
 
   const content = source.slice(opening[0].length);
@@ -29,19 +29,30 @@ export function frontmatterEnd(source: string): number {
   const closing = (yaml ? /^(?:---|\.\.\.) *$/m : /^\+\+\+ *$/m).exec(content);
 
   if (!closing) {
-    return 0;
+    return undefined;
   }
 
   // Keep this recognition rule in sync with leading_heading in the Rust catalog.
-  const first = content
-    .slice(0, closing.index)
+  const header = content.slice(0, closing.index);
+
+  const first = header
     .split("\n")
     .map((line) => line.trim())
     .find((line) => line !== "" && !line.startsWith("#"));
 
   return first && hasFrontmatterProperties(first, yaml)
-    ? opening[0].length + closing.index + closing[0].length
-    : 0;
+    ? { yaml, header, end: opening[0].length + closing.index + closing[0].length }
+    : undefined;
+}
+
+export function frontmatterEnd(source: string): number {
+  return frontmatter(source)?.end ?? 0;
+}
+
+export function yamlFrontmatter(source: string): string | undefined {
+  const metadata = frontmatter(source);
+
+  return metadata?.yaml ? metadata.header : undefined;
 }
 
 function noteBody(source: string): string {

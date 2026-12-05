@@ -83,6 +83,7 @@ const tabCampaign = {
   notes: Array.from({ length: 9 }, (_, index) => ({
     path: v.parse(notePath, `Tab ${index + 1}.md`),
     title: `Tab ${index + 1}`,
+    properties: { type: "general" as const },
   })),
 };
 

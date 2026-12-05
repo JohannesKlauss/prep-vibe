@@ -44,7 +44,7 @@ class NoteTitle extends WidgetType {
 
   toDOM(view: EditorView) {
     const heading = view.dom.ownerDocument.createElement("h1");
-    heading.className = "note-heading note-title";
+    heading.className = "note-heading note-title note-document-title";
     heading.textContent = this.title;
 
     return heading;
@@ -210,24 +210,6 @@ function titleSelectionMode(
   return touchesSelection(selection, opening) ? "source" : "outside";
 }
 
-function hasLeadingHeading(state: EditorState, projection: PfmProjection) {
-  const firstHeading = projection.blocks.find((block) => block.kind === "heading");
-
-  if (!firstHeading) {
-    return false;
-  }
-
-  const titleStart = firstHeading.range.fromUtf16;
-
-  const beforeTitle = projection.protected.reduce(
-    (offset, { fromUtf16, toUtf16 }) =>
-      fromUtf16 < titleStart && !state.sliceDoc(offset, fromUtf16).trim() ? toUtf16 : offset,
-    0,
-  );
-
-  return !state.sliceDoc(beforeTitle, titleStart).trim();
-}
-
 function listDecorations(block: ListItem, toggleTask?: ToggleTask) {
   const { fromUtf16 } = block.marker;
   const { task } = block;
@@ -273,18 +255,14 @@ function structuredLists(projection: PfmProjection) {
   return fieldLists;
 }
 
-function blockDecorations(
-  state: EditorState,
-  projection: PfmProjection,
-  fallbackTitle?: string,
-  toggleTask?: ToggleTask,
-) {
+function blockDecorations(state: EditorState, fallbackTitle?: string, toggleTask?: ToggleTask) {
   const decorations: Range<Decoration>[] = [];
+  const { projection, protection, titleHeading } = readPfmDocument(state);
 
-  if (fallbackTitle && !hasLeadingHeading(state, projection)) {
+  if (fallbackTitle && !titleHeading) {
     decorations.push(
       Decoration.widget({ widget: new NoteTitle(fallbackTitle), block: true, side: -1 }).range(
-        readPfmDocument(state).protection.visibleStart,
+        protection.visibleStart,
       ),
     );
   }
@@ -302,9 +280,10 @@ function blockDecorations(
 
     const level = String(block.level);
     const line = state.doc.lineAt(block.range.fromUtf16);
+    const titleClass = block === titleHeading ? " note-document-title" : "";
     decorations.push(
       Decoration.line({
-        class: `note-heading note-h${level}`,
+        class: `note-heading note-h${level}${titleClass}`,
         attributes: { role: "heading", "aria-level": level },
       }).range(line.from),
     );
@@ -593,7 +572,7 @@ function formattedDecorations(
   const noteTitle = state.facet(noteContext)?.title ?? fallbackTitle;
 
   const decorations = [
-    ...blockDecorations(state, projection, fallbackTitle, actions?.toggleTask),
+    ...blockDecorations(state, fallbackTitle, actions?.toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
   ];
