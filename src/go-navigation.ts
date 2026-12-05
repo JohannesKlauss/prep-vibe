@@ -140,7 +140,7 @@ function failedCommand(command: GoCommand): Outcome {
 
 export class GoNavigation<Session extends object> {
   private origin?: ReturnSession<Session>;
-  private restoring?: Session;
+  private transitionSession?: Session;
   private following?: ReturnSession<Session>;
   private returning?: ReturnAttempt;
   private retainedText = "";
@@ -155,8 +155,8 @@ export class GoNavigation<Session extends object> {
       parkedSessions.push(this.origin.session);
     }
 
-    if (this.restoring) {
-      parkedSessions.push(this.restoring);
+    if (this.transitionSession) {
+      parkedSessions.push(this.transitionSession);
     }
 
     return {
@@ -308,6 +308,8 @@ export class GoNavigation<Session extends object> {
     }
 
     this.following = undefined;
+    this.transitionSession =
+      destination.value.kind === "live" ? destination.value.session : undefined;
     this.origin = origin;
     this.publish();
     await this.host.showLinkedNote(destination.value);
@@ -321,7 +323,7 @@ export class GoNavigation<Session extends object> {
     editor: GoEditor,
     point: ReturnPoint,
   ) {
-    this.restoring = current.session;
+    this.transitionSession = current.session;
     this.publish();
     let focused = false;
 
@@ -338,7 +340,7 @@ export class GoNavigation<Session extends object> {
         current.editor.focus();
       }
 
-      this.restoring = undefined;
+      this.transitionSession = undefined;
       this.publish();
     }
   }
@@ -425,6 +427,7 @@ export class GoNavigation<Session extends object> {
       this.host.report({ kind: "outcome", outcome: failedCommand(command) });
     } finally {
       this.following = undefined;
+      this.transitionSession = undefined;
       this.running = false;
       this.publish();
     }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { NoteEntry } from "./campaign-workspace";
-  import type { NoteTab, TabId } from "./note-tabs";
+  import type { NoteTab, TabId } from "./note-tabs.svelte";
 
   type Props = {
     prefix: string;

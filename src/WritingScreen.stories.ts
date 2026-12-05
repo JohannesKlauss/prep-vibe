@@ -1398,3 +1398,49 @@ export const ConfirmDiscardForEachBlockedTab: Story = {
     );
   },
 };
+
+export const FollowBackToParkedEditor: Story = {
+  args: { workspace: evictionWorkspace().workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Tab 8" }));
+    const original = await canvas.findByRole("textbox", { name: "Campaign note" });
+    original.focus();
+    await userEvent.keyboard("Draft ");
+    const mod = primaryModifier();
+
+    for (const index of [9, 8]) {
+      const link = await canvas.findByRole("link", { name: `Open Tab ${index}` });
+      selectNodeText(link.firstChild, 2, 2);
+      await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+      await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
+      await expect(
+        await canvas.findByRole("tab", { name: `Tab ${index}`, selected: true }),
+      ).toBeVisible();
+    }
+
+    await expect(original).toBeVisible();
+    await expect(original).toHaveFocus();
+    await expect(original).toHaveTextContent("Draft Tab 8");
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await expect(original).not.toHaveTextContent("Draft Tab 8");
+    await userEvent.keyboard(`{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`);
+    await expect(await canvas.findByRole("tab", { name: "Tab 9", selected: true })).toBeVisible();
+    await expect(await canvas.findByRole("heading", { name: "Tab 9" })).toBeVisible();
+  },
+};
+
+export const CloseTabWhileChoosingFormat: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    await canvas.findByRole("tab", { name: "Signal Under Glass" });
+    await userEvent.click(canvas.getByRole("button", { name: "Portability Exercise" }));
+    await expect(await canvas.findByRole("heading", { name: "Choose note format" })).toBeVisible();
+    await userEvent.keyboard("{Meta>}w{/Meta}");
+
+    await expect(await canvas.findByText("Choose a note to edit.")).toBeVisible();
+    await expect(canvas.queryByRole("tablist", { name: "Open notes" })).toBeNull();
+  },
+};

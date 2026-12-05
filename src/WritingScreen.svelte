@@ -16,17 +16,13 @@
   import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
   import NoteTabs from "./NoteTabs.svelte";
   import {
-    activeNoteTab,
-    emptyTabs,
-    maxNoteTabs,
-    nextTabId,
-    planOpenTab,
-    removeNoteTab,
-    replaceActiveTab,
+    TabSessions,
     type NoteTab,
+    type OpenMode,
     type TabId,
-    type TabState,
-  } from "./note-tabs";
+    type TabTransition,
+  } from "./note-tabs.svelte";
+  import { readTabLayout, writeTabLayout } from "./tab-layout";
   import NotesRail from "./NotesRail.svelte";
   import UpdateControls, { type UpdateFeedback, type UpdateStage } from "./UpdateControls.svelte";
   import type { AppUpdate, UpdateOffer } from "./tauri-update";
@@ -47,14 +43,16 @@
 
   type Subscribe = (openFolder: () => void) => Promise<() => void>;
 
-  type OpenMode = "append" | "replace";
-
-  type NoteOpening = {
-    snapshot: Snapshot;
+  type NoteIntent = {
     mode: OpenMode;
+    preserveGoReturn?: boolean;
+    preferredFormat?: NoteFormat;
+  };
+
+  type NoteOpening = NoteIntent & {
+    snapshot: Snapshot;
     warning?: string;
     preserveRailFocus?: boolean;
-    preserveGoReturn?: boolean;
   };
 
   type SessionPresentation = {
@@ -65,6 +63,7 @@
 
   type EditingSession = {
     snapshot: Snapshot;
+    format: NoteFormat;
     draft: NoteDraft;
     importNotices: readonly string[];
     view: SessionPresentation;
@@ -105,11 +104,11 @@
   let compact = $state(viewport.matches);
   let railOpen = $state(!viewport.matches);
   let campaign = $state<Campaign>();
-  let tabs = $state.raw<TabState>(emptyTabs);
+  const tabSessions = new TabSessions<EditingSession>();
+  const tabs = $derived(tabSessions.tabs);
+  const activeTab = $derived(tabSessions.active);
+  const session = $derived(tabSessions.current);
   let commandHeld = $state(false);
-  const activeTab = $derived(activeNoteTab(tabs));
-  const sessions = new SvelteMap<NotePath, EditingSession>();
-  const session = $derived(activeTab && sessions.get(activeTab.path));
   const snapshot = $derived(session?.snapshot);
   const draft = $derived(session?.draft);
   let goState = $state.raw<EditorGoState>();
@@ -118,7 +117,7 @@
 
   const readingDocument = $derived(session?.view.reading);
   let formatChoice = $state.raw<NoteOpening>();
-  let recoveredMode: OpenMode | undefined;
+  let recoveredIntent: NoteIntent | undefined;
   let settlingSession = $state.raw<EditingSession>();
   const settlingTab = $derived(!!settlingSession);
   let tabFailure = $state.raw<{ path: NotePath; retry: () => void }>();
@@ -166,6 +165,16 @@
   let updateFeedback = $state<UpdateFeedback>();
   let updateOpen = $state(false);
   let checkFeedback = $state<UpdateFeedback>();
+  let updateBlockedPath = $state<NotePath>();
+
+  const blockedUpdate = $derived.by(() => {
+    const blocked = updateBlockedPath && tabSessions.find(updateBlockedPath);
+
+    if (blocked !== session && blocked?.view.status.kind === "failed") {
+      return blocked;
+    }
+  });
+
   let updateCheck: ReturnType<AppUpdate["check"]> | undefined;
 
   const goNavigation = new GoNavigation<EditingSession>({
@@ -190,10 +199,10 @@
     },
     findEditor: (parked) => editors.get(parked),
     flushBeforeLeaving,
-    findSession: (path) => sessions.get(path),
+    findSession: (path) => tabSessions.find(path),
     async showLinkedNote(destination) {
       if (destination.kind === "live") {
-        showNote(destination.session.snapshot.path, "replace");
+        showNote(tabSessions.planOpen(destination.session.snapshot.path, "replace"));
       } else {
         await finishOpen({
           snapshot: destination.snapshot,
@@ -209,7 +218,7 @@
     showSession(next) {
       flushSync(() => {
         next.view.reading = undefined;
-        showNote(next.snapshot.path, "replace");
+        showNote(tabSessions.planOpen(next.snapshot.path, "replace"));
       });
     },
     report(event) {
@@ -219,7 +228,7 @@
           break;
         case "changed":
           goView = event.view;
-          pruneSessions();
+          tabSessions.keepForGo(event.view.parkedSessions);
 
           if (!event.view.running) {
             goState = editor?.goState();
@@ -245,25 +254,13 @@
   const going = $derived(goView.running);
   const retainedReturnText = $derived(goView.retainedText);
 
-  const editorSessions = $derived.by(() => {
-    const visible = tabs.tabs.flatMap((tab) => {
-      const opened = sessions.get(tab.path);
+  const editorSessions = $derived(tabSessions.mountedSessions);
 
-      return opened ? [opened] : [];
-    });
-
-    return [...new Set([...visible, ...goView.parkedSessions])];
-  });
-
-  function pruneSessions() {
-    for (const [path, opened] of sessions) {
-      const hasTab = tabs.tabs.some((tab) => tab.path === path);
-
-      if (!hasTab && !goView.parkedSessions.includes(opened)) {
-        sessions.delete(path);
-      }
+  $effect(() => {
+    if (campaign?.key) {
+      writeTabLayout(campaign.key, tabSessions.layout);
     }
-  }
+  });
 
   const emptyCampaign = $derived(campaign?.notes.length === 0);
   const overlayVisible = $derived(!emptyCampaign && compact && railOpen);
@@ -290,11 +287,11 @@
   function setCampaign(opened: Campaign) {
     noteRequest += 1;
     campaign = opened;
-    tabs = emptyTabs;
-    sessions.clear();
+    tabSessions.reset(opened.key ? readTabLayout(opened.key) : undefined, opened.notes);
+    updateBlockedPath = undefined;
     goNavigation.clearReturn();
     tabFailure = undefined;
-    recoveredMode = undefined;
+    recoveredIntent = undefined;
     formatChoice = undefined;
     importError = "";
     createError = "";
@@ -313,6 +310,10 @@
     }
 
     opening = false;
+
+    if (activeTab) {
+      await focusActiveTab();
+    }
   }
 
   async function checkForUpdate(source: "launch" | "menu") {
@@ -451,7 +452,10 @@
     updateFeedback = undefined;
 
     try {
-      if (!(await flushOpenSessions()) || review) {
+      const blocked = await tabSessions.firstBlockedSession((opened) => opened.draft.flush());
+
+      if (blocked || review) {
+        updateBlockedPath = blocked?.snapshot.path;
         updateOpen = false;
 
         if (overlayVisible) {
@@ -544,24 +548,6 @@
     );
   }
 
-  async function flushOpenSessions() {
-    for (const opened of sessions.values()) {
-      if (!(await opened.draft.flush())) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  async function saveOpenSessions(retry = false, skip?: ReadonlySet<EditingSession>) {
-    for (const opened of sessions.values()) {
-      if (!skip?.has(opened) && !(await saveOrRecover(opened, retry))) {
-        return opened;
-      }
-    }
-  }
-
   function errorMessage(error: NavigationError) {
     switch (error.kind) {
       case "conflict":
@@ -637,7 +623,7 @@
       noteError = "";
       blockedMessage = "";
       railOpen = compact ? false : railOpen;
-      mountSnapshot(result.value, "pfm", "replace");
+      mountSnapshot(result.value, "pfm", tabSessions.planOpen(result.value.path, "replace"));
       newNoteOpen = false;
       newNoteTrigger = undefined;
       await tick();
@@ -696,7 +682,7 @@
   }
 
   function handleSaveStatus(path: NotePath, opened: EditingSession, status: DraftStatus) {
-    if (sessions.get(path) !== opened) {
+    if (tabSessions.find(path) !== opened) {
       return;
     }
 
@@ -745,9 +731,8 @@
     }
 
     const path = review.conflict.path;
-    const opened = sessions.get(path);
-    const mode = recoveredMode ?? "replace";
-    const preserveGoReturn = recoveredMode === undefined;
+    const opened = tabSessions.find(path);
+    const intent = recoveredIntent ?? { mode: "replace", preserveGoReturn: true };
     let resolved: Snapshot | undefined;
     let warning = "";
 
@@ -771,17 +756,19 @@
               };
             }
 
-            const tab = tabs.tabs.find((item) => item.path === path);
+            const tab = tabs.find((item) => item.path === path);
 
-            if (tab) {
-              tabs = removeNoteTab(tabs, tab.id);
+            const removal = tab && tabSessions.planClose(tab.id);
+
+            if (removal) {
+              tabSessions.commit(removal);
             }
 
             if (opened && goView.parkedSessions.includes(opened)) {
               goNavigation.clearReturn();
             }
 
-            sessions.delete(path);
+            tabSessions.forgetSession(path);
             break;
           }
 
@@ -798,7 +785,7 @@
               goNavigation.clearReturn();
             }
 
-            sessions.delete(path);
+            tabSessions.forgetSession(path);
             resolved = resolution.snapshot;
             break;
         }
@@ -806,26 +793,26 @@
     );
 
     if (accepted) {
-      recoveredMode = undefined;
+      recoveredIntent = undefined;
 
       if (resolved) {
-        await finishOpen({ snapshot: resolved, mode, warning, preserveGoReturn });
+        await finishOpen({ ...intent, snapshot: resolved, warning });
       } else {
-        await focusNote();
+        await focusActiveTab();
       }
     }
   }
 
   function cancelRecovered() {
     recovery.dismissRecovered();
-    recoveredMode = undefined;
+    recoveredIntent = undefined;
     void focusNote();
   }
 
   function keepEditing() {
     approvedDiscards.clear();
     closeBlocked = false;
-    const blockedTab = tabs.tabs.find((tab) => tab.path === exitBlockedSession?.snapshot.path);
+    const blockedTab = tabs.find((tab) => tab.path === exitBlockedSession?.snapshot.path);
 
     if (blockedTab) {
       activateNoteTab(blockedTab.id);
@@ -867,7 +854,7 @@
         approvedDiscards.add(exitBlockedSession);
       }
 
-      const blocked = await saveOpenSessions(false, approvedDiscards);
+      const blocked = await tabSessions.firstBlockedSession(saveOrRecover, approvedDiscards);
 
       if (blocked) {
         exitBlockedSession = blocked;
@@ -913,7 +900,7 @@
     changingCampaign = true;
     noteRequest += 1;
 
-    const blocked = await saveOpenSessions(retry);
+    const blocked = await tabSessions.firstBlockedSession((opened) => saveOrRecover(opened, retry));
 
     if (blocked) {
       tabFailure = { path: blocked.snapshot.path, retry: () => void openFolder(true) };
@@ -944,8 +931,7 @@
     } else if (Option.isSome(outcome.value)) {
       folderError = "";
       setCampaign(outcome.value.value);
-      await tick();
-      documentPane.focus();
+      await focusActiveTab();
 
       return;
     }
@@ -959,18 +945,27 @@
     }
   }
 
-  function showNote(path: NotePath, mode: OpenMode) {
-    tabs = mode === "append" ? planOpenTab(tabs, path, nextTabId()) : replaceActiveTab(tabs, path);
+  function showNote(transition: TabTransition, opened?: EditingSession) {
+    if (!tabSessions.commit(transition, opened)) {
+      return false;
+    }
+
     formatChoice = undefined;
     importError = "";
     noteError = "";
     blockedMessage = "";
     createError = "";
     tabFailure = undefined;
-    pruneSessions();
+
+    return true;
   }
 
-  function mountSnapshot(opened: Snapshot, format: NoteFormat, mode: OpenMode, warning = "") {
+  function mountSnapshot(
+    opened: Snapshot,
+    format: NoteFormat,
+    transition: TabTransition,
+    warning = "",
+  ) {
     if (!campaign) {
       return false;
     }
@@ -991,6 +986,7 @@
 
     const mounted: EditingSession = {
       snapshot: prepared.value.snapshot,
+      format,
       draft: new NoteDraft(
         workspace,
         campaign.workspace,
@@ -1003,10 +999,7 @@
       view,
     };
 
-    sessions.set(opened.path, mounted);
-    showNote(opened.path, mode);
-
-    return true;
+    return showNote(transition, mounted);
   }
 
   async function focusNote() {
@@ -1038,6 +1031,14 @@
     }
 
     showDeferredConflict();
+  }
+
+  async function focusActiveTab() {
+    if (activeTab && !session && !formatChoice) {
+      await openNote(activeTab.path);
+    } else {
+      await focusNote();
+    }
   }
 
   async function toggleReading() {
@@ -1072,13 +1073,13 @@
   }
 
   function activateNoteTab(tab: TabId) {
-    const opened = tabs.tabs.find((item) => item.id === tab);
+    const opened = tabs.find((item) => item.id === tab);
 
     if (!opened || !canNavigate() || !canLeave(session)) {
       return;
     }
 
-    if (!sessions.has(opened.path)) {
+    if (!tabSessions.find(opened.path)) {
       if (formatChoice?.snapshot.path === opened.path) {
         void focusNote();
       } else {
@@ -1095,12 +1096,12 @@
       railOpen = false;
     }
 
-    showNote(opened.path, "replace");
+    showNote(tabSessions.planOpen(opened.path, "replace"));
     void focusNote();
   }
 
   async function settleTab(tab: NoteTab, retry: () => void, retrySave: boolean) {
-    const opened = sessions.get(tab.path);
+    const opened = tabSessions.find(tab.path);
 
     if (!canLeave(opened)) {
       return false;
@@ -1126,20 +1127,21 @@
   }
 
   async function closeNoteTab(id: TabId, retry = false) {
-    const tab = tabs.tabs.find((item) => item.id === id);
+    const transition = tabSessions.planClose(id);
 
-    if (!tab || !canNavigate() || !canLeave(session)) {
+    if (!transition || !canNavigate() || !canLeave(session)) {
       return;
     }
 
     noteRequest += 1;
     tabFailure = undefined;
+    const wasActive = activeTab?.id === id;
 
-    if (await settleTab(tab, () => void closeNoteTab(id, true), retry)) {
-      const wasActive = activeTab?.id === id;
-      tabs = removeNoteTab(tabs, id);
-      pruneSessions();
+    if (!(await settleTab(transition.retiring, () => void closeNoteTab(id, true), retry))) {
+      return;
+    }
 
+    if (tabSessions.commit(transition)) {
       if (wasActive) {
         formatChoice = undefined;
 
@@ -1148,24 +1150,20 @@
         }
       }
 
-      await focusNote();
+      await focusActiveTab();
     }
   }
 
   async function placeNote(
     path: NotePath,
     mode: OpenMode,
-    mount: () => boolean,
+    mount: (transition: TabTransition) => boolean,
     focus: boolean,
     retry = false,
   ) {
-    if (
-      mode === "append" &&
-      tabs.tabs.length === maxNoteTabs &&
-      !tabs.tabs.some((tab) => tab.path === path)
-    ) {
-      const [oldest] = tabs.tabs;
+    const transition = tabSessions.planOpen(path, mode);
 
+    if (mode === "append" && transition.retiring) {
       const retryOpen = () => {
         if (canNavigate()) {
           noteRequest += 1;
@@ -1173,14 +1171,14 @@
         }
       };
 
-      if (!(await settleTab(oldest, retryOpen, retry))) {
+      if (!(await settleTab(transition.retiring, retryOpen, retry))) {
         formatChoice = undefined;
 
         return;
       }
     }
 
-    if (!canLeave(session) || !mount()) {
+    if (!canLeave(session) || !mount(transition)) {
       return;
     }
 
@@ -1192,10 +1190,17 @@
   }
 
   async function finishOpen(pending: NoteOpening, format?: NoteFormat) {
-    const { snapshot: opened, mode, warning, preserveRailFocus, preserveGoReturn } = pending;
+    const {
+      snapshot: opened,
+      mode,
+      warning,
+      preserveRailFocus,
+      preserveGoReturn,
+      preferredFormat,
+    } = pending;
 
     const chosen =
-      format ?? (detectNoteFormat(opened.markdownLf) === "marked-pfm" ? "pfm" : undefined);
+      format ?? (detectNoteFormat(opened.markdownLf) === "marked-pfm" ? "pfm" : preferredFormat);
 
     if (!chosen) {
       formatChoice = pending;
@@ -1208,8 +1213,8 @@
     await placeNote(
       opened.path,
       mode,
-      () => {
-        if (!mountSnapshot(opened, chosen, mode, warning)) {
+      (transition) => {
+        if (!mountSnapshot(opened, chosen, transition, warning)) {
           return false;
         }
 
@@ -1234,11 +1239,15 @@
 
   function dismissFormat() {
     if (activeTab && !session && activeTab.path === formatChoice?.snapshot.path) {
-      tabs = removeNoteTab(tabs, activeTab.id);
+      const removal = tabSessions.planClose(activeTab.id);
+
+      if (removal) {
+        tabSessions.commit(removal);
+      }
     }
 
     formatChoice = undefined;
-    void focusNote();
+    void focusActiveTab();
   }
 
   async function openNote(path: NotePath, mode: OpenMode = "replace") {
@@ -1246,9 +1255,9 @@
       return;
     }
 
-    const tab = tabs.tabs.find((item) => item.path === path);
+    const tab = tabs.find((item) => item.path === path);
 
-    if (tab && sessions.has(path)) {
+    if (tab && tabSessions.find(path)) {
       if (mode === "replace" && tab.id === activeTab?.id && !overlayVisible && !formatChoice) {
         noteRequest += 1;
         noteError = "";
@@ -1266,7 +1275,7 @@
     const wasOverlay = overlayVisible;
 
     try {
-      const opened = sessions.get(path)
+      const opened = tabSessions.find(path)
         ? undefined
         : await selectNote(workspace, currentCampaign, path);
 
@@ -1275,6 +1284,16 @@
       }
 
       if (opened && Result.isFailure(opened)) {
+        if (tab && opened.error.kind === "note-unavailable") {
+          const removal = tabSessions.planClose(tab.id);
+
+          if (removal && tabSessions.commit(removal)) {
+            await focusActiveTab();
+          }
+
+          return;
+        }
+
         noteError = errorMessage(opened.error);
 
         if (wasOverlay) {
@@ -1285,7 +1304,7 @@
         return;
       }
 
-      if (mode === "replace") {
+      if (mode === "replace" && !tab) {
         const saved = await flushBeforeLeaving();
 
         if (!saved || request !== noteRequest || !canNavigate()) {
@@ -1304,24 +1323,28 @@
       noteError = "";
       blockedMessage = "";
 
+      const intent: NoteIntent = { mode, preserveGoReturn: !!tab, preferredFormat: tab?.format };
+
       if (opened?.value.kind === "needs-review") {
         formatChoice = undefined;
-        recoveredMode = mode;
+        recoveredIntent = intent;
         recovery.openRecovered(opened.value.conflict);
       } else if (opened) {
         await finishOpen({
+          ...intent,
           snapshot: opened.value.snapshot,
-          mode,
-          preserveRailFocus: mode === "replace" && !wasOverlay,
+          preserveRailFocus: mode === "replace" && !wasOverlay && !tab,
         });
       } else {
         await placeNote(
           path,
           mode,
-          () => {
-            showNote(path, mode);
+          (transition) => {
+            if (!showNote(transition)) {
+              return false;
+            }
 
-            if (mode === "replace") {
+            if (mode === "replace" && !tab) {
               goNavigation.clearReturn();
             }
 
@@ -1423,9 +1446,9 @@
   function handleWindowKey(event: KeyboardEvent) {
     commandHeld = event.metaKey;
 
-    if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && tabs.tabs.length) {
+    if (event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && tabs.length) {
       const shortcut = event.key.toLowerCase();
-      const indexedTab = /^[1-8]$/.test(shortcut) ? tabs.tabs[Number(shortcut) - 1] : undefined;
+      const indexedTab = /^[1-8]$/.test(shortcut) ? tabs[Number(shortcut) - 1] : undefined;
 
       if (shortcut === "w" || indexedTab) {
         event.preventDefault();
@@ -1433,8 +1456,6 @@
         if (!event.repeat && !event.isComposing) {
           if (indexedTab) {
             activateNoteTab(indexedTab.id);
-          } else if (formatChoice && canNavigate()) {
-            dismissFormat();
           } else if (activeTab) {
             void closeNoteTab(activeTab.id);
           }
@@ -1543,13 +1564,13 @@
 
 <div
   class="window"
-  class:with-toolbar={nativeTitleBar || (compact && campaign && !emptyCampaign) || tabs.tabs.length}
+  class:with-toolbar={nativeTitleBar || (compact && campaign && !emptyCampaign) || tabs.length}
   class:native-title-bar={nativeTitleBar}
   class:command-held={commandHeld}
   class:with-wide-rail={campaign && !emptyCampaign && !compact && railOpen}
 >
   <header data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
-    {#if campaign && !emptyCampaign && (compact || tabs.tabs.length > 0)}
+    {#if campaign && !emptyCampaign && (compact || tabs.length > 0)}
       <button
         class="rail-toggle"
         type="button"
@@ -1562,10 +1583,10 @@
         <span class="rail-icon" aria-hidden="true"></span>
       </button>
     {/if}
-    {#if campaign && tabs.tabs.length}
+    {#if campaign && tabs.length}
       <NoteTabs
         prefix={id}
-        tabs={tabs.tabs}
+        {tabs}
         active={activeTab?.id}
         notes={campaign.notes}
         {commandHeld}
@@ -1615,7 +1636,7 @@
         {@render updateControls(updateOffer, true)}
       </div>
     {/if}
-    {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText || tabFailure)}
+    {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText || tabFailure || blockedUpdate)}
       <div class="notices">
         {#if folderError}
           <div class="notice">
@@ -1639,6 +1660,14 @@
               disabled={settlingTab || opening || closing}
               onclick={failure.retry}>Retry</button
             >
+          </div>
+        {/if}
+        {#if blockedUpdate}
+          {@const path = blockedUpdate.snapshot.path}
+          {@const title = campaign.notes.find((note) => note.path === path)?.title ?? path}
+          <div class="notice">
+            <p role="alert">Couldn’t save “{title}” before restarting.</p>
+            <button type="button" onclick={() => void openNote(path)}>Open Note</button>
           </div>
         {/if}
         {#if retainedReturnText}
@@ -1721,9 +1750,19 @@
             </button>
           </section>
         {/if}
+        {#each tabs as tab (tab.id)}
+          {#if !tabSessions.find(tab.path)}
+            <div
+              id={`${id}-panel-${tab.id}`}
+              role="tabpanel"
+              aria-labelledby={`${id}-tab-${tab.id}`}
+              hidden
+            ></div>
+          {/if}
+        {/each}
         {#each editorSessions as opened (opened)}
           {@const active = opened === session && !formatChoice}
-          {@const tab = tabs.tabs.find((item) => item.path === opened.snapshot.path)}
+          {@const tab = tabs.find((item) => item.path === opened.snapshot.path)}
           {@const reading = opened.view.reading}
           {@const context = { campaign, path: opened.snapshot.path }}
           {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}

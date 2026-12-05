@@ -1,10 +1,10 @@
 import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { Option } from "byenull";
-import { expect, fn, waitFor } from "storybook/test";
+import { expect, fireEvent, fn, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
-import { notePath, type CampaignWorkspace } from "./campaign-workspace";
+import { notePath, type CampaignWorkspace, type DraftChanges } from "./campaign-workspace";
 import { updateOfferId, type AppUpdate } from "./tauri-update";
 import WritingScreen from "./WritingScreen.svelte";
 
@@ -218,5 +218,47 @@ export const UpdateAvailableInEmptyCampaign: Story = {
     await userEvent.keyboard("{Alt>}u{/Alt}");
     await userEvent.click(await canvas.findByRole("button", { name: "Download" }));
     await expect(await canvas.findByRole("button", { name: "Install and Restart" })).toBeVisible();
+  },
+};
+
+const backgroundSave = glassStationWorkspace();
+
+export const RevealBackgroundDraftBlockingRestart: Story = {
+  args: {
+    appUpdate: { check: available, download: succeed, install: fn(succeed) },
+    workspace: {
+      ...backgroundSave,
+      async saveDraft(draft: DraftChanges) {
+        if (draft.path === "Sessions/Signal Under Glass.md") {
+          return Result.fail({ kind: "write-failed", message: "Disk unavailable." });
+        }
+
+        return backgroundSave.saveDraft(draft);
+      },
+    },
+  },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+    const link = await canvas.findByRole("link", { name: "The Relay Gallery" });
+    await fireEvent.click(link, { metaKey: true });
+    await expect(
+      await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true }),
+    ).toBeVisible();
+
+    await userEvent.click(await canvas.findByRole("button", { name: iconName }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Install and Restart" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+      "Couldn’t save “Signal Under Glass” before restarting.",
+    );
+    await expect(args.appUpdate?.install).not.toHaveBeenCalled();
+    await userEvent.click(canvas.getByRole("button", { name: "Open Note" }));
+    await expect(
+      await canvas.findByRole("tab", { name: "Signal Under Glass", selected: true }),
+    ).toBeVisible();
+    await expect(await canvas.findByRole("button", { name: "Retry" })).toBeVisible();
   },
 };

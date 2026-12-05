@@ -140,4 +140,69 @@ export function registerNoteTabsSuite() {
       rmSync(fixture, { recursive: true, force: true });
     }
   });
+
+  it("restores tab order and selection after relaunch and drops deleted notes", async () => {
+    const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-tab-layout-"));
+    const root = join(fixture, "Glass Station");
+    const gallery = join(root, "Gallery.md");
+    const selected = '[role="tab"][aria-selected="true"] .tab-label';
+
+    mkdirSync(root);
+    writeFileSync(
+      join(root, "Draft.md"),
+      `${pfmHeader}# Draft\n\n[Gallery](Gallery.md) and [Archive](Archive.md)`,
+    );
+    writeFileSync(gallery, "# Gallery");
+    writeFileSync(join(root, "Archive.md"), pfmHeader + "# Archive");
+
+    let app;
+
+    try {
+      app = await launchFixture(fixture);
+      const { client } = app;
+      const open = client.$("button=Open Campaign Folder…");
+      await client.waitUntil(async () => (await open.getAttribute("aria-disabled")) === "false");
+      await open.click();
+      await client.$("button=Draft").click();
+      await commandClick(client, '.cm-content [data-note-path="Gallery.md"]');
+      await client.$("button=Open as PFM").click();
+      await client.waitUntil(async () => (await client.$(selected).getText()) === "Gallery");
+      await client.keys([Key.Command, "1"]);
+      await commandClick(client, '.cm-content [data-note-path="Archive.md"]');
+      await client.waitUntil(async () => (await client.$(selected).getText()) === "Archive");
+      await client.keys([Key.Command, "2"]);
+      await client.waitUntil(async () => (await client.$(selected).getText()) === "Gallery");
+      await client.closeWindow().catch(() => undefined);
+      expect(await app.exited).toEqual([0, null]);
+
+      app = await launchFixture(fixture);
+      const restored = app.client;
+      await restored.$(".editor-session:not([inert])").$(".cm-line=Gallery").waitForDisplayed();
+      expect(await restored.$$('[role="tab"] .tab-label').map((tab) => tab.getText())).toEqual([
+        "Draft",
+        "Gallery",
+        "Archive",
+      ]);
+      await expect(restored.$(selected)).toHaveText("Gallery");
+      await restored.closeWindow().catch(() => undefined);
+      expect(await app.exited).toEqual([0, null]);
+
+      unlinkSync(gallery);
+      app = await launchFixture(fixture);
+      const afterDeletion = app.client;
+      await afterDeletion
+        .$(".editor-session:not([inert])")
+        .$(".cm-line=Archive")
+        .waitForDisplayed();
+      expect(await afterDeletion.$$('[role="tab"] .tab-label').map((tab) => tab.getText())).toEqual(
+        ["Draft", "Archive"],
+      );
+      await expect(afterDeletion.$(selected)).toHaveText("Archive");
+      await expect(afterDeletion.$('[role="alert"]')).not.toExist();
+    } finally {
+      app?.child.kill();
+      await app?.exited;
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
 }
