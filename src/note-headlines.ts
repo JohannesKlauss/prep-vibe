@@ -2,6 +2,7 @@ import type { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { readPfmProjection } from "./editor-pfm-state";
 import { leadingTitle, markdownText, wikiLinkLabels } from "./note-document";
+import type { PfmProjection } from "./pfm";
 
 type Headline = {
   title: string;
@@ -12,6 +13,7 @@ type Headline = {
 
 const jumpInset = 24;
 const readerHeading = "[data-note-heading]";
+const readerBlock = ":is(.note-block, .note-rich)";
 
 function compactText(text: string) {
   return text.replace(/\s+/g, " ").trim();
@@ -21,9 +23,34 @@ function shortExcerpt(text: string) {
   return compactText(text).slice(0, 360);
 }
 
+function editorExcerpt(
+  visibleText: (from: number, to: number) => string,
+  directives: PfmProjection["directives"],
+  from: number,
+  to: number,
+) {
+  let start = from;
+  let text = "";
+
+  for (const { range, title } of directives) {
+    if (range.toUtf16 <= start) continue;
+
+    if (range.fromUtf16 >= to) break;
+
+    if (range.fromUtf16 >= start) {
+      text += visibleText(start, range.fromUtf16);
+      text += `\n\n${visibleText(title.fromUtf16, title.toUtf16)}\n\n`;
+    }
+
+    start = Math.min(range.toUtf16, to);
+  }
+
+  return shortExcerpt(markdownText(text + visibleText(start, to)));
+}
+
 function editorHeadlines(view: EditorView): Headline[] {
   const { state } = view;
-  const { blocks, protected: concealed } = readPfmProjection(state);
+  const { blocks, directives, protected: concealed } = readPfmProjection(state);
   const headings = blocks.filter((block) => block.kind === "heading");
 
   function visibleText(from: number, to: number) {
@@ -55,7 +82,7 @@ function editorHeadlines(view: EditorView): Headline[] {
 
     return {
       title: compactText(title) || "Untitled heading",
-      excerpt: () => shortExcerpt(markdownText(visibleText(end, next))),
+      excerpt: () => editorExcerpt(visibleText, directives, end, next),
       bounds: () => ({
         top: view.documentTop + view.lineBlockAt(from).top,
         bottom: view.documentTop + view.lineBlockAt(Math.max(from, content.toUtf16 - 1)).bottom,
@@ -70,7 +97,8 @@ function editorHeadlines(view: EditorView): Headline[] {
 
 function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElement) {
   const passage = article.ownerDocument.createRange();
-  passage.setStartAfter(heading);
+  const enclosingBlock = heading.closest(`${readerBlock}:not(${readerBlock} *)`);
+  passage.setStartAfter(enclosingBlock ?? heading);
 
   if (next) {
     passage.setEndBefore(next);
@@ -79,6 +107,11 @@ function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElemen
   }
 
   const content = passage.cloneContents();
+
+  for (const block of content.querySelectorAll(readerBlock)) {
+    const title = block.querySelector(":scope > h2, :scope > header > h2")?.textContent ?? "";
+    block.replaceWith(` ${title} `);
+  }
 
   for (const block of content.querySelectorAll("p, li, pre, blockquote, div, br")) {
     block.after(" ");

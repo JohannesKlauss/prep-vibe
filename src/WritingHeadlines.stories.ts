@@ -106,6 +106,27 @@ export const ReadHeadlines: Story = {
   },
 };
 
+export const CustomBlockTitles: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+
+    async function expectBlockTitles() {
+      const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
+      const marker = await navigation.findByRole("button", { name: "Jump to Signal Under Glass" });
+      await userEvent.hover(marker);
+      await expect(await navigation.findByRole("tooltip")).toHaveTextContent(
+        "from the far side of the door. Mara Relay hazard Shift change The station is quiet.",
+      );
+    }
+
+    await expectBlockTitles();
+    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await expectBlockTitles();
+  },
+};
+
 function noteWithProtectedComments() {
   const workspace = glassStationWorkspace();
   const markdownLf = `${pfmMarker}\n\n# Before %%secret title%% arrival\n\nCrew %%secret body%% arrives.\n`;
