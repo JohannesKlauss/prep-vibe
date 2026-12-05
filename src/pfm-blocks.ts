@@ -35,18 +35,18 @@ function lineStart(source: string, start: number) {
 function standaloneAnchor(cursor: Cursor, source: string) {
   const start = lineStart(source, cursor.start);
   const newline = source.indexOf("\n", cursor.end);
-  const lineEnd = newline < 0 ? source.length : newline;
+  const end = newline < 0 ? source.length : newline + 1;
   const anchor = blockAnchorFromComment(source.slice(cursor.start, cursor.end));
 
-  if (
-    !anchor ||
-    !/^ {0,3}$/.test(source.slice(start, cursor.start)) ||
-    source.slice(cursor.end, lineEnd).trim()
-  ) {
+  if (!anchor) {
     return undefined;
   }
 
-  return { anchor, range: range(start, newline < 0 ? lineEnd : lineEnd + 1) };
+  if (!/^ {0,3}$/.test(source.slice(start, cursor.start)) || source.slice(cursor.end, end).trim()) {
+    return undefined;
+  }
+
+  return { anchor, range: range(start, end) };
 }
 
 function rootTarget(
@@ -66,11 +66,15 @@ function rootTarget(
     };
   }
 
-  if (kind === "paragraph" || kind === "heading") {
+  if (kind === "paragraph") {
+    return { kind, range: span, focusFromUtf16: cursor.start, anchor: Option.none() };
+  }
+
+  if (kind === "heading") {
     return {
-      kind: kind === "heading" ? "section" : "paragraph",
+      kind: "section",
       range: span,
-      focusFromUtf16: kind === "heading" ? cursor.value_start : cursor.start,
+      focusFromUtf16: cursor.value_start,
       anchor: Option.none(),
     };
   }
@@ -96,11 +100,10 @@ export function collectBlockTargets(
   let previous: Marker | undefined;
   let sectionEnd = 0;
 
-  if (!cursor.goto_first_child()) {
-    return { targets, markers };
-  }
+  const root = cursor.index;
 
-  do {
+  for (const index of cursor.children()) {
+    cursor.move_to(index);
     const kind = kind_to_string(cursor.kind);
 
     if (kind === "line_break") {
@@ -109,21 +112,11 @@ export function collectBlockTargets(
 
     const target = rootTarget(cursor, kind, directivesAt.get(cursor.start));
     const marker = kind === "html_comment" ? standaloneAnchor(cursor, source) : undefined;
-    const adjacent = previous?.range.toUtf16 === lineStart(source, cursor.start);
 
-    if (previous && (!adjacent || target)) {
-      markers.push(previous.range);
-    }
+    bindMarker(previous, cursor, markers, target);
 
     if (target) {
-      if (previous && adjacent) {
-        target.anchor = Option.some(previous.anchor);
-      }
-
-      if (target.kind === "section") {
-        recordSection(sections, target, cursor.extra, sectionEnd);
-      }
-
+      recordSection(sections, target, cursor.extra, sectionEnd);
       targets.push(target);
     }
 
@@ -132,7 +125,7 @@ export function collectBlockTargets(
     }
 
     previous = marker;
-  } while (cursor.goto_next_sibling());
+  }
 
   if (previous) {
     markers.push(previous.range);
@@ -142,9 +135,33 @@ export function collectBlockTargets(
     finishSection(section, sectionEnd);
   }
 
-  cursor.goto_parent();
+  cursor.move_to(root);
 
   return { targets, markers };
+}
+
+function bindMarker(
+  marker: Marker | undefined,
+  cursor: Cursor,
+  markers: SourceRange[],
+  target?: BlockTarget,
+) {
+  if (!marker) {
+    return;
+  }
+
+  const nextStart = lineStart(cursor.source, cursor.start);
+
+  if (marker.range.toUtf16 !== nextStart) {
+    markers.push(marker.range);
+
+    return;
+  }
+
+  if (target) {
+    target.anchor = Option.some(marker.anchor);
+    markers.push(marker.range);
+  }
 }
 
 function recordSection(
@@ -153,6 +170,10 @@ function recordSection(
   level: number,
   previousEnd: number,
 ) {
+  if (target.kind !== "section") {
+    return;
+  }
+
   while (sections.at(-1) && sections[sections.length - 1].level >= level) {
     finishSection(sections.pop(), previousEnd);
   }

@@ -21,7 +21,11 @@ function readFieldNodes(list: ParseNode) {
     const paragraph = item.first_child?.type === "paragraph" ? item.first_child : undefined;
     const label = (paragraph ?? item).first_child;
 
-    if (!label || label.type !== "strong_emphasis" || (paragraph && paragraph.next)) {
+    if (paragraph?.next) {
+      return undefined;
+    }
+
+    if (label?.type !== "strong_emphasis") {
       return undefined;
     }
 

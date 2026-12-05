@@ -112,6 +112,24 @@ it("selects paragraphs, sections and whole directives without crossing a target 
   expect(select("List item")).toBeUndefined();
 });
 
+function selectedTarget(state: EditorState) {
+  const target = passageAtSelection(state);
+
+  if (!target) {
+    throw new Error("Missing selected passage");
+  }
+
+  return target;
+}
+
+function applyAnchorInsertion(state: EditorState, plan: ReturnType<typeof planBlockAnchor>) {
+  if (Result.isFailure(plan) || Option.isNone(plan.value.change)) {
+    throw new Error("Expected an anchor insertion");
+  }
+
+  return state.update(plan.value.change.value).state;
+}
+
 it("plans one source insertion, preserves mixed line endings, and reuses the saved ID", () => {
   const doc = "First 🛰️\n\n:::ReadAloud[Scene]\n\nSpeak.\n\n:::\n\nFinish.";
 
@@ -125,19 +143,9 @@ it("plans one source insertion, preserves mixed line endings, and reuses the sav
     ],
   });
 
-  const target = passageAtSelection(state);
+  const target = selectedTarget(state);
+  const next = applyAnchorInsertion(state, planBlockAnchor(state, target, anchor));
 
-  if (!target) {
-    throw new Error("Missing target");
-  }
-
-  const plan = planBlockAnchor(state, target, anchor);
-
-  if (Result.isFailure(plan) || Option.isNone(plan.value.change)) {
-    throw new Error("Expected an anchor insertion");
-  }
-
-  const next = state.update(plan.value.change.value).state;
   expect(next.field(endingState).step?.changes).toEqual([
     {
       fromUtf16: doc.indexOf(":::"),
@@ -149,13 +157,7 @@ it("plans one source insertion, preserves mixed line endings, and reuses the sav
   expect(next.sliceDoc()).toBe(doc.replace(":::ReadAloud", marker + "\n:::ReadAloud"));
   expect(next.selection.main.head).toBe(next.sliceDoc().indexOf("Speak."));
 
-  const inserted = readBlockTargets(readPfmDocument(next)).find(
-    (candidate) => candidate.kind === "directive",
-  );
-
-  if (!inserted) {
-    throw new Error("Missing directive");
-  }
+  const inserted = selectedTarget(next);
 
   expect(planBlockAnchor(next, inserted, another)).toBeSuccess((value) =>
     expect(value).toEqual({ anchor, change: Option.none() }),
@@ -188,31 +190,24 @@ it("projects template fields and preserves the exact linked value span and follo
     ":::InfoBox[Room]\n\n- *Deck:* 02\n- *Exit:* [Hall](<Hall.md>)\n\nKeep this.\n\n:::";
 
   const directive = project(source).projection.directives[0]?.value;
-  expect(directive?.kind).toBe("info-box");
 
-  if (
-    directive?.kind !== "info-box" ||
-    Option.isNone(directive.fields) ||
-    Option.isNone(directive.remainingBody)
-  ) {
-    throw new Error("Missing structured source");
+  if (directive?.kind !== "info-box") {
+    throw new Error("Missing Info Box");
   }
 
-  const values = directive.fields.value.map(({ value }) =>
-    sourceAt(source, value.fromUtf16, value.toUtf16),
+  expect(directive.fields).toBeSome((fields) => {
+    const values = fields.map(({ value }) => sourceAt(source, value.fromUtf16, value.toUtf16));
+    expect(values).toEqual(["02", "[Hall](<Hall.md>)"]);
+  });
+  expect(directive.remainingBody).toBeSome(({ fromUtf16, toUtf16 }) =>
+    expect(sourceAt(source, fromUtf16, toUtf16)).toContain("Keep this."),
   );
-
-  expect(values).toEqual(["02", "[Hall](<Hall.md>)"]);
-  expect(
-    sourceAt(
-      source,
-      directive.remainingBody.value.fromUtf16,
-      directive.remainingBody.value.toUtf16,
-    ),
-  ).toContain("Keep this.");
   expect(
     project(source.replace("- *Deck:* 02", "- *Deck:*")).projection.directives[0]?.value,
   ).toMatchObject({ fields: Option.none() });
+});
+
+it("serializes the Stat Sheet and Wants and Requests templates to PFM", () => {
   expect(project(serializeBuiltInBlock("stat-sheet")).projection.directives[0]?.value.kind).toBe(
     "stat-sheet",
   );
