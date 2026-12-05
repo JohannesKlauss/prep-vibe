@@ -22,7 +22,7 @@
     type TabId,
     type TabTransition,
   } from "./note-tabs.svelte";
-  import { readTabLayout, writeTabLayout } from "./tab-layout";
+  import { readTabLayout, writeTabLayout, type TabLayout } from "./tab-layout";
   import NotesRail from "./NotesRail.svelte";
   import UpdateControls, { type UpdateFeedback, type UpdateStage } from "./UpdateControls.svelte";
   import type { AppUpdate, UpdateOffer } from "./tauri-update";
@@ -53,6 +53,7 @@
     snapshot: Snapshot;
     warning?: string;
     preserveRailFocus?: boolean;
+    focusOnOpen?: boolean;
   };
 
   type SessionPresentation = {
@@ -72,6 +73,7 @@
   type Props = {
     workspace: CampaignWorkspace;
     nativeTitleBar?: boolean;
+    initialTabLayout?: TabLayout;
     appUpdate?: AppUpdate;
     subscribeToCheckUpdate?: Subscribe;
     subscribeToOpenFolder?: Subscribe;
@@ -86,6 +88,7 @@
   let {
     workspace,
     nativeTitleBar = false,
+    initialTabLayout,
     appUpdate,
     subscribeToCheckUpdate,
     subscribeToOpenFolder,
@@ -287,7 +290,8 @@
   function setCampaign(opened: Campaign) {
     noteRequest += 1;
     campaign = opened;
-    tabSessions.reset(opened.key ? readTabLayout(opened.key) : undefined, opened.notes);
+    const startingTabs = initialTabLayout ?? (opened.key ? readTabLayout(opened.key) : undefined);
+    tabSessions.reset(startingTabs, opened.notes);
     updateBlockedPath = undefined;
     goNavigation.clearReturn();
     tabFailure = undefined;
@@ -312,7 +316,7 @@
     opening = false;
 
     if (activeTab) {
-      await focusActiveTab();
+      await focusActiveTab(initialTabLayout === undefined);
     }
   }
 
@@ -1031,10 +1035,10 @@
     showDeferredConflict();
   }
 
-  async function focusActiveTab() {
+  async function focusActiveTab(focus = true) {
     if (activeTab && !session && !formatChoice) {
-      await openNote(activeTab.path);
-    } else {
+      await openNote(activeTab.path, "replace", focus);
+    } else if (focus) {
       await focusNote();
     }
   }
@@ -1260,6 +1264,7 @@
       mode,
       warning,
       preserveRailFocus,
+      focusOnOpen = true,
       preserveGoReturn,
       preferredFormat,
     } = pending;
@@ -1270,7 +1275,10 @@
     if (!chosen) {
       formatChoice = pending;
       importError = "";
-      await focusNote();
+
+      if (focusOnOpen) {
+        await focusNote();
+      }
 
       return;
     }
@@ -1289,7 +1297,7 @@
 
         return true;
       },
-      !!format || !preserveRailFocus,
+      !!format || (focusOnOpen && !preserveRailFocus),
     );
   }
 
@@ -1315,7 +1323,7 @@
     void focusActiveTab();
   }
 
-  async function openNote(path: NotePath, mode: OpenMode = "replace") {
+  async function openNote(path: NotePath, mode: OpenMode = "replace", focus = true) {
     if (!campaign || !canNavigate() || !canLeave(session)) {
       return;
     }
@@ -1353,7 +1361,7 @@
           const removal = tabSessions.planClose(tab.id);
 
           if (removal && tabSessions.commit(removal)) {
-            await focusActiveTab();
+            await focusActiveTab(focus);
           }
 
           return;
@@ -1399,6 +1407,7 @@
           ...intent,
           snapshot: opened.value.snapshot,
           preserveRailFocus: mode === "replace" && !wasOverlay && !tab,
+          focusOnOpen: focus,
         });
       } else {
         await placeNote(

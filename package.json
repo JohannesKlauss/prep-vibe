@@ -8,6 +8,8 @@
     "dev": "vp dev",
     "dev:app": "tauri dev",
     "build": "vp build",
+    "design:dev": "vp dev --config docs/design/preview/vite.config.mjs",
+    "design:build": "vp build --config docs/design/preview/vite.config.mjs",
     "storybook": "storybook dev -p 6006",
     "check:native": "node tools/check-cargo-age.mjs",
     "check:native:all": "sh tools/check-native.sh",
