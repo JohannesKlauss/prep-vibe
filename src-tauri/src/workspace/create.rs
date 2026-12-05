@@ -78,6 +78,14 @@ pub fn create_note(
     store: &WorkspaceStore,
     request: NewNoteRequest,
 ) -> Result<Snapshot, WorkspaceError> {
+    create_note_with_sync(store, request, sync_directory)
+}
+
+pub(super) fn create_note_with_sync(
+    store: &WorkspaceStore,
+    request: NewNoteRequest,
+    sync: impl FnOnce(&Dir) -> Result<(), WorkspaceError>,
+) -> Result<Snapshot, WorkspaceError> {
     let NewNoteRequest {
         operation_id,
         workspace,
@@ -100,26 +108,49 @@ pub fn create_note(
     if metadata(&directory, name)?.is_none()
         && recovery::review_recovery(store, active, &target, None)?.is_some()
     {
-        return Err(WorkspaceError::PathTaken { path: target });
+        return Err(WorkspaceError::RecoveryNeeded {
+            message: "A recovered draft uses this note’s path. Choose another title to keep the draft safe.",
+        });
     }
 
     let stage = PathBuf::from(format!(".prep-vibe-new-{}.tmp", operation_id.0));
     let markdown = title.markdown();
     let bytes = markdown.as_bytes();
     let source = Source::from_bytes(bytes)?;
-    if let Err(error) = publish_target(&directory, name, &stage, &target, bytes) {
+    if let Err(error) = publish_target(&directory, &stage, &target, bytes) {
         let _ = directory.remove_file(&stage);
         return Err(match error {
             WorkspaceError::PathTaken { .. } => error,
             _ => new_note_write_failed(),
         });
     }
-    // Keep the stage on a sync failure so a retry can recognize its published file.
-    sync_directory(&directory).map_err(|_| new_note_write_failed())?;
+    if sync(&directory).is_err() {
+        rollback_new_note(&directory, name, &stage, bytes)?;
+        return Err(new_note_write_failed());
+    }
     let _ = directory.remove_file(&stage);
     let revision = Revision::of(bytes);
     active.remember_source(&target, source.clone(), revision.clone());
     Ok(source.into_snapshot(target, revision))
+}
+
+fn rollback_new_note(
+    directory: &Dir,
+    name: &Path,
+    stage: &Path,
+    bytes: &[u8],
+) -> Result<(), WorkspaceError> {
+    let incomplete = || WorkspaceError::RecoveryNeeded {
+        message: "Prep Vibe couldn’t confirm the new note was removed. Reopen the campaign to check the file.",
+    };
+    // Keep the ownership marker if the target cannot be removed, so a retry can identify it.
+    let owned = owns_target(directory, name, stage, bytes).map_err(|_| incomplete())?;
+    if owned {
+        directory.remove_file(name).map_err(|_| incomplete())?;
+    }
+    directory.remove_file(stage).map_err(|_| incomplete())?;
+    sync_directory(directory).map_err(|_| incomplete())?;
+    owned.then_some(()).ok_or_else(incomplete)
 }
 
 fn new_note_write_failed() -> WorkspaceError {
@@ -227,7 +258,7 @@ fn resume_intent(
     let stage = intent.stage_name();
     let bytes = intent.target_markdown.as_bytes();
     if intent.phase == Phase::Prepared {
-        publish_target(&target_dir, target, &stage, &intent.target, bytes)?;
+        publish_target(&target_dir, &stage, &intent.target, bytes)?;
         sync_directory(&target_dir)?;
         intent.phase = Phase::Published;
         journal.persist(intent, true)?;
@@ -355,11 +386,11 @@ fn owns_target(
 
 fn publish_target(
     directory: &Dir,
-    target: &Path,
     stage: &Path,
     path: &NotePath,
     bytes: &[u8],
 ) -> Result<(), WorkspaceError> {
+    let target = target_name(path)?;
     let taken = || WorkspaceError::PathTaken { path: path.clone() };
     if metadata(directory, target)?.is_some() {
         // A crash between publishing the hard link and recording its phase still leaves proof of ownership.

@@ -48,10 +48,10 @@ impl CreatePlan {
             .strip_prefix('@')
             .ok_or_else(invalid)?;
         let title = query_title(query).ok_or_else(invalid)?;
-        if title != self.title.0
-            || self.target == *source
-            || !self.title.matches_target(&self.target, general_directory)
-        {
+        if title != self.title.0 || self.target == *source {
+            return Err(invalid());
+        }
+        if !self.title.matches_target(&self.target, general_directory) {
             return Err(invalid());
         }
 

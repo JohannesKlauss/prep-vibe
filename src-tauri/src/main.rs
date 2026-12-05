@@ -395,23 +395,21 @@ fn insert_update_menu(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result
     Ok(())
 }
 
-fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::default(app)?;
-    #[cfg(all(
-        feature = "release-updater",
-        target_os = "macos",
-        target_arch = "aarch64"
-    ))]
-    insert_update_menu(app, &menu)?;
-    let open = MenuItem::with_id(
+fn insert_file_commands(app: &AppHandle, file: &Submenu<tauri::Wry>) -> tauri::Result<()> {
+    file.prepend(&MenuItem::with_id(
         app,
         OPEN_FOLDER,
         "Open Campaign Folder…",
         true,
         Some("CmdOrCtrl+O"),
-    )?;
+    )?)?;
     let new_note = MenuItem::with_id(app, NEW_NOTE, "New Note…", false, Some("CmdOrCtrl+N"))?;
-    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
+    file.prepend(&new_note)?;
+    app.manage(NewNoteMenu(new_note));
+    Ok(())
+}
+
+fn format_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     let format = Submenu::new(app, "Format", true)?;
     for item in format_menu_items().map_err(tauri::Error::Json)? {
         let accelerator = item
@@ -426,6 +424,19 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             Some(accelerator),
         )?)?;
     }
+    Ok(format)
+}
+
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    #[cfg(all(
+        feature = "release-updater",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    insert_update_menu(app, &menu)?;
+    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
+    let format = format_menu(app)?;
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
         app,
@@ -445,11 +456,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     for (index, item) in menu.items()?.into_iter().enumerate() {
         if let Some(submenu) = item.as_submenu() {
             match submenu.text()?.as_str() {
-                "File" => {
-                    submenu.prepend(&open)?;
-                    submenu.prepend(&new_note)?;
-                    app.manage(NewNoteMenu(new_note.clone()));
-                }
+                "File" => insert_file_commands(app, submenu)?,
                 "View" => {
                     menu.insert(&format, index)?;
                     menu.insert(&go, index + 2)?;
