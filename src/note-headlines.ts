@@ -101,6 +101,32 @@ function readerHeadlines(viewport: HTMLElement, article: Element): Headline[] {
   }));
 }
 
+function measureHeadlines(headings: readonly Headline[], viewport: HTMLElement) {
+  const { top } = viewport.getBoundingClientRect();
+  const { scrollTop, scrollHeight, clientHeight } = viewport;
+  const bottom = top + clientHeight;
+  const inView = new Set<number>();
+  let current = 0;
+
+  for (const [index, headline] of headings.entries()) {
+    const bounds = headline.bounds();
+
+    if (bounds.top < bottom && bounds.bottom > top) {
+      inView.add(index);
+    }
+
+    if (bounds.top <= top + jumpInset + 2) {
+      current = index;
+    }
+  }
+
+  if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
+    current = Math.max(0, headings.length - 1);
+  }
+
+  return { current, inView };
+}
+
 export type VisibleHeadlines = {
   headings: readonly Headline[];
   inView: ReadonlySet<number>;
@@ -140,38 +166,28 @@ export function observeHeadlines(
     }
 
     changed = false;
-    const { top } = viewport.getBoundingClientRect();
-    const { scrollTop, scrollHeight, clientHeight } = viewport;
-    const bottom = top + clientHeight;
-    const inView = new Set<number>();
-    let current = 0;
+    const { current, inView } = measureHeadlines(headings, viewport);
 
-    for (const [index, headline] of headings.entries()) {
-      const bounds = headline.bounds();
+    publish({
+      headings,
+      inView,
+      current: jumpedHeading(viewport.scrollTop, inView) ?? current,
+      jump,
+    });
+  };
 
-      if (bounds.top < bottom && bounds.bottom > top) {
-        inView.add(index);
-      }
-
-      if (bounds.top <= top + jumpInset + 2) {
-        current = index;
-      }
-    }
-
-    // Keep an explicit jump current even when the last headings cannot reach the top.
+  function jumpedHeading(scrollTop: number, inView: ReadonlySet<number>) {
     if (landing?.scrollTop !== undefined && Math.abs(landing.scrollTop - scrollTop) > 1) {
       landing = undefined;
     }
 
+    // Keep an explicit jump current even when the last headings cannot reach the top.
     if (landing && inView.has(landing.index)) {
       landing.scrollTop = scrollTop;
-      current = landing.index;
-    } else if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
-      current = Math.max(0, headings.length - 1);
-    }
 
-    publish({ headings, inView, current, jump });
-  };
+      return landing.index;
+    }
+  }
 
   function schedule() {
     if (!frame) {
