@@ -1,40 +1,13 @@
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import { resolveNoteLink } from "./pfm-links";
-import {
-  range,
-  walk,
-  type InlineSpan,
-  type NoteContext,
-  type PfmProjection,
-  type SourceRange,
-} from "./pfm-tree";
+import { range, walk, type InlineSpan, type NoteContext, type SourceRange } from "./pfm-tree";
 
 export function escapedTextStart(cursor: Cursor) {
   const { start, source } = cursor;
 
   // The parser starts a new text node after a consumed escape.
   return source[start - 1] === "\\" && /[\p{P}\p{S}]/u.test(source[start]);
-}
-
-export function visibleInlineStart(projection: PfmProjection, source: SourceRange) {
-  const start = projection.inline.reduce(
-    (start, { range, content }) =>
-      range.fromUtf16 === start && range.toUtf16 <= source.toUtf16 ? content.fromUtf16 : start,
-    source.fromUtf16,
-  );
-
-  const escape = projection.escapes.find(({ fromUtf16 }) => fromUtf16 === start);
-
-  return escape?.toUtf16 ?? start;
-}
-
-export function visibleInlineEnd(projection: PfmProjection, source: SourceRange) {
-  return projection.inline.reduce(
-    (end, { range, content }) =>
-      range.toUtf16 === end && source.fromUtf16 <= range.fromUtf16 ? content.toUtf16 : end,
-    source.toUtf16,
-  );
 }
 
 function ambiguousLinkLabel(cursor: Cursor, content: SourceRange, text: string) {

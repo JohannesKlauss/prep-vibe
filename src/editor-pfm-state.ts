@@ -6,10 +6,11 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import { projectPfm, type NoteContext, type PfmDocument } from "./pfm";
-import { visibleInlineEnd, visibleInlineStart } from "./pfm-inline";
 import {
   intersects,
   range,
+  visibleInlineEnd,
+  visibleInlineStart,
   type InlineSpan,
   type PfmProjection,
   type SourceRange,

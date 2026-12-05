@@ -1,5 +1,10 @@
-import { visibleInlineStart } from "./pfm-inline";
-import { range, type Directive, type FieldRow, type PfmProjection } from "./pfm-tree";
+import {
+  range,
+  visibleInlineStart,
+  type Directive,
+  type FieldRow,
+  type PfmProjection,
+} from "./pfm-tree";
 
 export function structuredFields(value: Directive) {
   return "reference" in value && value.reference.kind === "fields" ? value.reference : undefined;
