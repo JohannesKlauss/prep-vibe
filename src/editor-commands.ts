@@ -5,6 +5,7 @@ import {
   type EditorState,
   type Line,
   type SelectionRange,
+  type Transaction,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
@@ -53,6 +54,10 @@ function planChange(
   }
 
   return Result.succeed(Option.some({ changes: changeSet, selection, endings }));
+}
+
+export function isHistoryTransaction(transaction: Transaction) {
+  return transaction.isUserEvent("undo") || transaction.isUserEvent("redo");
 }
 
 export function dispatchEditorChange(

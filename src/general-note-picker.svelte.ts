@@ -10,6 +10,7 @@ import { EditorView, keymap, tooltips, ViewPlugin, type TooltipView } from "@cod
 import { mount, unmount } from "svelte";
 import { caretPicker } from "./caret-picker";
 import GeneralNoteOptions from "./GeneralNoteOptions.svelte";
+import { isHistoryTransaction } from "./editor-commands";
 import { noteContext } from "./editor-pfm-state";
 import { describeGeneralNote, proposeGeneralNote, type ActiveQuery } from "./general-note";
 
@@ -83,7 +84,7 @@ function findNewMarker(tr: Transaction, line: Line, previousStart?: number) {
 }
 
 function canUpdateQuery(tr: Transaction) {
-  return tr.newSelection.main.empty && !tr.isUserEvent("undo") && !tr.isUserEvent("redo");
+  return tr.newSelection.main.empty && !isHistoryTransaction(tr);
 }
 
 function readPicker(previous: Picker, tr: Transaction): Picker {

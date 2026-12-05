@@ -10,7 +10,7 @@ import { Result } from "@praha/byethrow";
 import { mount, unmount } from "svelte";
 import { caretPicker } from "./caret-picker";
 import SlashOptions from "./SlashOptions.svelte";
-import { dispatchEditorChange } from "./editor-commands";
+import { dispatchEditorChange, isHistoryTransaction } from "./editor-commands";
 import {
   acceptsSlashQuery,
   planSlashInsertion,
@@ -30,7 +30,7 @@ function continuesQuery(tr: Transaction, query: SlashQuery, previous: SlashQuery
 }
 
 function readQuery(tr: Transaction, previous: SlashQuery | null): SlashQuery | null {
-  if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+  if (isHistoryTransaction(tr)) {
     return null;
   }
 

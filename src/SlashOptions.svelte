@@ -60,6 +60,8 @@
       .split(/\s+/)
       .every((part) => value.toLowerCase().includes(part));
 
+  const sourcePassages = $derived(blockSource ? embedPassages(blockSource) : []);
+
   const options = $derived.by((): readonly Option[] => {
     if (step === "commands") {
       return slashActions
@@ -89,7 +91,7 @@
         }));
     }
 
-    const passages = (blockSource ? embedPassages(blockSource) : []).map((passage) => ({
+    const passages = sourcePassages.map((passage) => ({
       ...passage,
       id: String(passage.target.range.fromUtf16),
       choose: () => insertBlock(passage.target),

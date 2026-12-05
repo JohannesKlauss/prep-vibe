@@ -2,7 +2,7 @@ import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import type { EmbedSource } from "./embed-content";
 import type { BlockTarget } from "./pfm-blocks";
-import { walk, type SourceRange } from "./pfm-tree";
+import { range, walk, type SourceRange } from "./pfm-tree";
 
 const inlineContainers = new Set([
   "paragraph",
@@ -16,6 +16,9 @@ const inlineContainers = new Set([
   "subscript",
 ]);
 
+const textNodes = new Set(["text", "code_span"]);
+const breakNodes = new Set(["soft_break", "hard_break"]);
+
 function plainText(markdown: string) {
   const { nodes, source, errors } = parse_markdown_svelte(markdown);
   let text = "";
@@ -25,9 +28,9 @@ function plainText(markdown: string) {
   }
 
   walk(new Cursor(nodes, source), (kind, node) => {
-    if (kind === "text" || kind === "code_span") {
+    if (textNodes.has(kind)) {
       text += node.text();
-    } else if (kind === "soft_break" || kind === "hard_break") {
+    } else if (breakNodes.has(kind)) {
       text += " ";
     }
 
@@ -110,15 +113,13 @@ export function embedPassages(source: EmbedSource) {
 function proseRanges(source: EmbedSource, section?: BlockTarget) {
   const targets = source.document.projection.passages.targets;
 
-  return targets.flatMap(({ kind, range }) => {
-    if (kind !== "paragraph") return [];
+  const scope = section?.range ?? range(0, source.markdown.length);
 
-    const withinSection =
-      section &&
-      range.fromUtf16 >= section.range.fromUtf16 &&
-      range.toUtf16 <= section.range.toUtf16;
+  return targets.flatMap((target) => {
+    const { kind, range } = target;
+    const contained = range.fromUtf16 >= scope.fromUtf16 && range.toUtf16 <= scope.toUtf16;
 
-    return !section || withinSection ? [range] : [];
+    return kind === "paragraph" && contained ? [range] : [];
   });
 }
 
@@ -139,11 +140,11 @@ function collectProse(source: EmbedSource, section?: BlockTarget) {
   return prose;
 }
 
-export function embedExcerpt(source: EmbedSource, range?: SourceRange, length = 220) {
-  if (range) {
-    return shortenText(plainText(withDefinitions(source, range)), length);
-  }
+export function embedTitleText(source: EmbedSource, range: SourceRange) {
+  return shortenText(plainText(withDefinitions(source, range)), 220);
+}
 
+export function embedExcerpt(source: EmbedSource) {
   const section = source.document.projection.passages.targets.find(
     (target) =>
       target.kind === "section" && headingText(source, target)?.toLowerCase() === "at a glance",
@@ -151,5 +152,5 @@ export function embedExcerpt(source: EmbedSource, range?: SourceRange, length = 
 
   const prose = section && collectProse(source, section);
 
-  return shortenText((prose?.length ? prose : collectProse(source)).join(" · "), length);
+  return shortenText((prose?.length ? prose : collectProse(source)).join(" · "), 220);
 }

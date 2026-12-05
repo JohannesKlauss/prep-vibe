@@ -9,6 +9,7 @@ import {
 import { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
 import type { CreatePlan, EditStep, RangeEdit } from "./campaign-workspace";
+import { isHistoryTransaction } from "./editor-commands";
 import { endingState, suppliedEndings } from "./editor-line-endings";
 import { blockedEdit } from "./editor-projection";
 import { noteContext, projectEditorChanges, touchesHiddenText } from "./editor-pfm-state";
@@ -115,10 +116,6 @@ function rebaseAfterLink(link: Transaction, later: readonly Transaction[]) {
   });
 
   return { next, rebased };
-}
-
-function isHistoryTransaction(tr: Transaction) {
-  return tr.isUserEvent("undo") || tr.isUserEvent("redo");
 }
 
 function updateTransactions(target: EditorView, transactions: readonly Transaction[]) {

@@ -16,6 +16,7 @@ import {
   type DecorationSet,
 } from "@codemirror/view";
 import { type ListItem, type TaskMarker, type PfmProjection, type SourceRange } from "./pfm";
+import { isHistoryTransaction } from "./editor-commands";
 import { Option } from "byenull";
 import { suppressStatTitle } from "./pfm-block-catalog";
 import { range } from "./pfm-tree";
@@ -687,7 +688,7 @@ function filterProtectedEdit(tr: Transaction) {
     return tr;
   }
 
-  if (tr.isUserEvent("undo") || tr.isUserEvent("redo")) {
+  if (isHistoryTransaction(tr)) {
     return tr;
   }
 

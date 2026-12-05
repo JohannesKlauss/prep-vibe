@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { NotePath, Revision } from "./campaign-workspace";
 import type { EmbedReference } from "./embed-reference";
-import { embedExcerpt, embedPassages, withDefinitions } from "./embed-excerpt";
+import { embedExcerpt, embedPassages, embedTitleText, withDefinitions } from "./embed-excerpt";
 import { notePropertiesFromSnapshot, type NoteType } from "./note-properties";
 import { projectPfm, resolveBlockAnchor, resolveNoteLink, type NoteContext } from "./pfm";
 import type { BlockTarget, BlockAnchor } from "./pfm-blocks";
@@ -99,7 +99,7 @@ function loadLinkedBlock(
 function embedTitle(source: EmbedSource, fallback: string) {
   const title = source.document.titleHeading;
 
-  return title?.level === 1 ? embedExcerpt(source, title.range, 220) || fallback : fallback;
+  return title?.level === 1 ? embedTitleText(source, title.range) || fallback : fallback;
 }
 
 function sourceContent(
