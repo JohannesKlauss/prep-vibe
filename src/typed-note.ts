@@ -1,10 +1,12 @@
 import { Result } from "@praha/byethrow";
 import type {
   Campaign,
+  GeneralNotePlan,
   NoteEntry,
   NotePath,
   Snapshot,
   TypedCreatePlan,
+  TypedNotePlan,
 } from "./campaign-workspace";
 import {
   generalNoteMarkdown,
@@ -19,7 +21,13 @@ import { noteType, noteTypeLabel, type NoteType } from "./note-properties";
 
 type StarterSection = { heading: string; fields?: readonly string[] };
 
-type TypeOption = { type: NoteType; label: string; summary: string; available: boolean };
+export type NoteTypeOption = {
+  type: NoteType;
+  label: string;
+  summary: string;
+  collision?: string;
+  plan?: TypedNotePlan;
+};
 
 export type TypePickerPresentation =
   | { kind: "message" | "match"; label: string }
@@ -27,8 +35,8 @@ export type TypePickerPresentation =
       kind: "choices";
       query: ActiveQuery;
       title: string;
-      selected: TypeOption;
-      options: readonly TypeOption[];
+      selected: NoteTypeOption;
+      options: readonly NoteTypeOption[];
     };
 
 const starters: Readonly<Record<NoteType, readonly StarterSection[]>> = {
@@ -41,8 +49,43 @@ const starters: Readonly<Record<NoteType, readonly StarterSection[]>> = {
   faction: [{ heading: "Agenda" }, { heading: "Resources" }, { heading: "Relationships" }],
 };
 
-function starterSummary(type: NoteType): string {
-  return starters[type].map(({ heading }) => heading).join(", ") || "Title, blank paragraph";
+function starterSummary(markdown: string): string {
+  const headings = Array.from(markdown.matchAll(/^## (.+)$/gm), ([, heading]) => heading);
+
+  return headings.join(", ") || "Title, blank paragraph";
+}
+
+export function stepNoteType(type: NoteType, direction: -1 | 1): NoteType {
+  const { options } = noteType;
+  const index = options.indexOf(type);
+
+  return options[(index + direction + options.length) % options.length];
+}
+
+export function noteTypeOptions(
+  campaign: Campaign,
+  title: GeneralNotePlan["title"] | undefined,
+  sourcePath?: NotePath,
+): NoteTypeOption[] {
+  const paths = new Set(campaign.notes.map((note) => note.path.normalize()));
+
+  if (sourcePath) paths.add(sourcePath.normalize());
+
+  return noteType.options.map((type) => {
+    const label = noteTypeLabel(type) ?? "General note";
+    const target = title && targetForTitle(title, campaign.createDirectories[type]);
+
+    if (target && paths.has(target.normalize())) {
+      const collision = `“${target}” already exists`;
+
+      return { type, label, summary: collision, collision };
+    }
+
+    const plan = title && target ? withStarter({ target, title }, type) : undefined;
+    const summary = starterSummary(plan?.initialMarkdownLf ?? starterBody(type));
+
+    return { type, label, summary, plan };
+  });
 }
 
 function matchingNoteTitle(title: string, notes: readonly NoteEntry[]): NoteEntry | undefined {
@@ -74,20 +117,7 @@ export function presentNoteTypes(
     };
   }
 
-  const paths = new Set(campaign.notes.map((note) => note.path.normalize()));
-  paths.add(path.normalize());
-
-  const options = noteType.options.map((type): TypeOption => {
-    const target = targetForTitle(name, campaign.createDirectories[type]);
-    const available = !paths.has(target.normalize());
-
-    return {
-      type,
-      label: noteTypeLabel(type) ?? "General note",
-      summary: available ? starterSummary(type) : `“${target}” already exists`,
-      available,
-    };
-  });
+  const options = noteTypeOptions(campaign, name, path);
 
   return {
     kind: "choices",
@@ -98,20 +128,24 @@ export function presentNoteTypes(
   };
 }
 
-function renderStarter(type: NoteType, title: TypedCreatePlan["title"]): string {
-  const markdown = generalNoteMarkdown(title);
-
-  if (type === "general") {
-    return markdown;
-  }
-
-  const body = starters[type]
+function starterBody(type: NoteType): string {
+  return starters[type]
     .map(({ heading, fields = [] }) =>
       [`## ${heading}`, ...fields.map((field) => `**${field}:**`)].join("\n\n"),
     )
     .join("\n\n");
+}
 
-  return `---\ntype: ${type}\n---\n${markdown}${body}\n\n`;
+function renderStarter(type: NoteType, title: GeneralNotePlan["title"]): string {
+  const markdown = generalNoteMarkdown(title);
+
+  return type === "general"
+    ? markdown
+    : `---\ntype: ${type}\n---\n${markdown}${starterBody(type)}\n\n`;
+}
+
+function withStarter<T extends GeneralNotePlan>(plan: T, type: NoteType): T & TypedNotePlan {
+  return { ...plan, noteType: type, initialMarkdownLf: renderStarter(type, plan.title) };
 }
 
 export function planTypedNote(
@@ -130,9 +164,5 @@ export function planTypedNote(
     return Result.fail("path-taken");
   }
 
-  return Result.succeed({
-    ...plan.value,
-    noteType: type,
-    initialMarkdownLf: renderStarter(type, plan.value.title),
-  });
+  return Result.succeed(withStarter(plan.value, type));
 }

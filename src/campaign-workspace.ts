@@ -132,7 +132,9 @@ export type CreatePlan = GeneralNotePlan & {
   linkEdit: RangeEdit;
 };
 
-export type TypedCreatePlan = CreatePlan & { noteType: NoteType; initialMarkdownLf: string };
+export type TypedNotePlan = GeneralNotePlan & { noteType: NoteType; initialMarkdownLf: string };
+
+export type TypedCreatePlan = CreatePlan & TypedNotePlan;
 
 export type TypedCreateRequest = {
   operationId: string;
@@ -140,7 +142,7 @@ export type TypedCreateRequest = {
   plan: TypedCreatePlan;
 };
 
-export type NewNoteRequest = GeneralNotePlan & { workspace: WorkspaceHandle; operationId: string };
+export type NewNoteRequest = TypedNotePlan & { workspace: WorkspaceHandle; operationId: string };
 
 export type CreateReceipt = { path: NotePath; revision: Revision };
 

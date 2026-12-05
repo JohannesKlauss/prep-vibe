@@ -42,6 +42,8 @@ pub struct NewNoteRequest {
     workspace: WorkspaceHandle,
     target: NotePath,
     title: NoteTitle,
+    note_type: NoteType,
+    initial_markdown_lf: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +97,8 @@ pub(super) fn create_note_with_sync(
         workspace,
         target,
         title,
+        note_type,
+        initial_markdown_lf,
     } = request;
     let mut active = store.active()?;
     let active = active
@@ -102,12 +106,13 @@ pub(super) fn create_note_with_sync(
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
     if operation_id.0.get_version() != Some(Version::Random)
-        || !title.matches_target(&target, &active.create_directories[&NoteType::General])
+        || !title.matches_target(&target, &active.create_directories[&note_type])
+        || !title.matches_preamble(note_type, &initial_markdown_lf)
     {
         return Err(WorkspaceError::invalid_request());
     }
 
-    let directory = notes_directory(active, &target, Some(NoteType::General), true)
+    let directory = notes_directory(active, &target, Some(note_type), true)
         .map_err(|_| new_note_write_failed())?;
     let name = target_name(&target)?;
     if metadata(&directory, name)?.is_none()
@@ -119,8 +124,7 @@ pub(super) fn create_note_with_sync(
     }
 
     let stage = PathBuf::from(format!(".prep-vibe-new-{}.tmp", operation_id.0));
-    let markdown = title.markdown();
-    let bytes = markdown.as_bytes();
+    let bytes = initial_markdown_lf.as_bytes();
     let source = Source::from_bytes(bytes)?;
     if let Err(error) = publish_target(&directory, &stage, &target, bytes) {
         let _ = directory.remove_file(&stage);

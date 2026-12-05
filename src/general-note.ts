@@ -17,10 +17,6 @@ export type ActiveQuery = { fromUtf16: number; toUtf16: number; title: string };
 
 export type PlanError = "invalid-title" | "invalid-query-range" | "path-taken";
 
-export type GeneralNotePresentation = { label: string; canCreate: boolean };
-
-type NoteProposalError = { kind: "invalid-title" | "path-taken"; message: string };
-
 function encodeSegment(segment: string) {
   return encodeURIComponent(segment).replace(
     /[!'()*]/g,
@@ -56,37 +52,24 @@ export function invalidTitlePrompt(title: string): string {
     : "Type a note title";
 }
 
-export function proposeNotePath(
+function proposeNotePath(
   queryTitle: string,
   notes: readonly NoteEntry[],
   directory = "Notes",
-): Result.Result<GeneralNotePlan, NoteProposalError> {
+): Result.Result<GeneralNotePlan, "invalid-title" | "path-taken"> {
   const title = titleFromQuery(queryTitle);
 
   if (Result.isFailure(title)) {
-    return Result.fail({ kind: title.error, message: invalidTitlePrompt(queryTitle) });
+    return title;
   }
 
   const target = targetForTitle(title.value, directory);
 
   if (notes.some((note) => note.path.normalize() === target.normalize())) {
-    return Result.fail({
-      kind: "path-taken",
-      message: `“${target}” already exists. Edit the title to try again.`,
-    });
+    return Result.fail("path-taken");
   }
 
   return Result.succeed({ title: title.value, target });
-}
-
-export function describeGeneralNote(
-  proposal: ReturnType<typeof proposeNotePath>,
-): GeneralNotePresentation {
-  if (Result.isSuccess(proposal)) {
-    return { label: `Create “${proposal.value.title}” as General note`, canCreate: true };
-  }
-
-  return { label: proposal.error.message, canCreate: false };
 }
 
 function matchesQuery(source: Pick<Snapshot, "markdownLf">, query: ActiveQuery) {
@@ -118,7 +101,7 @@ export function planNoteLink(
   const proposal = proposeNotePath(query.title, notes, directory);
 
   if (Result.isFailure(proposal)) {
-    return Result.fail(proposal.error.kind);
+    return proposal;
   }
 
   const { target, title } = proposal.value;

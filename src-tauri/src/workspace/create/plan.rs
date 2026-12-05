@@ -18,9 +18,15 @@ impl NoteTitle {
             && target.0 == format!("{directory}/{}.md", self.0)
     }
 
-    pub(super) fn markdown(&self) -> String {
+    pub(super) fn matches_preamble(&self, note_type: NoteType, markdown: &str) -> bool {
         let heading = escape_pfm(&self.0).replace('#', "\\#");
-        format!("<!-- prep-vibe: pfm-v1 -->\n\n# {heading}\n\n")
+        let heading = format!("<!-- prep-vibe: pfm-v1 -->\n\n# {heading}\n\n");
+        let preamble = if note_type == NoteType::General {
+            heading
+        } else {
+            format!("---\ntype: {}\n---\n{heading}", note_type.slug())
+        };
+        markdown.starts_with(&preamble) && !markdown.contains('\r')
     }
 }
 
@@ -54,7 +60,11 @@ impl CreatePlan {
         if title != self.title.0 || self.target == *source {
             return Err(invalid());
         }
-        if !self.title.matches_target(&self.target, directory) || !self.matches_preamble() {
+        if !self.title.matches_target(&self.target, directory)
+            || !self
+                .title
+                .matches_preamble(self.note_type, &self.initial_markdown_lf)
+        {
             return Err(invalid());
         }
 
@@ -68,16 +78,6 @@ impl CreatePlan {
     fn matches_link(&self) -> bool {
         let link = format!("[{}](<{}>)", escape_pfm(&self.title.0), self.destination.0);
         self.link_edit.insert_lf == link && self.link_edit.line_endings.is_empty()
-    }
-
-    fn matches_preamble(&self) -> bool {
-        let heading = self.title.markdown();
-        let preamble = if self.note_type == NoteType::General {
-            heading
-        } else {
-            format!("---\ntype: {}\n---\n{heading}", self.note_type.slug())
-        };
-        self.initial_markdown_lf.starts_with(&preamble) && !self.initial_markdown_lf.contains('\r')
     }
 }
 

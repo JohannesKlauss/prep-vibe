@@ -1,9 +1,11 @@
 <script lang="ts">
   import { Result } from "@praha/byethrow";
   import { onMount } from "svelte";
-  import GeneralNoteOptions from "./GeneralNoteOptions.svelte";
+  import NoteTypeOptions from "./NoteTypeOptions.svelte";
   import type { Campaign, NewNoteRequest } from "./campaign-workspace";
-  import { describeGeneralNote, proposeNotePath } from "./general-note";
+  import { invalidTitlePrompt, titleFromQuery } from "./general-note";
+  import { noteType, type NoteType } from "./note-properties";
+  import { noteTypeOptions, stepNoteType } from "./typed-note";
 
   type Props = {
     campaign: Campaign;
@@ -12,18 +14,36 @@
     onDismiss: () => void;
   };
 
+  const directions = new Map<string, -1 | 1>([
+    ["ArrowUp", -1],
+    ["ArrowDown", 1],
+  ]);
+
+  const modifiers = ["Shift", "Alt", "Meta", "Control"];
+
   let { campaign, creating, onCreate, onDismiss }: Props = $props();
   const id = $props.id();
+  const listId = `${id}-types`;
   let dialog: HTMLDialogElement;
   let titleInput: HTMLInputElement;
   let title = $state("");
+  let selected = $state<NoteType>("general");
   let writeError = $state("");
   let lastRequest: NewNoteRequest | undefined;
-  const directory = $derived(campaign.createDirectories.general);
-  const proposal = $derived(proposeNotePath(title, campaign.notes, directory));
-  const presentation = $derived(describeGeneralNote(proposal));
-  const validation = $derived(title.trim() && !presentation.canCreate ? presentation.label : "");
-  const error = $derived(validation || writeError);
+  const parsedTitle = $derived(titleFromQuery(title));
+
+  const options = $derived(
+    noteTypeOptions(campaign, Result.isSuccess(parsedTitle) ? parsedTitle.value : undefined),
+  );
+
+  const option = $derived(options[noteType.options.indexOf(selected)]);
+  const invalidTitle = $derived(Boolean(title.trim()) && Result.isFailure(parsedTitle));
+
+  const error = $derived(
+    (invalidTitle && invalidTitlePrompt(title)) ||
+      (option.collision && `${option.collision}. Edit the title or choose another type.`) ||
+      writeError,
+  );
 
   onMount(() => {
     dialog.showModal();
@@ -37,17 +57,45 @@
     }
   }
 
+  function select(type: NoteType) {
+    if (!creating && selected !== type) {
+      selected = type;
+      writeError = "";
+    }
+  }
+
+  function onTitleKeydown(event: KeyboardEvent) {
+    if (creating || event.isComposing) return;
+
+    if (modifiers.some((key) => event.getModifierState(key))) return;
+
+    if (event.key === "Enter") {
+      event.preventDefault();
+      titleInput.form?.requestSubmit();
+
+      return;
+    }
+
+    const direction = directions.get(event.key);
+
+    if (!direction) return;
+
+    event.preventDefault();
+    select(stepNoteType(selected, direction));
+  }
+
   async function submit(event: SubmitEvent) {
     event.preventDefault();
+    const plan = option.plan;
 
-    if (creating || Result.isFailure(proposal)) {
+    if (creating || !plan) {
       return;
     }
 
     const operationId =
-      lastRequest?.target === proposal.value.target ? lastRequest.operationId : crypto.randomUUID();
+      lastRequest?.target === plan.target ? lastRequest.operationId : crypto.randomUUID();
 
-    lastRequest = { ...proposal.value, operationId, workspace: campaign.workspace };
+    lastRequest = { ...plan, operationId, workspace: campaign.workspace };
     writeError = "";
     writeError = await onCreate(lastRequest);
 
@@ -83,18 +131,39 @@
         bind:value={title}
         autocomplete="off"
         readonly={creating}
-        aria-invalid={Boolean(validation)}
+        aria-invalid={invalidTitle}
         aria-describedby={error ? `${id}-error` : undefined}
+        aria-controls={listId}
+        aria-activedescendant={`${listId}-${selected}`}
         oninput={() => (writeError = "")}
+        onkeydown={onTitleKeydown}
       />
     </div>
-    <GeneralNoteOptions
-      {presentation}
-      {error}
-      {creating}
-      messageId={`${id}-error`}
-      onDismiss={dismiss}
+    <NoteTypeOptions
+      {listId}
+      {options}
+      {selected}
+      disabled={creating}
+      onSelect={select}
+      onChoose={(type) => {
+        select(type);
+        titleInput.focus();
+      }}
     />
+    {#if error}
+      <p class="error" id={`${id}-error`} role="alert">{error}</p>
+    {/if}
+    <div class="actions">
+      <span class="hint" aria-hidden="true"><kbd>↑↓</kbd> Select type</span>
+      <button class="cancel" type="button" disabled={creating} onclick={dismiss}>
+        <kbd aria-hidden="true">Esc</kbd> Cancel
+      </button>
+      {#if option.plan}
+        <button class="create" type="submit" disabled={creating} aria-keyshortcuts="Enter">
+          {#if creating}Creating…{:else}<kbd aria-hidden="true">↵</kbd> Create{/if}
+        </button>
+      {/if}
+    </div>
   </form>
 </dialog>
 
@@ -103,12 +172,18 @@
     inset: 0;
     margin: auto;
     max-height: calc(100dvh - 32px);
+    padding: 12px 4px;
     position: fixed;
     width: min(364px, calc(100% - 32px));
   }
 
   dialog::backdrop {
-    background: rgb(0 0 0 / 48%);
+    background: transparent;
+  }
+
+  dialog[open] {
+    display: flex;
+    flex-direction: column;
   }
 
   h2 {
@@ -117,7 +192,14 @@
   }
 
   .title-field {
+    flex: none;
     margin: 0 8px 12px;
+  }
+
+  form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
   }
 
   label {
@@ -134,5 +216,62 @@
     font: inherit;
     padding: 7px 9px;
     width: 100%;
+  }
+
+  .error {
+    color: var(--danger);
+    margin: 8px 8px 0;
+    overflow-wrap: anywhere;
+  }
+
+  .actions {
+    align-items: center;
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 8px 8px 0;
+  }
+
+  .hint,
+  .cancel {
+    color: var(--secondary);
+    font-size: 11px;
+  }
+
+  kbd {
+    color: var(--ink);
+    font: inherit;
+    font-weight: 600;
+    margin-inline-end: 2px;
+  }
+
+  button {
+    border-radius: var(--control-radius);
+    cursor: pointer;
+  }
+
+  .cancel {
+    background: none;
+    border: 0;
+    margin-inline-start: auto;
+    padding: 4px 0;
+  }
+
+  .cancel:hover:not(:disabled) {
+    color: var(--ink);
+  }
+
+  .create {
+    background: var(--selection);
+    border: 1px solid var(--focus);
+    color: var(--ink);
+    font: inherit;
+    padding: 4px 10px;
+  }
+
+  button:disabled {
+    cursor: default;
+    opacity: 0.65;
   }
 </style>
