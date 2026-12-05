@@ -52,6 +52,32 @@ function noteBody(source: string): string {
 
 const headingBreaks = new Set(["softbreak", "hardbreak"]);
 
+function inlineText(tokens: import("markdown-it/lib/token.mjs").default[] | null) {
+  return (
+    tokens?.map((token) => (headingBreaks.has(token.type) ? " " : token.content)).join("") ?? ""
+  );
+}
+
+export function noteExcerpt(source: string): string {
+  const readable = source.replace(/\[\[([^\]\n]+)\]\]/g, (_, reference: string) => {
+    const [path, label] = reference.split("|", 2);
+
+    return label ?? path.slice(path.lastIndexOf("/") + 1);
+  });
+
+  return markdown
+    .parse(readable, {})
+    .flatMap((token) => {
+      if (token.type === "inline") return [inlineText(token.children)];
+
+      return token.type === "fence" || token.type === "code_block" ? [token.content] : [];
+    })
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 360);
+}
+
 export function leadingTitle(source: string): string | undefined {
   const [opening, inline] = markdown.parse(noteBody(source), {});
 
@@ -59,12 +85,7 @@ export function leadingTitle(source: string): string | undefined {
     return undefined;
   }
 
-  return (
-    inline.children
-      ?.map((token) => (headingBreaks.has(token.type) ? " " : token.content))
-      .join("")
-      .trim() || undefined
-  );
+  return inlineText(inline.children).trim() || undefined;
 }
 
 export function renderNote(source: string): string {

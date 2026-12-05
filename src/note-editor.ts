@@ -337,6 +337,7 @@ export function mountNoteEditor(
   const stopTransactions = transactions.watchComposition(view);
 
   return {
+    view,
     goState: () => goState(view),
     updateContext(context: NoteContext) {
       if (

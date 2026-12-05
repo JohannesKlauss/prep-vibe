@@ -88,6 +88,7 @@ type Editor = Pick<
 > & {
   goState(): EditorGoState | undefined;
   readDocument(): ReturnType<ReturnType<typeof mountNoteEditor>["readDocument"]> | undefined;
+  editorView(): ReturnType<typeof mountNoteEditor>["view"] | undefined;
   captureReturnPoint():
     | ReturnType<ReturnType<typeof mountNoteEditor>["captureReturnPoint"]>
     | undefined;
