@@ -31,6 +31,7 @@ import { generalNotePicker } from "./general-note-picker.svelte";
 import { editorTransactions, type CreatedLink } from "./editor-transactions";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
+import { observeHeadlines, type WatchHeadlines } from "./note-headlines";
 
 export type { CreatedLink } from "./editor-transactions";
 
@@ -336,7 +337,10 @@ export function mountNoteEditor(
 
   const stopTransactions = transactions.watchComposition(view);
 
+  const watchHeadlines: WatchHeadlines = (publish) => observeHeadlines({ editor: view }, publish);
+
   return {
+    watchHeadlines,
     goState: () => goState(view),
     updateContext(context: NoteContext) {
       if (

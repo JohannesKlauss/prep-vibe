@@ -88,6 +88,7 @@ type Editor = Pick<
 > & {
   goState(): EditorGoState | undefined;
   readDocument(): ReturnType<ReturnType<typeof mountNoteEditor>["readDocument"]> | undefined;
+  headlineObserver(): ReturnType<typeof mountNoteEditor>["watchHeadlines"] | undefined;
   captureReturnPoint():
     | ReturnType<ReturnType<typeof mountNoteEditor>["captureReturnPoint"]>
     | undefined;

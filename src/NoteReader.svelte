@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ParsePlugin } from "@mdsvex/parse";
   import Markdown from "mdsvex/Markdown.svelte";
   import { setContext } from "svelte";
   import type { CampaignWorkspace } from "./campaign-workspace";
@@ -37,6 +38,19 @@
   });
 
   const content = $derived(document.read());
+
+  const markHeadings: ParsePlugin = {
+    heading: {
+      parse(node) {
+        node.attrs["data-note-heading"] = true;
+      },
+    },
+  };
+
+  const plugins = $derived(
+    content.kind === "pfm" ? [...(content.plugins ?? []), markHeadings] : [],
+  );
+
   const components = { a: ReaderLink, img: ReaderImage, li: ReaderListItem };
 
   const directives = Object.assign(Object.create(null), {
@@ -54,7 +68,7 @@
 
 <article class="note-reader" aria-label="Note preview">
   {#if content.kind === "pfm"}
-    <Markdown source={content.safeSource} {components} {directives} plugins={content.plugins} />
+    <Markdown source={content.safeSource} {components} {directives} {plugins} />
   {:else}
     <pre class="literal">{content.text}</pre>
   {/if}

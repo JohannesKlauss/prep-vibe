@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
+  import HeadlineIndicator from "./HeadlineIndicator.svelte";
   import WritingUpdateControls from "./WritingUpdateControls.svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
   import type { WritingScreenModel } from "./writing-screen.svelte";
 
   let { screen }: { screen: WritingScreenModel } = $props();
+
+  const readers = new SvelteMap<NonNullable<WritingScreenModel["session"]>, HTMLElement>();
 
   const {
     id,
@@ -178,7 +182,17 @@
             />
           </div>
           {#if reading}
-            <div class="note-preview" tabindex="-1">
+            <div
+              class="note-preview"
+              tabindex="-1"
+              bind:this={
+                () => readers.get(opened),
+                (element) => {
+                  if (element) readers.set(opened, element);
+                  else readers.delete(opened);
+                }
+              }
+            >
               <NoteReader
                 workspace={screen.workspace()}
                 {context}
@@ -189,6 +203,12 @@
             </div>
           {/if}
         </div>
+        {#if active}
+          <HeadlineIndicator
+            watchEditor={reading ? undefined : editors.get(opened)?.headlineObserver()}
+            reader={reading ? readers.get(opened) : undefined}
+          />
+        {/if}
       </div>
     {/each}
     {#if !session && !formatChoice}
@@ -300,6 +320,13 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    position: relative;
+  }
+
+  @media (width <= 520px) {
+    .editor-session:has(> :global(.headline-navigation)) {
+      --editor-gutter: 30px;
+    }
   }
 
   .editor-session.parked {
