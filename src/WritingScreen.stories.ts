@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn, mocked, waitFor } from "storybook/test";
+import { expect, fireEvent, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import {
@@ -152,6 +152,7 @@ export const CreateFirstNote: Story = {
     const bounds = dialog.getBoundingClientRect();
     await expect(Math.abs(bounds.left + bounds.right - window.innerWidth)).toBeLessThan(2);
     await expect(Math.abs(bounds.top + bounds.bottom - window.innerHeight)).toBeLessThan(2);
+    await expect(getComputedStyle(dialog, "::backdrop").backgroundColor).toBe("rgba(0, 0, 0, 0)");
     await expect(canvas.queryByRole("button", { name: /^Create/ })).toBeNull();
     await userEvent.keyboard("Invalid/title");
     await expect(canvas.getByRole("alert")).toHaveTextContent("without slashes");
@@ -182,6 +183,73 @@ export const CreateFirstNote: Story = {
     await expect(canvas.queryByRole("button", { name: /^Create/ })).toBeNull();
     await userEvent.keyboard("{Escape}");
     await expect(editor).toHaveFocus();
+  },
+};
+
+export const CreateTypedNote: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    const opening = await canvas.findByRole("button", { name: "Signal at Glass Station" });
+    opening.focus();
+    await userEvent.keyboard("{Enter}");
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{End}{Shift>}{ArrowLeft}{/Shift}");
+    const selection = document.getSelection();
+    const previousText = selection?.toString();
+    const previousAnchor = selection?.anchorOffset;
+    const previousFocus = selection?.focusOffset;
+    await expect(previousText).not.toBe("");
+
+    const mod = primaryModifier();
+    const newNote = `{${mod}>}n{/${mod}}`;
+    const chooseRoom = "{ArrowDown}{ArrowDown}{ArrowDown}";
+    await userEvent.keyboard(`${newNote}Cold Storage${chooseRoom}`);
+    const room = canvas.getByRole("option", { name: "Room", selected: true });
+    await expect(room).toHaveTextContent("First impression, Features, Complications");
+    await userEvent.keyboard("{Escape}");
+    await expect(editor).toHaveFocus();
+    await expect(selection?.toString()).toBe(previousText);
+    await expect(selection?.anchorOffset).toBe(previousAnchor);
+    await expect(selection?.focusOffset).toBe(previousFocus);
+    await expect(canvas.queryByRole("button", { name: "Cold Storage" })).toBeNull();
+
+    await userEvent.keyboard(`${newNote}The Relay Gallery${chooseRoom}{Enter}`);
+    await expect(canvas.getByRole("alert")).toHaveTextContent("Rooms/The Relay Gallery.md");
+    const title = canvas.getByRole("textbox", { name: "Title" });
+    await expect(title).toHaveValue("The Relay Gallery");
+    await expect(canvas.getByRole("option", { name: "Room", selected: true })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await userEvent.clear(title);
+    await userEvent.keyboard("Cold Storage{Enter}");
+    await expect(await canvas.findByRole("heading", { name: "Cold Storage" })).toBeVisible();
+
+    const created = canvas.getByRole("textbox", { name: "Campaign note" });
+    await expect(created).toHaveFocus();
+
+    for (const name of ["First impression", "Features", "Complications"]) {
+      await expect(canvas.getByRole("heading", { name })).toBeVisible();
+    }
+
+    await userEvent.keyboard("A locked door.");
+    await expect(canvas.getByText("A locked door.")).toBeVisible();
+  },
+};
+
+export const CreateTypedNoteWithPointer: Story = {
+  args: { workspace: glassStationWorkspace() },
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByRole("navigation", { name: "Campaign notes" });
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await userEvent.keyboard("Cold Storage");
+    await userEvent.click(canvas.getByRole("option", { name: "Room" }));
+    await fireEvent.pointerMove(canvas.getByRole("option", { name: "Faction" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Create" }));
+    await expect(await canvas.findByRole("heading", { name: "Features" })).toBeVisible();
   },
 };
 

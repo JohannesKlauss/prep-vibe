@@ -122,17 +122,19 @@ export type DraftChanges = {
 
 export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
 
-export type GeneralNotePlan = {
+export type NoteTarget = {
   target: NotePath;
   title: v.InferOutput<typeof noteTitle>;
 };
 
-export type CreatePlan = GeneralNotePlan & {
+export type CreatePlan = NoteTarget & {
   destination: v.InferOutput<typeof markdownDestination>;
   linkEdit: RangeEdit;
 };
 
-export type TypedCreatePlan = CreatePlan & { noteType: NoteType; initialMarkdownLf: string };
+export type TypedNotePlan = NoteTarget & { noteType: NoteType; initialMarkdownLf: string };
+
+export type TypedCreatePlan = CreatePlan & TypedNotePlan;
 
 export type TypedCreateRequest = {
   operationId: string;
@@ -140,7 +142,7 @@ export type TypedCreateRequest = {
   plan: TypedCreatePlan;
 };
 
-export type NewNoteRequest = GeneralNotePlan & { workspace: WorkspaceHandle; operationId: string };
+export type NewNoteRequest = TypedNotePlan & { workspace: WorkspaceHandle; operationId: string };
 
 export type CreateReceipt = { path: NotePath; revision: Revision };
 

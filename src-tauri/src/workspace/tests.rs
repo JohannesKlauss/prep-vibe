@@ -677,9 +677,73 @@ fn new_note_request(workspace: &WorkspaceHandle, id: Uuid) -> NewNoteRequest {
         "operationId": id,
         "workspace": workspace,
         "title": "Opening Scene",
-        "target": "Notes/Opening Scene.md"
+        "target": "Notes/Opening Scene.md",
+        "noteType": "general",
+        "initialMarkdownLf": "<!-- prep-vibe: pfm-v1 -->\n\n# Opening Scene\n\n"
     }))
     .unwrap()
+}
+
+#[test]
+fn new_note_validates_typed_target_and_preserves_a_late_collision() {
+    let (area, root) = temporary_campaign("Campaign");
+    fs::create_dir(root.join("rooms")).unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root.clone()).unwrap();
+    let starter =
+        "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n# Dépôt 冷蔵\n\n## Features\n\n";
+    let request = serde_json::json!({
+        "operationId": Uuid::new_v4(),
+        "workspace": campaign.workspace,
+        "title": "Dépôt 冷蔵",
+        "target": "rooms/Dépôt 冷蔵.md",
+        "noteType": "room",
+        "initialMarkdownLf": starter
+    });
+
+    for (field, invalid_value) in [
+        ("noteType", serde_json::json!("npc")),
+        ("target", serde_json::json!("Notes/Dépôt 冷蔵.md")),
+        ("title", serde_json::json!("Other")),
+        (
+            "initialMarkdownLf",
+            serde_json::json!(starter.replace("type: room", "type: npc")),
+        ),
+        (
+            "initialMarkdownLf",
+            serde_json::json!(starter.replace("pfm-v1", "pfm-v2")),
+        ),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = invalid_value;
+        assert!(matches!(
+            create_note(&store, serde_json::from_value(invalid).unwrap()),
+            Err(WorkspaceError::InvalidRequest { .. })
+        ));
+    }
+    assert_eq!(fs::read_dir(root.join("rooms")).unwrap().count(), 0);
+
+    let path = root.join("rooms/Dépôt 冷蔵.md");
+    fs::write(&path, "Claimed independently.").unwrap();
+    assert!(matches!(
+        create_note(&store, serde_json::from_value(request.clone()).unwrap()),
+        Err(WorkspaceError::PathTaken { .. })
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"Claimed independently.");
+
+    fs::remove_file(&path).unwrap();
+    let failed = create::create_note_with_sync(
+        &store,
+        serde_json::from_value(request.clone()).unwrap(),
+        |_| Err(draft::write_failed()),
+    );
+    assert!(matches!(failed, Err(WorkspaceError::WriteFailed { .. })));
+    assert_eq!(fs::read_dir(root.join("rooms")).unwrap().count(), 0);
+
+    let created = create_note(&store, serde_json::from_value(request).unwrap()).unwrap();
+    assert_eq!(created.markdown_lf, starter);
+    assert_eq!(fs::read(&path).unwrap(), starter.as_bytes());
+    assert_eq!(fs::read_dir(root.join("rooms")).unwrap().count(), 1);
 }
 
 fn unicode_room_request(store: &WorkspaceStore, root: &Path) -> (serde_json::Value, &'static str) {

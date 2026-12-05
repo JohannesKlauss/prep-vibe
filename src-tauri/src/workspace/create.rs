@@ -18,10 +18,12 @@ use super::{
 mod directories;
 mod journal;
 mod plan;
+mod title;
 
 pub(super) use directories::{CreateDirectories, NoteType, create_directories};
 use journal::Journal;
-use plan::{CreatePlan, NoteTitle};
+use plan::CreatePlan;
+use title::NoteTitle;
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -42,6 +44,8 @@ pub struct NewNoteRequest {
     workspace: WorkspaceHandle,
     target: NotePath,
     title: NoteTitle,
+    note_type: NoteType,
+    initial_markdown_lf: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,19 +99,22 @@ pub(super) fn create_note_with_sync(
         workspace,
         target,
         title,
+        note_type,
+        initial_markdown_lf,
     } = request;
     let mut active = store.active()?;
     let active = active
         .as_mut()
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    if operation_id.0.get_version() != Some(Version::Random)
-        || !title.matches_target(&target, &active.create_directories[&NoteType::General])
-    {
+    if operation_id.0.get_version() != Some(Version::Random) {
         return Err(WorkspaceError::invalid_request());
     }
+    let folder = &active.create_directories[&note_type];
+    title.validate_target(&target, folder)?;
+    title.validate_starter(note_type, &initial_markdown_lf)?;
 
-    let directory = notes_directory(active, &target, Some(NoteType::General), true)
+    let directory = notes_directory(active, &target, Some(note_type), true)
         .map_err(|_| new_note_write_failed())?;
     let name = target_name(&target)?;
     if metadata(&directory, name)?.is_none()
@@ -119,8 +126,7 @@ pub(super) fn create_note_with_sync(
     }
 
     let stage = PathBuf::from(format!(".prep-vibe-new-{}.tmp", operation_id.0));
-    let markdown = title.markdown();
-    let bytes = markdown.as_bytes();
+    let bytes = initial_markdown_lf.as_bytes();
     let source = Source::from_bytes(bytes)?;
     if let Err(error) = publish_target(&directory, &stage, &target, bytes) {
         let _ = directory.remove_file(&stage);
@@ -160,7 +166,7 @@ fn rollback_new_note(
 
 fn new_note_write_failed() -> WorkspaceError {
     WorkspaceError::WriteFailed {
-        message: "Prep Vibe couldn’t create the note. Check that the Notes folder is writable and try again.",
+        message: "Prep Vibe couldn’t create the note. Check that the destination folder is writable and try again.",
     }
 }
 

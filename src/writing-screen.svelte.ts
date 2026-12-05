@@ -79,6 +79,7 @@ type Editor = Pick<
   ReturnType<typeof mountNoteEditor>,
   | "focusReturnPoint"
   | "insertTypedText"
+  | "hasFocus"
   | "focus"
   | "runMenuAction"
   | "runHistory"
@@ -159,7 +160,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   let exiting = false;
   let noteRequest = 0;
   let noteTransitions = 0;
-  let newNoteTrigger: HTMLElement | undefined;
+  let restoreNewNoteFocus: (() => void) | undefined;
   let documentPane: HTMLElement;
   let updateBlockedPath = $state<NotePath>();
 
@@ -420,6 +421,17 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
+  function captureNewNoteFocus() {
+    if (editor?.hasFocus()) return editor.focus;
+
+    const focused = document.activeElement;
+
+    const trigger =
+      focused instanceof HTMLElement && focused !== document.body ? focused : documentPane;
+
+    return () => trigger.focus({ preventScroll: true });
+  }
+
   function showNewNote() {
     if (
       !campaign ||
@@ -444,17 +456,14 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
 
     noteRequest += 1;
-    const focused = document.activeElement;
-
-    newNoteTrigger =
-      focused instanceof HTMLElement && focused !== document.body ? focused : documentPane;
+    restoreNewNoteFocus = captureNewNoteFocus();
     newNoteOpen = true;
   }
 
   function dismissNewNote() {
     newNoteOpen = false;
-    newNoteTrigger?.focus({ preventScroll: true });
-    newNoteTrigger = undefined;
+    restoreNewNoteFocus?.();
+    restoreNewNoteFocus = undefined;
     showDeferredConflict();
   }
 
@@ -480,7 +489,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
         ...campaign,
         notes: [
           ...campaign.notes,
-          { path: result.value.path, title: request.title, properties: { type: "general" } },
+          { path: result.value.path, title: request.title, properties: { type: request.noteType } },
         ],
       };
       goNavigation.clearReturn();
@@ -490,7 +499,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       if (compact) rail.open = false;
       mountSnapshot(result.value, "pfm", tabSessions.planOpen(result.value.path, "replace"));
       newNoteOpen = false;
-      newNoteTrigger = undefined;
+      restoreNewNoteFocus = undefined;
       await tick();
       editor?.focus("end");
 
