@@ -4,6 +4,7 @@ import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
+import { selectionIsPainted } from "../test/selection-paint";
 import { revision, type CampaignWorkspace, type NewNoteRequest } from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 import { pfmMarker } from "./note-protection";
@@ -1373,5 +1374,9 @@ export const EditReferenceText: Story = {
         await expect(bounds.right).toBeLessThanOrEqual(right + 1);
       }
     });
+
+    if (import.meta.env.MODE === "test") {
+      await expect(await selectionIsPainted(value)).toBe(true);
+    }
   },
 };
