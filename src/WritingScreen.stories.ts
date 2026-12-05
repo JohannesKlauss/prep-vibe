@@ -850,6 +850,46 @@ export const FollowAndReturn: Story = {
   },
 };
 
+const linkDeletionWorkspace = glassStationWorkspace();
+
+export const EraseLinkText: Story = {
+  args: {
+    workspace: {
+      ...linkDeletionWorkspace,
+      async openDraft(handle, path) {
+        const opened = await linkDeletionWorkspace.readNote(handle, path);
+
+        if (Result.isFailure(opened)) {
+          return opened;
+        }
+
+        return Result.succeed({
+          kind: "ready",
+          snapshot: {
+            ...opened.value,
+            markdownLf: `${testMarker}Before [test](<../Rooms/The Relay Gallery.md>) after.`,
+            lineEndings: ["lf", "lf"],
+          },
+        });
+      },
+    } satisfies CampaignWorkspace,
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const link = await canvas.findByRole("link", { name: "test" });
+
+    editor.focus();
+    selectNodeText(link.firstChild, 4, 4);
+    await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}");
+    await expect(canvas.getByRole("link", { name: "t" })).toBeVisible();
+
+    await userEvent.keyboard("{Backspace}");
+    await expect(editor).toHaveTextContent("Before after.");
+  },
+};
+
 function delayedLinkRead() {
   const workspace = glassStationWorkspace();
   const destination = "Rooms/The Relay Gallery.md";
