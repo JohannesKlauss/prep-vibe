@@ -592,13 +592,22 @@ const importWorkspace = glassStationWorkspace();
 
 export const ImportOnFirstEdit: Story = {
   args: {
+    subscribeToNewNote: keyboardCommand("n"),
     workspace: { ...importWorkspace, saveDraft: fn((draft) => importWorkspace.saveDraft(draft)) },
   },
   beforeEach: () => setViewport(1280),
   play: async ({ args, canvas, userEvent }) => {
     const note = await canvas.findByRole("button", { name: "Portability Exercise" });
     await userEvent.click(note);
-    await userEvent.click(await canvas.findByRole("button", { name: "Import Obsidian Markdown" }));
+    const format = await canvas.findByRole("heading", { name: "Choose note format" });
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
+    await userEvent.keyboard("{Alt>}n{/Alt}");
+    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
+    await expect(format).toHaveFocus();
+
+    await userEvent.click(canvas.getByRole("button", { name: "Import Obsidian Markdown" }));
     const heading = await canvas.findByRole("heading", { name: "Portability Exercise" });
     await expect(heading).toBeVisible();
     await expect(args.workspace.saveDraft).not.toHaveBeenCalled();

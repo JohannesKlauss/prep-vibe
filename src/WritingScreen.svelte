@@ -481,7 +481,16 @@
   }
 
   function showNewNote() {
-    if (!campaign || opening || closing || newNoteOpen || review || closeBlocked || going) {
+    if (
+      !campaign ||
+      opening ||
+      closing ||
+      newNoteOpen ||
+      formatChoice ||
+      review ||
+      closeBlocked ||
+      going
+    ) {
       return;
     }
 
