@@ -32,7 +32,13 @@ export type NoteTypeOption = {
 
 export type TypePickerPresentation =
   | { kind: "message"; label: string }
-  | { kind: "match"; label: string; query: ActiveQuery; note: NoteEntry }
+  | {
+      kind: "match";
+      label: string;
+      query: ActiveQuery;
+      notes: readonly NoteEntry[];
+      selected: number;
+    }
   | {
       kind: "choices";
       query: ActiveQuery;
@@ -102,9 +108,31 @@ export function presentNoteTypes(
   campaign: Campaign,
   path: NotePath,
   query: ActiveQuery,
-  type: NoteType,
+  selection: { type: NoteType; match: number },
 ): TypePickerPresentation {
   const { title } = query;
+  const key = title.trim().normalize().toLowerCase();
+
+  const matches = key
+    ? campaign.notes.filter((note) => {
+        const filename = note.path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
+
+        return [note.title, filename].some((value) => value.normalize().toLowerCase() === key);
+      })
+    : [];
+
+  if (matches.length) {
+    const selected = Math.min(selection.match, matches.length - 1);
+
+    return {
+      kind: "match",
+      label: `Link to ${matches[selected].title}`,
+      query,
+      notes: matches,
+      selected,
+    };
+  }
+
   const proposedTitle = titleFromQuery(title);
 
   if (Result.isFailure(proposedTitle)) {
@@ -112,24 +140,13 @@ export function presentNoteTypes(
   }
 
   const name = proposedTitle.value;
-  const match = matchingNoteTitle(name, campaign.notes);
-
-  if (match) {
-    return {
-      kind: "match",
-      label: `Link to ${match.title}`,
-      query,
-      note: match,
-    };
-  }
-
   const options = noteTypeOptions(campaign, name, path);
 
   return {
     kind: "choices",
     query,
     title: name,
-    selected: options[noteType.options.indexOf(type)],
+    selected: options[noteType.options.indexOf(selection.type)],
     options,
   };
 }

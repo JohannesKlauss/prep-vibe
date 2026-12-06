@@ -11,7 +11,12 @@ import {
   selectNodeText,
   setViewport,
 } from "../test/writing-screen";
-import { revision, type CampaignWorkspace, type NewNoteRequest } from "./campaign-workspace";
+import {
+  notePath,
+  revision,
+  type CampaignWorkspace,
+  type NewNoteRequest,
+} from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 import { pfmMarker } from "./note-protection";
 
@@ -894,6 +899,52 @@ export const CreateRoomFromDraft: Story = {
     await userEvent.click(canvas.getByRole("button", { name: /Link.*Relay Custodian/ }));
     const existing = await canvas.findByRole("link", { name: "Relay Custodian" });
     await expect(existing).toHaveAttribute("data-note-path", "NPCs/Relay Custodian.md");
+  },
+};
+
+export const LinkExistingNotesWithMatchingNames: Story = {
+  args: {
+    workspace: (() => {
+      const workspace = glassStationWorkspace();
+
+      return {
+        ...workspace,
+        async openLast() {
+          const result = await workspace.openLast();
+
+          if (Result.isFailure(result) || Option.isNone(result.value)) return result;
+
+          const campaign = result.value.value;
+          const template = campaign.notes[0];
+
+          return Result.succeed(
+            Option.some({
+              ...campaign,
+              notes: [
+                ...campaign.notes,
+                { ...template, title: "A/B", path: v.parse(notePath, "Notes/Archive.md") },
+                { ...template, title: "A/B", path: v.parse(notePath, "NPCs/Other.md") },
+              ],
+            }),
+          );
+        },
+      };
+    })(),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const mod = primaryModifier();
+
+    await userEvent.click(await endOfDraftLine(editor));
+    await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @A/B{ArrowDown}{Enter}`);
+    await expect(await canvas.findByRole("link", { name: "A/B" })).toHaveAttribute(
+      "data-note-path",
+      "NPCs/Other.md",
+    );
+    await userEvent.keyboard(" @Archive{Enter}");
+    const links = await canvas.findAllByRole("link", { name: "A/B" });
+    await expect(links[1]).toHaveAttribute("data-note-path", "Notes/Archive.md");
   },
 };
 

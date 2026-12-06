@@ -26,12 +26,14 @@ import {
 type Picker = {
   query: ActiveQuery;
   selected: NoteType;
+  selectedMatch: number;
   dismissed: boolean;
   message?: string;
 } | null;
 
 const dismiss = StateEffect.define<null>();
 const selectType = StateEffect.define<NoteType>();
+const selectMatch = StateEffect.define<number>();
 export const suspendPicker = StateEffect.define<boolean>();
 export const clearPicker = StateEffect.define<null>();
 export const pickerMessage = StateEffect.define<string>();
@@ -60,6 +62,10 @@ function applyPickerEffects(value: PickerState, tr: Transaction, suspend?: State
   if (selection) {
     return { ...value, picker: { ...value.picker, selected: selection.value } };
   }
+
+  const match = tr.effects.find((effect) => effect.is(selectMatch));
+
+  if (match) return { ...value, picker: { ...value.picker, selectedMatch: match.value } };
 
   const message = tr.effects.find((effect) => effect.is(pickerMessage));
 
@@ -106,7 +112,7 @@ function canUpdateQuery(tr: Transaction) {
   return tr.newSelection.main.empty && !isHistoryTransaction(tr) && selectionFits;
 }
 
-const defaultChoice = { selected: "general", dismissed: false } as const;
+const defaultChoice = { selected: "general", selectedMatch: 0, dismissed: false } as const;
 
 function readPicker(previous: Picker, tr: Transaction): Picker {
   if (!canUpdateQuery(tr)) {
@@ -129,6 +135,7 @@ function readPicker(previous: Picker, tr: Transaction): Picker {
   return {
     query: { fromUtf16, toUtf16, title },
     selected: choice.selected,
+    selectedMatch: title === previous?.query.title ? choice.selectedMatch : 0,
     dismissed: choice.dismissed,
   };
 }
@@ -188,7 +195,10 @@ export function noteTypePicker(
     const context = state.facet(noteContext);
 
     return active && context
-      ? presentNoteTypes(context.campaign, context.path, active.query, active.selected)
+      ? presentNoteTypes(context.campaign, context.path, active.query, {
+          type: active.selected,
+          match: active.selectedMatch,
+        })
       : undefined;
   }
 
@@ -216,7 +226,7 @@ export function noteTypePicker(
     const current = view.state.facet(presentation);
 
     if (current?.kind === "match") {
-      link(current.query, current.note);
+      link(current.query, current.notes[current.selected]);
 
       return true;
     }
@@ -249,7 +259,10 @@ export function noteTypePicker(
           return current;
         },
         onSelect: (type: NoteType) => select(view, type),
-        onLink: () => choose(view),
+        onLink: (index: number) => {
+          view.dispatch({ effects: selectMatch.of(index) });
+          choose(view);
+        },
         onChoose: (type: NoteType) => {
           select(view, type);
           choose(view);
@@ -273,7 +286,19 @@ export function noteTypePicker(
   function navigate(view: EditorView, direction: -1 | 1) {
     const current = view.state.facet(presentation);
 
-    if (view.composing || current?.kind !== "choices") {
+    if (view.composing) return false;
+
+    if (current?.kind === "match") {
+      view.dispatch({
+        effects: selectMatch.of(
+          (current.selected + direction + current.notes.length) % current.notes.length,
+        ),
+      });
+
+      return true;
+    }
+
+    if (current?.kind !== "choices") {
       return false;
     }
 
@@ -346,7 +371,9 @@ export function noteTypePicker(
           const label =
             current?.kind === "choices"
               ? `${current.selected.label}. ${current.selected.summary}`
-              : (current?.label ?? "");
+              : current?.kind === "match"
+                ? `${current.label}. ${current.notes[current.selected].path}. Press Enter to link.`
+                : (current?.label ?? "");
 
           if (status.textContent !== label) {
             status.textContent = label;

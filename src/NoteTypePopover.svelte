@@ -8,7 +8,7 @@
     presentation: TypePickerPresentation | undefined;
     onSelect: (type: NoteType) => void;
     onChoose: (type: NoteType) => void;
-    onLink: () => void;
+    onLink: (index: number) => void;
   };
 
   let { listId, presentation, onSelect, onChoose, onLink }: Props = $props();
@@ -25,14 +25,17 @@
     {onChoose}
   />
 {:else if presentation?.kind === "match"}
-  <button
-    class="match"
-    type="button"
-    onmousedown={(event) => event.preventDefault()}
-    onclick={onLink}
-  >
-    {presentation.label}<small>{presentation.note.path}</small>
-  </button>
+  {#each presentation.notes as note, index (note.path)}
+    <button
+      class="match"
+      class:active={index === presentation.selected}
+      type="button"
+      onmousedown={(event) => event.preventDefault()}
+      onclick={() => onLink(index)}
+    >
+      Link to {note.title}<small>{note.path}</small>
+    </button>
+  {/each}
 {:else if presentation?.kind === "message"}
   <p class="message">{presentation.label}</p>
 {/if}
@@ -56,7 +59,7 @@
   }
 
   .match {
-    background: var(--selection);
+    background: transparent;
     border: 0;
     border-radius: 6px;
     color: inherit;
@@ -64,6 +67,11 @@
     font: inherit;
     padding: 6px 8px;
     text-align: start;
+  }
+
+  .match.active {
+    background: var(--selection);
+    box-shadow: inset 0 0 0 1px var(--focus);
   }
 
   .match small {
