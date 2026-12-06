@@ -105,12 +105,18 @@ function matchingNoteTitle(title: string, notes: readonly NoteEntry[]): NoteEntr
   return notes.find((note) => note.title.normalize().toLowerCase() === key);
 }
 
-function matchingNotes(key: string, notes: readonly NoteEntry[]) {
-  return notes.filter((note) => {
-    const filename = note.path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
+function noteMatchFields(note: NoteEntry) {
+  const filename = note.path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
 
-    return [note.title, filename].some((value) => value.normalize().toLowerCase().includes(key));
-  });
+  return [note.title, filename].map((value) => value.normalize().toLowerCase());
+}
+
+function matchingNotes(key: string, notes: readonly NoteEntry[]) {
+  return notes
+    .filter((note) => noteMatchFields(note).some((value) => value.includes(key)))
+    .sort(
+      (a, b) => Number(noteMatchFields(b).includes(key)) - Number(noteMatchFields(a).includes(key)),
+    );
 }
 
 export function pickerAnnouncement(current: TypePickerPresentation | undefined): string {
@@ -139,12 +145,6 @@ export function presentNoteTypes(
   const matches = key && selection.match !== -1 ? matchingNotes(key, campaign.notes) : [];
 
   if (matches.length) {
-    matches.sort(
-      (a, b) =>
-        Number(b.title.normalize().toLowerCase() === key) -
-        Number(a.title.normalize().toLowerCase() === key),
-    );
-
     const canCreate =
       Result.isSuccess(proposedTitle) && !matchingNoteTitle(title.trim(), campaign.notes);
 

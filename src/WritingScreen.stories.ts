@@ -922,6 +922,7 @@ export const LinkExistingNotesWithMatchingNames: Story = {
               ...campaign,
               notes: [
                 ...campaign.notes,
+                { ...template, title: "Archive Logs", path: v.parse(notePath, "Notes/Logs.md") },
                 { ...template, title: "A/B", path: v.parse(notePath, "Notes/Archive.md") },
                 { ...template, title: "A/B", path: v.parse(notePath, "NPCs/Other.md") },
               ],
