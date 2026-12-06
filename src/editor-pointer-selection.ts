@@ -54,6 +54,7 @@ function fieldRangeAt(state: EditorState, { pos, assoc }: PointerPosition, click
 
 function pointerSelectionStyle(view: EditorView, event: MouseEvent): MouseSelectionStyle | null {
   const target = pointerTextTarget(event);
+
   if (event.button !== 0 || !target) {
     return null;
   }
