@@ -1,0 +1,165 @@
+import { EditorState } from "@codemirror/state";
+import { Option } from "byenull";
+import * as v from "valibot";
+import { expect, it } from "vitest";
+import {
+  defaultCreateDirectories,
+  notePath,
+  workspaceHandle,
+  type Campaign,
+} from "./campaign-workspace";
+import { editorLineEndings, endingState } from "./editor-line-endings";
+import { notePropertiesFromSnapshot } from "./note-properties";
+import { groupNotesWithRooms, planRoomParentChange, resolveRoomParent } from "./room-parent";
+
+const room = v.parse(notePath, "Deck Plans/Pressure Lock.md");
+const location = v.parse(notePath, "Locations/Outer Relay.md");
+const session = v.parse(notePath, "Sessions/Signal.md");
+
+function campaignFor(markdownLf: string): Campaign {
+  return {
+    workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+    createDirectories: defaultCreateDirectories,
+    notes: [
+      {
+        path: room,
+        title: "Pressure Lock",
+        properties: notePropertiesFromSnapshot({ markdownLf }),
+      },
+      { path: location, title: "Outer Relay", properties: { type: "location" } },
+      { path: session, title: "Signal", properties: { type: "session" } },
+    ],
+  };
+}
+
+it("adds a relative parent property and groups the existing path under its Location", () => {
+  const doc = "---\ntype: room # 🔑\nkeep: true\n---\n# Pressure Lock\n\nTwo suits.\n";
+
+  const state = EditorState.create({
+    doc,
+    extensions: editorLineEndings(["crlf", "cr", "crlf", "lf", "cr", "lf", "lf"]),
+  });
+
+  const result = planRoomParentChange(state, campaignFor(doc), {
+    room,
+    parent: Option.some(location),
+  });
+
+  expect(result).toBeSuccess(({ changes }) => {
+    const next = state.update({ changes }).state;
+    expect(next.sliceDoc()).toBe(
+      "---\ntype: room # 🔑\nkeep: true\nparent: ../Locations/Outer%20Relay.md\n---\n# Pressure Lock\n\nTwo suits.\n",
+    );
+    expect(next.field(endingState).endings).toEqual([
+      "crlf",
+      "cr",
+      "crlf",
+      "crlf",
+      "lf",
+      "cr",
+      "lf",
+      "lf",
+    ]);
+    const campaign = campaignFor(next.sliceDoc());
+    expect(
+      groupNotesWithRooms(campaign.notes).map((group) => [
+        group.label,
+        group.notes.map((node) => [node.note.path, node.rooms.map((child) => child.path)]),
+      ]),
+    ).toEqual([
+      ["Locations", [[location, [room]]]],
+      ["Sessions", [[session, []]]],
+    ]);
+  });
+});
+
+it("changes the parent value in place and detaches without losing adjacent properties", () => {
+  const doc =
+    "---\ntype: room\nparent: 'Missing.md' # old link\n# Keep this note\nkeep: true\n---\n# Pressure Lock\n";
+
+  const state = EditorState.create({ doc });
+
+  expect(
+    planRoomParentChange(state, campaignFor(doc), { room, parent: Option.some(location) }),
+  ).toBeSuccess(({ changes }) => {
+    expect(changes.apply(state.doc).toString()).toBe(
+      "---\ntype: room\nparent: ../Locations/Outer%20Relay.md # old link\n# Keep this note\nkeep: true\n---\n# Pressure Lock\n",
+    );
+  });
+  expect(
+    planRoomParentChange(state, campaignFor(doc), { room, parent: Option.none() }),
+  ).toBeSuccess(({ changes }) => {
+    expect(changes.apply(state.doc).toString()).toBe(
+      "---\ntype: room\n# Keep this note\nkeep: true\n---\n# Pressure Lock\n",
+    );
+  });
+});
+
+it("leaves missing, non-Location, and malformed destinations in their Room folder", () => {
+  for (const destination of [
+    "../Locations/Missing.md",
+    "../Sessions/Signal.md",
+    "../Locations/Outer Relay.md",
+  ]) {
+    const campaign = campaignFor(`---\ntype: room\nparent: ${destination}\n---\n`);
+    expect(resolveRoomParent(campaign.notes[0], campaign)).toEqual({
+      kind: "unresolved",
+      destination,
+    });
+    expect(groupNotesWithRooms(campaign.notes)[0]).toMatchObject({
+      label: "Deck Plans",
+      notes: [{ note: { path: room }, rooms: [] }],
+    });
+  }
+});
+
+it("rejects a stale source or a non-Location parent", () => {
+  const doc = "---\ntype: room\n---\n";
+  const campaign = campaignFor(doc);
+
+  expect(
+    planRoomParentChange(EditorState.create({ doc }), campaign, {
+      room,
+      parent: Option.some(session),
+    }),
+  ).toBeFailure((error) => expect(error).toBe("not-location"));
+  expect(
+    planRoomParentChange(EditorState.create({ doc: "---\ntype: npc\n---\n" }), campaign, {
+      room,
+      parent: Option.some(location),
+    }),
+  ).toBeFailure((error) => expect(error).toBe("stale-source"));
+});
+
+it("replaces a malformed parent value without touching the next YAML property", () => {
+  const doc = "---\ntype: room\nparent:\n  - missing.md\nkeep: true\n---\n# Pressure Lock\n";
+  const state = EditorState.create({ doc });
+
+  expect(
+    planRoomParentChange(state, campaignFor(doc), { room, parent: Option.some(location) }),
+  ).toBeSuccess(({ changes }) => {
+    expect(changes.apply(state.doc).toString()).toBe(
+      "---\ntype: room\nparent: ../Locations/Outer%20Relay.md\nkeep: true\n---\n# Pressure Lock\n",
+    );
+  });
+});
+
+it("quotes a relative destination that starts with a percent escape in YAML", () => {
+  const doc = "---\ntype: room\n---\n# Pressure Lock\n";
+  const state = EditorState.create({ doc });
+  const door = v.parse(notePath, "Deck Plans/🚪.md");
+  const campaign = campaignFor(doc);
+
+  campaign.notes = [
+    ...campaign.notes,
+    { path: door, title: "Door", properties: { type: "location" } },
+  ];
+
+  expect(planRoomParentChange(state, campaign, { room, parent: Option.some(door) })).toBeSuccess(
+    ({ changes }) => {
+      expect(changes.apply(state.doc).toString()).toBe(
+        '---\ntype: room\nparent: "%F0%9F%9A%AA.md"\n---\n# Pressure Lock\n',
+      );
+    },
+  );
+});

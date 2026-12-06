@@ -64,7 +64,10 @@ function relativePath(from: string, to: string) {
   return parts.join("/");
 }
 
-export function resolveNoteLink(context: NoteContext, destination: string): NoteLink {
+export function resolveNoteLink(
+  context: { campaign: Pick<NoteContext["campaign"], "notes">; path: NotePath },
+  destination: string,
+): NoteLink {
   const inert: NoteLink = { kind: "inert", destination };
   const hash = destination.indexOf("#");
   const rawPath = hash < 0 ? destination : destination.slice(0, hash);

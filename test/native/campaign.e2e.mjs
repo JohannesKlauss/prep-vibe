@@ -32,6 +32,7 @@ import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
+import { registerRoomParentSuite } from "./room-parents.mjs";
 import {
   clickTextEdge,
   expectBytes,
@@ -1135,5 +1136,7 @@ registerCreateAndLinkSuite();
 registerNoteTabsSuite();
 
 registerNoteTypeSuite();
+
+registerRoomParentSuite();
 
 registerNoteEmbedsSuite();

@@ -300,7 +300,9 @@ export function editorTransactions(
       return true;
     }
 
-    return tr.isUserEvent("input.embed-anchor") ? callbacks.canAnchor() : callbacks.canEdit();
+    const managedEdit = tr.isUserEvent("input.embed-anchor") || tr.isUserEvent("input.room-parent");
+
+    return managedEdit ? callbacks.canAnchor() : callbacks.canEdit();
   }
 
   function dispatch(transactions: readonly Transaction[], target: EditorView) {

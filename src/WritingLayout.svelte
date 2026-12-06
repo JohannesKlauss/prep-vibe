@@ -10,6 +10,7 @@
   const {
     nativeTitleBar,
     compact,
+    parentRoom,
     campaign,
     emptyCampaign,
     tabs,
@@ -19,15 +20,15 @@
     overlayVisible,
     id,
     railId,
-    review,
-    formatChoice,
-    snapshot,
+    currentRailNote,
     updates,
     toggleRail,
     activateNoteTab,
     closeNoteTab,
     openNote,
     closeRail,
+    changeRoomParent,
+    selectRoomParent,
   } = $derived(screen);
 </script>
 
@@ -36,7 +37,7 @@
   class:with-toolbar={nativeTitleBar || (compact && campaign && !emptyCampaign) || tabs.length}
   class:native-title-bar={nativeTitleBar}
   class:command-held={commandHeld}
-  class:with-wide-rail={campaign && !emptyCampaign && !compact && railOpen}
+  class:with-wide-rail={campaign && !emptyCampaign && railOpen && !overlayVisible}
 >
   <header data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
     {#if campaign && !emptyCampaign && (compact || tabs.length > 0)}
@@ -70,10 +71,13 @@
       <NotesRail
         hidden={!railOpen}
         notes={campaign.notes}
-        current={review?.conflict.path ?? formatChoice?.snapshot.path ?? snapshot?.path}
+        current={currentRailNote}
+        {parentRoom}
+        onParentSelect={selectRoomParent}
+        onParentDrop={(room, parent) => void changeRoomParent(room, parent)}
         onSelect={(path) => openNote(path)}
       />
-      {#if updates.offer}
+      {#if updates.offer && !parentRoom}
         <WritingUpdateControls {updates} inRail />
       {/if}
     </div>
@@ -211,25 +215,25 @@
       position: relative;
       z-index: 3;
     }
+  }
 
-    .rail.overlay {
-      box-shadow: 12px 0 32px rgb(0 0 0 / 30%);
-      inset: var(--window-title-bar-height) auto 0 0;
-      position: absolute;
-      z-index: 2;
-    }
+  .rail.overlay {
+    box-shadow: 12px 0 32px rgb(0 0 0 / 30%);
+    inset: var(--window-title-bar-height) auto 0 0;
+    position: absolute;
+    z-index: 2;
+  }
 
-    .scrim {
-      background: rgb(0 0 0 / 24%);
-      border: 0;
-      border-radius: 0;
-      inset: var(--window-title-bar-height) 0 0;
-      position: absolute;
-      z-index: 1;
-    }
+  .scrim {
+    background: rgb(0 0 0 / 24%);
+    border: 0;
+    border-radius: 0;
+    inset: var(--window-title-bar-height) 0 0;
+    position: absolute;
+    z-index: 1;
+  }
 
-    .scrim:hover {
-      background: rgb(0 0 0 / 24%);
-    }
+  .scrim:hover {
+    background: rgb(0 0 0 / 24%);
   }
 </style>

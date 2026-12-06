@@ -10,8 +10,8 @@ import {
   type CampaignWorkspace,
   type OpenOutcome,
 } from "../src/campaign-workspace";
-import { leadingTitle, readFrontmatter } from "../src/note-document";
-import { parseNoteProperties } from "../src/note-properties";
+import { leadingTitle } from "../src/note-document";
+import { notePropertiesFromSnapshot } from "../src/note-properties";
 import { pfmMarker } from "../src/note-protection";
 import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
 import catalog from "./fixtures/glass-station/Notes/Block catalog.md?raw";
@@ -35,26 +35,32 @@ const notes = new Map([
   ["Sessions/Signal Under Glass.md", pfmScene],
 ]);
 
-const campaign: Campaign = {
-  workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
-  createDirectories: defaultCreateDirectories,
-  notes: Array.from(notes, ([filename, markdownLf]) => {
-    const metadata = readFrontmatter(markdownLf);
-
-    return {
+function campaignFrom(documents: ReadonlyMap<string, string>): Campaign {
+  return {
+    workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+    createDirectories: defaultCreateDirectories,
+    notes: Array.from(documents, ([filename, markdownLf]) => ({
       path: v.parse(notePath, filename),
       title: leadingTitle(markdownLf) ?? filename.slice(filename.lastIndexOf("/") + 1, -3),
-      properties: parseNoteProperties(
-        Option.some(metadata?.format === "yaml" ? metadata.header : undefined),
-      ),
-    };
-  }),
-};
+      properties: notePropertiesFromSnapshot({ markdownLf }),
+    })),
+  };
+}
+
+const campaign = campaignFrom(notes);
+
+export function roomParentsWorkspace(): CampaignWorkspace {
+  const sources = new Map(notes);
+  sources.set("Rooms/The Relay Gallery.md", `---\ntype: room\n---\n${pfmMarker}\n\n${gallery}`);
+
+  return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(sources))), sources);
+}
 
 export function glassStationWorkspace(
   restore: OpenOutcome = Result.succeed(Option.some(campaign)),
+  sources: ReadonlyMap<string, string> = notes,
 ): CampaignWorkspace {
-  const documents = new Map(notes);
+  const documents = new Map(sources);
   const revisions = new Map<string, number>();
 
   const noteRevision = (path: string) =>

@@ -1,4 +1,11 @@
-import { defaultKeymap, history, historyKeymap, redo, undo } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  isolateHistory,
+  redo,
+  undo,
+} from "@codemirror/commands";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -6,6 +13,10 @@ import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view
 import type { TypedCreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
 import { editorLineEndings } from "./editor-line-endings";
 import { firstVisiblePosition, formattedNote } from "./editor-projection";
+import type { MountRoomParent } from "./editor-room-parent";
+import { planRoomParentChange, type RoomParentChange } from "./room-parent";
+import { notePropertiesFromSnapshot, type NoteProperties } from "./note-properties";
+import { metadataEnd } from "./note-protection";
 import { noteContext, readPfmDocument, readPfmProjection } from "./editor-pfm-state";
 import {
   dispatchEditorChange,
@@ -47,6 +58,8 @@ export type { CreatedLink } from "./editor-transactions";
 export type EditorGoState = { available: boolean; target?: NotePath };
 
 type EditorCallbacks = {
+  mountRoomParent?: MountRoomParent;
+  onPropertiesChange?: (properties: NoteProperties) => void;
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
@@ -311,6 +324,8 @@ export function mountNoteEditor(
     };
   }
 
+  let frontmatterEnd = metadataEnd(snapshot.markdownLf);
+
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
@@ -334,12 +349,18 @@ export function mountNoteEditor(
         ...defaultKeymap,
       ]),
       contextSlot.of(noteContext.of(context)),
-      formattedNote(title, { toggleTask, addField }),
+      formattedNote(title, { toggleTask, addField, mountRoomParent: callbacks.mountRoomParent }),
       fieldPointerSelection,
       picker.extensions,
       slash.extensions,
       editorNoteEmbeds(callbacks.embeds),
       EditorView.updateListener.of((update) => {
+        if (update.docChanged && update.changes.touchesRange(0, Math.max(0, frontmatterEnd - 1))) {
+          const markdownLf = update.state.sliceDoc();
+          frontmatterEnd = metadataEnd(markdownLf);
+          callbacks.onPropertiesChange?.(notePropertiesFromSnapshot({ markdownLf }));
+        }
+
         if (update.transactions.length || update.focusChanged) {
           callbacks.onGoState(goState(update.view));
         }
@@ -388,7 +409,29 @@ export function mountNoteEditor(
     return Result.succeed(anchor);
   }
 
+  function changeRoomParent(campaign: NoteContext["campaign"], change: RoomParentChange) {
+    if (!callbacks.canAnchor() || change.room !== snapshot.path) {
+      return Result.fail("stale-source" as const);
+    }
+
+    const plan = planRoomParentChange(view.state, campaign, change);
+
+    if (Result.isFailure(plan) || plan.value.changes.empty) return plan;
+
+    // The planner limits this transaction to the Room's hidden parent property.
+    const expected = plan.value.changes.apply(view.state.doc);
+    view.dispatch({
+      changes: plan.value.changes,
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.room-parent",
+      filter: false,
+    });
+
+    return view.state.doc.eq(expected) ? plan : Result.fail("stale-source" as const);
+  }
+
   return {
+    changeRoomParent,
     readEmbedSource(context: NoteContext): EmbedSource {
       return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };
     },

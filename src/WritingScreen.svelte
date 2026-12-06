@@ -16,7 +16,7 @@
     choiceError,
     choosing,
     closeBlocked,
-    exitBlockedSession,
+    exitBlockedPath,
     cancelRecovered,
     chooseConflict,
     keepEditing,
@@ -47,7 +47,7 @@
   {choiceError}
   {choosing}
   {closeBlocked}
-  closeBlockedPath={exitBlockedSession?.snapshot.path}
+  closeBlockedPath={exitBlockedPath}
   onCancelRecovered={cancelRecovered}
   onChoose={chooseConflict}
   onKeepEditing={keepEditing}

@@ -18,7 +18,7 @@ const yamlStringTag = v.optional(v.literal("tag:yaml.org,2002:str"));
 
 export type NoteType = v.InferOutput<typeof noteType>;
 
-export type NoteProperties = { type: NoteType };
+export type NoteProperties = { type: NoteType; parent?: string };
 
 const noteTypeLabels: Record<NoteType, string> = {
   general: "General",
@@ -30,26 +30,36 @@ const noteTypeLabels: Record<NoteType, string> = {
   faction: "Faction",
 };
 
-function readYamlType(source: string): NoteType {
-  const { contents, errors } = parseDocument(source);
+export function readYamlProperties(source: string) {
+  const { contents, errors } = parseDocument(source, { keepSourceTokens: true });
 
-  if (errors.length || !isMap(contents)) {
-    return "general";
+  return !errors.length && isMap(contents) ? contents : undefined;
+}
+
+function readProperties(source: string): NoteProperties {
+  const properties = readYamlProperties(source);
+  const type = properties?.get("type", true);
+
+  if (!isScalar(type) || !v.is(yamlStringTag, type.tag) || !v.is(noteType, type.value)) {
+    return { type: "general" };
   }
 
-  const value = contents.get("type", true);
+  const parent = type.value === "room" && properties?.get("parent", true);
 
-  if (!isScalar(value) || !v.is(yamlStringTag, value.tag)) {
-    return "general";
-  }
+  if (!parent) return { type: type.value };
 
-  return v.is(noteType, value.value) ? value.value : "general";
+  const destination =
+    isScalar(parent) && v.is(yamlStringTag, parent.tag) && v.is(v.string(), parent.value)
+      ? parent.value
+      : "";
+
+  return { type: type.value, parent: destination };
 }
 
 export function parseNoteProperties(yamlFrontmatterLf: Option.Option<string>): NoteProperties {
-  return {
-    type: Option.isSome(yamlFrontmatterLf) ? readYamlType(yamlFrontmatterLf.value) : "general",
-  };
+  return Option.isSome(yamlFrontmatterLf)
+    ? readProperties(yamlFrontmatterLf.value)
+    : { type: "general" };
 }
 
 export function notePropertiesFromSnapshot(snapshot: Pick<Snapshot, "markdownLf">): NoteProperties {
