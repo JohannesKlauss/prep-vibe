@@ -110,23 +110,26 @@ const draftRequest = v.strictObject({
   steps: v.pipe(v.array(editStep), v.nonEmpty()),
 });
 
-const generalNoteFields = { target: notePath, title: noteTitle };
+const typedNoteFields = {
+  target: notePath,
+  title: noteTitle,
+  noteType,
+  initialMarkdownLf: normalizedMarkdown,
+};
 
 const newNoteRequest = v.strictObject({
   workspace: workspaceHandle,
   operationId,
-  ...generalNoteFields,
+  ...typedNoteFields,
 });
 
 const createRequest = v.strictObject({
   operationId,
   draft: v.strictObject({ ...draftFields, steps: v.array(editStep) }),
   plan: v.strictObject({
-    ...generalNoteFields,
+    ...typedNoteFields,
     destination: markdownDestination,
     linkEdit: rangeEdit,
-    noteType,
-    initialMarkdownLf: normalizedMarkdown,
   }),
 });
 

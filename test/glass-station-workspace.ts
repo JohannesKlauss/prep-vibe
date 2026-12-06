@@ -13,7 +13,6 @@ import {
 import { leadingTitle, readFrontmatter } from "../src/note-document";
 import { parseNoteProperties } from "../src/note-properties";
 import { pfmMarker } from "../src/note-protection";
-import { generalNoteMarkdown } from "../src/general-note";
 import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
 import catalog from "./fixtures/glass-station/Notes/Block catalog.md?raw";
 import fallbacks from "./fixtures/glass-station/Notes/Block source fallbacks.md?raw";
@@ -62,12 +61,12 @@ export function glassStationWorkspace(
     v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
 
   return {
-    async createNote({ workspace, target, title }) {
+    async createNote({ workspace, target, initialMarkdownLf }) {
       if (documents.has(target)) {
         return Result.fail({ kind: "path-taken", path: target });
       }
 
-      documents.set(target, generalNoteMarkdown(title));
+      documents.set(target, initialMarkdownLf);
 
       return this.readNote(workspace, target);
     },

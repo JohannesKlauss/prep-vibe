@@ -127,6 +127,90 @@ describe("installed campaign workspace in WKWebView", () => {
     }
   });
 
+  it("creates Unicode NPC and Room notes with Cmd+N and reopens their starters offline", async () => {
+    const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-new-typed-note-"));
+    const root = join(fixture, "Glass Station");
+    const npc = "Écho 船";
+    const room = "Dépôt 冷蔵";
+    const claimed = join(root, "rooms", "Taken.md");
+    mkdirSync(join(root, "npcs"), { recursive: true });
+    mkdirSync(join(root, "rooms"));
+    let app;
+
+    try {
+      app = await launchFixture(fixture);
+      const { client } = app;
+      const open = client.$('.start button[aria-disabled="false"]');
+      await open.waitForDisplayed();
+      await open.click();
+      await client.$("h1=No notes yet").waitForDisplayed();
+
+      const selected = () => client.$('dialog [role="option"][aria-selected="true"]');
+      const editor = client.$(".editor-session:not([inert]) .cm-content");
+      await client.keys([Key.Command, "n"]);
+      const npcTitle = client.$("dialog input");
+      await npcTitle.waitForDisplayed();
+      await npcTitle.setValue(npc);
+      await client.keys([Key.ArrowDown, Key.ArrowDown]);
+      await expect(selected()).toHaveText(expect.stringContaining("At a glance, Notes"));
+      await client.keys(Key.Return);
+      await editor.waitForDisplayed();
+      await expect(editor).toBeFocused();
+
+      await client.keys([Key.Command, "n"]);
+      const title = client.$("dialog input");
+      await title.waitForDisplayed();
+      await title.setValue("Taken");
+      await client.keys([Key.ArrowDown, Key.ArrowDown, Key.ArrowDown]);
+      await expect(selected()).toHaveText(
+        expect.stringContaining("First impression, Features, Complications"),
+      );
+      writeFileSync(claimed, "# Claimed by another writer\n");
+      await client.keys(Key.Return);
+      await expect(client.$("dialog [role=alert]")).toHaveText(
+        expect.stringContaining("rooms/Taken.md"),
+      );
+      await expect(title).toHaveValue("Taken");
+      await expect(selected()).toHaveText(expect.stringContaining("Room"));
+      expect(readFileSync(claimed, "utf8")).toBe("# Claimed by another writer\n");
+
+      await title.setValue(room);
+      await client.keys(Key.Return);
+      await expect(client.$(`button=${room}`)).toHaveAttribute("aria-current", "true");
+
+      app.child.kill();
+      await app.exited;
+      app = undefined;
+      app = await launchFixture(fixture, { offline: true });
+      const reopened = app.client;
+      expect(readdirSync(root).sort()).toEqual(["npcs", "rooms"]);
+
+      for (const [directory, name, type, label, body] of [
+        ["npcs", npc, "npc", "NPC", "## At a glance\n\n**Role:**\n\n**Wants:**\n\n## Notes\n\n"],
+        [
+          "rooms",
+          room,
+          "room",
+          "Room",
+          "## First impression\n\n## Features\n\n## Complications\n\n",
+        ],
+      ]) {
+        await reopened.$(`button=${name}`).click();
+        await expect(reopened.$(".editor-session:not([inert]) .note-body")).toHaveAttribute(
+          "data-note-type",
+          label,
+        );
+        expect(readFileSync(join(root, directory, `${name}.md`))).toEqual(
+          Buffer.from(`---\ntype: ${type}\n---\n${pfmHeader}# ${name}\n\n${body}`),
+        );
+      }
+    } finally {
+      app?.child.kill();
+      await app?.exited;
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   it("opens a Markdown-only campaign and reads the measured session through the writing screen", async () => {
     // Select the only window through WebDriver. The service's automatic focus
     // recovery requires the separate WDIO command plugin.

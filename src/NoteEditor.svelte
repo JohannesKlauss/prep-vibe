@@ -67,6 +67,10 @@
     return editor?.insertTypedText(text) ?? false;
   }
 
+  export function hasFocus() {
+    return editor?.hasFocus() ?? false;
+  }
+
   export function focus(at?: "end") {
     editor?.focus(at);
   }

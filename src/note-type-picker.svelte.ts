@@ -9,13 +9,18 @@ import {
 } from "@codemirror/state";
 import { EditorView, keymap, tooltips, ViewPlugin, type TooltipView } from "@codemirror/view";
 import { mount, unmount } from "svelte";
+import NoteTypePopover from "./NoteTypePopover.svelte";
 import { caretPicker } from "./caret-picker";
 import { isHistoryTransaction } from "./editor-commands";
-import NoteTypeOptions from "./NoteTypeOptions.svelte";
 import { noteContext } from "./editor-pfm-state";
 import type { ActiveQuery } from "./general-note";
-import { noteType, type NoteType } from "./note-properties";
-import { presentNoteTypes, type TypePickerPresentation } from "./typed-note";
+import type { NoteType } from "./note-properties";
+import {
+  noteTypeOptionId,
+  presentNoteTypes,
+  stepNoteType,
+  type TypePickerPresentation,
+} from "./typed-note";
 
 type Picker = {
   query: ActiveQuery;
@@ -215,7 +220,7 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
       return false;
     }
 
-    if (current.selected.available) {
+    if (current.selected.plan) {
       submit(current.query, current.selected.type);
     }
 
@@ -229,7 +234,7 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
 
     let current = $state.raw(view.state.facet(presentation));
 
-    const options = mount(NoteTypeOptions, {
+    const options = mount(NoteTypePopover, {
       target: dom,
       props: {
         listId,
@@ -264,10 +269,8 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
       return false;
     }
 
-    const types = noteType.options;
-    const index = types.indexOf(current.selected.type);
     view.dispatch({
-      effects: selectType.of(types[(index + direction + types.length) % types.length]),
+      effects: selectType.of(stepNoteType(current.selected.type, direction)),
     });
 
     return true;
@@ -319,7 +322,7 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
       return {
         "aria-controls": listId,
         "aria-autocomplete": "list",
-        "aria-activedescendant": `${listId}-${current.selected.type}`,
+        "aria-activedescendant": noteTypeOptionId(listId, current.selected.type),
       };
     }),
     ViewPlugin.define((view) => {

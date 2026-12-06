@@ -417,6 +417,7 @@ export function mountNoteEditor(
 
       return view.state.doc !== before;
     },
+    hasFocus: () => view.hasFocus,
     focus(at?: "end") {
       if (at === "end") {
         view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
