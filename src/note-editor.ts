@@ -66,17 +66,29 @@ const editorTheme = EditorView.theme(
       fontFamily: "var(--prose-family)",
       lineHeight: "1.57",
       scrollbarWidth: "thin",
+      containerType: "inline-size",
     },
     ".cm-content": {
       boxSizing: "border-box",
       marginInline: "auto",
-      maxWidth: "calc(620px + 2 * var(--editor-gutter))",
+      maxWidth: "calc(var(--note-text-width) + 2 * var(--editor-gutter))",
       padding: "var(--editor-top) var(--editor-gutter) 48px",
       width: "100%",
       caretColor: "var(--accent)",
     },
     ".cm-line": { padding: "0" },
     ".cm-cursor": { borderLeftColor: "var(--accent)" },
+    ".cm-selectionLayer, .projected-selection-layer": {
+      "--selection-right-inset":
+        "max(var(--editor-gutter), (100cqw - var(--note-text-width) - var(--note-margin-extra, 0px)) / 2)",
+      "--selection-left-inset":
+        "calc(var(--selection-right-inset) + var(--note-margin-extra, 0px))",
+      left: "var(--selection-left-inset)",
+      right: "var(--selection-right-inset)",
+      overflowX: "clip",
+      // CodeMirror's marker offsets are relative to the scroller.
+      "& > *": { marginLeft: "calc(-1 * var(--selection-left-inset))" },
+    },
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
       {
         backgroundColor: "var(--selection)",
