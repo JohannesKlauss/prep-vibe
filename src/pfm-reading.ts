@@ -1,4 +1,4 @@
-import { ChangeSet } from "@codemirror/state";
+import { ChangeSet, MapMode } from "@codemirror/state";
 import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import type { ParsePlugin } from "@mdsvex/parse";
@@ -23,16 +23,13 @@ type ReadingInput =
 type ReadingEdit = { span: SourceRange; replace: (text: string) => string };
 
 function escapeLiteralEdits(source: string, literal: readonly SourceRange[]) {
-  const edits: ReadingEdit[] = [];
-
-  for (const { fromUtf16: start, toUtf16: end } of literal) {
-    for (const offset of markdownPunctuationOffsets(source.slice(start, end))) {
+  return literal.flatMap(({ fromUtf16: start, toUtf16: end }) =>
+    markdownPunctuationOffsets(source.slice(start, end)).map((offset) => {
       const from = start + offset;
-      edits.push({ span: range(from, from + 1), replace: escapeMarkdownPunctuation });
-    }
-  }
 
-  return edits;
+      return { span: range(from, from + 1), replace: escapeMarkdownPunctuation };
+    }),
+  );
 }
 
 function readingOffsets(source: string, edits: readonly ReadingEdit[]) {
@@ -49,6 +46,7 @@ function readingOffsets(source: string, edits: readonly ReadingEdit[]) {
 
   return {
     fromSource: (offset: number) => changes.mapPos(offset, 1),
+    renderedStart: (offset: number) => changes.mapPos(offset, 1, MapMode.TrackAfter),
     toSource: (offset: number, association: -1 | 1) => inverted.mapPos(offset, association),
   };
 }
@@ -123,27 +121,18 @@ function fieldListDecoration(value: AuthoredDirective): PositionedDecoration | u
 }
 
 function readingPlugins(
-  source: string,
-  edits: readonly ReadingEdit[],
+  offsets: () => ReturnType<typeof readingOffsets>,
   positions: readonly PositionedDecoration[],
 ) {
+  if (!positions.length) return;
+
   const mapped = new Map<number, ReadingDecoration>();
-  let next = 0;
-  let shift = 0;
+  const { renderedStart } = offsets();
 
   for (const { start, decoration } of positions) {
-    let edit = edits[next];
+    const rendered = renderedStart(start);
 
-    while (edit && edit.span.toUtf16 <= start) {
-      const text = source.slice(edit.span.fromUtf16, edit.span.toUtf16);
-      shift += edit.replace(text).length - text.length;
-      next += 1;
-      edit = edits[next];
-    }
-
-    if (!edit || start < edit.span.fromUtf16) {
-      mapped.set(start + shift, decoration);
-    }
+    if (rendered !== null) mapped.set(rendered, decoration);
   }
 
   return mapped.size ? [readingPlugin(mapped)] : undefined;
@@ -187,6 +176,25 @@ function isSafeNode(kind: string, cursor: Cursor, context: NoteContext) {
   return !directiveKinds.has(kind) || !!readDirectiveSpan(cursor, kind, context);
 }
 
+function isSafePfm(sourceText: string, context: NoteContext) {
+  const { nodes, source, errors } = parse_markdown_svelte(sourceText);
+  let valid = !errors.size;
+
+  walk(new Cursor(nodes, source), (kind, cursor) => {
+    valid &&= isSafeNode(kind, cursor, context);
+
+    return valid;
+  });
+
+  return valid;
+}
+
+function prepareOffsets(source: string, edits: readonly ReadingEdit[]) {
+  let offsets: ReturnType<typeof readingOffsets> | undefined;
+
+  return () => (offsets ??= readingOffsets(source, edits));
+}
+
 export function prepareReading(
   markdownLf: string,
   projection: PfmProjection,
@@ -200,17 +208,8 @@ export function prepareReading(
     replace: (text: string) => (anchors.has(span) && text.endsWith("\n") ? "\n" : ""),
   }));
 
-  function projected(content: ReadingInput, edits: readonly ReadingEdit[]) {
-    return { content, offsets: () => readingOffsets(markdownLf, edits) };
-  }
-
-  const fallback = projected(
-    {
-      kind: "literal",
-      text: replaceRanges(markdownLf, conceal) ?? "",
-    },
-    conceal,
-  );
+  const literal: ReadingInput = { kind: "literal", text: replaceRanges(markdownLf, conceal) ?? "" };
+  const fallback = { content: literal, offsets: prepareOffsets(markdownLf, conceal) };
 
   if (projection.failed) {
     return fallback;
@@ -227,26 +226,16 @@ export function prepareReading(
   }
 
   try {
-    const { nodes, source, errors } = parse_markdown_svelte(safeSource);
-    let valid = !errors.size;
+    if (!isSafePfm(safeSource, context)) return fallback;
 
-    walk(new Cursor(nodes, source), (kind, cursor) => {
-      valid &&= isSafeNode(kind, cursor, context);
+    const offsets = prepareOffsets(markdownLf, edits);
+    const plugins = readingPlugins(offsets, readingDecorations(projection, context));
 
-      return valid;
-    });
+    const content: ReadingInput = plugins
+      ? { kind: "pfm", safeSource, plugins }
+      : { kind: "pfm", safeSource };
 
-    if (!valid) {
-      return fallback;
-    }
-
-    const plugins = readingPlugins(markdownLf, edits, readingDecorations(projection, context));
-
-    const content = plugins
-      ? { kind: "pfm" as const, safeSource, plugins }
-      : { kind: "pfm" as const, safeSource };
-
-    return projected(content, edits);
+    return { content, offsets };
   } catch {
     return fallback;
   }

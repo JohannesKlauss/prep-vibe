@@ -1,7 +1,6 @@
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
   import HeadlineIndicator from "./HeadlineIndicator.svelte";
-  import WritingUpdateControls from "./WritingUpdateControls.svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
   import RoomParentByline from "./RoomParentByline.svelte";
@@ -17,7 +16,6 @@
     campaign,
     opening,
     folderError,
-    updates,
     goNavigation,
     linkedNote,
     openLinkedTab,
@@ -41,7 +39,6 @@
     updateReadingTask,
     emptyCampaign,
     commandModifier,
-    toggleReading,
   } = $derived(screen);
 </script>
 
@@ -80,9 +77,6 @@
       >
         {folderError ? "Choose Folder…" : "Open Campaign Folder…"}
       </button>
-      {#if updates.offer && updates.open}
-        <WritingUpdateControls {updates} />
-      {/if}
     </div>
   {:else}
     {#if formatChoice}
@@ -142,9 +136,6 @@
         aria-labelledby={tab ? `${id}-tab-${tab.id}` : undefined}
         aria-describedby={description}
       >
-        <div class="note-actions">
-          <button type="button" onclick={toggleReading}>{reading ? "Edit" : "Read"}</button>
-        </div>
         {#if opened.importNotices.length}
           <details class="document import-notices">
             <summary>Import notes</summary>
@@ -361,11 +352,6 @@
     inset: 0;
     position: absolute;
     visibility: hidden;
-  }
-
-  .note-actions {
-    align-self: end;
-    padding: 8px var(--editor-gutter) 0;
   }
 
   .note-body {

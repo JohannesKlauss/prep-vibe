@@ -123,6 +123,9 @@ describe("campaign note search", () => {
         context,
       ),
     ).toEqual(Option.none());
+    expect(
+      resolveSearchJump(excerpt, { ...moved, markdownLf: "The passage was removed." }, context),
+    ).toEqual(Option.none());
   });
   it("maps rendered literal paragraphs to their original source ranges", () => {
     const note = entry("Literal");
@@ -221,6 +224,11 @@ describe("campaign note search", () => {
       },
     });
 
+    function releasePendingReads() {
+      pending.forEach((resolve) => resolve());
+      pending.clear();
+    }
+
     search.refresh(fixture.workspace);
     const obsolete = new AbortController();
     const first = search.search(fixture, query("obsolete"), obsolete.signal);
@@ -228,7 +236,7 @@ describe("campaign note search", () => {
     expect(calls).toHaveLength(4);
     obsolete.abort();
 
-    for (const resolve of pending.values()) resolve();
+    releasePendingReads();
     await first;
     expect(calls).toHaveLength(4);
 
@@ -240,13 +248,13 @@ describe("campaign note search", () => {
 
     await vi.waitFor(() => expect(calls).toHaveLength(8));
 
-    for (const resolve of pending.values()) resolve();
+    releasePendingReads();
     await vi.waitFor(() => expect(calls).toHaveLength(12));
 
-    for (const resolve of pending.values()) resolve();
+    releasePendingReads();
     await vi.waitFor(() => expect(calls).toHaveLength(13));
 
-    for (const resolve of pending.values()) resolve();
+    releasePendingReads();
 
     const outcome = await current;
     expect(calls).not.toContain(notes[0].path);

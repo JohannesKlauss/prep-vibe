@@ -1,17 +1,11 @@
 import { tick, untrack } from "svelte";
 import { Option } from "byenull";
-import type {
-  Campaign,
-  CampaignWorkspace,
-  NotePath,
-  Snapshot,
-  TypedNoteEntry,
-} from "./campaign-workspace";
+import type { Campaign, CampaignWorkspace, NotePath, Snapshot } from "./campaign-workspace";
 import { campaignTextSearch } from "./campaign-text-search";
 import type { RankedExcerpt, SearchSource, SearchSourceVersion } from "./note-search";
 import { resolveSearchJump } from "./search-note-passages";
 import type { SourceRange } from "./pfm";
-import { commandOnly, isComposingKey } from "./writing-shortcuts";
+import { isComposingKey, searchToggleKey } from "./search-shortcuts";
 
 type SearchSession = { snapshot: Snapshot; preparedForImport: boolean };
 
@@ -27,16 +21,10 @@ type SearchHost<Session extends SearchSession> = {
   readNote: CampaignWorkspace["readNote"];
 };
 
-function searchToggleKey(event: KeyboardEvent, isMac: boolean) {
-  return (
-    event.key.toLowerCase() === "p" &&
-    (commandOnly(event) ||
-      (!isMac && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey))
-  );
-}
+type SearchOrigin = { element: HTMLElement | undefined; workspace: Campaign["workspace"] };
 
 export function writingSearch<Session extends SearchSession>(host: SearchHost<Session>) {
-  let origin = $state.raw<{ element: HTMLElement | undefined; workspace: Campaign["workspace"] }>();
+  let origin = $state.raw<SearchOrigin>();
   let generation = $state(0);
   let observed: ReadonlyMap<NotePath, Session> = new Map();
   const versions = new WeakMap<Session, Extract<SearchSourceVersion, { kind: "draft" }>>();
@@ -53,10 +41,14 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
   }
 
   function source(
-    note: TypedNoteEntry,
+    campaign: Campaign,
     session: Session,
-    preferSaved = false,
+    versionKind: SearchSourceVersion["kind"] = "draft",
   ): SearchSource | undefined {
+    const note = campaign.notes.find(({ path }) => path === session.snapshot.path);
+
+    if (!note) return;
+
     const content = host.readDraft(session);
 
     if (!content) return;
@@ -64,7 +56,7 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
     const draft = version(session);
 
     const saved =
-      preferSaved &&
+      versionKind === "saved" &&
       draft.generation === 0 &&
       !session.preparedForImport &&
       content.markdownLf === session.snapshot.markdownLf;
@@ -79,9 +71,9 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
   const text = campaignTextSearch({
     readOpenDraft(path) {
       const session = host.mounted().get(path);
-      const note = session && host.campaign()?.notes.find((note) => note.path === path);
+      const campaign = host.campaign();
 
-      return Option.some(session && note && source(note, session));
+      return Option.some(session && campaign && source(campaign, session));
     },
     readNote: host.readNote,
   });
@@ -113,11 +105,17 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
     invalidate(session.snapshot.path);
   }
 
-  async function dismiss(restore = true) {
+  function close() {
     const previous = origin;
     origin = undefined;
 
-    if (!previous || !restore) return;
+    return previous;
+  }
+
+  async function dismiss() {
+    const previous = close();
+
+    if (!previous) return;
 
     await tick();
 
@@ -168,8 +166,7 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
 
     if (!campaign || session?.snapshot.path !== path) return;
 
-    const note = campaign.notes.find((entry) => entry.path === path);
-    const opened = note && source(note, session, excerpt.passage.version.kind === "saved");
+    const opened = source(campaign, session, excerpt.passage.version.kind);
 
     if (!opened) return;
 
@@ -188,6 +185,7 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
     text,
     jumpTo,
     recordEdit,
+    close,
     dismiss,
     toggle,
     toggleFromKey,

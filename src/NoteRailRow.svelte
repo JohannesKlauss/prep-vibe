@@ -54,7 +54,6 @@
   class:destination={destination === note.path}
   data-rail-note={note.path}
   aria-current={current ? "true" : undefined}
-  title={note.path}
   onclick={() => onSelect(note.path)}
 >
   {note.title}

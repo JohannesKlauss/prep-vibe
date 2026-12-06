@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke, type InvokeArgs } from "@tauri-apps/api/core";
 import * as v from "valibot";
 
 export const updateOfferId = v.pipe(v.string(), v.uuid(), v.brand("UpdateOfferId"));
@@ -39,7 +39,10 @@ export type UpdateError = v.InferOutput<typeof updateError>;
 
 export interface AppUpdate {
   check(): Result.ResultAsync<UpdateCheck, UpdateError>;
-  download(offerId: UpdateOfferId): Result.ResultAsync<void, UpdateError>;
+  download(
+    offerId: UpdateOfferId,
+    onProgress: (percent: number) => void,
+  ): Result.ResultAsync<void, UpdateError>;
   install(offerId: UpdateOfferId): Result.ResultAsync<void, UpdateError>;
 }
 
@@ -47,10 +50,10 @@ async function call<T>(
   command: string,
   schema: v.GenericSchema<unknown, T>,
   fallback: UpdateError,
-  offerId?: UpdateOfferId,
+  args?: InvokeArgs,
 ): Result.ResultAsync<T, UpdateError> {
   try {
-    const reply = v.safeParse(schema, await invoke<unknown>(command, offerId && { offerId }));
+    const reply = v.safeParse(schema, await invoke<unknown>(command, args));
 
     return reply.success ? Result.succeed(reply.output) : Result.fail(fallback);
   } catch (rejection) {
@@ -67,6 +70,15 @@ const unit = v.pipe(
 
 export const tauriUpdate: AppUpdate = {
   check: () => call("check_for_update", updateCheck, { kind: "check-failed" }),
-  download: (offerId) => call("download_update", unit, { kind: "download-failed" }, offerId),
-  install: (offerId) => call("install_update", unit, { kind: "install-failed" }, offerId),
+  download: (offerId, onProgress) =>
+    call(
+      "download_update",
+      unit,
+      { kind: "download-failed" },
+      {
+        offerId,
+        progress: new Channel(onProgress),
+      },
+    ),
+  install: (offerId) => call("install_update", unit, { kind: "install-failed" }, { offerId }),
 };

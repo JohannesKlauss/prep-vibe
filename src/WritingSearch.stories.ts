@@ -8,7 +8,13 @@ import {
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
-import { commandClick, editorScroller, primaryModifier, setViewport } from "../test/writing-screen";
+import {
+  commandClick,
+  editorScroller,
+  primaryModifier,
+  readingShortcut,
+  setViewport,
+} from "../test/writing-screen";
 import WritingScreen from "./WritingScreen.svelte";
 
 const meta = {
@@ -43,7 +49,7 @@ export const SearchFromWriting: Story = {
     await expect(search).toHaveAttribute("placeholder", "search everything...");
     await expect(canvas.queryByRole("listbox")).toBeNull();
 
-    await userEvent.keyboard("{Meta>}0{/Meta}");
+    await userEvent.keyboard(`{${mod}>}0{/${mod}}`);
     await expect(search).toHaveFocus();
     await userEvent.keyboard("relay");
     const titles = await canvas.findByRole("group", { name: "Notes" });
@@ -55,7 +61,7 @@ export const SearchFromWriting: Story = {
     await userEvent.keyboard("{ArrowDown}");
     await expect(canvas.getByRole("option", { selected: true })).toHaveAttribute(
       "aria-keyshortcuts",
-      "Meta+2",
+      `${mod}+2`,
     );
 
     await userEvent.keyboard(shortcut);
@@ -76,7 +82,7 @@ export const JumpToContentInEditAndRead: Story = {
     await userEvent.keyboard("relay record 008");
     const content = await canvas.findByRole("group", { name: "content" });
     await expect(content.querySelector(".excerpt")).toHaveTextContent("Relay Record 008");
-    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard(`{${mod}>}1{/${mod}}`);
 
     const destination = await canvas.findByRole("tab", {
       name: "Signal at Glass Station",
@@ -102,7 +108,7 @@ export const JumpToContentInEditAndRead: Story = {
       await expect(isInViewport(heading, editorScroller(editor))).toBe(true);
     });
 
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     const viewport = preview.parentElement;
 

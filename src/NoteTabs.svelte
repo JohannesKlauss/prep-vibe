@@ -19,7 +19,7 @@
     const bounds = tabList.getBoundingClientRect();
     const card = tab.getBoundingClientRect();
 
-    if (card.left < bounds.left) {
+    if (card.width > bounds.width || card.left < bounds.left) {
       tabList.scrollLeft += card.left - bounds.left;
     } else if (card.right > bounds.right) {
       tabList.scrollLeft += card.right - bounds.right;
@@ -109,8 +109,8 @@
     border-radius: var(--control-radius);
     color: var(--secondary);
     display: flex;
-    flex: 0 1 auto;
-    min-width: 92px;
+    flex: none;
+    min-width: 184px;
     position: relative;
   }
 
@@ -146,11 +146,16 @@
   }
 
   .tab-label {
-    max-width: 172px;
+    max-width: 344px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .tab:focus-visible {
+    background: var(--hover);
+    text-decoration: underline;
   }
 
   .tab-number {

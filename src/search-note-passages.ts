@@ -5,7 +5,7 @@ import { Option } from "byenull";
 import { projectPfm, type NoteContext } from "./pfm";
 import { directiveKinds } from "./pfm-directives";
 import { suppressStatTitle } from "./pfm-block-catalog";
-import { range, searchableReadingBlocks, walk, type SourceRange } from "./pfm-tree";
+import { range, searchableReadingBlocks, walk, type Directive, type SourceRange } from "./pfm-tree";
 import {
   sameSearchVersion,
   type RankedExcerpt,
@@ -47,41 +47,25 @@ function inlineText(cursor: Cursor) {
   return text;
 }
 
-type ReadingProjection = ReturnType<ReturnType<typeof projectPfm>["readProjection"]>;
-
 type PassageWriter = (text: string, from: number, to: number) => void;
 
+function searchLabel(cursor: Cursor, directive: Directive | undefined, title?: string) {
+  return directive && suppressStatTitle(directive, title) ? "Stat sheet" : inlineText(cursor);
+}
+
 function collectMarkdownPassages(
-  safeSource: string,
-  offsets: ReturnType<ReadingProjection["offsets"]>,
-  pfm: ReturnType<typeof projectPfm>,
-  context: NoteContext,
+  tree: Cursor,
+  directives: ReadonlyMap<number, Directive>,
+  title: string | undefined,
   add: PassageWriter,
 ) {
-  const { nodes, source } = parse_markdown_svelte(safeSource);
-
-  const title =
-    context.title ?? context.campaign.notes.find((note) => note.path === context.path)?.title;
-
-  const directives = new Map(
-    pfm.projection.directives.map((directive) => [
-      offsets.fromSource(directive.range.fromUtf16),
-      directive.value,
-    ]),
-  );
-
-  walk(new Cursor(nodes, source), (kind, cursor, parent) => {
+  walk(tree, (kind, cursor, parent) => {
     if (directiveKinds.has(kind)) {
       return directives.get(cursor.start)?.kind !== "note-embed";
     }
 
     if (kind === "directive_label") {
-      const directive = directives.get(parent.start);
-
-      const label =
-        directive && suppressStatTitle(directive, title) ? "Stat sheet" : inlineText(cursor);
-
-      add(label, parent.start, parent.end);
+      add(searchLabel(cursor, directives.get(parent.start), title), parent.start, parent.end);
 
       return false;
     }
@@ -127,7 +111,19 @@ function visiblePassages(pfm: ReturnType<typeof projectPfm>, context: NoteContex
     return passages;
   }
 
-  collectMarkdownPassages(content.safeSource, offsets, pfm, context, add);
+  const { nodes, source } = parse_markdown_svelte(content.safeSource);
+
+  const title =
+    context.title ?? context.campaign.notes.find((note) => note.path === context.path)?.title;
+
+  const directives = new Map(
+    pfm.projection.directives.map((directive) => [
+      offsets.fromSource(directive.range.fromUtf16),
+      directive.value,
+    ]),
+  );
+
+  collectMarkdownPassages(new Cursor(nodes, source), directives, title, add);
 
   return passages;
 }

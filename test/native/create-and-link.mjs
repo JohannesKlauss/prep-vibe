@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { launchFixture, paste, selectLines } from "./webdriver-fixture.mjs";
+import { launchFixture, paste, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 
 async function withCreationFixture(run) {
   const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-create-"));
@@ -118,7 +118,7 @@ export function registerCreateAndLinkSuite() {
 
         await interrupt();
         const reopened = await openFixture("restore");
-        await reopened.$("button=Read").click();
+        await toggleReading(reopened);
         await reopened
           .$(`.note-reader [data-note-path="${folder}/Écho [船] #2?.md"]`)
           .waitForDisplayed();
@@ -150,7 +150,7 @@ export function registerCreateAndLinkSuite() {
 
         await interrupt();
         const reopened = await openFixture("restore", true);
-        await reopened.$("button=Read").click();
+        await toggleReading(reopened);
         expect(readFileSync(source)).toEqual(Buffer.from(linked));
         expect(readdirSync(root).sort()).toEqual(["Notes", "Sessions", "npcs", "rooms"]);
 

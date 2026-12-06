@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { Option } from "byenull";
-import { expect, fn, waitFor } from "storybook/test";
+import { expect, fn, screen, waitFor } from "storybook/test";
 import * as v from "valibot";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
 import { commandClick, keyboardCommand, setViewport } from "../test/writing-screen";
@@ -14,7 +14,7 @@ const offer = {
   version: "0.1.2",
 };
 
-const iconName = `Update Prep Vibe to ${offer.version}`;
+const installName = `Install and restart Prep Vibe (${offer.version})`;
 
 const meta = {
   title: "Campaign/App Update",
@@ -57,7 +57,8 @@ const saveDraft = fn<CampaignWorkspace["saveDraft"]>(async (draft) => {
 
 const appUpdate = {
   check: fn(available),
-  download: fn<AppUpdate["download"]>(async () => {
+  download: fn<AppUpdate["download"]>(async (_offerId, onProgress) => {
+    onProgress(42);
     await download.pending;
 
     return Result.succeed(undefined);
@@ -80,19 +81,17 @@ export const SaveBeforeRestart: Story = {
   play: async ({ args, canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const icon = await canvas.findByRole("button", { name: iconName });
-    await expect(icon).toHaveAttribute("title", iconName);
-    icon.focus();
-    await userEvent.keyboard("{Enter}");
-    await expect(await canvas.findByText("Downloading update…")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Later" }));
+    const icon = await canvas.findByRole("button", { name: "Downloading update… 42%" });
+    await expect(appUpdate.download).toHaveBeenCalledOnce();
+    await userEvent.hover(icon);
+    await expect(await screen.findByRole("tooltip")).toHaveTextContent("Downloading update… 42%");
+    await expect(icon).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(editor);
     await userEvent.keyboard("{Home}Fresh draft. ");
     await expect(editor).toHaveTextContent("Fresh draft.");
     download.release();
-    await userEvent.click(icon);
-    const install = await canvas.findByRole("button", { name: "Install and Restart" });
-    await expect(appUpdate.download).toHaveBeenCalledOnce();
+    const install = await canvas.findByRole("button", { name: installName });
+    await expect(install).toBe(icon);
     await userEvent.click(install);
     await waitFor(() => expect(saveDraft).toHaveBeenCalledOnce());
     await userEvent.keyboard("{Alt>}q{/Alt}");
@@ -102,8 +101,7 @@ export const SaveBeforeRestart: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "Retry" }));
     await waitFor(() => expect(canvas.queryByRole("alert")).toBeNull());
     await expect(editor).toHaveTextContent("Fresh draft.");
-    await userEvent.click(icon);
-    await userEvent.click(await canvas.findByRole("button", { name: "Install and Restart" }));
+    await userEvent.click(await canvas.findByRole("button", { name: installName }));
     await waitFor(() => expect(appUpdate.install).toHaveBeenCalledOnce());
   },
 };
@@ -118,7 +116,7 @@ const placeholderNotes = Array.from({ length: 60 }, (_, index) => ({
 
 export const UpdateAtBottomOfCompactRail: Story = {
   args: {
-    appUpdate: { check: available, download: succeed, install: succeed },
+    appUpdate: { check: fn(available), download: fn(succeed), install: succeed },
     workspace: {
       ...workspaceWithLongRail,
       async openLast() {
@@ -134,12 +132,13 @@ export const UpdateAtBottomOfCompactRail: Story = {
     subscribeToCheckUpdate: keyboardCommand("u"),
   },
   beforeEach: () => setViewport(700, 500),
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ args, canvas, userEvent }) => {
     await canvas.findByRole("button", { name: "Notes rail" });
-    await expect(canvas.queryByRole("button", { name: iconName })).toBeNull();
+    await expect(await canvas.findByRole("button", { name: installName })).toBeVisible();
     await userEvent.keyboard("{Alt>}u{/Alt}");
     const navigation = await canvas.findByRole("navigation", { name: "Campaign notes" });
-    const icon = await canvas.findByRole("button", { name: iconName });
+    const icon = await canvas.findByRole("button", { name: installName });
+    await expect(args.appUpdate?.download).toHaveBeenCalledOnce();
     const before = icon.getBoundingClientRect();
     navigation.scrollTop = navigation.scrollHeight;
     await waitFor(() => expect(navigation.scrollTop).toBeGreaterThan(0));
@@ -175,8 +174,7 @@ const emptyUpdateWorkspace = glassStationWorkspace();
 
 export const UpdateAvailableInEmptyCampaign: Story = {
   args: {
-    appUpdate: { check: available, download: succeed, install: succeed },
-    subscribeToCheckUpdate: keyboardCommand("u"),
+    appUpdate: { check: available, download: succeed, install: fn(succeed) },
     workspace: {
       ...emptyUpdateWorkspace,
       async openLast() {
@@ -191,13 +189,11 @@ export const UpdateAvailableInEmptyCampaign: Story = {
     },
   },
   beforeEach: () => setViewport(700, 500),
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ args, canvas, userEvent }) => {
     await expect(await canvas.findByRole("heading", { name: "No notes yet" })).toBeVisible();
-    await expect(await canvas.findByRole("button", { name: iconName })).toBeVisible();
     await expect(canvas.queryByRole("navigation", { name: "Campaign notes" })).toBeNull();
-    await userEvent.keyboard("{Alt>}u{/Alt}");
-    await userEvent.click(await canvas.findByRole("button", { name: "Download" }));
-    await expect(await canvas.findByRole("button", { name: "Install and Restart" })).toBeVisible();
+    await userEvent.click(await canvas.findByRole("button", { name: installName }));
+    await waitFor(() => expect(args.appUpdate?.install).toHaveBeenCalledOnce());
   },
 };
 
@@ -229,8 +225,7 @@ export const RevealBackgroundDraftBlockingRestart: Story = {
       await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true }),
     ).toBeVisible();
 
-    await userEvent.click(await canvas.findByRole("button", { name: iconName }));
-    await userEvent.click(await canvas.findByRole("button", { name: "Install and Restart" }));
+    await userEvent.click(await canvas.findByRole("button", { name: installName }));
     await expect(await canvas.findByRole("alert")).toHaveTextContent(
       "Couldn’t save “Signal Under Glass” before restarting.",
     );

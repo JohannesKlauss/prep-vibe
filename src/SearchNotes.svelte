@@ -14,18 +14,20 @@
   } from "./note-search";
   import type { SourceRange } from "./pfm";
   import { searchHighlights } from "./search-text-ranking";
-  import { searchInputAction } from "./writing-shortcuts";
+  import { searchInputAction } from "./search-shortcuts";
 
   let {
     campaign,
     textSearch,
     sourceGeneration,
+    commandModifier,
     onOpen,
     onDismiss,
   }: {
     campaign: Campaign;
     textSearch: CampaignTextSearch;
     sourceGeneration: number;
+    commandModifier: "⌘" | "Ctrl+";
     onOpen: (result: SearchResult) => void;
     onDismiss: () => void;
   } = $props();
@@ -135,7 +137,7 @@
 
   function handleKey(event: KeyboardEvent) {
     event.stopPropagation();
-    const action = searchInputAction(event);
+    const action = searchInputAction(event, commandModifier === "⌘");
 
     if (!action) return;
 
@@ -168,12 +170,12 @@
         type="button"
         role="option"
         aria-selected={position === active}
-        aria-keyshortcuts={`Meta+${shortcut}`}
+        aria-keyshortcuts={`${commandModifier === "⌘" ? "Meta" : "Control"}+${shortcut}`}
         tabindex="-1"
         onmousedown={(event) => event.preventDefault()}
         onclick={() => onOpen(result)}
       >
-        <kbd aria-hidden="true">⌘{shortcut}</kbd>
+        <kbd aria-hidden="true">{commandModifier}{shortcut}</kbd>
         <span class="result-heading">
           <span class="title" title={result.note.title}>
             {@render highlighted(
@@ -200,6 +202,7 @@
 <div
   class="search"
   class:has-query={query}
+  style:--shortcut-width={commandModifier === "⌘" ? "24px" : "36px"}
   role="dialog"
   aria-label="Search Notes"
   aria-modal="true"
@@ -320,7 +323,7 @@
     display: grid;
     font: inherit;
     gap: 2px 8px;
-    grid-template-columns: 24px minmax(0, 1fr);
+    grid-template-columns: var(--shortcut-width) minmax(0, 1fr);
     padding: 7px 12px;
     text-align: start;
     width: 100%;

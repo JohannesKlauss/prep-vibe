@@ -41,6 +41,7 @@
       {campaign}
       textSearch={search.text}
       sourceGeneration={search.generation}
+      commandModifier={screen.commandModifier}
       onOpen={(result) => void openSearchResult(result)}
       onDismiss={() => void search.dismiss()}
     />

@@ -92,7 +92,6 @@
 
   button[aria-selected="true"] {
     background: var(--selection);
-    box-shadow: inset 0 0 0 1px var(--focus);
   }
 
   .label {
