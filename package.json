@@ -33,6 +33,7 @@
     "bits-ui": "2.22.0",
     "byenull": "0.1.0",
     "diff": "9.0.0",
+    "fuse.js": "7.5.0",
     "markdown-it": "14.3.3",
     "mdsvex": "1.2.0",
     "svelte": "5.59.2",

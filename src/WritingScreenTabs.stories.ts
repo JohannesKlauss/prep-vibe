@@ -164,7 +164,11 @@ export const RetainTabWhenEvictionFails: Story = {
     await userEvent.keyboard(readingShortcut());
     await userEvent.keyboard("Draft ");
     await userEvent.keyboard("{Meta>}8{/Meta}");
-    await commandClick(await canvas.findByRole("link", { name: "Open Tab 9" }));
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+    await userEvent.keyboard("Tab 9");
+    await canvas.findByRole("option", { name: "Tab 9 General", selected: true });
+    await userEvent.keyboard("{Enter}");
     await expect(await canvas.findByRole("alert")).toHaveTextContent(
       "Couldn’t save or recover “Tab 1”. Its tab is still open.",
     );

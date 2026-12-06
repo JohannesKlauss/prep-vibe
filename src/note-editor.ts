@@ -459,6 +459,9 @@ export function mountNoteEditor(
 
   return {
     changeRoomParent,
+    readDraftSource() {
+      return { markdownLf: view.state.sliceDoc(), document: readPfmDocument(view.state) };
+    },
     readEmbedSource(context: NoteContext): EmbedSource {
       return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };
     },
@@ -476,6 +479,9 @@ export function mountNoteEditor(
     captureReturnPoint: () => captureReturnPoint(view, snapshot.path),
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
     focusReturnPoint: (point: ReturnPoint) => focusRestoredPosition(view, point),
+    scrollToPassage(from: number) {
+      view.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    },
     insertTypedText(text: string) {
       const before = view.state.doc;
 

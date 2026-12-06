@@ -36,12 +36,14 @@ const EDITOR_MENU: &str = "editor-menu";
 const GO_COMMAND: &str = "go-command";
 const GO_FOLLOW: &str = "go-follow";
 const GO_RETURN: &str = "go-return";
+const GO_SEARCH: &str = "go-search-notes";
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum GoCommand {
     Follow,
     Return,
+    SearchNotes,
 }
 
 fn emit_go_to_window(window: &WebviewWindow, command: GoCommand) -> tauri::Result<()> {
@@ -75,27 +77,31 @@ fn register_go_shortcuts(app: AppHandle) {
         let modifiers =
             key.modifierFlags() & (Flags::Command | Flags::Control | Flags::Option | Flags::Shift);
 
-        let command_enter = matches!(key.keyCode(), RETURN_KEY | KEYPAD_ENTER_KEY)
-            && modifiers.contains(Flags::Command);
-        if !command_enter || modifiers.intersects(Flags::Control | Flags::Option) {
-            return event.as_ptr();
-        }
+        let search = modifiers == Flags::Command
+            && key
+                .charactersIgnoringModifiers()
+                .is_some_and(|characters| characters.to_string().eq_ignore_ascii_case("p"));
+        let command = if search {
+            GoCommand::SearchNotes
+        } else {
+            match key.keyCode() {
+                RETURN_KEY | KEYPAD_ENTER_KEY if modifiers == Flags::Command => GoCommand::Follow,
+                RETURN_KEY | KEYPAD_ENTER_KEY if modifiers == (Flags::Command | Flags::Shift) => {
+                    GoCommand::Return
+                }
+                _ => return event.as_ptr(),
+            }
+        };
 
         if !key.isARepeat() {
-            let command = if modifiers.contains(Flags::Shift) {
-                GoCommand::Return
-            } else {
-                GoCommand::Follow
-            };
             let _ = emit_go_command(&app, command);
         }
 
         null_mut()
     });
 
-    // WKWebView can consume Command–Return before the Go menu receives it.
-    // Install one app-local handler before the responder chain. Returning null
-    // consumes the chord so it cannot also dispatch from the menu or insert a newline.
+    // Handle Go shortcuts before WKWebView or the menu responder can act on them.
+    // Returning null keeps each keypress on one dispatch path.
     // AppKit keeps the block for the application's lifetime.
     unsafe {
         NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler)
@@ -452,24 +458,15 @@ fn reserve_close_tab_shortcut(app: &AppHandle, submenu: &Submenu<tauri::Wry>) ->
     Ok(())
 }
 
-fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::default(app)?;
-    #[cfg(all(
-        feature = "release-updater",
-        target_os = "macos",
-        target_arch = "aarch64"
-    ))]
-    insert_update_menu(app, &menu)?;
-    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
-    let reading = MenuItem::with_id(
-        app,
-        TOGGLE_READING,
-        "Toggle Reading Mode",
-        true,
-        Some("CmdOrCtrl+Shift+E"),
-    )?;
-    let format = format_menu(app)?;
+fn go_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     let go = Submenu::new(app, "Go", true)?;
+    go.append(&MenuItem::with_id(
+        app,
+        GO_SEARCH,
+        "Search Notes…",
+        true,
+        Some("CmdOrCtrl+P"),
+    )?)?;
     go.append(&MenuItem::with_id(
         app,
         MAKE_PASSAGE_LINKABLE,
@@ -491,6 +488,28 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+Shift+Enter"),
     )?)?;
+
+    Ok(go)
+}
+
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    #[cfg(all(
+        feature = "release-updater",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    insert_update_menu(app, &menu)?;
+    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
+    let reading = MenuItem::with_id(
+        app,
+        TOGGLE_READING,
+        "Toggle Reading Mode",
+        true,
+        Some("CmdOrCtrl+Shift+E"),
+    )?;
+    let format = format_menu(app)?;
+    let go = go_menu(app)?;
 
     for (index, item) in menu.items()?.into_iter().enumerate() {
         if let Some(submenu) = item.as_submenu() {
@@ -542,6 +561,7 @@ fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
         ),
         GO_FOLLOW => emit_go_command(app, GoCommand::Follow),
         GO_RETURN => emit_go_command(app, GoCommand::Return),
+        GO_SEARCH => emit_go_command(app, GoCommand::SearchNotes),
         #[cfg(target_os = "macos")]
         PASTE_PLAIN => paste_plain(app),
         _ => {

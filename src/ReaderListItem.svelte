@@ -6,15 +6,21 @@
     children,
     checked,
     "data-marker": marker,
-  }: { children?: Snippet; checked?: boolean; "data-marker"?: string } = $props();
+    "data-search-passage": searchPassage,
+  }: {
+    children?: Snippet;
+    checked?: boolean;
+    "data-marker"?: string;
+    "data-search-passage"?: string;
+  } = $props();
 
   const context = getContext<ReaderContext>(readerContext);
 </script>
 
 {#if checked === undefined}
-  <li>{@render children?.()}</li>
+  <li data-search-passage={searchPassage}>{@render children?.()}</li>
 {:else}
-  <li class="note-task">
+  <li class="note-task" data-search-passage={searchPassage}>
     <input
       class="note-task-checkbox"
       type="checkbox"

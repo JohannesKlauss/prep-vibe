@@ -15,6 +15,7 @@
   import NoteEmbed from "./NoteEmbed.svelte";
   import type { NoteContext, PfmDocument } from "./pfm";
   import type { EmbedWorkspace } from "./embed-workspace";
+  import { searchPassageMarker } from "./pfm-reading-plugin";
   import { readerContext } from "./reader-context";
 
   type Props = {
@@ -27,6 +28,8 @@
     toggleTask: (from: number) => void;
     embeds: EmbedWorkspace;
     embedTrail?: readonly string[];
+    jumpFrom?: number;
+    onJump?: () => void;
   };
 
   let {
@@ -39,6 +42,8 @@
     toggleTask,
     embeds,
     embedTrail,
+    jumpFrom,
+    onJump,
   }: Props = $props();
 
   setContext(readerContext, {
@@ -63,7 +68,41 @@
     },
   });
 
-  const content = $derived(document.read());
+  let reader: HTMLElement;
+  const reading = $derived(document.readProjection());
+  const content = $derived(reading.content);
+
+  const renderedJump = $derived(
+    jumpFrom === undefined ? undefined : reading.offsets().fromSource(jumpFrom),
+  );
+
+  $effect(() => {
+    if (renderedJump === undefined) return;
+
+    const observer = new MutationObserver(scrollToMarker);
+
+    function scrollToMarker() {
+      const marker = reader.querySelector<HTMLElement>("[data-search-passage]");
+
+      if (!marker) return;
+
+      observer.disconnect();
+      const target = marker.dataset.searchPassage === "wrapper" ? marker.firstElementChild : marker;
+      target?.scrollIntoView({ block: "start" });
+      onJump?.();
+    }
+
+    observer.observe(reader, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-search-passage"],
+    });
+    scrollToMarker();
+
+    return () => observer.disconnect();
+  });
+
   const hasTitle = $derived(content.kind === "pfm" && document.titleHeading !== undefined);
 
   function markHeadings(wrapTitle: boolean): ParsePlugin {
@@ -86,6 +125,7 @@
     content.kind === "pfm"
       ? [
           ...(content.plugins ?? []),
+          ...(renderedJump !== undefined ? [searchPassageMarker(renderedJump)] : []),
           ...(embedTrail ? [] : [markHeadings(!!roomParent && hasTitle)]),
         ]
       : [],
@@ -109,6 +149,7 @@
 </script>
 
 <article
+  bind:this={reader}
   class="note-reader"
   class:embedded={embedTrail}
   aria-label={embedTrail ? undefined : "Note preview"}
@@ -120,7 +161,11 @@
   {#if content.kind === "pfm"}
     <Markdown source={content.safeSource} {components} {directives} {plugins} />
   {:else}
-    <pre class="literal">{content.text}</pre>
+    <pre class="literal">{#if renderedJump === undefined}{content.text}{:else}{content.text.slice(
+          0,
+          renderedJump,
+        )}<span data-search-passage="literal">{content.text[renderedJump]}</span
+        >{content.text.slice(renderedJump + 1)}{/if}</pre>
   {/if}
 </article>
 
@@ -158,6 +203,10 @@
 
   .note-reader :global(.note-block[data-tone="warning"]) {
     border-inline-start-color: var(--accent);
+  }
+
+  .note-reader :global([data-search-passage="wrapper"]) {
+    display: contents;
   }
 
   .literal {

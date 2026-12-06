@@ -212,6 +212,8 @@
                 {embeds}
                 {context}
                 document={reading}
+                jumpFrom={active ? screen.readingJump(opened) : undefined}
+                onJump={() => screen.finishReadingJump(opened)}
                 roomParent={noteType === "room" ? roomParent : undefined}
                 typed={typeLabel !== undefined}
                 canToggleTasks={canEditNote(opened)}

@@ -326,11 +326,14 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
   const anchorRanges = projection.passages.markers.map(({ range }) => range);
   const protection = anchorRanges.length ? protectPfm(markdownLf, anchorRanges, base.ranges) : base;
 
+  const readProjection = () => prepareReading(markdownLf, projection, context, anchorRanges);
+
   return {
     protection,
     projection,
     titleHeading: leadingHeading(markdownLf, projection),
-    read: () => prepareReading(markdownLf, projection, context, anchorRanges),
+    read: () => readProjection().content,
+    readProjection,
   } as const;
 }
 

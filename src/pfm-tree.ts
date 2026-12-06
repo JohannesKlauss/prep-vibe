@@ -30,6 +30,14 @@ export type ListItem = {
   task?: TaskMarker;
 };
 
+export const searchableReadingBlocks = [
+  "heading",
+  "paragraph",
+  "list_item",
+  "table_header",
+  "table_row",
+] as const;
+
 export type BlockSpan =
   | { kind: "heading"; range: SourceRange; content: SourceRange; level: number }
   | ListItem;
