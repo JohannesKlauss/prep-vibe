@@ -1,7 +1,12 @@
-import type { Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { readPfmProjection } from "./editor-pfm-state";
-import { leadingTitle, markdownText, wikiLinkLabels } from "./note-document";
+import { readPfmDocument } from "./editor-pfm-state";
+import {
+  escapeMarkdownPunctuation,
+  leadingTitle,
+  markdownText,
+  wikiLinkLabels,
+} from "./note-document";
+import type { PfmDocument, PfmProjection, SourceRange } from "./pfm";
 
 type Headline = {
   title: string;
@@ -12,6 +17,7 @@ type Headline = {
 
 const jumpInset = 24;
 const readerHeading = "[data-note-heading]";
+const readerBlock = "[data-note-block]";
 
 function compactText(text: string) {
   return text.replace(/\s+/g, " ").trim();
@@ -21,9 +27,42 @@ function shortExcerpt(text: string) {
   return compactText(text).slice(0, 360);
 }
 
-function editorHeadlines(view: EditorView): Headline[] {
+function sourceExcerpt(
+  visibleText: (from: number, to: number) => string,
+  previews: PfmProjection["blockPreviews"],
+  { fromUtf16: from, toUtf16: to }: SourceRange,
+) {
+  let start = from;
+  let text = "";
+
+  for (const block of previews) {
+    const { range } = block;
+
+    if (range.toUtf16 <= start) continue;
+
+    if (range.fromUtf16 >= to) break;
+
+    if (range.fromUtf16 >= start) {
+      text += visibleText(start, range.fromUtf16);
+
+      const title =
+        "label" in block
+          ? escapeMarkdownPunctuation(block.label)
+          : visibleText(block.title.fromUtf16, block.title.toUtf16);
+
+      // Start a paragraph with a space entity so punctuation in a title stays inline.
+      text += `\n\n&#32;${title}\n\n`;
+    }
+
+    start = Math.min(range.toUtf16, to);
+  }
+
+  return shortExcerpt(markdownText(text + visibleText(start, to)));
+}
+
+function editorHeadlines(view: EditorView, { projection }: PfmDocument): Headline[] {
   const { state } = view;
-  const { blocks, protected: concealed } = readPfmProjection(state);
+  const { blocks, blockPreviews, protected: concealed } = projection;
   const headings = blocks.filter((block) => block.kind === "heading");
 
   function visibleText(from: number, to: number) {
@@ -55,7 +94,7 @@ function editorHeadlines(view: EditorView): Headline[] {
 
     return {
       title: compactText(title) || "Untitled heading",
-      excerpt: () => shortExcerpt(markdownText(visibleText(end, next))),
+      excerpt: () => sourceExcerpt(visibleText, blockPreviews, { fromUtf16: end, toUtf16: next }),
       bounds: () => ({
         top: view.documentTop + view.lineBlockAt(from).top,
         bottom: view.documentTop + view.lineBlockAt(Math.max(from, content.toUtf16 - 1)).bottom,
@@ -70,7 +109,8 @@ function editorHeadlines(view: EditorView): Headline[] {
 
 function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElement) {
   const passage = article.ownerDocument.createRange();
-  passage.setStartAfter(heading);
+  const enclosingBlock = heading.closest(`${readerBlock}:not(${readerBlock} *)`);
+  passage.setStartAfter(enclosingBlock ?? heading);
 
   if (next) {
     passage.setEndBefore(next);
@@ -79,6 +119,14 @@ function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElemen
   }
 
   const content = passage.cloneContents();
+
+  for (const block of content.querySelectorAll(readerBlock)) {
+    const title =
+      block.getAttribute("data-note-block-label") ??
+      block.querySelector(":scope > h2")?.textContent;
+
+    block.replaceWith(` ${title ?? ""} `);
+  }
 
   for (const block of content.querySelectorAll("p, li, pre, blockquote, div, br")) {
     block.after(" ");
@@ -152,16 +200,18 @@ export function observeHeadlines(
 
   let frame = 0;
   let changed = true;
-  let editorDoc: Text | undefined;
+  let editorDoc: PfmDocument | undefined;
   let headings: Headline[] = [];
   let landing: { index: number; scrollTop?: number } | undefined;
 
   const measure = () => {
     frame = 0;
+    const document = editor && readPfmDocument(editor.state);
 
-    if (editor ? editorDoc !== editor.state.doc : changed) {
-      headings = editor ? editorHeadlines(editor) : readerHeadlines(viewport, content);
-      editorDoc = editor?.state.doc;
+    if (editor ? editorDoc !== document : changed) {
+      headings =
+        editor && document ? editorHeadlines(editor, document) : readerHeadlines(viewport, content);
+      editorDoc = document;
       landing = undefined;
     }
 

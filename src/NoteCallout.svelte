@@ -19,7 +19,7 @@
 </script>
 
 {#if layout}
-  <aside class={`note-rich note-rich-${layout}`} aria-labelledby={id}>
+  <aside class={`note-rich note-rich-${layout}`} aria-labelledby={id} data-note-block>
     <h2 class="note-rich-heading" {id}>
       {#if repeatsTitle === "true"}
         Stat sheet
@@ -30,7 +30,7 @@
     <div class="note-rich-body">{@render children?.()}</div>
   </aside>
 {:else}
-  <aside class="note-block" data-tone={kind === "warning" ? "warning" : "info"}>
+  <aside class="note-block" data-tone={kind === "warning" ? "warning" : "info"} data-note-block>
     <h2>{@render label?.()}</h2>
     {@render children?.()}
   </aside>

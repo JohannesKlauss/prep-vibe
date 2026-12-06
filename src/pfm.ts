@@ -2,6 +2,7 @@ import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { collectBlockTargets } from "./pfm-blocks";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
+import { blockPreview } from "./pfm-embed-preview";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
 import { protectPfm } from "./pfm-protection";
 import { prepareReading } from "./pfm-reading";
@@ -114,6 +115,7 @@ type CollectedProjection = {
   inline: PfmProjection["inline"][number][];
   blocks: PfmProjection["blocks"][number][];
   directives: PfmProjection["directives"][number][];
+  blockPreviews: PfmProjection["blockPreviews"][number][];
   literal: SourceRange[];
   definitions: SourceRange[];
   verbatim: SourceRange[];
@@ -125,6 +127,7 @@ function emptyProjection(): CollectedProjection {
     inline: [],
     blocks: [],
     directives: [],
+    blockPreviews: [],
     literal: [],
     definitions: [],
     verbatim: [],
@@ -142,6 +145,7 @@ function visitDirective(
 
   if (directive) {
     projection.directives.push(directive);
+    projection.blockPreviews.push(blockPreview(directive, context));
 
     return;
   }

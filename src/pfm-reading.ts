@@ -4,6 +4,7 @@ import type { ParsePlugin } from "@mdsvex/parse";
 import { readingPlugin, type ReadingDecoration } from "./pfm-reading-plugin";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
 import { suppressStatTitle } from "./pfm-block-catalog";
+import { escapeMarkdownPunctuation } from "./note-document";
 import {
   replaceRanges,
   walk,
@@ -21,8 +22,23 @@ type ReadingEdit = { span: SourceRange; replace: (text: string) => string };
 
 type PositionedDecoration = { start: number; decoration: ReadingDecoration };
 
-function readingDecorations(projection: PfmProjection, context: NoteContext) {
+function embedDecorations(previews: PfmProjection["blockPreviews"]) {
   const decorations: PositionedDecoration[] = [];
+
+  for (const preview of previews) {
+    if ("label" in preview) {
+      decorations.push({
+        start: preview.range.fromUtf16,
+        decoration: { kind: "embed-preview", label: preview.label },
+      });
+    }
+  }
+
+  return decorations;
+}
+
+function readingDecorations(projection: PfmProjection, context: NoteContext) {
+  const decorations = embedDecorations(projection.blockPreviews);
 
   const title =
     context.title ?? context.campaign.notes.find((note) => note.path === context.path)?.title;
@@ -130,10 +146,6 @@ const safeKinds = new Set([
   "definition",
 ]);
 
-function escapeLiteral(text: string) {
-  return text.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
-}
-
 function isSafeNode(kind: string, cursor: Cursor, context: NoteContext) {
   if (!safeKinds.has(kind)) {
     return false;
@@ -165,7 +177,7 @@ export function prepareReading(
   }
 
   const edits = [
-    ...projection.literal.map((span) => ({ span, replace: escapeLiteral })),
+    ...projection.literal.map((span) => ({ span, replace: escapeMarkdownPunctuation })),
     ...conceal,
   ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 
