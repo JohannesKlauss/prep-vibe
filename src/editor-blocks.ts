@@ -1,9 +1,12 @@
 import type { EditorState, Transaction } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
+import * as v from "valibot";
+import type { EmbedSource } from "./embed-content";
 import type { EditorChange } from "./editor-commands";
 import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-pfm-state";
 import {
+  blockAnchor,
   resolveBlockAnchor,
   serializeBlockAnchor,
   type BlockAnchor,
@@ -36,7 +39,7 @@ export function passageAtSelection(state: EditorState) {
 export function planBlockAnchor(
   state: EditorState,
   target: BlockTarget,
-  newAnchor: BlockAnchor,
+  newAnchor: BlockAnchor = v.parse(blockAnchor, crypto.randomUUID()),
 ): Result.Result<{ anchor: BlockAnchor; change: Option.Option<EditorChange> }, AnchorError> {
   const projection = readPfmProjection(state);
   const { fromUtf16: from } = target.range;
@@ -143,4 +146,22 @@ export function planTaskToggle(state: EditorState, from: number): EditorChange |
 
     return touchesHiddenText(state, changes) ? undefined : { changes, selection: { anchor, head } };
   }
+}
+
+export function planSourceAnchor(state: EditorState, source: EmbedSource, target: BlockTarget) {
+  if (
+    state.sliceDoc() !== source.markdown ||
+    !source.document.projection.passages.targets.includes(target)
+  ) {
+    return Result.fail("stale-source" as const);
+  }
+
+  const current = readPfmProjection(state).passages.targets.find(
+    ({ kind, range }) =>
+      kind === target.kind &&
+      range.fromUtf16 === target.range.fromUtf16 &&
+      range.toUtf16 === target.range.toUtf16,
+  );
+
+  return current ? planBlockAnchor(state, current) : Result.fail("stale-source" as const);
 }

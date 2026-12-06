@@ -1,4 +1,28 @@
+import * as v from "valibot";
+import { markdownDestination, type NotePath } from "./campaign-workspace";
 import type { NoteContext, NoteLink } from "./pfm-tree";
+
+function encodeSegment(segment: string) {
+  return encodeURIComponent(segment).replace(
+    /[!'()*]/g,
+    (character) => "%" + character.charCodeAt(0).toString(16).toUpperCase(),
+  );
+}
+
+export function relativeNoteDestination(host: NotePath, path: NotePath) {
+  const from = host.split("/").slice(0, -1);
+  const to = path.split("/");
+  let common = 0;
+
+  while (common < from.length && from[common] === to[common]) {
+    common += 1;
+  }
+
+  const relative =
+    "../".repeat(from.length - common) + to.slice(common).map(encodeSegment).join("/");
+
+  return v.parse(markdownDestination, relative);
+}
 
 function decodePath(path: string) {
   if (/%(?:2f|5c)|[:?]/i.test(path)) {
