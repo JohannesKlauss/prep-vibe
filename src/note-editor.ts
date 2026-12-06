@@ -315,7 +315,11 @@ export function mountNoteEditor(
     (target) => transactions.canFormat(target) && !transactions.isCreating(),
   );
 
-  const picker = noteTypePicker(id, (query, type) => transactions.startCreation(view, query, type));
+  const picker = noteTypePicker(
+    id,
+    (query, type) => transactions.startCreation(view, query, type),
+    (query, note) => transactions.linkExisting(view, query, note),
+  );
 
   function goState(target: EditorView): EditorGoState | undefined {
     if (target.root.activeElement !== target.contentDOM) {

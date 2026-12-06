@@ -31,7 +31,8 @@ export type NoteTypeOption = {
 };
 
 export type TypePickerPresentation =
-  | { kind: "message" | "match"; label: string }
+  | { kind: "message"; label: string }
+  | { kind: "match"; label: string; query: ActiveQuery; note: NoteEntry }
   | {
       kind: "choices";
       query: ActiveQuery;
@@ -116,7 +117,9 @@ export function presentNoteTypes(
   if (match) {
     return {
       kind: "match",
-      label: `“${match.path}” already exists. Edit the title to create a note.`,
+      label: `Link to ${match.title}`,
+      query,
+      note: match,
     };
   }
 

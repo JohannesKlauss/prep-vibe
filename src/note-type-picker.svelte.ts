@@ -14,6 +14,7 @@ import { caretPicker } from "./caret-picker";
 import { isHistoryTransaction } from "./editor-commands";
 import { noteContext } from "./editor-pfm-state";
 import type { ActiveQuery } from "./general-note";
+import type { NoteEntry } from "./campaign-workspace";
 import type { NoteType } from "./note-properties";
 import {
   noteTypeOptionId,
@@ -152,7 +153,11 @@ function updatePicker(value: PickerState, tr: Transaction): PickerState {
   };
 }
 
-export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: NoteType) => void) {
+export function noteTypePicker(
+  id: string,
+  submit: (query: ActiveQuery, type: NoteType) => void,
+  link: (query: ActiveQuery, note: NoteEntry) => void,
+) {
   const listId = `${id}-note-picker`;
 
   const field = StateField.define<PickerState>({
@@ -211,6 +216,8 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
     const current = view.state.facet(presentation);
 
     if (current?.kind === "match") {
+      link(current.query, current.note);
+
       return true;
     }
 
@@ -242,6 +249,7 @@ export function noteTypePicker(id: string, submit: (query: ActiveQuery, type: No
           return current;
         },
         onSelect: (type: NoteType) => select(view, type),
+        onLink: () => choose(view),
         onChoose: (type: NoteType) => {
           select(view, type);
           choose(view);

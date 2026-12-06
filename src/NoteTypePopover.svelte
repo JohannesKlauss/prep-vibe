@@ -8,9 +8,10 @@
     presentation: TypePickerPresentation | undefined;
     onSelect: (type: NoteType) => void;
     onChoose: (type: NoteType) => void;
+    onLink: () => void;
   };
 
-  let { listId, presentation, onSelect, onChoose }: Props = $props();
+  let { listId, presentation, onSelect, onChoose, onLink }: Props = $props();
   const choices = $derived(presentation?.kind === "choices" ? presentation : undefined);
 </script>
 
@@ -23,7 +24,16 @@
     onHover={onSelect}
     {onChoose}
   />
-{:else if presentation && presentation.kind !== "choices"}
+{:else if presentation?.kind === "match"}
+  <button
+    class="match"
+    type="button"
+    onmousedown={(event) => event.preventDefault()}
+    onclick={onLink}
+  >
+    {presentation.label}<small>{presentation.note.path}</small>
+  </button>
+{:else if presentation?.kind === "message"}
   <p class="message">{presentation.label}</p>
 {/if}
 
@@ -34,6 +44,7 @@
       <span><kbd>↵</kbd> Create and Link</span>
     {/if}
   {/if}
+  {#if presentation?.kind === "match"}<span><kbd>↵</kbd> Link</span>{/if}
   <span><kbd>Esc</kbd> Dismiss</span>
 </div>
 
@@ -42,6 +53,23 @@
   .message,
   .keys {
     padding-inline: 8px;
+  }
+
+  .match {
+    background: var(--selection);
+    border: 0;
+    border-radius: 6px;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 6px 8px;
+    text-align: start;
+  }
+
+  .match small {
+    color: var(--secondary);
+    display: block;
+    overflow-wrap: anywhere;
   }
 
   .prompt,
