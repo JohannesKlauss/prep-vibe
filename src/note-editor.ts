@@ -13,6 +13,7 @@ import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view
 import type { TypedCreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
 import { editorLineEndings } from "./editor-line-endings";
 import {
+  deleteEscapedLinkCharacter,
   firstVisiblePosition,
   formattedNote,
   movePastLinkForDeletion,
@@ -354,6 +355,8 @@ export function mountNoteEditor(
       history(),
       keymap.of([
         { key: "Enter", run: movePastLinkForEnter },
+        { key: "Delete", run: (view) => deleteEscapedLinkCharacter(view, true) },
+        { key: "Backspace", run: (view) => deleteEscapedLinkCharacter(view, false) },
         { key: "Delete", run: (view) => movePastLinkForDeletion(view, true) },
         { key: "Backspace", run: (view) => movePastLinkForDeletion(view, false) },
         { key: "Enter", run: addField },

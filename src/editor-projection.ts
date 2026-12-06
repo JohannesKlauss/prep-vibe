@@ -20,7 +20,7 @@ import { type ListItem, type TaskMarker, type PfmProjection, type SourceRange } 
 import { isHistoryTransaction } from "./editor-commands";
 import { Option } from "byenull";
 import { suppressStatTitle } from "./pfm-block-catalog";
-import { range, visibleInlineEnd } from "./pfm-tree";
+import { range, visibleInlineEnd, visibleInlineStart } from "./pfm-tree";
 import {
   completeLinkDeletions,
   noteContext,
@@ -637,8 +637,7 @@ function formattedDecorations(
   return Decoration.set(projected, true);
 }
 
-function atomicHiddenRanges(state: EditorState): DecorationSet {
-  const { protection, projection } = readPfmDocument(state);
+function concealedLinkRanges(projection: PfmProjection) {
   const links = projection.inline.filter((span) => span.kind === "link");
 
   const insideLink = (span: SourceRange) =>
@@ -653,11 +652,39 @@ function atomicHiddenRanges(state: EditorState): DecorationSet {
       range(span.content.toUtf16, span.range.toUtf16),
     ]);
 
-  const ranges = [...protection.ranges, ...inline, ...projection.escapes.filter(insideLink)].map(
+  return [...inline, ...projection.escapes.filter(insideLink)];
+}
+
+function atomicHiddenRanges(state: EditorState): DecorationSet {
+  const { protection, projection } = readPfmDocument(state);
+
+  const ranges = [...protection.ranges, ...concealedLinkRanges(projection)].map(
     ({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16),
   );
 
   return Decoration.set(ranges, true);
+}
+
+function linkDeletionBoundaries(projection: PfmProjection, forward: boolean) {
+  const links = projection.inline.filter((span) => span.kind === "link");
+
+  const linkBoundaries = links.flatMap(({ content, range }) =>
+    forward
+      ? [
+          [visibleInlineEnd(projection, content), range.toUtf16],
+          [range.fromUtf16, visibleInlineStart(projection, content)],
+        ]
+      : [
+          [visibleInlineStart(projection, content), range.fromUtf16],
+          [range.toUtf16, visibleInlineEnd(projection, content)],
+        ],
+  );
+
+  const hiddenBoundaries = concealedLinkRanges(projection).map(({ fromUtf16, toUtf16 }) =>
+    forward ? [fromUtf16, toUtf16] : [toUtf16, fromUtf16],
+  );
+
+  return [...linkBoundaries, ...hiddenBoundaries];
 }
 
 export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
@@ -666,23 +693,53 @@ export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
   if (selection.ranges.length !== 1 || !selection.main.empty) return false;
 
   const head = selection.main.head;
-  const links = readPfmProjection(view.state).inline.filter((span) => span.kind === "link");
+  const boundaries = linkDeletionBoundaries(readPfmProjection(view.state), forward);
 
-  const boundaries = links.flatMap(({ content, range }) =>
-    forward
-      ? [
-          [content.toUtf16, range.toUtf16],
-          [range.fromUtf16, content.fromUtf16],
-        ]
-      : [
-          [content.fromUtf16, range.fromUtf16],
-          [range.toUtf16, content.toUtf16],
-        ],
-  );
+  let target = head;
+  let next = boundaries.find(([from, to]) => from === target && to !== target)?.[1];
 
-  const target = boundaries.find(([from]) => from === head)?.[1];
+  while (next !== undefined) {
+    target = next;
+    next = boundaries.find(([from, to]) => from === target && to !== target)?.[1];
+  }
 
-  if (target !== undefined) view.dispatch({ selection: { anchor: target } });
+  if (target !== head) view.dispatch({ selection: { anchor: target } });
+
+  return false;
+}
+
+export function deleteEscapedLinkCharacter(view: EditorView, forward: boolean) {
+  const { selection } = view.state;
+
+  if (selection.ranges.length !== 1 || !selection.main.empty) return false;
+
+  const projection = readPfmProjection(view.state);
+  const links = projection.inline.filter((span) => span.kind === "link");
+
+  for (const escape of projection.escapes) {
+    const character = view.state.sliceDoc(escape.toUtf16, escape.toUtf16 + 2);
+    const length = Array.from(character)[0]?.length ?? 0;
+    const end = escape.toUtf16 + length;
+
+    const inLink = links.some(
+      ({ content }) => content.fromUtf16 <= escape.fromUtf16 && end <= content.toUtf16,
+    );
+
+    if (
+      inLink &&
+      (forward
+        ? selection.main.head === escape.fromUtf16 || selection.main.head === escape.toUtf16
+        : selection.main.head === end)
+    ) {
+      view.dispatch({
+        changes: { from: escape.fromUtf16, to: end },
+        userEvent: forward ? "delete.forward" : "delete.backward",
+        scrollIntoView: true,
+      });
+
+      return true;
+    }
+  }
 
   return false;
 }
