@@ -66,16 +66,16 @@
   const content = $derived(document.read());
   const hasTitle = $derived(content.kind === "pfm" && document.titleHeading !== undefined);
 
-  function markHeadings(titleOffset?: number): ParsePlugin {
+  function markHeadings(wrapTitle: boolean): ParsePlugin {
     return {
+      name: "prep-vibe-reader-headings",
       heading: {
-        parse(node) {
+        parse(node, { scratch }) {
           node.attrs["data-note-heading"] = true;
 
-          if (titleOffset !== undefined && node.position?.start.offset === titleOffset) {
-            const title = node.wrap_from("directive_container", { name: "ReaderRoomTitle" });
-
-            return () => title.close();
+          if (wrapTitle && !scratch.roomTitleWrapped) {
+            scratch.roomTitleWrapped = true;
+            node.wrap_from("directive_container", { name: "ReaderRoomTitle" }).close();
           }
         },
       },
@@ -86,9 +86,7 @@
     content.kind === "pfm"
       ? [
           ...(content.plugins ?? []),
-          ...(embedTrail
-            ? []
-            : [markHeadings(roomParent && hasTitle ? content.safeSource.search(/\S/) : undefined)]),
+          ...(embedTrail ? [] : [markHeadings(!!roomParent && hasTitle)]),
         ]
       : [],
   );

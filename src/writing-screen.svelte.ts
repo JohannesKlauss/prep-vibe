@@ -1,6 +1,9 @@
-import { roomParentChooser } from "./room-parent-chooser.svelte";
-import { roomParentEdits } from "./room-parent-edits.svelte";
-import { notePropertiesFromSnapshot, type NoteProperties } from "./note-properties";
+import { writingRoomParent } from "./writing-room-parent.svelte";
+import {
+  notePropertiesFromSnapshot,
+  withNoteProperties,
+  type NoteProperties,
+} from "./note-properties";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { embedWorkspace } from "./embed-workspace";
@@ -13,7 +16,7 @@ import { GoNavigation, keyboardGoCommand, type GoView } from "./go-navigation";
 import type { EditorGoState } from "./note-editor";
 import type { EditorMenuAction } from "./editor-menu";
 import { NoteDraft, type DraftStatus } from "./draft";
-import { draftRecovery, type ConflictReview } from "./draft-recovery";
+import { draftRecovery, type AcceptedResolution, type ConflictReview } from "./draft-recovery";
 import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
 import {
   TabSessions,
@@ -154,8 +157,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   let noteError = $state("");
 
   const saveError = $derived.by(() => {
-    const status =
-      session?.view.status.kind === "failed" ? session.view.status : parentEdits.pending?.status;
+    const status = actionableDraft?.status;
 
     return status?.kind === "failed" && status.error.kind !== "conflict"
       ? errorMessage(status.error)
@@ -204,9 +206,16 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     focusDocument: (options) => documentPane.focus(options),
   });
 
-  const parentChooser = roomParentChooser();
-
-  const parentEdits = roomParentEdits({
+  const parentChooser = writingRoomParent({
+    activePath: () => snapshot?.path,
+    documentPane: () => documentPane,
+    canChange: () => Boolean(canNavigate() && !formatChoice),
+    reviewing: () => !!review,
+    startInteraction() {
+      noteRequest += 1;
+      blockedMessage = "";
+    },
+    showDeferredConflict,
     campaign: () => campaign,
     workspace: () => workspace,
     mountedRoom(path) {
@@ -233,20 +242,14 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     report: (message) => (blockedMessage = message),
   });
 
+  const parentEdits = parentChooser.edits;
+
+  const actionableDraft = $derived(
+    parentChooser.actionableDraft(session && { draft: session.draft, status: session.view.status }),
+  );
+
   function reconcileProperties(path: NotePath, properties: NoteProperties) {
-    if (!campaign) return;
-
-    const entry = campaign.notes.find((note) => note.path === path);
-
-    if (
-      entry &&
-      (entry.properties.type !== properties.type || entry.properties.parent !== properties.parent)
-    ) {
-      campaign = {
-        ...campaign,
-        notes: campaign.notes.map((note) => (note === entry ? { ...note, properties } : note)),
-      };
-    }
+    campaign = withNoteProperties(campaign, path, properties);
   }
 
   const currentRailNote = $derived.by(() => {
@@ -270,53 +273,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   function toggleRail() {
     if (parentChooser.room) parentChooser.close();
     else rail.toggle();
-  }
-
-  function focusRoomParent(path: NotePath) {
-    if (session?.snapshot.path !== path || review) return;
-
-    documentPane
-      .querySelector<HTMLElement>(
-        ".editor-session:not(.parked) :not([inert]).note-content [data-room-parent-choose], " +
-          ".editor-session:not(.parked) .note-preview [data-room-parent-choose]",
-      )
-      ?.focus({ preventScroll: true });
-  }
-
-  function openRoomParentChooser(path: NotePath) {
-    if (session?.snapshot.path !== path || !canChangeRoomParent()) return;
-
-    noteRequest += 1;
-    parentChooser.open(path, () => focusRoomParent(path));
-  }
-
-  function canChangeRoomParent() {
-    return Boolean(canNavigate() && !formatChoice && !parentEdits.pending);
-  }
-
-  async function changeRoomParent(room: NotePath, parent?: NotePath) {
-    if (!canChangeRoomParent()) return;
-
-    noteRequest += 1;
-    blockedMessage = "";
-    await parentEdits.change({ room, parent: Option.some(parent) });
-    showDeferredConflict();
-  }
-
-  function selectRoomParent(parent: NotePath) {
-    const room = parentChooser.room;
-
-    if (!room) return;
-
-    parentChooser.close();
-    void changeRoomParent(room, parent);
-  }
-
-  async function detachRoomParent(room: NotePath) {
-    const changed = changeRoomParent(room);
-    await tick();
-    focusRoomParent(room);
-    await changed;
   }
 
   const goNavigation = new GoNavigation<EditingSession>({
@@ -408,8 +364,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       !opening &&
       !closing &&
       !newNoteOpen &&
-      !parentChooser.room &&
-      !parentEdits.loading &&
+      !parentChooser.busy &&
       !readingDocument &&
       !formatChoice &&
       !overlayVisible &&
@@ -460,13 +415,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   const installTransitionBlocked = $derived(
-    opening ||
-      closing ||
-      newNoteOpen ||
-      going ||
-      settlingTab ||
-      !!parentChooser.room ||
-      parentEdits.loading,
+    opening || closing || newNoteOpen || going || settlingTab || parentChooser.busy,
   );
 
   const installDraftBlocked = $derived(
@@ -564,16 +513,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     return opened && { path: opened.snapshot.path, draft: opened.draft };
   }
 
-  async function saveOrRecover(opened: Pick<EditingSession, "draft">, retry = false) {
-    if (retry) {
-      await opened.draft.retry();
-    }
-
-    return (
-      (await opened.draft.flush()) || (await opened.draft.recoverBeforeClose()) === "can-close"
-    );
-  }
-
   function errorMessage(error: NavigationError) {
     switch (error.kind) {
       case "conflict":
@@ -602,8 +541,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       opening ||
       closing ||
       newNoteOpen ||
-      parentChooser.room ||
-      parentEdits.loading ||
+      parentChooser.busy ||
       formatChoice ||
       review ||
       closeBlocked ||
@@ -708,8 +646,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   function showDeferredConflict() {
     if (
       newNoteOpen ||
-      parentChooser.room ||
-      parentEdits.loading ||
+      parentChooser.busy ||
       opening ||
       closing ||
       going ||
@@ -722,14 +659,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return;
     }
 
-    const activeStatus = session?.view.status;
-
-    const activeConflict =
-      activeStatus?.kind === "failed" && activeStatus.error.kind === "conflict";
-
-    recovery.trackSave(
-      (activeConflict ? activeStatus : parentEdits.pending?.status) ?? { kind: "ready" },
-    );
+    recovery.trackSave(actionableDraft?.status ?? { kind: "ready" });
     recovery.revealDeferred();
   }
 
@@ -752,8 +682,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   async function retrySave() {
-    const currentDraft =
-      session?.view.status.kind === "failed" ? draft : parentEdits.pending?.draft;
+    const currentDraft = actionableDraft?.draft;
 
     if (!currentDraft || savingAgain || closing || closeBlocked || going) {
       return;
@@ -782,21 +711,85 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
-  async function chooseConflict(choice: ConflictChoice) {
-    if (!campaign || !review || closing || closeBlocked) {
+  function discardConflictSession(path: NotePath, opened?: EditingSession) {
+    if (opened && goView.parkedSessions.includes(opened)) goNavigation.clearReturn();
+
+    tabSessions.forgetSession(path);
+  }
+
+  function removeDeletedNote(path: NotePath) {
+    if (!campaign) return;
+
+    campaign = { ...campaign, notes: campaign.notes.filter((note) => note.path !== path) };
+    const tab = tabs.find((item) => item.path === path);
+    const removal = tab && tabSessions.planClose(tab.id);
+
+    if (removal) tabSessions.commit(removal);
+  }
+
+  function applyAcceptedConflict(
+    path: NotePath,
+    opened: EditingSession | undefined,
+    resolution: AcceptedResolution,
+  ) {
+    blockedMessage = "";
+    const parentChange = parentEdits.handles(path);
+    parentEdits.finishResolution(path);
+
+    if (resolution.kind === "deleted") {
+      removeDeletedNote(path);
+      discardConflictSession(path, opened);
+
       return;
     }
 
+    reconcileProperties(path, notePropertiesFromSnapshot(resolution.snapshot));
+
+    if (resolution.kind === "open") {
+      discardConflictSession(path, opened);
+
+      return;
+    }
+
+    if (opened) {
+      opened.view.status = { kind: "ready" };
+      opened.view.recoveryWarning = resolution.warning;
+
+      if (!parentChange) opened.view.reading = undefined;
+    }
+  }
+
+  function captureConflictPreview(path: NotePath) {
+    if (path !== snapshot?.path || !parentEdits.handles(path)) return undefined;
+
+    const preview = activeReadingPreview();
+
+    return preview && { top: preview.scrollTop, left: preview.scrollLeft };
+  }
+
+  async function restoreConflictPreview(path: NotePath, position: { top: number; left: number }) {
+    await tick();
+
+    if (session?.snapshot.path === path && !formatChoice) {
+      session.view.reading = editor?.readDocument();
+      await tick();
+      activeReadingPreview()?.scrollTo(position.left, position.top);
+      await focusNote();
+    }
+  }
+
+  async function chooseConflict(choice: ConflictChoice) {
+    if (!campaign || !review || closing || closeBlocked) return;
+
     const path = review.conflict.path;
     const opened = tabSessions.find(path);
-    const pendingParent = parentEdits.pending?.path === path ? parentEdits.pending : undefined;
-
-    const background = path !== session?.snapshot.path && parentEdits.handles(path);
-
-    const conflictDraft = opened?.draft ?? pendingParent?.draft;
+    const parentChange = parentEdits.handles(path);
+    const background = parentChange && path !== snapshot?.path;
+    const preview = captureConflictPreview(path);
+    const conflictDraft = opened?.draft ?? parentEdits.draftFor(path);
     const intent = recoveredIntent ?? { mode: "replace", preserveGoReturn: true };
-    let resolved: Snapshot | undefined;
-    let warning = "";
+    const preferredFormat = parentChange ? opened?.format : intent.preferredFormat;
+    let resolved: Extract<AcceptedResolution, { kind: "open" }> | undefined;
 
     const accepted = await recovery.choose(
       choice,
@@ -806,69 +799,31 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
         active: conflictDraft ? { draft: conflictDraft, path } : undefined,
       },
       (resolution) => {
-        warning = resolution.warning;
-        blockedMessage = "";
-        parentEdits.finishResolution(path);
+        applyAcceptedConflict(path, opened, resolution);
 
-        if (resolution.kind !== "deleted") {
-          reconcileProperties(path, notePropertiesFromSnapshot(resolution.snapshot));
-        }
-
-        switch (resolution.kind) {
-          case "deleted": {
-            if (campaign) {
-              campaign = {
-                ...campaign,
-                notes: campaign.notes.filter((note) => note.path !== path),
-              };
-            }
-
-            const tab = tabs.find((item) => item.path === path);
-
-            const removal = tab && tabSessions.planClose(tab.id);
-
-            if (removal) {
-              tabSessions.commit(removal);
-            }
-
-            if (opened && goView.parkedSessions.includes(opened)) {
-              goNavigation.clearReturn();
-            }
-
-            tabSessions.forgetSession(path);
-            break;
-          }
-
-          case "kept-live":
-            if (opened) {
-              opened.view.status = { kind: "ready" };
-              opened.view.reading = undefined;
-              opened.view.recoveryWarning = warning;
-            }
-
-            break;
-          case "open":
-            if (opened && goView.parkedSessions.includes(opened)) {
-              goNavigation.clearReturn();
-            }
-
-            tabSessions.forgetSession(path);
-
-            if (!background) resolved = resolution.snapshot;
-            break;
-        }
+        if (resolution.kind === "open" && !background) resolved = resolution;
       },
     );
 
-    if (accepted) {
-      recoveredIntent = undefined;
+    if (!accepted) return;
 
-      if (resolved) {
-        await finishOpen({ ...intent, snapshot: resolved, warning });
-      } else {
-        await focusActiveTab();
-      }
+    recoveredIntent = undefined;
+
+    if (!resolved) {
+      await focusActiveTab();
+
+      return;
     }
+
+    await finishOpen({
+      ...intent,
+      snapshot: resolved.snapshot,
+      warning: resolved.warning,
+      preferredFormat,
+      focusOnOpen: !preview,
+    });
+
+    if (preview) await restoreConflictPreview(path, preview);
   }
 
   function cancelRecovered() {
@@ -923,7 +878,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     try {
       if (discard && exitBlocked) approvedDiscards.add(exitBlocked.path);
 
-      const blocked = await firstBlockedDraft(saveOrRecover, approvedDiscards);
+      const blocked = await firstBlockedDraft(
+        (opened) => opened.draft.saveOrRecover(),
+        approvedDiscards,
+      );
 
       if (blocked) {
         exitBlocked = blocked;
@@ -966,7 +924,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     changingCampaign = true;
     noteRequest += 1;
 
-    const blocked = await firstBlockedDraft((opened) => saveOrRecover(opened, retry));
+    const blocked = await firstBlockedDraft((opened) => opened.draft.saveOrRecover(retry));
 
     if (blocked) {
       tabFailure = { path: blocked.path, retry: () => void openFolder(true) };
@@ -1214,8 +1172,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       !opening &&
       !closing &&
       !newNoteOpen &&
-      !parentChooser.room &&
-      !parentEdits.loading &&
+      !parentChooser.busy &&
       !review &&
       !closeBlocked &&
       !going &&
@@ -1266,7 +1223,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     settlingSession = opened;
 
     try {
-      const safe = await saveOrRecover(opened, retrySave);
+      const safe = await opened.draft.saveOrRecover(retrySave);
 
       if (!safe) {
         tabFailure = { path: tab.path, retry };
@@ -1532,11 +1489,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   async function openNote(path: NotePath, mode: OpenMode = "replace", focus = true) {
     if (!campaign || !canNavigate()) return;
 
-    if (parentEdits.pending?.path === path && !tabSessions.find(path)) {
-      blockedMessage = "Retry saving the Room’s parent before opening it.";
-
-      return;
-    }
+    if (!parentChooser.canOpenNote(path, !!tabSessions.find(path))) return;
 
     if (!canLeave(session)) return;
 
@@ -1838,11 +1791,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       goState = value;
     },
     handleWindowKey,
-    openRoomParentChooser,
-    changeRoomParent,
-    selectRoomParent,
-    detachRoomParent,
-    canChangeRoomParent,
+    openRoomParentChooser: parentChooser.open,
+    changeRoomParent: parentChooser.change,
+    selectRoomParent: parentChooser.select,
+    detachRoomParent: parentChooser.detach,
+    canChangeRoomParent: parentChooser.canChange,
     reconcileProperties,
     closeRail,
     toggleRail,

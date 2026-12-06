@@ -25,14 +25,14 @@ export function relativeNoteDestination(host: NotePath, path: NotePath) {
 }
 
 function decodePath(path: string) {
-  if (/%(?:2f|5c)|[:?]/i.test(path)) {
+  if (/^\s|%(?:2f|5c)|[:?]/i.test(path)) {
     return undefined;
   }
 
   try {
     const decoded = decodeURIComponent(path);
 
-    return /^\s|^\/|[\\\p{Cc}]/u.test(decoded) ? undefined : decoded;
+    return /^\/|[\\\p{Cc}]/u.test(decoded) ? undefined : decoded;
   } catch {
     return undefined;
   }

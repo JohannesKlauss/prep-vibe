@@ -51,7 +51,10 @@ const campaign = campaignFrom(notes);
 
 export function roomParentsWorkspace(): CampaignWorkspace {
   const sources = new Map(notes);
-  sources.set("Rooms/The Relay Gallery.md", `---\ntype: room\n---\n${pfmMarker}\n\n${gallery}`);
+  sources.set(
+    "Rooms/The Relay Gallery.md",
+    `---\ntype: room\n---\n${pfmMarker}\n\n[relay]: https://example.com\n\n${gallery}`,
+  );
 
   return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(sources))), sources);
 }

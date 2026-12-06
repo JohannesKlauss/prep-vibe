@@ -39,9 +39,10 @@ export function roomParentEdits(host: Host) {
   let recoveredPath = $state<NotePath>();
 
   function trackStatus(path: NotePath, status: DraftStatus) {
-    if (pending?.path === path) {
-      pending = status.kind === "saved" ? undefined : { ...pending, status };
-    }
+    if (pending?.path !== path) return;
+
+    const settled = status.kind === "saved" && status.settled;
+    pending = settled ? undefined : { ...pending, status };
   }
 
   function showRecovery(conflict: Conflict) {
@@ -100,7 +101,9 @@ export function roomParentEdits(host: Host) {
   async function change(request: RoomParentChange) {
     const campaign = host.campaign();
 
-    if (!campaign || pending || loading) return;
+    const busy = pending || loading;
+
+    if (!campaign || busy) return;
 
     loading = true;
     const mounted = host.mountedRoom(request.room);
@@ -143,6 +146,9 @@ export function roomParentEdits(host: Host) {
     },
     get pending() {
       return pending;
+    },
+    draftFor(path: NotePath) {
+      return pending?.path === path ? pending.draft : undefined;
     },
     handles(path: NotePath) {
       return pending?.path === path || recoveredPath === path;

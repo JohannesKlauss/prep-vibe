@@ -21,7 +21,7 @@ type DraftState =
 
 export type DraftStatus =
   | { kind: "ready" }
-  | { kind: "saved"; recoveryWarning?: string }
+  | { kind: "saved"; settled: boolean; recoveryWarning?: string }
   | { kind: "failed"; error: WorkspaceError };
 
 function acknowledgeBatch(
@@ -153,6 +153,12 @@ export class NoteDraft {
     }
   }
 
+  async saveOrRecover(retry = false) {
+    if (retry) await this.retry();
+
+    return (await this.flush()) || (await this.recoverBeforeClose()) === "can-close";
+  }
+
   async recoverBeforeClose(): Promise<"can-close" | "keep-open"> {
     this.closing = true;
     clearTimeout(this.timer);
@@ -224,7 +230,11 @@ export class NoteDraft {
 
       if (Result.isSuccess(outcome)) {
         this.state = acknowledgeBatch(batch, this.state.pending, outcome.value);
-        this.onStatus({ kind: "saved", recoveryWarning: outcome.value.recoveryWarning });
+        this.onStatus({
+          kind: "saved",
+          settled: this.state.pending.length === 0,
+          recoveryWarning: outcome.value.recoveryWarning,
+        });
 
         return;
       }

@@ -14,7 +14,14 @@ import {
 import type { EditorChange } from "./editor-commands";
 import { noteContext } from "./editor-pfm-state";
 import { readFrontmatter } from "./note-document";
-import { notePropertiesFromSnapshot, readYamlProperties } from "./note-properties";
+import {
+  notePropertiesFromSnapshot,
+  readProperties,
+  readYamlProperties,
+  sameNoteProperties,
+  type NoteProperties,
+  type YamlNoteProperties,
+} from "./note-properties";
 import { relativeNoteDestination, resolveNoteLink } from "./pfm-links";
 import { parentPropertyEdit } from "./room-parent-source";
 
@@ -79,6 +86,64 @@ export function groupNotesWithRooms(notes: readonly TypedNoteEntry[]): readonly 
   }));
 }
 
+type RoomSource = { start: number; header: string; yaml: YamlNoteProperties };
+
+function roomSource(
+  state: EditorState,
+  expected: NoteProperties,
+): Result.Result<RoomSource, ParentError> {
+  const metadata = readFrontmatter(state.sliceDoc());
+
+  if (metadata?.format !== "yaml") return Result.fail("metadata-unavailable");
+
+  const yaml = readYamlProperties(metadata.header);
+
+  if (!yaml) return Result.fail("metadata-unavailable");
+
+  return sameNoteProperties(readProperties(yaml), expected)
+    ? Result.succeed({ start: metadata.start, header: metadata.header, yaml })
+    : Result.fail("stale-source");
+}
+
+function planParentProperty(
+  state: EditorState,
+  source: RoomSource,
+  destination?: string,
+): Result.Result<EditorChange, ParentError> {
+  const edit = parentPropertyEdit(source.header, source.yaml, destination);
+
+  if (!edit) return Result.fail("metadata-unavailable");
+
+  const changes = state.changes({
+    from: source.start + edit.from,
+    to: source.start + (edit.to ?? edit.from),
+    insert: edit.insert,
+  });
+
+  const updated = notePropertiesFromSnapshot({ markdownLf: changes.apply(state.doc).toString() });
+
+  return sameNoteProperties(updated, { type: "room", parent: destination })
+    ? Result.succeed({ changes })
+    : Result.fail("metadata-unavailable");
+}
+
+function sameParent(current: RoomParent, parent: NotePath | undefined) {
+  switch (current.kind) {
+    case "location":
+      return current.path === parent;
+    case "unassigned":
+      return parent === undefined;
+    case "unresolved":
+      return false;
+  }
+}
+
+function matchesContext(state: EditorState, campaign: Campaign, path: NotePath) {
+  const context = state.facet(noteContext);
+
+  return !context || (context.path === path && context.campaign.workspace === campaign.workspace);
+}
+
 export function planRoomParentChange(
   state: EditorState,
   campaign: Campaign,
@@ -88,54 +153,23 @@ export function planRoomParentChange(
 
   if (room?.properties.type !== "room") return Result.fail("not-room");
 
-  const parent = Option.isSome(change.parent) ? change.parent.value : undefined;
+  const parent = Option.unwrap(undefined)(change.parent);
 
   if (parent && !findLocation(campaign.notes, parent)) return Result.fail("not-location");
 
-  const context = state.facet(noteContext);
+  if (!matchesContext(state, campaign, room.path)) return Result.fail("stale-source");
 
-  if (
-    context &&
-    (context.path !== room.path || context.campaign.workspace !== campaign.workspace)
-  ) {
-    return Result.fail("stale-source");
-  }
+  const source = roomSource(state, room.properties);
 
-  const markdownLf = state.sliceDoc();
-  const metadata = readFrontmatter(markdownLf);
-  const properties = metadata?.format === "yaml" && readYamlProperties(metadata.header);
+  if (Result.isFailure(source)) return source;
 
-  if (!properties || !metadata) return Result.fail("metadata-unavailable");
-
-  const source = notePropertiesFromSnapshot({ markdownLf });
-
-  if (source.type !== "room" || source.parent !== room.properties.parent) {
-    return Result.fail("stale-source");
-  }
-
-  const current = resolveRoomParent(room, campaign);
-
-  if (
-    (current.kind === "location" && current.path === parent) ||
-    (current.kind === "unassigned" && !parent)
-  ) {
+  if (sameParent(resolveRoomParent(room, campaign), parent)) {
     return Result.succeed({ changes: state.changes([]) });
   }
 
-  const destination = parent && relativeNoteDestination(room.path, parent);
-  const edit = parentPropertyEdit(metadata.header, properties, destination);
-
-  if (!edit) return Result.fail("metadata-unavailable");
-
-  const changes = state.changes({
-    from: metadata.start + edit.from,
-    to: metadata.start + (edit.to ?? edit.from),
-    insert: edit.insert,
-  });
-
-  const updated = notePropertiesFromSnapshot({ markdownLf: changes.apply(state.doc).toString() });
-
-  return updated.type === "room" && updated.parent === destination
-    ? Result.succeed({ changes })
-    : Result.fail("metadata-unavailable");
+  return planParentProperty(
+    state,
+    source.value,
+    parent && relativeNoteDestination(room.path, parent),
+  );
 }

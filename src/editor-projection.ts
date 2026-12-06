@@ -259,13 +259,13 @@ function structuredLists(projection: PfmProjection) {
   return fieldLists;
 }
 
-function blockDecorations(
+function titleDecorations(
   state: EditorState,
   fallbackTitle?: string,
-  actions?: BlockEditorActions,
+  mountRoomParent?: MountRoomParent,
 ) {
   const decorations: Range<Decoration>[] = [];
-  const { projection, protection, titleHeading } = readPfmDocument(state);
+  const { protection, titleHeading } = readPfmDocument(state);
 
   if (fallbackTitle && !titleHeading) {
     decorations.push(
@@ -275,20 +275,26 @@ function blockDecorations(
     );
   }
 
-  if (actions?.mountRoomParent) {
+  if (mountRoomParent) {
     const position = titleHeading
       ? state.doc.lineAt(titleHeading.range.toUtf16 - 1).to
       : protection.visibleStart;
 
-    decorations.push(roomParentWidget(actions.mountRoomParent, position, !!titleHeading));
+    decorations.push(roomParentWidget(mountRoomParent, position, !!titleHeading));
   }
 
+  return decorations;
+}
+
+function blockDecorations(state: EditorState, toggleTask?: ToggleTask) {
+  const decorations: Range<Decoration>[] = [];
+  const { projection, titleHeading } = readPfmDocument(state);
   const fieldLists = structuredLists(projection);
 
   for (const block of projection.blocks) {
     if (block.kind === "list-item") {
       if (!fieldLists.has(block.listFrom)) {
-        decorations.push(...listDecorations(block, actions?.toggleTask));
+        decorations.push(...listDecorations(block, toggleTask));
       }
 
       continue;
@@ -593,7 +599,8 @@ function formattedDecorations(
   const noteTitle = state.facet(noteContext)?.title ?? fallbackTitle;
 
   const decorations = [
-    ...blockDecorations(state, fallbackTitle, actions),
+    ...titleDecorations(state, fallbackTitle, actions?.mountRoomParent),
+    ...blockDecorations(state, actions?.toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
   ];

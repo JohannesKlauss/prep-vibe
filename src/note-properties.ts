@@ -1,7 +1,7 @@
 import { Option } from "byenull";
 import * as v from "valibot";
 import { isMap, isScalar, parseDocument } from "yaml";
-import type { Snapshot } from "./campaign-workspace";
+import type { Campaign, NotePath, Snapshot } from "./campaign-workspace";
 import { readFrontmatter } from "./note-document";
 
 export const noteType = v.picklist([
@@ -36,29 +36,52 @@ export function readYamlProperties(source: string) {
   return !errors.length && isMap(contents) ? contents : undefined;
 }
 
-function readProperties(source: string): NoteProperties {
-  const properties = readYamlProperties(source);
-  const type = properties?.get("type", true);
+export type YamlNoteProperties = NonNullable<ReturnType<typeof readYamlProperties>>;
 
-  if (!isScalar(type) || !v.is(yamlStringTag, type.tag) || !v.is(noteType, type.value)) {
-    return { type: "general" };
-  }
+function noteYamlString(properties: YamlNoteProperties, key: string) {
+  const node = properties.get(key, true);
 
-  const parent = type.value === "room" && properties?.get("parent", true);
+  return isScalar(node) && v.is(yamlStringTag, node.tag) && v.is(v.string(), node.value)
+    ? node.value
+    : undefined;
+}
 
-  if (!parent) return { type: type.value };
+export function readProperties(properties?: YamlNoteProperties): NoteProperties {
+  if (!properties) return { type: "general" };
 
-  const destination =
-    isScalar(parent) && v.is(yamlStringTag, parent.tag) && v.is(v.string(), parent.value)
-      ? parent.value
-      : "";
+  const type = noteYamlString(properties, "type");
 
-  return { type: type.value, parent: destination };
+  if (!v.is(noteType, type)) return { type: "general" };
+
+  if (type !== "room" || !properties.has("parent")) return { type };
+
+  return { type, parent: noteYamlString(properties, "parent") ?? "" };
+}
+
+export function sameNoteProperties(left: NoteProperties, right: NoteProperties) {
+  return left.type === right.type && left.parent === right.parent;
+}
+
+export function withNoteProperties(
+  campaign: Campaign | undefined,
+  path: NotePath,
+  properties: NoteProperties,
+) {
+  const entry = campaign?.notes.find((note) => note.path === path);
+
+  if (!campaign || !entry) return campaign;
+
+  return sameNoteProperties(entry.properties, properties)
+    ? campaign
+    : {
+        ...campaign,
+        notes: campaign.notes.map((note) => (note === entry ? { ...note, properties } : note)),
+      };
 }
 
 export function parseNoteProperties(yamlFrontmatterLf: Option.Option<string>): NoteProperties {
   return Option.isSome(yamlFrontmatterLf)
-    ? readProperties(yamlFrontmatterLf.value)
+    ? readProperties(readYamlProperties(yamlFrontmatterLf.value))
     : { type: "general" };
 }
 

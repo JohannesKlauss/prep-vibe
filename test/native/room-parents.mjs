@@ -260,12 +260,16 @@ export function registerRoomParentSuite() {
       const file = join(root, gallery);
       await client.$(row(gallery)).click();
       await client.$(choose).waitForDisplayed();
+      await client.$(active).$("button=Read").click();
       writeFileSync(file, gallerySource(annexParent));
       await client.$(choose).click();
       await client.$(row(relay)).click();
       await client.$("button=Keep External Change").click();
       await expectParent(client, gallery, annex);
       await expect(client.$(parentLink)).toHaveText("West Annex");
+      await expect(client.$(`${active} .note-preview`)).toHaveText(
+        expect.stringContaining(galleryProse),
+      );
       await expect(readFileSync(file, "utf8")).toBe(gallerySource(annexParent));
 
       writeFileSync(file, gallerySource());
@@ -275,6 +279,9 @@ export function registerRoomParentSuite() {
       await client.waitUntil(() => readFileSync(file, "utf8") === gallerySource(relayParent));
       await expectParent(client, gallery, relay);
       await expect(client.$(parentLink)).toHaveText("Outer Relay");
+      await expect(client.$(`${active} .note-preview`)).toHaveText(
+        expect.stringContaining(galleryProse),
+      );
       await expect(readFileSync(file, "utf8")).toBe(gallerySource(relayParent));
     });
   });

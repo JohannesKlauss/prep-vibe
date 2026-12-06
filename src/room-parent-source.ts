@@ -1,4 +1,4 @@
-import { isScalar } from "yaml";
+import { isScalar, visit, type visitor } from "yaml";
 import type { readYamlProperties } from "./note-properties";
 
 type YamlProperties = NonNullable<ReturnType<typeof readYamlProperties>>;
@@ -7,6 +7,43 @@ type YamlPair = YamlProperties["items"][number];
 
 type PropertyEdit = { from: number; to?: number; insert?: string };
 
+function parentAnchors(pair: YamlPair) {
+  const anchors = new Set<string>();
+
+  const collectAnchor = {
+    Value(_key, node) {
+      if (node.anchor) anchors.add(node.anchor);
+    },
+  } satisfies visitor;
+
+  visit(pair.key, collectAnchor);
+  visit(pair.value, collectAnchor);
+
+  return anchors;
+}
+
+function sharedParentAnchor(properties: YamlProperties, pair: YamlPair) {
+  const anchors = parentAnchors(pair);
+
+  if (!anchors.size) return false;
+
+  let shared = false;
+  visit(properties, {
+    Pair(_key, candidate) {
+      if (candidate === pair) return visit.SKIP;
+    },
+    Alias(_key, alias) {
+      if (anchors.has(alias.source)) {
+        shared = true;
+
+        return visit.BREAK;
+      }
+    },
+  });
+
+  return shared;
+}
+
 function addParent(
   header: string,
   properties: YamlProperties,
@@ -14,16 +51,19 @@ function addParent(
 ): PropertyEdit | undefined {
   const map = properties.srcToken;
 
-  if (map?.type === "block-map") {
+  if (!map) return undefined;
+
+  if (map.type === "block-map") {
     return { from: header.length, insert: `${" ".repeat(map.indent)}parent: ${value}\n` };
   }
 
-  if (map?.type === "flow-collection") {
-    const last = properties.items.at(-1);
-    const from = last?.value?.range[1] ?? last?.key.range[1];
+  const last = properties.items.at(-1);
 
-    if (from !== undefined) return { from, insert: `, parent: ${value}` };
-  }
+  if (!last) return undefined;
+
+  const from = last.value?.range[1] ?? last.key.range[1];
+
+  return { from, insert: `, parent: ${value}` };
 }
 
 function flowPairRemoval(
@@ -56,26 +96,79 @@ function removeBlockPair(header: string, pair: YamlPair, to: number): PropertyEd
   return { from: key === 0 ? 0 : header.lastIndexOf("\n", key - 1) + 1, to };
 }
 
-function replaceParentValue(
-  header: string,
+type ParentPairSource = {
+  pair: YamlPair;
+  afterColon: number;
+  range: readonly [number, number, number];
+  flow: boolean;
+};
+
+function parentPairSource(
   pair: YamlPair,
+  properties: YamlProperties,
+): ParentPairSource | undefined {
+  const colon = pair.srcToken?.sep?.find((token) => token.type === "map-value-ind");
+
+  if (!colon) return undefined;
+
+  const afterColon = colon.offset + 1;
+  const range = pair.value?.range ?? [afterColon, afterColon, afterColon];
+
+  return { pair, afterColon, range, flow: properties.srcToken?.type === "flow-collection" };
+}
+
+function foldedComment(pair: YamlPair) {
+  const token = pair.value?.srcToken;
+
+  const comment =
+    token?.type === "block-scalar" && token.props.find((item) => item.type === "comment");
+
+  return comment && "source" in comment ? ` ${comment.source}` : "";
+}
+
+function replaceMultilineValue(
+  header: string,
+  source: ParentPairSource,
   value: string,
-  afterColon: number,
-  flow: boolean,
 ): PropertyEdit {
-  const range = pair.value?.range;
-  const from = range?.[0] ?? afterColon;
-  const to = range?.[1] ?? afterColon;
+  const { pair, afterColon, range } = source;
+  const comments = pair.srcToken?.sep?.filter((item) => item.type === "comment") ?? [];
+
+  const commentLines = comments.map(
+    (comment) => `${" ".repeat(comment.indent)}${comment.source}\n`,
+  );
+
+  return {
+    from: afterColon,
+    to: endOfPair(header, range[2]),
+    insert: ` ${value}${foldedComment(pair)}\n${commentLines.join("")}`,
+  };
+}
+
+function replaceParentValue(header: string, source: ParentPairSource, value: string): PropertyEdit {
+  const { pair, afterColon, range, flow } = source;
+  const [from, to] = range;
   const prefix = header.slice(afterColon, from);
-  const inline = /^[ \t]*$/.test(prefix) && pair.value?.srcToken?.type !== "block-scalar";
+  const inline = /^[ \t]*$/.test(prefix);
+  const token = pair.value?.srcToken;
+
+  if (token?.type === "block-scalar") return replaceMultilineValue(header, source, value);
 
   if (inline && from < to) return { from, to, insert: value };
 
   if (flow) return { from: afterColon, to, insert: ` ${value}` };
 
-  if (inline && !pair.value?.srcToken) return { from: afterColon, insert: ` ${value}` };
+  if (inline && !token) return { from: afterColon, insert: ` ${value}` };
 
-  return { from: afterColon, to: endOfPair(header, range?.[2] ?? to), insert: ` ${value}\n` };
+  return replaceMultilineValue(header, source, value);
+}
+
+function removeParent(header: string, properties: YamlProperties, source: ParentPairSource) {
+  const { pair, range, flow } = source;
+
+  return flow
+    ? flowPairRemoval(properties, pair, range[1])
+    : removeBlockPair(header, pair, endOfPair(header, range[2]));
 }
 
 export function parentPropertyEdit(
@@ -89,18 +182,11 @@ export function parentPropertyEdit(
 
   if (!pair) return value ? addParent(header, properties, value) : undefined;
 
-  const colon = pair.srcToken?.sep?.find((token) => token.type === "map-value-ind");
+  const source = parentPairSource(pair, properties);
 
-  if (!colon) return undefined;
+  if (!source || sharedParentAnchor(properties, pair)) return undefined;
 
-  const afterColon = colon.offset + 1;
-  const flow = properties.srcToken?.type === "flow-collection";
-
-  if (value) return replaceParentValue(header, pair, value, afterColon, flow);
-
-  const range = pair.value?.range;
-
-  if (flow) return flowPairRemoval(properties, pair, range?.[1] ?? afterColon);
-
-  return removeBlockPair(header, pair, endOfPair(header, range?.[2] ?? afterColon));
+  return value
+    ? replaceParentValue(header, source, value)
+    : removeParent(header, properties, source);
 }

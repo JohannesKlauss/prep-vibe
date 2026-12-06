@@ -163,3 +163,40 @@ it("quotes a relative destination that starts with a percent escape in YAML", ()
     },
   );
 });
+
+it("keeps a shared YAML anchor intact when another property refers to the current parent", () => {
+  const doc = "---\ntype: room\nparent: &old Missing.md\nother: *old\n---\n# Pressure Lock\n";
+  const state = EditorState.create({ doc });
+  const campaign = campaignFor(doc);
+
+  for (const parent of [Option.some(location), Option.none()]) {
+    expect(planRoomParentChange(state, campaign, { room, parent })).toBeFailure((error) =>
+      expect(error).toBe("metadata-unavailable"),
+    );
+  }
+});
+
+it("resolves a percent-encoded leading space in a Location's existing path", () => {
+  const doc = "---\ntype: room\nparent: '%20Outer%20Relay.md'\n---\n";
+  const campaign = campaignFor(doc);
+  const relay = v.parse(notePath, "Deck Plans/ Outer Relay.md");
+  campaign.notes = [
+    ...campaign.notes,
+    { path: relay, title: "Outer Relay", properties: { type: "location" } },
+  ];
+
+  expect(resolveRoomParent(campaign.notes[0], campaign)).toEqual({ kind: "location", path: relay });
+});
+
+it("retains the comment when replacing a folded parent", () => {
+  const doc = "---\ntype: room\nparent: >- # planned route\n  Missing.md\nkeep: true\n---\n";
+  const state = EditorState.create({ doc });
+
+  expect(
+    planRoomParentChange(state, campaignFor(doc), { room, parent: Option.some(location) }),
+  ).toBeSuccess(({ changes }) => {
+    expect(changes.apply(state.doc).toString()).toBe(
+      "---\ntype: room\nparent: ../Locations/Outer%20Relay.md # planned route\nkeep: true\n---\n",
+    );
+  });
+});
