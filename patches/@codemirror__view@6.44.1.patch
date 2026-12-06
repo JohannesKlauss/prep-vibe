@@ -1,0 +1,28 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 638016132a4a00a66d070f1c26afb387c132b946..9dca1aa2edc1fb4761c669b4852a4db2c9b02786 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -5867,8 +5867,7 @@ class HeightMapText extends HeightMapBlock {
+         let estimate = force || this.outdated;
+         if (measured && measured.from <= offset && measured.more) {
+             this.setMeasuredHeight(measured);
+-            if (measured.hasGap(offset, offset + this.length))
+-                estimate = true;
++            estimate = measured.hasGap(offset, offset + this.length);
+         }
+         if (estimate) {
+             this.spaceAbove = 0;
+diff --git a/dist/index.js b/dist/index.js
+index d06636a88d5845014680fa3337205a0add354cb7..8e4f6cb40c406483d507dade7ba1370c7ff951aa 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -5862,8 +5862,7 @@ class HeightMapText extends HeightMapBlock {
+         let estimate = force || this.outdated;
+         if (measured && measured.from <= offset && measured.more) {
+             this.setMeasuredHeight(measured);
+-            if (measured.hasGap(offset, offset + this.length))
+-                estimate = true;
++            estimate = measured.hasGap(offset, offset + this.length);
+         }
+         if (estimate) {
+             this.spaceAbove = 0;
