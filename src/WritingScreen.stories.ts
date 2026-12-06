@@ -11,7 +11,12 @@ import {
   selectNodeText,
   setViewport,
 } from "../test/writing-screen";
-import { revision, type CampaignWorkspace, type NewNoteRequest } from "./campaign-workspace";
+import {
+  notePath,
+  revision,
+  type CampaignWorkspace,
+  type NewNoteRequest,
+} from "./campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
 import { pfmMarker } from "./note-protection";
 
@@ -850,15 +855,10 @@ export const CreateGeneralNoteWithKeyboard: Story = {
     await userEvent.keyboard(" alice@example.org");
     await expect(canvas.queryByRole("listbox")).toBeNull();
     await userEvent.keyboard(" @Portability Exercise");
-    await expect(
-      canvas.getByText(
-        "“Notes/Portability Exercise.md” already exists. Edit the title to create a note.",
-        { selector: "p" },
-      ),
-    ).toBeVisible();
-    await expect(canvas.queryByRole("listbox")).toBeNull();
+    await expect(canvas.getByRole("button", { name: /Link.*Portability Exercise/ })).toBeVisible();
     await userEvent.keyboard("{Enter}");
-    await expect(editor).toHaveTextContent("@Portability Exercise");
+    const existing = await canvas.findByRole("link", { name: "Portability Exercise" });
+    await expect(existing).toHaveAttribute("data-note-path", "Notes/Portability Exercise.md");
     await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
   },
 };
@@ -896,15 +896,80 @@ export const CreateRoomFromDraft: Story = {
     await expect(editor).toHaveFocus();
 
     await userEvent.keyboard(" @relay custodian");
-    await expect(
-      canvas.getByText(
-        "“NPCs/Relay Custodian.md” already exists. Edit the title to create a note.",
-        { selector: "p" },
-      ),
-    ).toBeVisible();
-    await expect(canvas.queryByRole("listbox")).toBeNull();
-    await userEvent.keyboard("{Enter}{Escape}");
-    await expect(editor).toHaveTextContent("continue @relay custodian");
+    await userEvent.click(canvas.getByRole("button", { name: /Link.*Relay Custodian/ }));
+    const existing = await canvas.findByRole("link", { name: "Relay Custodian" });
+    await expect(existing).toHaveAttribute("data-note-path", "NPCs/Relay Custodian.md");
+  },
+};
+
+export const LinkExistingNotesWithMatchingNames: Story = {
+  args: {
+    workspace: (() => {
+      const workspace = glassStationWorkspace();
+
+      return {
+        ...workspace,
+        async openLast() {
+          const result = await workspace.openLast();
+
+          if (Result.isFailure(result) || Option.isNone(result.value)) return result;
+
+          const campaign = result.value.value;
+          const template = campaign.notes[0];
+
+          return Result.succeed(
+            Option.some({
+              ...campaign,
+              notes: [
+                ...campaign.notes,
+                { ...template, title: "Archive Logs", path: v.parse(notePath, "Notes/Logs.md") },
+                { ...template, title: "A/B", path: v.parse(notePath, "Notes/Archive.md") },
+                { ...template, title: "A/B", path: v.parse(notePath, "NPCs/Other.md") },
+              ],
+            }),
+          );
+        },
+      };
+    })(),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const mod = primaryModifier();
+
+    await userEvent.click(await endOfDraftLine(editor));
+    await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @A/B{ArrowDown}{Enter}`);
+    await expect(await canvas.findByRole("link", { name: "A/B" })).toHaveAttribute(
+      "data-note-path",
+      "NPCs/Other.md",
+    );
+    await userEvent.keyboard(" @Archive{Enter}");
+    const links = await canvas.findAllByRole("link", { name: "A/B" });
+    await expect(links[1]).toHaveAttribute("data-note-path", "Notes/Archive.md");
+  },
+};
+
+export const FindNotesWhileTyping: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await userEvent.click(await endOfDraftLine(editor));
+    await userEvent.keyboard("{End} @Rel");
+    await expect(canvas.getByRole("button", { name: /Link to Relay Custodian/ })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: /Link to The Relay Gallery/ })).toBeVisible();
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}Gal");
+    await expect(canvas.getByRole("button", { name: /Link to The Relay Gallery/ })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: /Link to Relay Custodian/ })).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    await expect(await canvas.findByRole("link", { name: "The Relay Gallery" })).toHaveAttribute(
+      "data-note-path",
+      "Rooms/The Relay Gallery.md",
+    );
+    await userEvent.keyboard(" @Relay New");
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}");
+    await expect(canvas.getByRole("button", { name: /Create.*Relay/ })).toBeVisible();
+    await userEvent.keyboard("{ArrowUp}{Enter}");
+    await expect(canvas.getByRole("option", { name: "General note" })).toBeVisible();
   },
 };
 

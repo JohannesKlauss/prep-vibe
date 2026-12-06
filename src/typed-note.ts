@@ -31,7 +31,15 @@ export type NoteTypeOption = {
 };
 
 export type TypePickerPresentation =
-  | { kind: "message" | "match"; label: string }
+  | { kind: "message"; label: string }
+  | {
+      kind: "match";
+      label: string;
+      query: ActiveQuery;
+      notes: readonly NoteEntry[];
+      selected: number;
+      canCreate: boolean;
+    }
   | {
       kind: "choices";
       query: ActiveQuery;
@@ -97,36 +105,76 @@ function matchingNoteTitle(title: string, notes: readonly NoteEntry[]): NoteEntr
   return notes.find((note) => note.title.normalize().toLowerCase() === key);
 }
 
+function noteMatchFields(note: NoteEntry) {
+  const filename = note.path.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
+
+  return [note.title, filename].map((value) => value.normalize().toLowerCase());
+}
+
+function matchingNotes(key: string, notes: readonly NoteEntry[]) {
+  return notes
+    .filter((note) => noteMatchFields(note).some((value) => value.includes(key)))
+    .sort(
+      (a, b) => Number(noteMatchFields(b).includes(key)) - Number(noteMatchFields(a).includes(key)),
+    );
+}
+
+export function pickerAnnouncement(current: TypePickerPresentation | undefined): string {
+  if (current?.kind === "choices") return `${current.selected.label}. ${current.selected.summary}`;
+
+  if (current?.kind === "match") {
+    return current.selected === current.notes.length
+      ? `${current.label}. Press Enter to choose a note type.`
+      : `${current.label}. ${current.notes[current.selected].path}. Press Enter to link.`;
+  }
+
+  return current?.label ?? "";
+}
+
 export function presentNoteTypes(
   campaign: Campaign,
   path: NotePath,
   query: ActiveQuery,
-  type: NoteType,
+  selection: { type: NoteType; match: number },
 ): TypePickerPresentation {
   const { title } = query;
+  const key = title.trim().normalize().toLowerCase();
+
   const proposedTitle = titleFromQuery(title);
+
+  const matches = key && selection.match !== -1 ? matchingNotes(key, campaign.notes) : [];
+
+  if (matches.length) {
+    const canCreate =
+      Result.isSuccess(proposedTitle) && !matchingNoteTitle(title.trim(), campaign.notes);
+
+    const selected = Math.min(selection.match, matches.length - (canCreate ? 0 : 1));
+
+    return {
+      kind: "match",
+      label:
+        selected === matches.length
+          ? `Create ${title.trim()}`
+          : `Link to ${matches[selected].title}`,
+      query,
+      notes: matches,
+      selected,
+      canCreate,
+    };
+  }
 
   if (Result.isFailure(proposedTitle)) {
     return { kind: "message", label: invalidTitlePrompt(title) };
   }
 
   const name = proposedTitle.value;
-  const match = matchingNoteTitle(name, campaign.notes);
-
-  if (match) {
-    return {
-      kind: "match",
-      label: `“${match.path}” already exists. Edit the title to create a note.`,
-    };
-  }
-
   const options = noteTypeOptions(campaign, name, path);
 
   return {
     kind: "choices",
     query,
     title: name,
-    selected: options[noteType.options.indexOf(type)],
+    selected: options[noteType.options.indexOf(selection.type)],
     options,
   };
 }

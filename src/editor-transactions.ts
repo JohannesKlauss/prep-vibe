@@ -9,7 +9,7 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
-import type { TypedCreatePlan, EditStep, RangeEdit } from "./campaign-workspace";
+import type { TypedCreatePlan, EditStep, RangeEdit, NoteEntry } from "./campaign-workspace";
 import { isHistoryTransaction } from "./editor-commands";
 import { endingState, suppliedEndings } from "./editor-line-endings";
 import { blockedEdit } from "./editor-projection";
@@ -19,6 +19,8 @@ import type { NoteType } from "./note-properties";
 import { planTypedNote } from "./typed-note";
 import { clearPicker, pickerMessage, suspendPicker } from "./note-type-picker.svelte";
 import type { NoteContext } from "./pfm";
+import { relativeNoteDestination } from "./pfm-links";
+import { serializePfmLink } from "./pfm-serialization";
 
 type Composition = {
   start: EditorState;
@@ -281,6 +283,40 @@ export function editorTransactions(
     });
   }
 
+  function linkExisting(view: EditorView, query: ActiveQuery, note: NoteEntry) {
+    if (creation || !canFormat(view)) return;
+
+    const state = view.state;
+    const context = state.facet(noteContext) ?? initialContext;
+
+    if (!state.selection.main.eq(EditorSelection.cursor(query.toUtf16))) return;
+
+    if (state.sliceDoc(query.fromUtf16, query.toUtf16) !== `@${query.title}`) return;
+
+    const insertLf = serializePfmLink(
+      note.title,
+      relativeNoteDestination(context.path, note.path),
+    ).source;
+
+    const edit = { fromUtf16: query.fromUtf16, toUtf16: query.toUtf16, insertLf, lineEndings: [] };
+
+    if (!rendersCreatedLink(state, edit)) {
+      view.dispatch({
+        effects: pickerMessage.of("Choose a place in the note’s prose for this link."),
+      });
+
+      return;
+    }
+
+    view.dispatch({
+      changes: { from: query.fromUtf16, to: query.toUtf16, insert: insertLf },
+      selection: { anchor: query.fromUtf16 + insertLf.length },
+      effects: clearPicker.of(null),
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.link",
+    });
+  }
+
   function trackTransaction(tr: Transaction) {
     if (tr.effects.some((effect) => effect.is(blockedEdit))) {
       callbacks.onBlockedEdit();
@@ -409,6 +445,7 @@ export function editorTransactions(
   return {
     dispatch,
     startCreation,
+    linkExisting,
     watchComposition,
     canFormat,
     acceptsNavigation: (view: EditorView) => !composition && !view.composing && !creation,

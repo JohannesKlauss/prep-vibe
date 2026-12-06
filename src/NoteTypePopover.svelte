@@ -8,10 +8,24 @@
     presentation: TypePickerPresentation | undefined;
     onSelect: (type: NoteType) => void;
     onChoose: (type: NoteType) => void;
+    onLink: (index: number) => void;
+    onCreate: () => void;
   };
 
-  let { listId, presentation, onSelect, onChoose }: Props = $props();
+  let { listId, presentation, onSelect, onChoose, onLink, onCreate }: Props = $props();
   const choices = $derived(presentation?.kind === "choices" ? presentation : undefined);
+  let matches = $state<HTMLDivElement>();
+
+  $effect(() => {
+    if (presentation?.kind !== "match" || !matches) return;
+
+    const active = matches.children[presentation.selected];
+
+    if (active instanceof HTMLElement) {
+      const bottom = active.offsetTop + active.offsetHeight - matches.clientHeight;
+      matches.scrollTop = Math.min(active.offsetTop, Math.max(matches.scrollTop, bottom));
+    }
+  });
 </script>
 
 {#if choices}
@@ -23,7 +37,30 @@
     onHover={onSelect}
     {onChoose}
   />
-{:else if presentation && presentation.kind !== "choices"}
+{:else if presentation?.kind === "match"}
+  <div class="matches" bind:this={matches}>
+    {#each presentation.notes as note, index (note.path)}
+      <button
+        class="match"
+        class:active={index === presentation.selected}
+        type="button"
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => onLink(index)}
+      >
+        Link to {note.title}<small>{note.path}</small>
+      </button>
+    {/each}
+    {#if presentation.canCreate}
+      <button
+        class="match"
+        class:active={presentation.selected === presentation.notes.length}
+        type="button"
+        onmousedown={(event) => event.preventDefault()}
+        onclick={onCreate}>Create “{presentation.query.title.trim()}”…</button
+      >
+    {/if}
+  </div>
+{:else if presentation?.kind === "message"}
   <p class="message">{presentation.label}</p>
 {/if}
 
@@ -34,6 +71,12 @@
       <span><kbd>↵</kbd> Create and Link</span>
     {/if}
   {/if}
+  {#if presentation?.kind === "match"}
+    <span><kbd>↑↓</kbd> Select</span>
+    <span
+      ><kbd>↵</kbd> {presentation.selected === presentation.notes.length ? "Choose" : "Link"}</span
+    >
+  {/if}
   <span><kbd>Esc</kbd> Dismiss</span>
 </div>
 
@@ -42,6 +85,37 @@
   .message,
   .keys {
     padding-inline: 8px;
+  }
+
+  .match {
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 6px 8px;
+    text-align: start;
+    width: 100%;
+  }
+
+  .matches {
+    max-height: min(298px, 42vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    position: relative;
+    scrollbar-width: thin;
+  }
+
+  .match.active {
+    background: var(--selection);
+    box-shadow: inset 0 0 0 1px var(--focus);
+  }
+
+  .match small {
+    color: var(--secondary);
+    display: block;
+    overflow-wrap: anywhere;
   }
 
   .prompt,
