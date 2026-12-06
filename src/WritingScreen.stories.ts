@@ -1047,8 +1047,10 @@ export const NavigateAndBreakLink: Story = {
           kind: "ready",
           snapshot: {
             ...opened.value,
-            markdownLf: `${testMarker}Before [Roter Weg](<../Factions/Roter%20Weg.md>) after.`,
-            lineEndings: ["lf", "lf"],
+            markdownLf:
+              `${testMarker}Before [Roter Weg](<../Factions/Roter%20Weg.md>) after.\n\n` +
+              "See [**Bold**](<../Factions/Roter%20Weg.md>) next.",
+            lineEndings: ["lf", "lf", "lf", "lf"],
           },
         });
       },
@@ -1064,6 +1066,12 @@ export const NavigateAndBreakLink: Story = {
 
     editor.focus();
     selectNodeText(link.firstChild, 9, 9);
+    await userEvent.keyboard("{Delete}");
+    await expect(view.state.sliceDoc()).toContain(
+      "[Roter Weg](<../Factions/Roter%20Weg.md>)after.",
+    );
+    await userEvent.keyboard(`{${primaryModifier()}>}z{/${primaryModifier()}}`);
+    selectNodeText(link.firstChild, 9, 9);
     await userEvent.keyboard("{Enter}");
     await expect(view.state.sliceDoc()).toContain(
       "[Roter Weg](<../Factions/Roter%20Weg.md>)\nafter.",
@@ -1078,6 +1086,11 @@ export const NavigateAndBreakLink: Story = {
     );
     await userEvent.keyboard("{Enter}");
     await expect(view.state.sliceDoc()).toContain("[Roter We\ng](<../Factions/Roter%20Weg.md>)");
+
+    await canvas.findByRole("link", { name: "Bold" });
+    view.dispatch({ selection: { anchor: view.state.sliceDoc().indexOf("Bold") + 4 } });
+    await userEvent.keyboard("{ArrowRight}{ArrowLeft}{ArrowLeft}");
+    await expect(view.state.selection.main.head).toBe(view.state.sliceDoc().indexOf("Bold") + 3);
   },
 };
 

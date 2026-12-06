@@ -639,18 +639,52 @@ function formattedDecorations(
 
 function atomicHiddenRanges(state: EditorState): DecorationSet {
   const { protection, projection } = readPfmDocument(state);
-  const ranges = protection.ranges.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16));
+  const links = projection.inline.filter((span) => span.kind === "link");
 
-  for (const span of projection.inline) {
-    if (span.kind === "link") {
-      ranges.push(
-        hide(state, span.range.fromUtf16, span.content.fromUtf16),
-        hide(state, span.content.toUtf16, span.range.toUtf16),
-      );
-    }
-  }
+  const insideLink = (span: SourceRange) =>
+    links.some(
+      ({ content }) => content.fromUtf16 <= span.fromUtf16 && span.toUtf16 <= content.toUtf16,
+    );
+
+  const inline = projection.inline
+    .filter((span) => span.kind === "link" || insideLink(span.range))
+    .flatMap((span) => [
+      range(span.range.fromUtf16, span.content.fromUtf16),
+      range(span.content.toUtf16, span.range.toUtf16),
+    ]);
+
+  const ranges = [...protection.ranges, ...inline, ...projection.escapes.filter(insideLink)].map(
+    ({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16),
+  );
 
   return Decoration.set(ranges, true);
+}
+
+export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
+  const { selection } = view.state;
+
+  if (selection.ranges.length !== 1 || !selection.main.empty) return false;
+
+  const head = selection.main.head;
+  const links = readPfmProjection(view.state).inline.filter((span) => span.kind === "link");
+
+  const boundaries = links.flatMap(({ content, range }) =>
+    forward
+      ? [
+          [content.toUtf16, range.toUtf16],
+          [range.fromUtf16, content.fromUtf16],
+        ]
+      : [
+          [content.fromUtf16, range.fromUtf16],
+          [range.toUtf16, content.toUtf16],
+        ],
+  );
+
+  const target = boundaries.find(([from]) => from === head)?.[1];
+
+  if (target !== undefined) view.dispatch({ selection: { anchor: target } });
+
+  return false;
 }
 
 export function movePastLinkForEnter(view: EditorView) {
