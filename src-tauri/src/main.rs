@@ -458,23 +458,7 @@ fn reserve_close_tab_shortcut(app: &AppHandle, submenu: &Submenu<tauri::Wry>) ->
     Ok(())
 }
 
-fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::default(app)?;
-    #[cfg(all(
-        feature = "release-updater",
-        target_os = "macos",
-        target_arch = "aarch64"
-    ))]
-    insert_update_menu(app, &menu)?;
-    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
-    let reading = MenuItem::with_id(
-        app,
-        TOGGLE_READING,
-        "Toggle Reading Mode",
-        true,
-        Some("CmdOrCtrl+Shift+E"),
-    )?;
-    let format = format_menu(app)?;
+fn go_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
         app,
@@ -504,6 +488,28 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+Shift+Enter"),
     )?)?;
+
+    Ok(go)
+}
+
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    #[cfg(all(
+        feature = "release-updater",
+        target_os = "macos",
+        target_arch = "aarch64"
+    ))]
+    insert_update_menu(app, &menu)?;
+    let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
+    let reading = MenuItem::with_id(
+        app,
+        TOGGLE_READING,
+        "Toggle Reading Mode",
+        true,
+        Some("CmdOrCtrl+Shift+E"),
+    )?;
+    let format = format_menu(app)?;
+    let go = go_menu(app)?;
 
     for (index, item) in menu.items()?.into_iter().enumerate() {
         if let Some(submenu) = item.as_submenu() {
