@@ -39,18 +39,26 @@ function handleTabShortcut(host: ShortcutHost, event: KeyboardEvent) {
   return true;
 }
 
+function primaryModifierOnly(event: KeyboardEvent, isMac: boolean) {
+  return isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
 function newNoteShortcut(event: KeyboardEvent, isMac: boolean) {
-  if (event.key.toLowerCase() !== "n") return false;
-
-  if (isMac) return commandOnly(event);
-
-  return event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  return (
+    event.key.toLowerCase() === "n" &&
+    primaryModifierOnly(event, isMac) &&
+    !event.shiftKey &&
+    !event.altKey
+  );
 }
 
 function readingShortcut(event: KeyboardEvent, isMac: boolean) {
-  const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-
-  return primary && event.shiftKey && !event.altKey && event.key.toLowerCase() === "e";
+  return (
+    event.key.toLowerCase() === "e" &&
+    primaryModifierOnly(event, isMac) &&
+    event.shiftKey &&
+    !event.altKey
+  );
 }
 
 function runShortcut(event: KeyboardEvent, action: () => void) {

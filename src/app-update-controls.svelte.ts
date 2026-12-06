@@ -50,6 +50,10 @@ export function appUpdateControls(host: UpdateHost) {
   let manualCheck = false;
   const retryCheck = $derived(feedback?.action === "check");
 
+  const canActivate = $derived(
+    !host.isClosing() && !checking && (stage === "available" || stage === "ready"),
+  );
+
   const label = $derived(
     {
       downloading:
@@ -139,7 +143,7 @@ export function appUpdateControls(host: UpdateHost) {
 
     if (!app || !offer) return;
 
-    if (host.isClosing() || checking || stage !== "available") return;
+    if (!canActivate || stage !== "available") return;
 
     feedback = undefined;
     progress = undefined;
@@ -169,7 +173,7 @@ export function appUpdateControls(host: UpdateHost) {
   async function install() {
     const app = host.getAppUpdate();
 
-    if (stage !== "ready" || checking) return;
+    if (!canActivate || stage !== "ready") return;
 
     if (!app || !offer) return;
 
@@ -237,7 +241,7 @@ export function appUpdateControls(host: UpdateHost) {
       return label;
     },
     get canActivate() {
-      return !host.isClosing() && !checking && (stage === "available" || stage === "ready");
+      return canActivate;
     },
     get checkFeedback() {
       return checkFeedback;

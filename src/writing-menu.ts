@@ -43,6 +43,7 @@ export function subscribeToWritingMenu(
     [menu.subscribeToClose, actions.close],
     [menu.subscribeToCheckUpdate, actions.checkUpdate],
   ];
+
   const subscriptions = [
     menu.subscribeToGo?.(actions.go),
     ...commands.map(([subscribe, run]) => subscribe?.(run)),
