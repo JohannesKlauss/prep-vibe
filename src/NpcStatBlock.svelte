@@ -7,7 +7,7 @@
   const content = $derived(readNpcBlock(context, note));
 </script>
 
-<aside aria-label="NPC stat block" class="note-block">
+<aside aria-label="NPC stat block" class="note-block" data-note-block>
   <h2>{@render label?.()}</h2>
   {#await content then npc}
     {#if npc.kind === "available"}

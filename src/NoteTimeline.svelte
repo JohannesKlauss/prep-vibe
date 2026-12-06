@@ -4,7 +4,7 @@
   let { label, children }: { label?: Snippet; children?: Snippet } = $props();
 </script>
 
-<section class="note-block" aria-label="Timeline">
+<section class="note-block" aria-label="Timeline" data-note-block>
   <h2>{@render label?.()}</h2>
   {@render children?.()}
 </section>

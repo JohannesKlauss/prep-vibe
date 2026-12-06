@@ -4,6 +4,7 @@ import type { RichBlockKind } from "./pfm-block-catalog";
 type ParseNode = Parameters<NodeHandler["parse"]>[0];
 
 type ReadingDecoration =
+  | { kind: "embed-preview"; label: string }
   | { kind: "task"; markerFrom: number }
   | { kind: "fields"; layout: "stat-sheet" | "info-box"; count: number }
   | { kind: "heading"; layout: RichBlockKind; repeatsTitle: boolean };
@@ -43,6 +44,21 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
   }
 
   return {
+    directive_leaf: {
+      parse(node) {
+        const preview = at(node);
+
+        if (preview?.kind === "embed-preview") {
+          return () =>
+            node
+              .wrap_from("html", {
+                tag: "div",
+                attributes: { "data-note-block": "", "data-note-block-label": preview.label },
+              })
+              .close();
+        }
+      },
+    },
     list_item: {
       parse(node) {
         const task = at(node);

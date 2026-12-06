@@ -77,6 +77,10 @@ export function wikiLinkLabels(source: string): string {
   });
 }
 
+export function escapeMarkdownPunctuation(text: string) {
+  return text.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
 export function markdownText(source: string): string {
   return markdown
     .parse(wikiLinkLabels(source), {})
