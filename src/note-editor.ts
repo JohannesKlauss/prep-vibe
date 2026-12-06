@@ -30,7 +30,7 @@ import { type EmbedSource } from "./embed-content";
 import { type EmbedWorkspace } from "./embed-workspace";
 import { editorNoteEmbeds } from "./editor-note-embeds";
 import { slashPicker } from "./slash-picker.svelte";
-import { fieldPointerSelection } from "./editor-field-pointer";
+import { pointerSelection } from "./editor-pointer-selection";
 import { fieldTabTarget } from "./editor-field-navigation";
 import { planAddField } from "./editor-fields";
 import {
@@ -366,7 +366,7 @@ export function mountNoteEditor(
       ]),
       contextSlot.of(noteContext.of(context)),
       formattedNote(title, { toggleTask, addField, mountRoomParent: callbacks.mountRoomParent }),
-      fieldPointerSelection,
+      pointerSelection,
       picker.extensions,
       slash.extensions,
       editorNoteEmbeds(callbacks.embeds),
