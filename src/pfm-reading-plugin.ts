@@ -1,4 +1,5 @@
 import type { NodeHandler, ParsePlugin } from "@mdsvex/parse";
+import { searchableReadingBlocks } from "./pfm-tree";
 import type { RichBlockKind } from "./pfm-block-catalog";
 
 type ParseNode = Parameters<NodeHandler["parse"]>[0];
@@ -34,6 +35,19 @@ function readFieldNodes(list: ParseNode) {
   }
 
   return rows;
+}
+
+function renderFieldRow({
+  item,
+  paragraph,
+  label,
+}: NonNullable<ReturnType<typeof readFieldNodes>>[number]) {
+  if (paragraph) directive(item, "PrepVibeFieldGroup");
+
+  const row = paragraph ?? item;
+  const searchPassage = row.attrs["data-search-passage"] || item.attrs["data-search-passage"];
+  directive(row, "PrepVibeField", searchPassage ? { searchPassage: "true" } : {});
+  label.type = "directive_label";
 }
 
 export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration>): ParsePlugin {
@@ -93,20 +107,7 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
           }
 
           directive(node, "PrepVibeFields", { layout: fields.layout });
-
-          for (const { item, paragraph, label } of rows) {
-            if (paragraph) {
-              directive(item, "PrepVibeFieldGroup");
-            }
-
-            const row = paragraph ?? item;
-
-            const searchPassage =
-              row.attrs["data-search-passage"] || item.attrs["data-search-passage"];
-
-            directive(row, "PrepVibeField", searchPassage ? { searchPassage: "true" } : {});
-            label.type = "directive_label";
-          }
+          rows.forEach(renderFieldRow);
         };
       },
     },
@@ -136,11 +137,7 @@ export function searchPassageMarker(offset: number): ParsePlugin {
 
   return {
     name: "prep-vibe-search-passage",
-    heading: { parse: mark },
-    paragraph: { parse: mark },
-    list_item: { parse: mark },
-    table_header: { parse: mark },
-    table_row: { parse: mark },
+    ...Object.fromEntries(searchableReadingBlocks.map((kind) => [kind, { parse: mark }])),
     code_fence: { parse: wrap },
     directive_container: { parse: wrap },
     directive_leaf: { parse: wrap },

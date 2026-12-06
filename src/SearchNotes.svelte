@@ -74,7 +74,7 @@
     const search = query;
     const catalog = campaign;
 
-    if (!search || textSearch.cached(catalog, search)) return;
+    if (!search?.words.length || textSearch.hasCorpus(catalog)) return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -416,7 +416,6 @@
     flex: 1;
     font: italic 400 17px/1.5 var(--prose-family);
     min-width: 0;
-    outline: none;
     padding: 8px 0;
   }
 

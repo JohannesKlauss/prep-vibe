@@ -8,23 +8,26 @@ import type {
   TypedNoteEntry,
 } from "./campaign-workspace";
 import { campaignTextSearch } from "./campaign-text-search";
-import type { SearchSource, SearchSourceVersion } from "./note-search";
-import { commandOnly } from "./writing-shortcuts";
+import type { RankedExcerpt, SearchSource, SearchSourceVersion } from "./note-search";
+import { resolveSearchJump } from "./search-note-passages";
+import type { SourceRange } from "./pfm";
+import { commandOnly, isComposingKey } from "./writing-shortcuts";
 
 type SearchSession = { snapshot: Snapshot; preparedForImport: boolean };
 
 type SearchHost<Session extends SearchSession> = {
   campaign(): Campaign | undefined;
   canOpen(): boolean;
-  onOpen(): void;
   canRestoreFocus(): boolean;
+  destination(): Session | undefined;
+  scrollTo(session: Session, range: SourceRange): void;
   documentPane(): HTMLElement;
   mounted(): ReadonlyMap<NotePath, Session>;
-  readDraft(session: Session): string | undefined;
+  readDraft(session: Session): Pick<SearchSource, "markdownLf" | "document"> | undefined;
   readNote: CampaignWorkspace["readNote"];
 };
 
-export function searchToggleKey(event: KeyboardEvent, isMac: boolean) {
+function searchToggleKey(event: KeyboardEvent, isMac: boolean) {
   return (
     event.key.toLowerCase() === "p" &&
     (commandOnly(event) ||
@@ -33,9 +36,8 @@ export function searchToggleKey(event: KeyboardEvent, isMac: boolean) {
 }
 
 export function writingSearch<Session extends SearchSession>(host: SearchHost<Session>) {
-  let open = $state(false);
+  let origin = $state.raw<{ element: HTMLElement | undefined; workspace: Campaign["workspace"] }>();
   let generation = $state(0);
-  let origin: HTMLElement | undefined;
   let observed: ReadonlyMap<NotePath, Session> = new Map();
   const versions = new WeakMap<Session, Extract<SearchSourceVersion, { kind: "draft" }>>();
 
@@ -55,9 +57,9 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
     session: Session,
     preferSaved = false,
   ): SearchSource | undefined {
-    const markdownLf = host.readDraft(session);
+    const content = host.readDraft(session);
 
-    if (markdownLf === undefined) return;
+    if (!content) return;
 
     const draft = version(session);
 
@@ -65,11 +67,11 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
       preferSaved &&
       draft.generation === 0 &&
       !session.preparedForImport &&
-      markdownLf === session.snapshot.markdownLf;
+      content.markdownLf === session.snapshot.markdownLf;
 
     return {
       note,
-      markdownLf,
+      ...content,
       version: saved ? { kind: "saved", revision: session.snapshot.revision } : draft,
     };
   }
@@ -112,25 +114,23 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
   }
 
   async function dismiss(restore = true) {
-    if (!open) return;
-
     const previous = origin;
-    const campaign = host.campaign()?.workspace;
     origin = undefined;
-    open = false;
 
-    if (!restore) return;
+    if (!previous || !restore) return;
 
     await tick();
 
-    if (open || campaign !== host.campaign()?.workspace || !host.canRestoreFocus()) return;
+    if (origin || previous.workspace !== host.campaign()?.workspace) return;
 
-    const target = previous?.isConnected ? previous : host.documentPane();
+    if (!host.canRestoreFocus()) return;
+
+    const target = previous.element?.isConnected ? previous.element : host.documentPane();
     target.focus({ preventScroll: true });
   }
 
   function toggle() {
-    if (open) {
+    if (origin) {
       void dismiss();
 
       return;
@@ -140,23 +140,56 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
 
     if (!campaign || !host.canOpen()) return;
 
-    origin = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    const element = document.activeElement;
     text.refresh(campaign.workspace);
-    host.onOpen();
-    open = true;
+    origin = {
+      element: element instanceof HTMLElement ? element : undefined,
+      workspace: campaign.workspace,
+    };
+  }
+
+  function toggleFromKey(event: KeyboardEvent, isMac: boolean) {
+    if (!host.campaign() || !searchToggleKey(event, isMac)) return false;
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
+    if (!event.repeat && !isComposingKey(event)) toggle();
+
+    return true;
+  }
+
+  function jumpTo(excerpt?: RankedExcerpt) {
+    if (!excerpt || origin) return;
+
+    const campaign = host.campaign();
+    const session = host.destination();
+    const path = excerpt.passage.path;
+
+    if (!campaign || session?.snapshot.path !== path) return;
+
+    const note = campaign.notes.find((entry) => entry.path === path);
+    const opened = note && source(note, session, excerpt.passage.version.kind === "saved");
+
+    if (!opened) return;
+
+    const target = resolveSearchJump(excerpt, opened, { campaign, path, title: opened.note.title });
+
+    if (Option.isSome(target)) host.scrollTo(session, target.value);
   }
 
   return {
     get open() {
-      return open;
+      return !!origin;
     },
     get generation() {
       return generation;
     },
     text,
-    source,
+    jumpTo,
     recordEdit,
     dismiss,
     toggle,
+    toggleFromKey,
   };
 }

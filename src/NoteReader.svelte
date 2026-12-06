@@ -88,7 +88,7 @@
 
       observer.disconnect();
       const target = marker.dataset.searchPassage === "wrapper" ? marker.firstElementChild : marker;
-      target?.scrollIntoView({ block: "center" });
+      target?.scrollIntoView({ block: "start" });
       onJump?.();
     }
 

@@ -108,6 +108,10 @@
     return editor?.readDocument();
   }
 
+  export function readDraftSource() {
+    return editor?.readDraftSource();
+  }
+
   export function readEmbedSource(context: NoteContext) {
     return editor?.readEmbedSource(context);
   }

@@ -5,7 +5,7 @@ import { Option } from "byenull";
 import { projectPfm, type NoteContext } from "./pfm";
 import { directiveKinds } from "./pfm-directives";
 import { suppressStatTitle } from "./pfm-block-catalog";
-import { range, walk, type SourceRange } from "./pfm-tree";
+import { range, searchableReadingBlocks, walk, type SourceRange } from "./pfm-tree";
 import {
   sameSearchVersion,
   type RankedExcerpt,
@@ -27,7 +27,7 @@ const inlineContainers = new Set([
   "table_cell",
 ]);
 
-const textBlocks = new Set(["heading", "paragraph", "list_item", "table_header", "table_row"]);
+const textBlocks = new Set<string>(searchableReadingBlocks);
 
 function inlineText(cursor: Cursor) {
   let text = "";
@@ -47,32 +47,18 @@ function inlineText(cursor: Cursor) {
   return text;
 }
 
-function visiblePassages(pfm: ReturnType<typeof projectPfm>, context: NoteContext) {
-  const passages: { text: string; range: SourceRange }[] = [];
-  const reading = pfm.readProjection();
-  const { content } = reading;
-  const offsets = reading.offsets();
+type ReadingProjection = ReturnType<ReturnType<typeof projectPfm>["readProjection"]>;
 
-  function add(text: string, from: number, to: number) {
-    const visible = text.trim().replace(/\s+/gu, " ");
+type PassageWriter = (text: string, from: number, to: number) => void;
 
-    if (visible) {
-      passages.push({
-        text: visible,
-        range: range(offsets.toSource(from, 1), offsets.toSource(to, -1)),
-      });
-    }
-  }
-
-  if (content.kind === "literal") {
-    for (const match of content.text.matchAll(/[^\n]+/g)) {
-      add(match[0], match.index, match.index + match[0].length);
-    }
-
-    return passages;
-  }
-
-  const { nodes, source } = parse_markdown_svelte(content.safeSource);
+function collectMarkdownPassages(
+  safeSource: string,
+  offsets: ReturnType<ReadingProjection["offsets"]>,
+  pfm: ReturnType<typeof projectPfm>,
+  context: NoteContext,
+  add: PassageWriter,
+) {
+  const { nodes, source } = parse_markdown_svelte(safeSource);
 
   const title =
     context.title ?? context.campaign.notes.find((note) => note.path === context.path)?.title;
@@ -114,6 +100,34 @@ function visiblePassages(pfm: ReturnType<typeof projectPfm>, context: NoteContex
 
     return true;
   });
+}
+
+function visiblePassages(pfm: ReturnType<typeof projectPfm>, context: NoteContext) {
+  const passages: { text: string; range: SourceRange }[] = [];
+  const reading = pfm.readProjection();
+  const { content } = reading;
+  const offsets = reading.offsets();
+
+  function add(text: string, from: number, to: number) {
+    const visible = text.trim().replace(/\s+/gu, " ");
+
+    if (visible) {
+      passages.push({
+        text: visible,
+        range: range(offsets.toSource(from, 1), offsets.toSource(to, -1)),
+      });
+    }
+  }
+
+  if (content.kind === "literal") {
+    for (const match of content.text.matchAll(/[^\n]+/g)) {
+      add(match[0], match.index, match.index + match[0].length);
+    }
+
+    return passages;
+  }
+
+  collectMarkdownPassages(content.safeSource, offsets, pfm, context, add);
 
   return passages;
 }
@@ -122,7 +136,7 @@ export function projectSearchPassages(
   source: SearchSource,
   context: NoteContext,
 ): readonly SearchPassage[] {
-  const pfm = projectPfm(source.markdownLf, context);
+  const pfm = source.document ?? projectPfm(source.markdownLf, context);
 
   return visiblePassages(pfm, context).map((passage) => ({
     ...passage,

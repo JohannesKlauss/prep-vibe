@@ -1,6 +1,6 @@
 import { Option } from "byenull";
 import type { NotePath, Revision, TypedNoteEntry, WorkspaceHandle } from "./campaign-workspace";
-import type { SourceRange } from "./pfm";
+import type { PfmDocument, SourceRange } from "./pfm";
 
 export type SearchQuery = { text: string; words: readonly string[] };
 
@@ -12,6 +12,7 @@ export type SearchSource = {
   note: TypedNoteEntry;
   version: SearchSourceVersion;
   markdownLf: string;
+  document?: PfmDocument;
 };
 
 export type SearchPassage = {

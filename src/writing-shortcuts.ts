@@ -73,15 +73,23 @@ const searchActions = new Map<string, SearchInputAction>([
   ["Tab", { kind: "consume" }],
 ]);
 
+export function isComposingKey(event: KeyboardEvent) {
+  return event.isComposing || event.key === "Process" || event.keyCode === 229;
+}
+
+const consume = { kind: "consume" } as const;
+const repeatingSearchKeys = new Set(["ArrowUp", "ArrowDown", "Tab"]);
+
 export function searchInputAction(event: KeyboardEvent): SearchInputAction | undefined {
-  if (event.isComposing || event.key === "Process" || event.keyCode === 229) return;
+  if (isComposingKey(event)) return;
 
   if (commandOnly(event) && /^[0-9]$/.test(event.key)) {
-    return event.repeat ? { kind: "consume" } : { kind: "shortcut", digit: event.key };
+    return event.repeat ? consume : { kind: "shortcut", digit: event.key };
   }
 
   const action = searchActions.get(event.key);
-  const repeatedAction = event.repeat && (action?.kind === "dismiss" || action?.kind === "select");
 
-  return repeatedAction ? { kind: "consume" } : action;
+  if (!event.repeat || repeatingSearchKeys.has(event.key)) return action;
+
+  return action && consume;
 }

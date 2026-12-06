@@ -459,6 +459,9 @@ export function mountNoteEditor(
 
   return {
     changeRoomParent,
+    readDraftSource() {
+      return { markdownLf: view.state.sliceDoc(), document: readPfmDocument(view.state) };
+    },
     readEmbedSource(context: NoteContext): EmbedSource {
       return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };
     },

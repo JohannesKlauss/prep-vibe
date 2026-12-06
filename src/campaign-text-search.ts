@@ -109,26 +109,12 @@ export function campaignTextSearch(host: SearchSourceHost) {
     return next;
   }
 
-  async function collect(campaign: Campaign, note: TypedNoteEntry, current: () => boolean) {
-    const draft = host.readOpenDraft(note.path);
-
-    if (Option.isSome(draft)) return project(draft.value, campaign);
-
-    const previous = projections.get(note.path);
-
-    if (
-      validated.has(note.path) &&
-      previous?.version.kind === "saved" &&
-      previous.title === note.title
-    ) {
-      return previous;
-    }
-
-    while (current() && inFlight.size >= readLimit) {
+  async function readAvailable(campaign: Campaign, note: TypedNoteEntry, current: () => boolean) {
+    while (inFlight.size >= readLimit) {
       await Promise.race(inFlight);
-    }
 
-    if (!current()) return;
+      if (!current()) return;
+    }
 
     const pending = readSearchSource(host, campaign.workspace, note);
     inFlight.add(pending);
@@ -136,14 +122,36 @@ export function campaignTextSearch(host: SearchSourceHost) {
     try {
       const result = await pending;
 
-      if (!current() || Result.isFailure(result)) return;
-
-      if (result.value.version.kind === "saved") validated.add(note.path);
-
-      return project(result.value, campaign);
+      if (current() && Result.isSuccess(result)) return result.value;
     } finally {
       inFlight.delete(pending);
     }
+  }
+
+  function savedProjection(note: TypedNoteEntry) {
+    const previous = projections.get(note.path);
+
+    if (previous?.version.kind !== "saved" || previous.title !== note.title) return;
+
+    if (validated.has(note.path)) return previous;
+  }
+
+  async function collect(campaign: Campaign, note: TypedNoteEntry, current: () => boolean) {
+    const draft = host.readOpenDraft(note.path);
+
+    if (Option.isSome(draft)) return project(draft.value, campaign);
+
+    const previous = savedProjection(note);
+
+    if (previous) return previous;
+
+    const source = await readAvailable(campaign, note, current);
+
+    if (!source || !current()) return;
+
+    if (source.version.kind === "saved") validated.add(note.path);
+
+    return project(source, campaign);
   }
 
   async function build(campaign: Campaign, current: () => boolean) {
@@ -177,6 +185,10 @@ export function campaignTextSearch(host: SearchSourceHost) {
     return { campaign, index: createPassageIndex(passages), unreadable };
   }
 
+  function hasCorpus(campaign: Campaign) {
+    return corpus?.campaign === campaign;
+  }
+
   function cached(campaign: Campaign, query: SearchQuery): TextSearchOutcome | undefined {
     if (!query.words.length) return emptyOutcome;
 
@@ -208,7 +220,7 @@ export function campaignTextSearch(host: SearchSourceHost) {
     return cached(campaign, query) ?? emptyOutcome;
   }
 
-  return { refresh, invalidate, cached, search };
+  return { refresh, invalidate, cached, hasCorpus, search };
 }
 
 export type CampaignTextSearch = ReturnType<typeof campaignTextSearch>;

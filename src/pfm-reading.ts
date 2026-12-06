@@ -5,8 +5,9 @@ import type { ParsePlugin } from "@mdsvex/parse";
 import { readingPlugin, type ReadingDecoration } from "./pfm-reading-plugin";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
 import { suppressStatTitle } from "./pfm-block-catalog";
-import { escapeMarkdownPunctuation } from "./note-document";
+import { escapeMarkdownPunctuation, markdownPunctuationOffsets } from "./note-document";
 import {
+  range,
   replaceRanges,
   walk,
   type AuthoredDirective,
@@ -20,6 +21,19 @@ type ReadingInput =
   | { kind: "literal"; text: string };
 
 type ReadingEdit = { span: SourceRange; replace: (text: string) => string };
+
+function escapeLiteralEdits(source: string, literal: readonly SourceRange[]) {
+  const edits: ReadingEdit[] = [];
+
+  for (const { fromUtf16: start, toUtf16: end } of literal) {
+    for (const offset of markdownPunctuationOffsets(source.slice(start, end))) {
+      const from = start + offset;
+      edits.push({ span: range(from, from + 1), replace: escapeMarkdownPunctuation });
+    }
+  }
+
+  return edits;
+}
 
 function readingOffsets(source: string, edits: readonly ReadingEdit[]) {
   const changes = ChangeSet.of(
@@ -202,10 +216,9 @@ export function prepareReading(
     return fallback;
   }
 
-  const edits = [
-    ...projection.literal.map((span) => ({ span, replace: escapeMarkdownPunctuation })),
-    ...conceal,
-  ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+  const edits = [...escapeLiteralEdits(markdownLf, projection.literal), ...conceal].sort(
+    (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
+  );
 
   const safeSource = replaceRanges(markdownLf, edits);
 

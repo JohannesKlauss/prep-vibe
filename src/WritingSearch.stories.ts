@@ -1,7 +1,14 @@
+import * as v from "valibot";
+import {
+  notePath,
+  type DraftChanges,
+  type NotePath,
+  type WorkspaceHandle,
+} from "./campaign-workspace";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
-import { editorScroller, primaryModifier, setViewport } from "../test/writing-screen";
+import { commandClick, editorScroller, primaryModifier, setViewport } from "../test/writing-screen";
 import WritingScreen from "./WritingScreen.svelte";
 
 const meta = {
@@ -39,8 +46,12 @@ export const SearchFromWriting: Story = {
     await userEvent.keyboard("{Meta>}0{/Meta}");
     await expect(search).toHaveFocus();
     await userEvent.keyboard("relay");
-    await expect(await canvas.findByRole("group", { name: "Notes" })).toBeVisible();
-    await expect(await canvas.findByRole("group", { name: "content" })).toBeVisible();
+    const titles = await canvas.findByRole("group", { name: "Notes" });
+    const text = await canvas.findByRole("group", { name: "content" });
+    await waitFor(async () => {
+      await expect(titles).toBeVisible();
+      await expect(text).toBeVisible();
+    });
     await userEvent.keyboard("{ArrowDown}");
     await expect(canvas.getByRole("option", { selected: true })).toHaveAttribute(
       "aria-keyshortcuts",
@@ -115,5 +126,82 @@ export const JumpToContentInEditAndRead: Story = {
 
       await expect(isInViewport(heading, viewport)).toBe(true);
     });
+  },
+};
+
+const restoringWorkspace = glassStationWorkspace();
+const restoringPath = v.parse(notePath, "Sessions/Signal Under Glass.md");
+let releaseRestore: () => void;
+
+export const DismissDuringTabRestore: Story = {
+  args: {
+    initialTabLayout: { active: restoringPath, tabs: [{ path: restoringPath, format: "pfm" }] },
+    workspace: {
+      ...restoringWorkspace,
+      async openDraft(handle: WorkspaceHandle, path: NotePath) {
+        await new Promise<void>((resolve) => (releaseRestore = resolve));
+
+        return restoringWorkspace.openDraft(handle, path);
+      },
+    },
+  },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByRole("tab", { name: "Signal Under Glass", selected: true });
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+    await canvas.findByRole("combobox", { name: "Search Notes" });
+    await userEvent.keyboard("{Escape}");
+    releaseRestore();
+    await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toBeVisible();
+  },
+};
+
+const draftWorkspace = glassStationWorkspace();
+let saveGate: Promise<void>;
+let releaseSave: () => void;
+
+export const SearchUnsavedForegroundAndBackground: Story = {
+  args: {
+    workspace: {
+      ...draftWorkspace,
+      async saveDraft(draft: DraftChanges) {
+        await saveGate;
+
+        return draftWorkspace.saveDraft(draft);
+      },
+    },
+  },
+  beforeEach: async () => {
+    saveGate = new Promise((resolve) => (releaseSave = resolve));
+    await setViewport(1080);
+
+    return releaseSave;
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const first = await canvas.findByRole("textbox", { name: "Campaign note" });
+    first.focus();
+    await userEvent.keyboard("xylophonic ");
+    await commandClick(await canvas.findByRole("link", { name: "Gallery observation glass" }));
+    await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true });
+    await userEvent.keyboard("fluorescent ");
+
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+    await userEvent.keyboard("fluorescent");
+    await expect(
+      await canvas.findByRole("option", { name: /The Relay Gallery.*fluorescent/i }),
+    ).toBeVisible();
+
+    await userEvent.clear(canvas.getByRole("combobox", { name: "Search Notes" }));
+    await userEvent.keyboard("xylophonic");
+    await expect(
+      await canvas.findByRole("option", { name: /Signal Under Glass.*xylophonic/i }),
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect(
+      canvas.getByRole("tab", { name: "The Relay Gallery", selected: true }),
+    ).toBeVisible();
   },
 };

@@ -26,6 +26,7 @@
     railOpen,
     activeTab,
     overlayVisible,
+    focusInOverlay,
     id,
     railId,
     currentRailNote,
@@ -117,7 +118,7 @@
       ></button>
     {/if}
   {/if}
-  <div class="reading-pane" inert={overlayVisible || !!search}>
+  <div class="reading-pane" inert={focusInOverlay}>
     {@render children()}
   </div>
   {#if search}

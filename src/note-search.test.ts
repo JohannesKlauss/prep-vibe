@@ -124,6 +124,20 @@ describe("campaign note search", () => {
       ),
     ).toEqual(Option.none());
   });
+  it("maps rendered literal paragraphs to their original source ranges", () => {
+    const note = entry("Literal");
+    const markdownLf = "<div>\n\nAlpha\n\nBeta\n\n</div>";
+
+    const passages = projectSearchPassages(
+      { note, markdownLf, version: { kind: "draft", sessionId: "literal", generation: 0 } },
+      { campaign, path: note.path },
+    );
+
+    const beta = passages.find(({ text }) => text === "Beta");
+    const from = markdownLf.indexOf("Beta");
+    expect(beta?.range).toEqual({ fromUtf16: from, toUtf16: from + 4 });
+  });
+
   it("ranks phrases before word overlap and close spellings, grouping three excerpts within six notes", () => {
     const notes = [
       entry("Typo"),

@@ -77,8 +77,14 @@ export function wikiLinkLabels(source: string): string {
   });
 }
 
+const markdownPunctuation = /[!-/:-@[-`{-~]/g;
+
 export function escapeMarkdownPunctuation(text: string) {
-  return text.replace(/[!-/:-@[-`{-~]/g, (char) => `&#${char.charCodeAt(0)};`);
+  return text.replace(markdownPunctuation, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+export function markdownPunctuationOffsets(text: string) {
+  return Array.from(text.matchAll(markdownPunctuation), ({ index }) => index);
 }
 
 export function markdownText(source: string): string {
