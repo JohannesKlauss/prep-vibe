@@ -44,7 +44,12 @@ export function readFrontmatter(source: string) {
     .find((line) => line !== "" && !line.startsWith("#"));
 
   return first && hasFrontmatterProperties(first, format)
-    ? { format, header, end: opening[0].length + closing.index + closing[0].length }
+    ? {
+        format,
+        header,
+        start: opening[0].length,
+        end: opening[0].length + closing.index + closing[0].length,
+      }
     : undefined;
 }
 

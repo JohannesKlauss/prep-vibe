@@ -4,6 +4,7 @@
   import WritingUpdateControls from "./WritingUpdateControls.svelte";
   import NoteEditor from "./NoteEditor.svelte";
   import NoteReader from "./NoteReader.svelte";
+  import RoomParentByline from "./RoomParentByline.svelte";
   import { notePropertiesFromSnapshot, noteTypeLabel } from "./note-properties";
   import type { WritingScreenModel } from "./writing-screen.svelte";
 
@@ -129,7 +130,8 @@
       {@const reading = opened.view.reading}
       {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}
       {@const context = { campaign, path: opened.snapshot.path, title }}
-      {@const typeLabel = noteTypeLabel(notePropertiesFromSnapshot(opened.snapshot).type)}
+      {@const noteType = notePropertiesFromSnapshot(opened.snapshot).type}
+      {@const typeLabel = noteTypeLabel(noteType)}
       {@const description = tab && typeLabel ? `${id}-note-type-${tab.id}` : undefined}
       <div
         class="editor-session"
@@ -176,6 +178,9 @@
               snapshot={opened.snapshot}
               {context}
               {title}
+              roomParent={noteType === "room" ? screen : undefined}
+              onPropertiesChange={(properties) =>
+                screen.reconcileProperties(opened.snapshot.path, properties)}
               onEdit={(step, status) => appendEdit(opened, step, status)}
               onCreate={onCreateLinkedNote}
               onBlockedEdit={() => {
@@ -196,6 +201,9 @@
               {embeds}
             />
           </div>
+          {#snippet roomParent()}
+            <RoomParentByline room={opened.snapshot.path} {screen} />
+          {/snippet}
           {#if reading}
             <div
               class="note-preview"
@@ -213,6 +221,7 @@
                 {embeds}
                 {context}
                 document={reading}
+                roomParent={noteType === "room" ? roomParent : undefined}
                 typed={typeLabel !== undefined}
                 canToggleTasks={canEditNote(opened)}
                 toggleTask={(from) => updateReadingTask(opened, from)}

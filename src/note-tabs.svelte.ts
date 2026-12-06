@@ -89,15 +89,8 @@ export class TabSessions<Session extends SessionWithPath> {
     return this.#sessions.get(path);
   }
 
-  async firstBlockedSession(
-    settle: (session: Session) => Promise<boolean>,
-    skipped?: ReadonlySet<Session>,
-  ) {
-    for (const session of this.#sessions.values()) {
-      if (!skipped?.has(session) && !(await settle(session))) {
-        return session;
-      }
-    }
+  get openedSessions() {
+    return this.#sessions.values();
   }
 
   reset(layout: TabLayout | undefined, notes: readonly NoteEntry[]) {

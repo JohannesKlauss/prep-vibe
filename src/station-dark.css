@@ -354,3 +354,11 @@ aside.note-rich {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.note-reader > :is(.note-document-title, [data-note-heading]):has(+ .room-parent-details) {
+  margin-block-end: 0;
+}
+
+.note-body .cm-editor .note-title:has(+ .room-parent-widget) {
+  padding-block-end: 0;
+}

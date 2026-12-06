@@ -127,6 +127,21 @@ export async function clickTextEdge(selector, text, end = false) {
   await browser.action("pointer").move(point).down({ button: 0 }).up({ button: 0 }).perform();
 }
 
+export async function commandClick(client, selector) {
+  const link = client.$(selector);
+  await link.waitForDisplayed();
+  // The embedded driver does not propagate key modifiers to pointer actions.
+  await client.execute((selector) => {
+    const target = document.querySelector(selector);
+
+    for (const type of ["mousedown", "click"]) {
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, metaKey: true }),
+      );
+    }
+  }, selector);
+}
+
 export async function paste(flavors, client = browser) {
   await client.execute((representations) => {
     const data = new DataTransfer();

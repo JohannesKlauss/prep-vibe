@@ -16,15 +16,12 @@
     choiceError,
     choosing,
     closeBlocked,
-    exitBlockedSession,
+    exitBlockedPath,
     cancelRecovered,
     chooseConflict,
     keepEditing,
     closeApp,
-    newNoteOpen,
-    creatingNote,
-    createNote,
-    dismissNewNote,
+    newNote,
     handleWindowKey,
   } = $derived(screen);
 </script>
@@ -47,18 +44,18 @@
   {choiceError}
   {choosing}
   {closeBlocked}
-  closeBlockedPath={exitBlockedSession?.snapshot.path}
+  closeBlockedPath={exitBlockedPath}
   onCancelRecovered={cancelRecovered}
   onChoose={chooseConflict}
   onKeepEditing={keepEditing}
   onDiscard={() => closeApp(true)}
 />
 
-{#if campaign && newNoteOpen}
+{#if campaign && newNote.open}
   <NewNoteSheet
     {campaign}
-    creating={creatingNote}
-    onCreate={createNote}
-    onDismiss={dismissNewNote}
+    creating={newNote.creating}
+    onCreate={newNote.create}
+    onDismiss={newNote.dismiss}
   />
 {/if}

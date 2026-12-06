@@ -1,3 +1,4 @@
+import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { expect, it, vi } from "vitest";
 import { notePath, revision, workspaceHandle } from "./campaign-workspace";
@@ -79,5 +80,44 @@ it("leaves a review open when the receipt belongs to a different note", async ()
     origin: "recovered",
     conflict: review,
     error: "Prep Vibe couldn’t confirm the selected version.",
+  });
+});
+
+it("reports that a batch acknowledgement leaves a later change pending", async () => {
+  let finishFirst = () => {};
+  const waitForFirst = new Promise<void>((resolve) => (finishFirst = resolve));
+  const onStatus = vi.fn();
+
+  const { workspace: base } = workspaceWithReceipts();
+
+  const workspace = {
+    ...base,
+    saveDraft: vi
+      .fn<typeof base.saveDraft>()
+      .mockImplementationOnce(async () => {
+        await waitForFirst;
+
+        return Result.succeed({ revision: v.parse(revision, "c".repeat(64)) });
+      })
+      .mockResolvedValueOnce(Result.fail({ kind: "write-failed", message: "Disk unavailable." })),
+  };
+
+  const draft = new NoteDraft(workspace, handle, livePath, liveRevision, onStatus);
+
+  draft.append({ changes: [{ fromUtf16: 0, toUtf16: 0, insertLf: "First", lineEndings: [] }] });
+  const flush = draft.flush();
+
+  await vi.waitFor(() => expect(workspace.saveDraft).toHaveBeenCalledTimes(1));
+  draft.append({ changes: [{ fromUtf16: 5, toUtf16: 5, insertLf: " later", lineEndings: [] }] });
+  finishFirst();
+
+  expect(await flush).toBe(false);
+  expect(onStatus).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ kind: "saved", settled: false }),
+  );
+  expect(onStatus).toHaveBeenLastCalledWith({
+    kind: "failed",
+    error: { kind: "write-failed", message: "Disk unavailable." },
   });
 });

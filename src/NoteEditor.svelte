@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { onMount, untrack } from "svelte";
+  import { mount, onMount, unmount, untrack } from "svelte";
+  import type { NoteProperties } from "./note-properties";
+  import RoomParentByline from "./RoomParentByline.svelte";
+  import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { TypedCreatePlan, EditStep, Snapshot } from "./campaign-workspace";
   import { Result } from "@praha/byethrow";
   import type { BlockTarget, NoteContext } from "./pfm";
@@ -10,6 +13,8 @@
   import { mountNoteEditor, type CreatedLink, type EditorGoState } from "./note-editor";
 
   type Props = {
+    roomParent?: WritingScreenModel;
+    onPropertiesChange?: (properties: NoteProperties) => void;
     snapshot: Snapshot;
     context: NoteContext;
     title: string | undefined;
@@ -25,6 +30,8 @@
   };
 
   let {
+    roomParent,
+    onPropertiesChange,
     snapshot,
     context,
     title,
@@ -87,6 +94,12 @@
     return editor?.runHistory(redoing) ?? false;
   }
 
+  export function changeRoomParent(
+    ...args: Parameters<ReturnType<typeof mountNoteEditor>["changeRoomParent"]>
+  ) {
+    return editor?.changeRoomParent(...args) ?? Result.fail("stale-source" as const);
+  }
+
   export function readDocument() {
     return editor?.readDocument();
   }
@@ -113,8 +126,17 @@
     untrack(() => currentEditor?.updateContext(currentContext));
   });
 
+  function mountRoomParent(screen: WritingScreenModel, target: HTMLElement) {
+    const component = mount(RoomParentByline, { target, props: { screen, room: snapshot.path } });
+
+    return () => void unmount(component);
+  }
+
   onMount(() => {
+    const screen = roomParent;
     editor = mountNoteEditor(host, id, snapshot, context, title, {
+      mountRoomParent: screen ? (target) => mountRoomParent(screen, target) : undefined,
+      onPropertiesChange,
       onEdit,
       onCreate,
       onBlockedEdit,

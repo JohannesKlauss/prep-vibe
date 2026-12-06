@@ -1,3 +1,4 @@
+import { roomParentWidget, type MountRoomParent } from "./editor-room-parent";
 import {
   EditorSelection,
   EditorState,
@@ -100,6 +101,7 @@ class DirectiveLabel extends WidgetType {
 }
 
 type BlockEditorActions = {
+  mountRoomParent?: MountRoomParent;
   toggleTask: ToggleTask;
   addField: (view: EditorView, openingFrom: number) => boolean;
 };
@@ -257,18 +259,36 @@ function structuredLists(projection: PfmProjection) {
   return fieldLists;
 }
 
-function blockDecorations(state: EditorState, fallbackTitle?: string, toggleTask?: ToggleTask) {
+function titleDecorations(
+  state: EditorState,
+  fallbackTitle?: string,
+  mountRoomParent?: MountRoomParent,
+) {
   const decorations: Range<Decoration>[] = [];
-  const { projection, protection, titleHeading } = readPfmDocument(state);
+  const { protection, titleHeading } = readPfmDocument(state);
 
   if (fallbackTitle && !titleHeading) {
     decorations.push(
-      Decoration.widget({ widget: new NoteTitle(fallbackTitle), block: true, side: -1 }).range(
+      Decoration.widget({ widget: new NoteTitle(fallbackTitle), block: true, side: -2 }).range(
         protection.visibleStart,
       ),
     );
   }
 
+  if (mountRoomParent) {
+    const position = titleHeading
+      ? state.doc.lineAt(titleHeading.range.toUtf16 - 1).to
+      : protection.visibleStart;
+
+    decorations.push(roomParentWidget(mountRoomParent, position, !!titleHeading));
+  }
+
+  return decorations;
+}
+
+function blockDecorations(state: EditorState, toggleTask?: ToggleTask) {
+  const decorations: Range<Decoration>[] = [];
+  const { projection, titleHeading } = readPfmDocument(state);
   const fieldLists = structuredLists(projection);
 
   for (const block of projection.blocks) {
@@ -578,8 +598,11 @@ function formattedDecorations(
   const hidden = projection.protected;
   const noteTitle = state.facet(noteContext)?.title ?? fallbackTitle;
 
+  const { mountRoomParent, toggleTask } = actions ?? {};
+
   const decorations = [
-    ...blockDecorations(state, fallbackTitle, actions?.toggleTask),
+    ...titleDecorations(state, fallbackTitle, mountRoomParent),
+    ...blockDecorations(state, toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
   ];

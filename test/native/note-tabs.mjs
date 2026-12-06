@@ -13,22 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { launchFixture, selectLines } from "./webdriver-fixture.mjs";
-
-async function commandClick(client, selector) {
-  const link = client.$(selector);
-  await link.waitForDisplayed();
-  // The embedded driver does not propagate key modifiers to pointer actions.
-  await client.execute((selector) => {
-    const target = document.querySelector(selector);
-
-    for (const type of ["mousedown", "click"]) {
-      target.dispatchEvent(
-        new MouseEvent(type, { bubbles: true, cancelable: true, metaKey: true }),
-      );
-    }
-  }, selector);
-}
+import { commandClick, launchFixture, selectLines } from "./webdriver-fixture.mjs";
 
 export function registerNoteTabsSuite() {
   it("keeps background writes and conflict recovery attached to their own tab in WKWebView", async () => {

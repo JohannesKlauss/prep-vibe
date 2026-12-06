@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { ParsePlugin } from "@mdsvex/parse";
   import Markdown from "mdsvex/Markdown.svelte";
-  import { setContext } from "svelte";
+  import { setContext, type Snippet } from "svelte";
+  import ReaderRoomTitle from "./ReaderRoomTitle.svelte";
   import type { CampaignWorkspace } from "./campaign-workspace";
   import ReaderLink from "./ReaderLink.svelte";
   import ReaderImage from "./ReaderImage.svelte";
@@ -17,6 +18,7 @@
   import { readerContext } from "./reader-context";
 
   type Props = {
+    roomParent?: Snippet;
     workspace: CampaignWorkspace;
     context: NoteContext;
     document: PfmDocument;
@@ -28,6 +30,7 @@
   };
 
   let {
+    roomParent,
     workspace,
     context,
     document,
@@ -39,6 +42,9 @@
   }: Props = $props();
 
   setContext(readerContext, {
+    get roomParent() {
+      return roomParent;
+    },
     get workspace() {
       return workspace;
     },
@@ -60,17 +66,28 @@
   const content = $derived(document.read());
   const hasTitle = $derived(content.kind === "pfm" && document.titleHeading !== undefined);
 
-  const markHeadings: ParsePlugin = {
-    heading: {
-      parse(node) {
-        node.attrs["data-note-heading"] = true;
+  function markHeadings(wrapTitle: boolean): ParsePlugin {
+    return {
+      name: "prep-vibe-reader-headings",
+      heading: {
+        parse(node, { scratch }) {
+          node.attrs["data-note-heading"] = true;
+
+          if (wrapTitle && !scratch.roomTitleWrapped) {
+            scratch.roomTitleWrapped = true;
+            node.wrap_from("directive_container", { name: "ReaderRoomTitle" }).close();
+          }
+        },
       },
-    },
-  };
+    };
+  }
 
   const plugins = $derived(
     content.kind === "pfm"
-      ? [...(content.plugins ?? []), ...(embedTrail ? [] : [markHeadings])]
+      ? [
+          ...(content.plugins ?? []),
+          ...(embedTrail ? [] : [markHeadings(!!roomParent && hasTitle)]),
+        ]
       : [],
   );
 
@@ -84,6 +101,7 @@
     StatSheet: NoteCallout,
     InfoBox: NoteCallout,
     NoteEmbed,
+    ReaderRoomTitle,
     PrepVibeFields: NoteFields,
     PrepVibeField: NoteField,
     PrepVibeFieldGroup: NoteField,
@@ -97,6 +115,7 @@
 >
   {#if typed && !hasTitle && context.title}
     <h1 class="note-document-title">{context.title}</h1>
+    {@render roomParent?.()}
   {/if}
   {#if content.kind === "pfm"}
     <Markdown source={content.safeSource} {components} {directives} {plugins} />

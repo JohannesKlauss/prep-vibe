@@ -26,7 +26,7 @@ type ConflictTarget = {
 
 export type AcceptedResolution = (
   | { kind: "deleted"; path: NotePath }
-  | { kind: "kept-live" }
+  | { kind: "kept-live"; snapshot: Snapshot }
   | { kind: "open"; snapshot: Snapshot }
 ) & { warning: string };
 
@@ -111,7 +111,7 @@ function applyResolution(
   if (resolution.choice === "prep-vibe" && liveDraft) {
     liveDraft.accept(snapshot.revision);
 
-    return { kind: "kept-live", warning };
+    return { kind: "kept-live", snapshot, warning };
   }
 
   return { kind: "open", snapshot, warning };

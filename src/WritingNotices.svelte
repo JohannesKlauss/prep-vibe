@@ -28,6 +28,7 @@
     snapshot,
     savingAgain,
     retrySave,
+    parentRoom,
     showGo,
     goState,
     goView,
@@ -126,7 +127,9 @@
       </div>
     </div>
   {/if}
-  {#if showGo && (goState?.target || goView.canReturn)}
+  {#if parentRoom}
+    <footer aria-label="Parent location shortcuts"><span><kbd>Esc</kbd> Cancel</span></footer>
+  {:else if showGo && (goState?.target || goView.canReturn)}
     <footer aria-label="Go shortcuts">
       {#if goState?.target}<span><kbd>{commandModifier}↵</kbd> Follow</span>{/if}
       {#if goView.canReturn}<span><kbd>{commandModifier}⇧↵</kbd> Return</span>{/if}

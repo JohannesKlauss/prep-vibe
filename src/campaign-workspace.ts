@@ -218,6 +218,10 @@ export function selectNote(
 
 const collator = new Intl.Collator("en", { numeric: true });
 
+export function compareNotes(left: NoteEntry, right: NoteEntry) {
+  return collator.compare(left.title, right.title) || collator.compare(left.path, right.path);
+}
+
 export function groupNotes(notes: readonly NoteEntry[]): readonly NoteGroup[] {
   const folders = new Map<string, NoteEntry[]>();
 
@@ -236,9 +240,6 @@ export function groupNotes(notes: readonly NoteEntry[]): readonly NoteGroup[] {
     .sort(([left], [right]) => collator.compare(left, right))
     .map(([folder, entries]) => ({
       label: folder || "Campaign",
-      notes: entries.sort(
-        (left, right) =>
-          collator.compare(left.title, right.title) || collator.compare(left.path, right.path),
-      ),
+      notes: entries.sort(compareNotes),
     }));
 }
