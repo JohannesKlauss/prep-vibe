@@ -18,6 +18,7 @@ import type { NoteEntry } from "./campaign-workspace";
 import type { NoteType } from "./note-properties";
 import {
   noteTypeOptionId,
+  pickerAnnouncement,
   presentNoteTypes,
   stepNoteType,
   type TypePickerPresentation,
@@ -232,7 +233,11 @@ export function noteTypePicker(
     const current = view.state.facet(presentation);
 
     if (current?.kind === "match") {
-      link(current.query, current.notes[current.selected]);
+      if (current.selected === current.notes.length) {
+        view.dispatch({ effects: selectMatch.of(-1) });
+      } else {
+        link(current.query, current.notes[current.selected]);
+      }
 
       return true;
     }
@@ -269,6 +274,7 @@ export function noteTypePicker(
           view.dispatch({ effects: selectMatch.of(index) });
           choose(view);
         },
+        onCreate: () => view.dispatch({ effects: selectMatch.of(-1) }),
         onChoose: (type: NoteType) => {
           select(view, type);
           choose(view);
@@ -295,10 +301,10 @@ export function noteTypePicker(
     if (view.composing) return false;
 
     if (current?.kind === "match") {
+      const count = current.notes.length + Number(current.canCreate);
+
       view.dispatch({
-        effects: selectMatch.of(
-          (current.selected + direction + current.notes.length) % current.notes.length,
-        ),
+        effects: selectMatch.of((current.selected + direction + count) % count),
       });
 
       return true;
@@ -374,12 +380,7 @@ export function noteTypePicker(
         update() {
           const current = view.state.facet(presentation);
 
-          const label =
-            current?.kind === "choices"
-              ? `${current.selected.label}. ${current.selected.summary}`
-              : current?.kind === "match"
-                ? `${current.label}. ${current.notes[current.selected].path}. Press Enter to link.`
-                : (current?.label ?? "");
+          const label = pickerAnnouncement(current);
 
           if (status.textContent !== label) {
             status.textContent = label;
