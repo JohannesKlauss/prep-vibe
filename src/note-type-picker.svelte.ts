@@ -40,6 +40,16 @@ export const pickerMessage = StateEffect.define<string>();
 
 type PickerState = { picker: Picker; suspended: boolean };
 
+function pickerSelection(picker: NonNullable<Picker>, tr: Transaction): Picker | undefined {
+  const selection = tr.effects.find((effect) => effect.is(selectType));
+
+  if (selection) return { ...picker, selected: selection.value };
+
+  const match = tr.effects.find((effect) => effect.is(selectMatch));
+
+  return match ? { ...picker, selectedMatch: match.value } : undefined;
+}
+
 function applyPickerEffects(value: PickerState, tr: Transaction, suspend?: StateEffect<boolean>) {
   if (tr.effects.some((effect) => effect.is(clearPicker))) {
     return { picker: null, suspended: false };
@@ -57,15 +67,11 @@ function applyPickerEffects(value: PickerState, tr: Transaction, suspend?: State
     return { picker: { ...value.picker, dismissed: true }, suspended: false };
   }
 
-  const selection = tr.effects.find((effect) => effect.is(selectType));
+  const selection = pickerSelection(value.picker, tr);
 
   if (selection) {
-    return { ...value, picker: { ...value.picker, selected: selection.value } };
+    return { ...value, picker: selection };
   }
-
-  const match = tr.effects.find((effect) => effect.is(selectMatch));
-
-  if (match) return { ...value, picker: { ...value.picker, selectedMatch: match.value } };
 
   const message = tr.effects.find((effect) => effect.is(pickerMessage));
 
@@ -135,7 +141,7 @@ function readPicker(previous: Picker, tr: Transaction): Picker {
   return {
     query: { fromUtf16, toUtf16, title },
     selected: choice.selected,
-    selectedMatch: title === previous?.query.title ? choice.selectedMatch : 0,
+    selectedMatch: 0,
     dismissed: choice.dismissed,
   };
 }
