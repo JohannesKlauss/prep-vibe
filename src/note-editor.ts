@@ -71,11 +71,8 @@ const editorTheme = EditorView.theme(
     ".cm-content": {
       boxSizing: "border-box",
       marginInline: "auto",
-      maxWidth:
-        "calc(var(--note-text-width) + 2 * var(--editor-gutter) + var(--note-margin-extra, 0px))",
-      paddingBlock: "var(--editor-top) 48px",
-      paddingInline:
-        "calc(var(--editor-gutter) + var(--note-margin-extra, 0px)) var(--editor-gutter)",
+      maxWidth: "calc(var(--note-text-width) + 2 * var(--editor-gutter))",
+      padding: "var(--editor-top) var(--editor-gutter) 48px",
       width: "100%",
       caretColor: "var(--accent)",
     },
