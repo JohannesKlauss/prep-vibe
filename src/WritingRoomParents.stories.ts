@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, within } from "storybook/test";
 import { roomParentsWorkspace } from "../test/glass-station-workspace";
-import { setViewport } from "../test/writing-screen";
+import { readingShortcut, setViewport } from "../test/writing-screen";
 import WritingScreen from "./WritingScreen.svelte";
 
 const meta = {
@@ -19,13 +19,13 @@ export const KeyboardChooser: StoryObj<typeof meta> = {
     await userEvent.click(room);
 
     const setParent = await canvas.findByRole("button", { name: "Set parent location…" });
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     await userEvent.click(await canvas.findByRole("button", { name: "Set parent location…" }));
     await expect(canvas.getByRole("navigation", { name: "Campaign notes" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect(canvas.getByRole("button", { name: "Set parent location…" })).toHaveFocus();
 
-    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await userEvent.keyboard(readingShortcut());
     await userEvent.click(setParent);
     await userEvent.keyboard("{ArrowDown}{Enter}");
 

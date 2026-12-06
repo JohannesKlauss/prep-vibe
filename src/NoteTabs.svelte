@@ -109,8 +109,9 @@
     border-radius: var(--control-radius);
     color: var(--secondary);
     display: flex;
-    flex: 0 1 auto;
-    min-width: 92px;
+    flex: none;
+    max-width: 100%;
+    min-width: min(184px, 100%);
     position: relative;
   }
 
@@ -146,11 +147,16 @@
   }
 
   .tab-label {
-    max-width: 172px;
+    max-width: 344px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .tab:focus-visible {
+    background: var(--hover);
+    text-decoration: underline;
   }
 
   .tab-number {

@@ -50,6 +50,8 @@ if (target) {
           { target: { kind: "WebviewWindow", label: "main" } },
         ),
       subscribeToToggleRail: (toggleRail: () => void) => listen("toggle-notes-rail", toggleRail),
+      subscribeToToggleReading: (toggleReading: () => void) =>
+        listen("toggle-reading", toggleReading),
     },
   });
 }

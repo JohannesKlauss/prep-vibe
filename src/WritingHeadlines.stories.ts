@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
-import { editorScroller, setViewport } from "../test/writing-screen";
+import { editorScroller, readingShortcut, setViewport } from "../test/writing-screen";
 import { pfmMarker } from "./note-protection";
 import WritingScreen from "./WritingScreen.svelte";
 
@@ -44,7 +44,7 @@ export const ReadHeadlines: Story = {
   beforeEach: () => setViewport(1080, 430),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
-    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const navigation = within(await canvas.findByRole("navigation", { name: "Note headings" }));
     const reader = within(await canvas.findByRole("article", { name: "Note preview" }));
     const gallery = await navigation.findByRole("button", { name: "Jump to Explore the Gallery" });
@@ -98,7 +98,7 @@ export const ReadHeadlines: Story = {
     const last = navigation.getByRole("button", { name: "Jump to Relay Record 008" });
 
     await userEvent.click(last);
-    canvas.getByRole("button", { name: "Edit" }).focus();
+    viewport.focus();
     await waitFor(async () => {
       await expect(last).toHaveAttribute("aria-current", "location");
       await expect(last).toHaveAttribute("tabindex", "0");
@@ -122,7 +122,7 @@ function expectTitlesInBothModes(
     }
 
     await expectBlockTitles();
-    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     await canvas.findByRole("article", { name: "Note preview" });
     await expectBlockTitles();
   };

@@ -8,6 +8,7 @@ export type WritingMenuSubscriptions = {
   subscribeToNewNote?: Subscribe<void>;
   subscribeToOpenFolder?: Subscribe<void>;
   subscribeToToggleRail?: Subscribe<void>;
+  subscribeToToggleReading?: Subscribe<void>;
   subscribeToClose?: Subscribe<void>;
   subscribeToGo?: Subscribe<GoCommand>;
   subscribeToEditorMenu?: Subscribe<EditorMenuAction>;
@@ -18,6 +19,7 @@ type WritingMenuActions = {
   openFolder(): void;
   newNote(): void;
   toggleRail(): void;
+  toggleReading(): void;
   close(): void;
   checkUpdate(): void;
   edit(action: EditorMenuAction): void;
@@ -38,6 +40,7 @@ export function subscribeToWritingMenu(
     menu.subscribeToOpenFolder?.(() => actions.openFolder()),
     menu.subscribeToNewNote?.(() => actions.newNote()),
     menu.subscribeToToggleRail?.(() => actions.toggleRail()),
+    menu.subscribeToToggleReading?.(() => actions.toggleReading()),
     menu.subscribeToClose?.(() => actions.close()),
     menu.subscribeToCheckUpdate?.(() => actions.checkUpdate()),
     menu.subscribeToEditorMenu?.((action) => actions.edit(action)),

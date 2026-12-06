@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Key } from "webdriverio";
-import { commandClick, launchFixture } from "./webdriver-fixture.mjs";
+import { commandClick, launchFixture, toggleReading } from "./webdriver-fixture.mjs";
 
 const gallery = "Rooms/The Relay Gallery.md";
 const booth = "Observation/Observation Booth.md";
@@ -185,12 +185,12 @@ export function registerRoomParentSuite() {
       await client.keys(Key.Escape);
       await expect(client.$(choose)).toBeFocused();
 
-      await client.$(active).$("button=Read").click();
+      await toggleReading(client);
       await expect(client.$(parentLink)).toHaveText("Outer Relay");
       await client.$(parentLink).click();
       await expect(client.$(row(relay))).toHaveAttribute("aria-current", "true");
       await client.$(row(gallery)).click();
-      await client.$(active).$("button=Read").click();
+      await toggleReading(client);
       await client.$('button[aria-label="Notes rail"]').click();
       await client.$(choose).click();
       await expect(client.$(".rail.overlay")).toBeDisplayed();
@@ -239,7 +239,7 @@ export function registerRoomParentSuite() {
       await expect(client.$(row(gallery))).toHaveAttribute("aria-current", "true");
 
       await client.$(row(session)).click();
-      await client.$(active).$("button=Read").click();
+      await toggleReading(client);
       await commandClick(client, `${active} .note-preview [data-note-path="${gallery}"]`);
       await expect(client.$(row(gallery))).toHaveAttribute("aria-current", "true");
 
@@ -260,7 +260,7 @@ export function registerRoomParentSuite() {
       const file = join(root, gallery);
       await client.$(row(gallery)).click();
       await client.$(choose).waitForDisplayed();
-      await client.$(active).$("button=Read").click();
+      await toggleReading(client);
       writeFileSync(file, gallerySource(annexParent));
       await client.$(choose).click();
       await client.$(row(relay)).click();

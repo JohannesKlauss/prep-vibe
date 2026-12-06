@@ -6,6 +6,7 @@ import {
   commandClick,
   editorScroller,
   primaryModifier,
+  readingShortcut,
   selectNodeText,
   setViewport,
 } from "../test/writing-screen";
@@ -76,7 +77,7 @@ export const BlockCatalog: Story = {
     selectNodeText(combat.firstChild, 0, 2);
     await userEvent.keyboard("50");
 
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     const readTitle = canvas.getByRole("heading", { name: "Gallery arrival ]" });
     await expect(readTitle.querySelector("strong")).toHaveTextContent("arrival");
@@ -108,7 +109,7 @@ export const ReadTasksAcrossTabs: Story = {
   beforeEach: () => setViewport(1080),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
-    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const check = () => canvas.getAllByRole("checkbox", { name: "Task completed" })[0];
     await userEvent.click(check());
     await expect(check()).toBeChecked();
@@ -116,9 +117,9 @@ export const ReadTasksAcrossTabs: Story = {
     await expect(
       await canvas.findByRole("tab", { name: "Station Command", selected: true }),
     ).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     await userEvent.click(canvas.getByRole("tab", { name: "Block catalog" }));
-    await expect(await canvas.findByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: "Block catalog" })).toBeVisible();
     await expect(check()).toBeChecked();
     const mod = primaryModifier();
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
@@ -158,7 +159,7 @@ export const CompactBlocksInDaylight: Story = {
       deckValue.getBoundingClientRect().left - deck.getBoundingClientRect().right,
     ).toBeLessThanOrEqual(10);
 
-    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
 
     const box = await canvas.findByRole("complementary", { name: /^Gallery access$/ });
 
@@ -175,7 +176,7 @@ export const CompactBlocksInDaylight: Story = {
 
     await userEvent.click(rail);
     await userEvent.click(canvas.getByRole("button", { name: "Block source fallbacks" }));
-    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     await expect(preview.querySelector(".note-rich-stat-sheet ul")).toHaveTextContent("Instinct:");
     await expect(preview).toHaveTextContent(":::ReadAloud[Unclosed passage]");
@@ -255,7 +256,7 @@ export const AddReferenceFields: Story = {
     await expect(getSelection()?.toString()).toBe("Field");
     await userEvent.keyboard("Level{Tab}Lower");
 
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     await expect(preview.querySelector(".note-rich-stat-sheet dl")).toHaveTextContent("Armor: 3");
     await expect(

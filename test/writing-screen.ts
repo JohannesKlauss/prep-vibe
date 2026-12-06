@@ -11,6 +11,12 @@ export function primaryModifier() {
   return navigator.platform.includes("Mac") ? "Meta" : "Control";
 }
 
+export function readingShortcut() {
+  const mod = primaryModifier();
+
+  return `{${mod}>}{Shift>}E{/Shift}{/${mod}}`;
+}
+
 export function selectNodeText(text: Node | null, anchor: number, focus: number) {
   if (!text) {
     throw new Error("Missing selectable text.");

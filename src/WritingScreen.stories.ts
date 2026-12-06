@@ -8,6 +8,7 @@ import {
   editorScroller,
   keyboardCommand,
   primaryModifier,
+  readingShortcut,
   selectNodeText,
   setViewport,
 } from "../test/writing-screen";
@@ -681,7 +682,7 @@ export const PfmScene: Story = {
     await expect(editor).toHaveTextContent("Relay hazard");
     await expect(editor).toHaveTextContent("::Unknown[_Keep delimiters_]");
 
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     await expect(preview.querySelector("strong")).toHaveTextContent("relay crew");
     await expect(preview.querySelector("em")).toHaveTextContent("unlit");
@@ -698,10 +699,10 @@ export const PfmScene: Story = {
     await expect(canvas.getByRole("heading", { name: "Relay hazard" })).toBeVisible();
     await expect(canvas.getByRole("heading", { name: "Shift change" })).toBeVisible();
 
-    await userEvent.click(canvas.getByRole("button", { name: "Edit" }));
+    await userEvent.keyboard(readingShortcut());
     await expect(editor).toHaveFocus();
     await userEvent.keyboard("X");
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     await expect(canvas.getByRole("heading", { name: "XSignal Under Glass" })).toBeVisible();
   },
 };

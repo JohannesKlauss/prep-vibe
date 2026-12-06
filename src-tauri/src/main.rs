@@ -20,6 +20,7 @@ type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
 const NEW_NOTE: &str = "new-note";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
+const TOGGLE_READING: &str = "toggle-reading";
 const CHECK_CLOSE: &str = "check-close";
 #[cfg(all(
     feature = "release-updater",
@@ -498,6 +499,16 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                     menu.insert(&format, index)?;
                     menu.insert(&go, index + 2)?;
                     submenu.prepend(&toggle)?;
+                    submenu.insert(
+                        &MenuItem::with_id(
+                            app,
+                            TOGGLE_READING,
+                            "Toggle Reading Mode",
+                            true,
+                            Some("CmdOrCtrl+Shift+E"),
+                        )?,
+                        1,
+                    )?;
                 }
                 #[cfg(target_os = "macos")]
                 "Edit" => submenu.append(&MenuItem::with_id(
@@ -517,7 +528,9 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
     match command {
-        OPEN_FOLDER | NEW_NOTE | TOGGLE_RAIL | CHECK_CLOSE => app.emit(command, ()),
+        OPEN_FOLDER | NEW_NOTE | TOGGLE_RAIL | TOGGLE_READING | CHECK_CLOSE => {
+            app.emit(command, ())
+        }
         #[cfg(all(
             feature = "release-updater",
             target_os = "macos",

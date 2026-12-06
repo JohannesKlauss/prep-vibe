@@ -3,6 +3,7 @@ use std::time::Duration;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State, async_runtime};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 use uuid::Uuid;
@@ -151,14 +152,29 @@ fn find_candidate(
 pub async fn download_update(
     session: State<'_, UpdateSession>,
     offer_id: Uuid,
+    progress: Channel<u8>,
 ) -> Result<(), UpdateError> {
     let mut state = session.0.try_lock().map_err(|_| UpdateError::Busy)?;
     let candidate = find_candidate(&mut state, offer_id)?;
     if candidate.bytes.is_none() {
+        let mut received = 0u128;
+        let mut last_percent = None;
         candidate.bytes = Some(
             candidate
                 .update
-                .download(|_, _| {}, || {})
+                .download(
+                    |chunk, total| {
+                        received += chunk as u128;
+                        if let Some(total) = total.filter(|total| *total > 0) {
+                            let percent = (received * 100 / u128::from(total)).min(100) as u8;
+                            if last_percent != Some(percent) {
+                                last_percent = Some(percent);
+                                let _ = progress.send(percent);
+                            }
+                        }
+                    },
+                    || {},
+                )
                 .await
                 .map_err(download_error)?,
         );
