@@ -703,7 +703,11 @@ export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
     next = boundaries.find(([from, to]) => from === target && to !== target)?.[1];
   }
 
-  if (target !== head) view.dispatch({ selection: { anchor: target } });
+  if (target !== head) {
+    view.dispatch({ selection: { anchor: target } });
+
+    return deleteEscapedLinkCharacter(view, forward);
+  }
 
   return false;
 }

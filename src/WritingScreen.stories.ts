@@ -1052,8 +1052,9 @@ export const NavigateAndBreakLink: Story = {
               "See [**Bold**](<../Factions/Roter%20Weg.md>) next.\n\n" +
               "[one](a)[two](b)\n\n" +
               "[a **bc** d](a)\n\n" +
-              "[a \\] b](a)",
-            lineEndings: ["lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf"],
+              "[a \\] b](a)\n\n" +
+              "[a **\\]b**](a)",
+            lineEndings: ["lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf"],
           },
         });
       },
@@ -1109,6 +1110,10 @@ export const NavigateAndBreakLink: Story = {
     view.dispatch({ selection: { anchor: view.state.sliceDoc().indexOf("a \\]") + 2 } });
     await userEvent.keyboard("{Delete}");
     await expect(view.state.sliceDoc()).toContain("[a  b](a)");
+
+    view.dispatch({ selection: { anchor: view.state.sliceDoc().indexOf("a **\\]b") + 2 } });
+    await userEvent.keyboard("{Delete}");
+    await expect(view.state.sliceDoc()).toContain("[a **b**](a)");
   },
 };
 
