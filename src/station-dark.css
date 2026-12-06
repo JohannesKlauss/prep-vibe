@@ -18,6 +18,7 @@
   --footer-inset: 20px;
   --editor-top: 40px;
   --editor-gutter: 48px;
+  --note-text-width: 620px;
   --rail-width: 224px;
   --title-size: 36px;
   --title-family: "Avenir Next", Avenir, sans-serif;
@@ -65,8 +66,8 @@ body {
   --note-margin-extra: max(0px, calc(62px - var(--editor-gutter)));
 }
 
-.note-body[data-note-type] :is(.cm-editor .cm-content, .note-reader:not(.embedded)) {
-  max-width: calc(620px + 2 * var(--editor-gutter) + var(--note-margin-extra));
+.note-body[data-note-type] .note-reader:not(.embedded) {
+  max-width: calc(var(--note-text-width) + 2 * var(--editor-gutter) + var(--note-margin-extra));
   padding-inline-start: calc(var(--editor-gutter) + var(--note-margin-extra));
 }
 
