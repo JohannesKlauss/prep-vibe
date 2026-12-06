@@ -2,7 +2,7 @@ import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { collectBlockTargets } from "./pfm-blocks";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
-import { readEmbedPreview } from "./pfm-embed-preview";
+import { blockPreview } from "./pfm-embed-preview";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
 import { protectPfm } from "./pfm-protection";
 import { prepareReading } from "./pfm-reading";
@@ -117,6 +117,7 @@ type CollectedProjection = {
   directives: PfmProjection["directives"][number][];
   blockPreviews: PfmProjection["blockPreviews"][number][];
   literal: SourceRange[];
+  definitions: SourceRange[];
   verbatim: SourceRange[];
   escapes: SourceRange[];
 };
@@ -128,6 +129,7 @@ function emptyProjection(): CollectedProjection {
     directives: [],
     blockPreviews: [],
     literal: [],
+    definitions: [],
     verbatim: [],
     escapes: [],
   };
@@ -140,15 +142,10 @@ function visitDirective(
   context: NoteContext,
 ) {
   const directive = readDirectiveSpan(cursor, kind, context);
-  const embed = readEmbedPreview(cursor, kind, context);
-  const preview = embed ? { ...embed, literal: !directive } : directive;
-
-  if (preview) {
-    projection.blockPreviews.push(preview);
-  }
 
   if (directive) {
     projection.directives.push(directive);
+    projection.blockPreviews.push(blockPreview(directive, context));
 
     return;
   }
@@ -206,6 +203,10 @@ function visitBlock(
 function collectUnstyledRange(projection: CollectedProjection, cursor: Cursor, kind: string) {
   if (kind === "text" && escapedTextStart(cursor)) {
     projection.escapes.push(range(cursor.start - 1, cursor.start));
+  }
+
+  if (kind === "definition") {
+    projection.definitions.push(nodeRange(cursor));
   }
 
   if (verbatimKinds.has(kind)) {
@@ -306,7 +307,11 @@ function leadingHeading(source: string, projection: PfmProjection) {
 
   const start = heading.range.fromUtf16;
 
-  const visibleStart = projection.protected.reduce(
+  const hidden = [...projection.protected, ...projection.definitions].sort(
+    (a, b) => a.fromUtf16 - b.fromUtf16,
+  );
+
+  const visibleStart = hidden.reduce(
     (offset, { fromUtf16, toUtf16 }) =>
       fromUtf16 < start && !source.slice(offset, fromUtf16).trim() ? toUtf16 : offset,
     0,

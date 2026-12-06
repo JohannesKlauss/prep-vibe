@@ -4,6 +4,7 @@ import { kind_to_string } from "@mdsvex/parse/utils";
 import type { Option } from "byenull";
 import type { BlockIndex } from "./pfm-blocks";
 import type { Campaign, NotePath } from "./campaign-workspace";
+import type { EmbedReference } from "./embed-reference";
 
 export type SourceRange = { readonly fromUtf16: number; readonly toUtf16: number };
 
@@ -62,6 +63,7 @@ export type AuthoredDirective =
 
 export type Directive =
   | AuthoredDirective
+  | { kind: "note-embed"; label: string; embed: EmbedReference }
   | { kind: "npc-stat-block"; label: string; note: NoteLink }
   | { kind: "callout"; label: string; tone: "info" | "warning" }
   | { kind: "timeline"; label: string };
@@ -77,7 +79,7 @@ export type DirectiveSpan = {
 
 export type BlockPreview =
   | Pick<DirectiveSpan, "range" | "title">
-  | { range: SourceRange; label: string; literal: boolean };
+  | { range: SourceRange; label: string };
 
 export type PfmProjection = Readonly<{
   passages: BlockIndex;
@@ -87,6 +89,7 @@ export type PfmProjection = Readonly<{
   blockPreviews: readonly BlockPreview[];
   protected: readonly SourceRange[];
   literal: readonly SourceRange[];
+  definitions: readonly SourceRange[];
   verbatim: readonly SourceRange[];
   escapes: readonly SourceRange[];
   failed: boolean;

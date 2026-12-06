@@ -212,6 +212,9 @@ export const LinkedNoteTitles: Story = {
       "Lore",
       "Write the story behind this. The Relay Gallery Relay Custodian Ask what the crew checks. Station Command Continue.",
     )(context);
+    const reader = within(await context.canvas.findByRole("article", { name: "Note preview" }));
+
+    await expect(await reader.findByRole("heading", { name: "The Relay Gallery" })).toBeVisible();
     await expect(await context.canvas.findByRole("tooltip")).toHaveTextContent("Check H2O.");
   },
 };

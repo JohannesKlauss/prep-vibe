@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type { Option } from "byenull";
 import * as v from "valibot";
-import type { NoteProperties } from "./note-properties";
+import type { NoteProperties, NoteType } from "./note-properties";
 
 export const notePath = v.pipe(
   v.string(),
@@ -26,8 +26,19 @@ export const campaignKey = v.pipe(sha256, v.brand("CampaignKey"));
 export const revision = v.pipe(sha256, v.brand("Revision"));
 export const conflictId = v.pipe(v.string(), v.uuid());
 export const conflictChoice = v.picklist(["external", "prep-vibe"]);
-export const generalNotesDirectory = v.pipe(v.string(), v.regex(/^notes$/i));
 export const operationId = v.pipe(v.string(), v.uuid());
+
+export type CreateDirectories = Readonly<Record<NoteType, string>>;
+
+export const defaultCreateDirectories = {
+  general: "Notes",
+  session: "Sessions",
+  npc: "NPCs",
+  room: "Rooms",
+  location: "Locations",
+  item: "Items",
+  faction: "Factions",
+} as const satisfies CreateDirectories;
 
 export const noteTitle = v.pipe(
   v.string(),
@@ -43,7 +54,7 @@ export const noteTitle = v.pipe(
 
 export const markdownDestination = v.pipe(
   v.string(),
-  v.regex(/^(?:\.\.\/)*(?:[\w.~/-]|%[\dA-F]{2})+\.md$/),
+  v.regex(/^(?!\/)(?!.*\/\/)(?:\.\.\/)*(?:[\w.~/-]|%[\da-fA-F]{2})+\.[mM][dD]$/),
   v.brand("MarkdownDestination"),
 );
 
@@ -79,7 +90,7 @@ export type Campaign = {
   workspace: WorkspaceHandle;
   key?: CampaignKey;
   notes: readonly TypedNoteEntry[];
-  generalNotesDirectory?: string;
+  createDirectories: CreateDirectories;
 };
 
 export type Snapshot = {
@@ -121,7 +132,13 @@ export type CreatePlan = GeneralNotePlan & {
   linkEdit: RangeEdit;
 };
 
-export type CreateRequest = { operationId: string; draft: DraftChanges; plan: CreatePlan };
+export type TypedCreatePlan = CreatePlan & { noteType: NoteType; initialMarkdownLf: string };
+
+export type TypedCreateRequest = {
+  operationId: string;
+  draft: DraftChanges;
+  plan: TypedCreatePlan;
+};
 
 export type NewNoteRequest = GeneralNotePlan & { workspace: WorkspaceHandle; operationId: string };
 
@@ -155,7 +172,7 @@ export interface CampaignWorkspace {
   chooseAndOpen(): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
   createNote(input: NewNoteRequest): Result.ResultAsync<Snapshot, WorkspaceError>;
-  createAndLink(input: CreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
+  createAndLink(input: TypedCreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
   recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
   applyConflictChoice(
     workspace: WorkspaceHandle,

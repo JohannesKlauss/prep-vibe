@@ -126,8 +126,7 @@ pub struct Campaign {
     workspace: WorkspaceHandle,
     key: String,
     notes: Vec<NoteEntry>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    general_notes_directory: Option<String>,
+    create_directories: create::CreateDirectories,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -216,7 +215,7 @@ struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
     recovery_key: String,
-    general_notes_directory: String,
+    create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     conflicts: HashMap<NotePath, PendingConflict>,
     last_resolution: Option<(ConflictId, ConflictResolution)>,
@@ -322,9 +321,9 @@ fn load_campaign(
     let root = Dir::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|_| WorkspaceError::folder_unavailable())?;
     let handle = WorkspaceHandle::new();
-    let active = ActiveWorkspace {
+    let mut active = ActiveWorkspace {
         handle: handle.clone(),
-        general_notes_directory: create::general_notes_directory(&root),
+        create_directories: create::create_directories(&root),
         root,
         recovery_key,
         sources: HashMap::new(),
@@ -332,6 +331,7 @@ fn load_campaign(
         last_resolution: None,
     };
     create::resume_on_open(store, &active)?;
+    active.create_directories = create::create_directories(&active.root);
 
     let mut notes = Vec::new();
     scan_notes(&active.root, Path::new("."), &mut notes)
@@ -343,8 +343,7 @@ fn load_campaign(
         workspace: handle.clone(),
         key: active.recovery_key.clone(),
         notes,
-        general_notes_directory: (active.general_notes_directory != "Notes")
-            .then(|| active.general_notes_directory.clone()),
+        create_directories: active.create_directories.clone(),
     };
 
     Ok((active, campaign))

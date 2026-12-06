@@ -3,7 +3,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
-import type { CreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
+import type { TypedCreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
 import { editorLineEndings } from "./editor-line-endings";
 import { firstVisiblePosition, formattedNote } from "./editor-projection";
 import { noteContext, readPfmDocument, readPfmProjection } from "./editor-pfm-state";
@@ -14,11 +14,20 @@ import {
   type ClipboardInput,
   type FormattingAction,
 } from "./editor-commands";
-import { blockAnchor } from "./pfm";
+import { blockAnchor, type BlockTarget } from "./pfm";
+import { type EmbedSource } from "./embed-content";
+import { type EmbedWorkspace } from "./embed-workspace";
+import { editorNoteEmbeds } from "./editor-note-embeds";
+import { slashPicker } from "./slash-picker.svelte";
 import { fieldPointerSelection } from "./editor-field-pointer";
-import { selectedFieldValue } from "./editor-field-navigation";
+import { fieldTabTarget } from "./editor-field-navigation";
 import { planAddField } from "./editor-fields";
-import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
+import {
+  passageAtSelection,
+  planBlockAnchor,
+  planSourceAnchor,
+  planTaskToggle,
+} from "./editor-blocks";
 import * as v from "valibot";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
 import {
@@ -27,7 +36,7 @@ import {
   restoreSelectionAndViewport,
   type ReturnPoint,
 } from "./go-command";
-import { generalNotePicker } from "./general-note-picker.svelte";
+import { noteTypePicker } from "./note-type-picker.svelte";
 import { editorTransactions, type CreatedLink } from "./editor-transactions";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
@@ -39,11 +48,13 @@ export type EditorGoState = { available: boolean; target?: NotePath };
 
 type EditorCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
-  onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
+  onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onAnchorMessage: (message: string) => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
+  canAnchor: () => boolean;
+  embeds: EmbedWorkspace;
   onGoState: (state: EditorGoState | undefined) => void;
 };
 
@@ -203,19 +214,23 @@ export function mountNoteEditor(
     return true;
   }
 
-  function selectFieldValue(target: EditorView) {
+  function tabFieldOrIndent(target: EditorView, forward: boolean) {
     if (!transactions.canFormat(target)) {
       return false;
     }
 
-    const value = selectedFieldValue(target.state);
+    const destination = fieldTabTarget(target.state, forward);
 
-    if (!value) {
+    if (destination === "leave-editor") {
       return false;
     }
 
+    if (!destination) {
+      return runFormatting(forward ? "indent-list" : "outdent-list", target);
+    }
+
     target.dispatch({
-      selection: { anchor: value.fromUtf16, head: value.toUtf16 },
+      selection: { anchor: destination.fromUtf16, head: destination.toUtf16 },
       scrollIntoView: true,
     });
 
@@ -269,14 +284,22 @@ export function mountNoteEditor(
     return true;
   }
 
-  const picker = generalNotePicker(id, (query) => transactions.startCreation(view, query));
+  const slash = slashPicker(
+    id,
+    callbacks.embeds,
+    (target) => transactions.canFormat(target) && !transactions.isCreating(),
+  );
+
+  const picker = noteTypePicker(id, (query, type) => transactions.startCreation(view, query, type));
 
   function goState(target: EditorView): EditorGoState | undefined {
     if (target.root.activeElement !== target.contentDOM) {
       return undefined;
     }
 
-    if (!transactions.acceptsNavigation(target) || picker.isActive(target.state)) {
+    const pickerOpen = picker.isActive(target.state) || slash.active(target.state);
+
+    if (pickerOpen || !transactions.acceptsNavigation(target)) {
       return { available: false };
     }
 
@@ -288,12 +311,6 @@ export function mountNoteEditor(
     };
   }
 
-  const listShortcuts = [
-    { shortcut: "Enter", action: "continue-list" },
-    { shortcut: "Tab", action: "indent-list" },
-    { shortcut: "Shift-Tab", action: "outdent-list" },
-  ] as const;
-
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
@@ -301,8 +318,13 @@ export function mountNoteEditor(
       history(),
       keymap.of([
         { key: "Enter", run: addField },
-        { key: "Tab", run: selectFieldValue },
-        ...[...formatShortcuts, ...listShortcuts].map(({ shortcut, action }) => ({
+        { key: "Enter", run: (view) => runFormatting("continue-list", view) },
+        {
+          key: "Tab",
+          run: (view) => tabFieldOrIndent(view, true),
+          shift: (view) => tabFieldOrIndent(view, false),
+        },
+        ...formatShortcuts.map(({ shortcut, action }) => ({
           key: shortcut,
           run: (view: EditorView) => runFormatting(action, view),
           preventDefault: shortcut.startsWith("Mod-"),
@@ -315,6 +337,8 @@ export function mountNoteEditor(
       formattedNote(title, { toggleTask, addField }),
       fieldPointerSelection,
       picker.extensions,
+      slash.extensions,
+      editorNoteEmbeds(callbacks.embeds),
       EditorView.updateListener.of((update) => {
         if (update.transactions.length || update.focusChanged) {
           callbacks.onGoState(goState(update.view));
@@ -339,7 +363,36 @@ export function mountNoteEditor(
 
   const watchHeadlines: WatchHeadlines = (publish) => observeHeadlines({ editor: view }, publish);
 
+  function anchorEmbedTarget(source: EmbedSource, target: BlockTarget) {
+    if (!callbacks.canAnchor()) {
+      return Result.fail("stale-source" as const);
+    }
+
+    const plan = planSourceAnchor(view.state, source, target);
+
+    if (Result.isFailure(plan)) {
+      return plan;
+    }
+
+    const { anchor, change } = plan.value;
+
+    if (Option.isSome(change)) {
+      const expected = change.value.changes.apply(view.state.doc);
+      dispatchEditorChange(view, change.value, "input.embed-anchor");
+
+      if (!view.state.doc.eq(expected)) {
+        return Result.fail("stale-source" as const);
+      }
+    }
+
+    return Result.succeed(anchor);
+  }
+
   return {
+    readEmbedSource(context: NoteContext): EmbedSource {
+      return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };
+    },
+    anchorEmbedTarget,
     watchHeadlines,
     goState: () => goState(view),
     updateContext(context: NoteContext) {

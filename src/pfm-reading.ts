@@ -3,7 +3,6 @@ import { Cursor } from "@mdsvex/parse/cursor";
 import type { ParsePlugin } from "@mdsvex/parse";
 import { readingPlugin, type ReadingDecoration } from "./pfm-reading-plugin";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
-import { readEmbedPreview } from "./pfm-embed-preview";
 import { suppressStatTitle } from "./pfm-block-catalog";
 import { escapeMarkdownPunctuation } from "./note-document";
 import {
@@ -30,7 +29,7 @@ function embedDecorations(previews: PfmProjection["blockPreviews"]) {
     if ("label" in preview) {
       decorations.push({
         start: preview.range.fromUtf16,
-        decoration: { kind: "embed-preview", label: preview.label, literal: preview.literal },
+        decoration: { kind: "embed-preview", label: preview.label },
       });
     }
   }
@@ -92,7 +91,6 @@ function fieldListDecoration(value: AuthoredDirective): PositionedDecoration | u
 
 function readingPlugins(
   source: string,
-  safeSource: string,
   edits: readonly ReadingEdit[],
   positions: readonly PositionedDecoration[],
 ) {
@@ -115,7 +113,7 @@ function readingPlugins(
     }
   }
 
-  return mapped.size ? [readingPlugin(mapped, safeSource)] : undefined;
+  return mapped.size ? [readingPlugin(mapped)] : undefined;
 }
 
 const safeKinds = new Set([
@@ -153,23 +151,7 @@ function isSafeNode(kind: string, cursor: Cursor, context: NoteContext) {
     return false;
   }
 
-  return (
-    !directiveKinds.has(kind) ||
-    !!readDirectiveSpan(cursor, kind, context) ||
-    !!readEmbedPreview(cursor, kind, context)
-  );
-}
-
-function literalEdits(projection: PfmProjection) {
-  const embeds = new Set<number>();
-
-  for (const preview of projection.blockPreviews) {
-    if ("label" in preview) embeds.add(preview.range.fromUtf16);
-  }
-
-  return projection.literal.flatMap((span) =>
-    embeds.has(span.fromUtf16) ? [] : [{ span, replace: escapeMarkdownPunctuation }],
-  );
+  return !directiveKinds.has(kind) || !!readDirectiveSpan(cursor, kind, context);
 }
 
 export function prepareReading(
@@ -194,9 +176,10 @@ export function prepareReading(
     return fallback;
   }
 
-  const edits = [...literalEdits(projection), ...conceal].sort(
-    (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
-  );
+  const edits = [
+    ...projection.literal.map((span) => ({ span, replace: escapeMarkdownPunctuation })),
+    ...conceal,
+  ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 
   const safeSource = replaceRanges(markdownLf, edits);
 
@@ -218,12 +201,7 @@ export function prepareReading(
       return fallback;
     }
 
-    const plugins = readingPlugins(
-      markdownLf,
-      safeSource,
-      edits,
-      readingDecorations(projection, context),
-    );
+    const plugins = readingPlugins(markdownLf, edits, readingDecorations(projection, context));
 
     return plugins ? { kind: "pfm", safeSource, plugins } : { kind: "pfm", safeSource };
   } catch {

@@ -32,9 +32,11 @@
     session,
     editors,
     appendEdit,
-    onCreateGeneralNote,
+    onCreateLinkedNote,
     showDeferredConflict,
     canEditNote,
+    canAnchorNote,
+    embeds,
     updateReadingTask,
     emptyCampaign,
     commandModifier,
@@ -175,7 +177,7 @@
               {context}
               {title}
               onEdit={(step, status) => appendEdit(opened, step, status)}
-              onCreate={onCreateGeneralNote}
+              onCreate={onCreateLinkedNote}
               onBlockedEdit={() => {
                 screen.blockedMessage =
                   "This edit would change hidden metadata. Edit that text in the Markdown file.";
@@ -190,6 +192,8 @@
                 }
               }}
               canEdit={() => canEditNote(opened)}
+              canAnchor={() => canAnchorNote(opened)}
+              {embeds}
             />
           </div>
           {#if reading}
@@ -206,6 +210,7 @@
             >
               <NoteReader
                 workspace={screen.workspace()}
+                {embeds}
                 {context}
                 document={reading}
                 typed={typeLabel !== undefined}

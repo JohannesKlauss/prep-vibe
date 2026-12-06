@@ -15,9 +15,11 @@ use super::{
     recovery,
 };
 
+mod directories;
 mod journal;
 mod plan;
 
+pub(super) use directories::{CreateDirectories, NoteType, create_directories};
 use journal::Journal;
 use plan::{CreatePlan, NoteTitle};
 
@@ -72,6 +74,8 @@ struct CreateIntent {
     linked: Source,
     target: NotePath,
     target_markdown: String,
+    #[serde(default)]
+    note_type: Option<NoteType>,
 }
 
 pub fn create_note(
@@ -98,12 +102,13 @@ pub(super) fn create_note_with_sync(
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
     if operation_id.0.get_version() != Some(Version::Random)
-        || !title.matches_target(&target, &active.general_notes_directory)
+        || !title.matches_target(&target, &active.create_directories[&NoteType::General])
     {
         return Err(WorkspaceError::invalid_request());
     }
 
-    let directory = notes_directory(active, &target, true).map_err(|_| new_note_write_failed())?;
+    let directory = notes_directory(active, &target, Some(NoteType::General), true)
+        .map_err(|_| new_note_write_failed())?;
     let name = target_name(&target)?;
     if metadata(&directory, name)?.is_none()
         && recovery::review_recovery(store, active, &target, None)?.is_some()
@@ -209,7 +214,11 @@ fn record_intent(
     let (directory, name) = draft::note_directory(&active.root, &draft.path)?;
     let (_, disk) = draft::current_note(&directory, &name)?;
     let pending = draft.materialize_for_create(active, Some(&disk))?;
-    plan.validate(&draft.path, &pending, &active.general_notes_directory)?;
+    plan.validate(
+        &draft.path,
+        &pending,
+        &active.create_directories[&plan.note_type],
+    )?;
     if Revision::of(&disk) != draft.base || active.conflicts.contains_key(&draft.path) {
         recovery::retain_interrupted_create(store, active, &draft.path, &pending)?;
         return Err(WorkspaceError::conflict(
@@ -217,7 +226,6 @@ fn record_intent(
         ));
     }
 
-    let target_markdown = plan.markdown();
     let linked = draft::materialize_draft(
         pending.clone(),
         &[EditStep {
@@ -232,7 +240,8 @@ fn record_intent(
         pending,
         linked,
         target: plan.target,
-        target_markdown,
+        target_markdown: plan.initial_markdown_lf,
+        note_type: Some(plan.note_type),
     };
     let journal = Journal::new(store, active, &intent.id)?;
     journal.persist(&intent, false)?;
@@ -253,7 +262,12 @@ fn resume_intent(
         return Err(interrupted());
     }
 
-    let target_dir = notes_directory(active, &intent.target, intent.phase == Phase::Prepared)?;
+    let target_dir = notes_directory(
+        active,
+        &intent.target,
+        intent.note_type,
+        intent.phase == Phase::Prepared,
+    )?;
     let target = target_name(&intent.target)?;
     let stage = intent.stage_name();
     let bytes = intent.target_markdown.as_bytes();
@@ -306,15 +320,18 @@ fn interrupted() -> WorkspaceError {
 fn notes_directory(
     active: &ActiveWorkspace,
     target: &NotePath,
+    note_type: Option<NoteType>,
     create: bool,
 ) -> Result<Dir, WorkspaceError> {
+    let kind = note_type.unwrap_or(NoteType::General);
     let name = Path::new(&target.0)
         .parent()
         .and_then(Path::to_str)
-        .filter(|name| name.eq_ignore_ascii_case("Notes"))
+        .filter(|name| name.eq_ignore_ascii_case(kind.default_directory()))
         .ok_or_else(WorkspaceError::invalid_request)?;
     let root = &active.root;
-    let may_create = create && name == active.general_notes_directory;
+    // Older intents can create only in the currently selected General directory.
+    let may_create = create && (note_type.is_some() || name == active.create_directories[&kind]);
     if may_create && make_notes_directory(root, name)? {
         sync_directory(root)?;
     }
@@ -325,22 +342,6 @@ fn notes_directory(
         return Err(interrupted());
     }
     root.open_dir(name).map_err(|_| interrupted())
-}
-
-pub(super) fn general_notes_directory(root: &Dir) -> String {
-    root.entries()
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            (name.eq_ignore_ascii_case("Notes")
-                && entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .then_some(name)
-        })
-        .min_by(|left, right| (left != "Notes", left).cmp(&(right != "Notes", right)))
-        .unwrap_or_else(|| "Notes".to_owned())
 }
 
 fn make_notes_directory(root: &Dir, name: &str) -> Result<bool, WorkspaceError> {

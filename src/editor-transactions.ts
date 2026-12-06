@@ -1,6 +1,7 @@
 import { isolateHistory } from "@codemirror/commands";
 import {
   ChangeSet,
+  EditorSelection,
   Transaction,
   type ChangeSpec,
   type Compartment,
@@ -8,12 +9,15 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
-import type { CreatePlan, EditStep, RangeEdit } from "./campaign-workspace";
+import type { TypedCreatePlan, EditStep, RangeEdit } from "./campaign-workspace";
+import { isHistoryTransaction } from "./editor-commands";
 import { endingState, suppliedEndings } from "./editor-line-endings";
 import { blockedEdit } from "./editor-projection";
 import { noteContext, projectEditorChanges, touchesHiddenText } from "./editor-pfm-state";
-import { planGeneralNote, type ActiveQuery } from "./general-note";
-import { clearPicker, pickerMessage, suspendPicker } from "./general-note-picker.svelte";
+import type { ActiveQuery } from "./general-note";
+import type { NoteType } from "./note-properties";
+import { planTypedNote } from "./typed-note";
+import { clearPicker, pickerMessage, suspendPicker } from "./note-type-picker.svelte";
 import type { NoteContext } from "./pfm";
 
 type Composition = {
@@ -22,7 +26,7 @@ type Composition = {
   committed: boolean;
 };
 
-export type CreatedLink = { plan: CreatePlan; context: NoteContext };
+export type CreatedLink = { plan: TypedCreatePlan; context: NoteContext };
 
 type Creation = {
   start: EditorState;
@@ -32,10 +36,11 @@ type Creation = {
 
 type TransactionCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
-  onCreate: (plan: CreatePlan) => Promise<CreatedLink | undefined>;
+  onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
+  canAnchor: () => boolean;
   onInputStateChange: (view: EditorView) => void;
 };
 
@@ -114,10 +119,6 @@ function rebaseAfterLink(link: Transaction, later: readonly Transaction[]) {
   });
 
   return { next, rebased };
-}
-
-function isHistoryTransaction(tr: Transaction) {
-  return tr.isUserEvent("undo") || tr.isUserEvent("redo");
 }
 
 function updateTransactions(target: EditorView, transactions: readonly Transaction[]) {
@@ -239,27 +240,26 @@ export function editorTransactions(
     return !composition && !target.composing && callbacks.canEdit();
   }
 
-  function startCreation(view: EditorView, query: ActiveQuery) {
+  function startCreation(view: EditorView, query: ActiveQuery, type: NoteType) {
     if (creation || composition) {
-      return false;
+      return;
     }
 
     if (!callbacks.canEdit()) {
-      return false;
+      return;
     }
 
     const start = view.state;
     const { campaign, path } = start.facet(noteContext) ?? initialContext;
 
-    const plan = planGeneralNote(
-      { path, markdownLf: start.sliceDoc() },
-      query,
-      campaign.notes,
-      campaign.generalNotesDirectory,
-    );
+    if (!start.selection.main.eq(EditorSelection.cursor(query.toUtf16))) {
+      return;
+    }
+
+    const plan = planTypedNote({ path, markdownLf: start.sliceDoc() }, query, type, campaign);
 
     if (Result.isFailure(plan)) {
-      return false;
+      return;
     }
 
     if (!rendersCreatedLink(start, plan.value.linkEdit)) {
@@ -267,7 +267,7 @@ export function editorTransactions(
         effects: pickerMessage.of("Choose a place in the note’s prose for this link."),
       });
 
-      return true;
+      return;
     }
 
     const pending: Creation = { start, later: [] };
@@ -279,8 +279,6 @@ export function editorTransactions(
         finishCreation(view);
       }
     });
-
-    return true;
   }
 
   function trackTransaction(tr: Transaction) {
@@ -297,6 +295,14 @@ export function editorTransactions(
     }
   }
 
+  function canApplyTransaction(tr: Transaction) {
+    if (!tr.docChanged) {
+      return true;
+    }
+
+    return tr.isUserEvent("input.embed-anchor") ? callbacks.canAnchor() : callbacks.canEdit();
+  }
+
   function dispatch(transactions: readonly Transaction[], target: EditorView) {
     // The pending request owns the next history entry. Undo and Redo resume
     // when the link or retained query is back in the live history.
@@ -304,7 +310,7 @@ export function editorTransactions(
       return;
     }
 
-    if (!callbacks.canEdit() && transactions.some((tr) => tr.docChanged)) {
+    if (!transactions.every(canApplyTransaction)) {
       return;
     }
 
