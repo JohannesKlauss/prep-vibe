@@ -4,23 +4,20 @@ import { readPfmProjection } from "./editor-pfm-state";
 import { fieldPartAt } from "./pfm-field-positions";
 
 const fieldTextSelector = ".note-field-label, .note-field-value";
-const headingSelector = ".cm-line.note-heading";
 
 type PointerPosition = { pos: number; assoc: -1 | 1 };
 
-function pointerTextTarget(event: MouseEvent) {
-  return event.target instanceof Element
-    ? event.target.closest(`${fieldTextSelector}, ${headingSelector}`)
-    : null;
+function fieldTextTarget(event: MouseEvent) {
+  return event.target instanceof Element ? event.target.closest(fieldTextSelector) : null;
 }
 
-function pointerPosition(view: EditorView, event: MouseEvent): PointerPosition {
-  const target = pointerTextTarget(event);
+function fieldPointerPosition(view: EditorView, event: MouseEvent): PointerPosition {
+  const field = fieldTextTarget(event);
   const { clientX: x, clientY: y } = event;
-  // Use the native glyph position inside the target's layout box.
-  const hit = target && target.ownerDocument.caretRangeFromPoint?.(x, y);
+  // Use the glyph position inside the field's layout box.
+  const hit = field && field.ownerDocument.caretRangeFromPoint?.(x, y);
 
-  if (hit && target.contains(hit.startContainer)) {
+  if (hit && field.contains(hit.startContainer)) {
     const { startContainer: node, startOffset: offset } = hit;
     const atEnd = node instanceof Text && offset === node.length;
 
@@ -52,18 +49,12 @@ function fieldRangeAt(state: EditorState, { pos, assoc }: PointerPosition, click
   return clicks === 2 ? (state.wordAt(pos) ?? cursor) : cursor;
 }
 
-function pointerSelectionStyle(view: EditorView, event: MouseEvent): MouseSelectionStyle | null {
-  const target = pointerTextTarget(event);
-
-  if (event.button !== 0 || !target) {
+function fieldClickRange(view: EditorView, event: MouseEvent): MouseSelectionStyle | null {
+  if (event.button !== 0 || !fieldTextTarget(event)) {
     return null;
   }
 
-  if (target.matches(headingSelector) && event.detail !== 1) {
-    return null;
-  }
-
-  let start = pointerPosition(view, event);
+  let start = fieldPointerPosition(view, event);
   let selection = view.state.selection;
 
   const rangeAt = (point: PointerPosition) => fieldRangeAt(view.state, point, event.detail);
@@ -71,7 +62,7 @@ function pointerSelectionStyle(view: EditorView, event: MouseEvent): MouseSelect
   return {
     get(current, extend, multiple) {
       const from = rangeAt(start);
-      const to = rangeAt(pointerPosition(view, current));
+      const to = rangeAt(fieldPointerPosition(view, current));
 
       if (extend) {
         return selection.replaceRange(selection.main.extend(to.from, to.to, to.assoc));
@@ -90,4 +81,4 @@ function pointerSelectionStyle(view: EditorView, event: MouseEvent): MouseSelect
   };
 }
 
-export const pointerSelection = EditorView.mouseSelectionStyle.of(pointerSelectionStyle);
+export const pointerSelection = EditorView.mouseSelectionStyle.of(fieldClickRange);

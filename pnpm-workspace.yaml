@@ -16,3 +16,5 @@ allowBuilds:
   esbuild: true
   edgedriver: false
   geckodriver: false
+patchedDependencies:
+  "@codemirror/view@6.44.1": patches/@codemirror__view@6.44.1.patch
