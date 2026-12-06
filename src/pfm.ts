@@ -115,12 +115,21 @@ type CollectedProjection = {
   blocks: PfmProjection["blocks"][number][];
   directives: PfmProjection["directives"][number][];
   literal: SourceRange[];
+  definitions: SourceRange[];
   verbatim: SourceRange[];
   escapes: SourceRange[];
 };
 
 function emptyProjection(): CollectedProjection {
-  return { inline: [], blocks: [], directives: [], literal: [], verbatim: [], escapes: [] };
+  return {
+    inline: [],
+    blocks: [],
+    directives: [],
+    literal: [],
+    definitions: [],
+    verbatim: [],
+    escapes: [],
+  };
 }
 
 function visitDirective(
@@ -190,6 +199,10 @@ function visitBlock(
 function collectUnstyledRange(projection: CollectedProjection, cursor: Cursor, kind: string) {
   if (kind === "text" && escapedTextStart(cursor)) {
     projection.escapes.push(range(cursor.start - 1, cursor.start));
+  }
+
+  if (kind === "definition") {
+    projection.definitions.push(nodeRange(cursor));
   }
 
   if (verbatimKinds.has(kind)) {
@@ -290,7 +303,11 @@ function leadingHeading(source: string, projection: PfmProjection) {
 
   const start = heading.range.fromUtf16;
 
-  const visibleStart = projection.protected.reduce(
+  const hidden = [...projection.protected, ...projection.definitions].sort(
+    (a, b) => a.fromUtf16 - b.fromUtf16,
+  );
+
+  const visibleStart = hidden.reduce(
     (offset, { fromUtf16, toUtf16 }) =>
       fromUtf16 < start && !source.slice(offset, fromUtf16).trim() ? toUtf16 : offset,
     0,

@@ -10,6 +10,7 @@ import {
 import { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
 import type { TypedCreatePlan, EditStep, RangeEdit } from "./campaign-workspace";
+import { isHistoryTransaction } from "./editor-commands";
 import { endingState, suppliedEndings } from "./editor-line-endings";
 import { blockedEdit } from "./editor-projection";
 import { noteContext, projectEditorChanges, touchesHiddenText } from "./editor-pfm-state";
@@ -39,6 +40,7 @@ type TransactionCallbacks = {
   onBlockedEdit: () => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
+  canAnchor: () => boolean;
   onInputStateChange: (view: EditorView) => void;
 };
 
@@ -117,10 +119,6 @@ function rebaseAfterLink(link: Transaction, later: readonly Transaction[]) {
   });
 
   return { next, rebased };
-}
-
-function isHistoryTransaction(tr: Transaction) {
-  return tr.isUserEvent("undo") || tr.isUserEvent("redo");
 }
 
 function updateTransactions(target: EditorView, transactions: readonly Transaction[]) {
@@ -297,6 +295,14 @@ export function editorTransactions(
     }
   }
 
+  function canApplyTransaction(tr: Transaction) {
+    if (!tr.docChanged) {
+      return true;
+    }
+
+    return tr.isUserEvent("input.embed-anchor") ? callbacks.canAnchor() : callbacks.canEdit();
+  }
+
   function dispatch(transactions: readonly Transaction[], target: EditorView) {
     // The pending request owns the next history entry. Undo and Redo resume
     // when the link or retained query is back in the live history.
@@ -304,7 +310,7 @@ export function editorTransactions(
       return;
     }
 
-    if (!callbacks.canEdit() && transactions.some((tr) => tr.docChanged)) {
+    if (!transactions.every(canApplyTransaction)) {
       return;
     }
 

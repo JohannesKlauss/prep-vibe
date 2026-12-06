@@ -14,11 +14,20 @@ import {
   type ClipboardInput,
   type FormattingAction,
 } from "./editor-commands";
-import { blockAnchor } from "./pfm";
+import { blockAnchor, type BlockTarget } from "./pfm";
+import { type EmbedSource } from "./embed-content";
+import { type EmbedWorkspace } from "./embed-workspace";
+import { editorNoteEmbeds } from "./editor-note-embeds";
+import { slashPicker } from "./slash-picker.svelte";
 import { fieldPointerSelection } from "./editor-field-pointer";
 import { fieldTabTarget } from "./editor-field-navigation";
 import { planAddField } from "./editor-fields";
-import { passageAtSelection, planBlockAnchor, planTaskToggle } from "./editor-blocks";
+import {
+  passageAtSelection,
+  planBlockAnchor,
+  planSourceAnchor,
+  planTaskToggle,
+} from "./editor-blocks";
 import * as v from "valibot";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
 import {
@@ -44,6 +53,8 @@ type EditorCallbacks = {
   onAnchorMessage: (message: string) => void;
   onCompositionSettled: () => void;
   canEdit: () => boolean;
+  canAnchor: () => boolean;
+  embeds: EmbedWorkspace;
   onGoState: (state: EditorGoState | undefined) => void;
 };
 
@@ -273,6 +284,12 @@ export function mountNoteEditor(
     return true;
   }
 
+  const slash = slashPicker(
+    id,
+    callbacks.embeds,
+    (target) => transactions.canFormat(target) && !transactions.isCreating(),
+  );
+
   const picker = noteTypePicker(id, (query, type) => transactions.startCreation(view, query, type));
 
   function goState(target: EditorView): EditorGoState | undefined {
@@ -280,7 +297,9 @@ export function mountNoteEditor(
       return undefined;
     }
 
-    if (!transactions.acceptsNavigation(target) || picker.isActive(target.state)) {
+    const pickerOpen = picker.isActive(target.state) || slash.active(target.state);
+
+    if (pickerOpen || !transactions.acceptsNavigation(target)) {
       return { available: false };
     }
 
@@ -318,6 +337,8 @@ export function mountNoteEditor(
       formattedNote(title, { toggleTask, addField }),
       fieldPointerSelection,
       picker.extensions,
+      slash.extensions,
+      editorNoteEmbeds(callbacks.embeds),
       EditorView.updateListener.of((update) => {
         if (update.transactions.length || update.focusChanged) {
           callbacks.onGoState(goState(update.view));
@@ -342,7 +363,36 @@ export function mountNoteEditor(
 
   const watchHeadlines: WatchHeadlines = (publish) => observeHeadlines({ editor: view }, publish);
 
+  function anchorEmbedTarget(source: EmbedSource, target: BlockTarget) {
+    if (!callbacks.canAnchor()) {
+      return Result.fail("stale-source" as const);
+    }
+
+    const plan = planSourceAnchor(view.state, source, target);
+
+    if (Result.isFailure(plan)) {
+      return plan;
+    }
+
+    const { anchor, change } = plan.value;
+
+    if (Option.isSome(change)) {
+      const expected = change.value.changes.apply(view.state.doc);
+      dispatchEditorChange(view, change.value, "input.embed-anchor");
+
+      if (!view.state.doc.eq(expected)) {
+        return Result.fail("stale-source" as const);
+      }
+    }
+
+    return Result.succeed(anchor);
+  }
+
   return {
+    readEmbedSource(context: NoteContext): EmbedSource {
+      return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };
+    },
+    anchorEmbedTarget,
     watchHeadlines,
     goState: () => goState(view),
     updateContext(context: NoteContext) {

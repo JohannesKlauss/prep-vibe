@@ -1,7 +1,6 @@
 import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import {
-  markdownDestination,
   notePath,
   noteTitle,
   type CreatePlan,
@@ -9,19 +8,13 @@ import {
   type NotePath,
   type Snapshot,
 } from "./campaign-workspace";
+import { relativeNoteDestination } from "./pfm-links";
 import { pfmMarker } from "./note-protection";
 import { escapePfmText, serializePfmLink } from "./pfm-serialization";
 
 export type ActiveQuery = { fromUtf16: number; toUtf16: number; title: string };
 
 export type PlanError = "invalid-title" | "invalid-query-range" | "path-taken";
-
-function encodeSegment(segment: string) {
-  return encodeURIComponent(segment).replace(
-    /[!'()*]/g,
-    (character) => "%" + character.charCodeAt(0).toString(16).toUpperCase(),
-  );
-}
 
 export function generalNoteMarkdown(title: CreatePlan["title"]) {
   const heading = escapePfmText(title).replaceAll("#", "\\#");
@@ -101,18 +94,7 @@ export function planNoteLink(
     return Result.fail("path-taken");
   }
 
-  const from = source.path.split("/").slice(0, -1);
-  const to = target.split("/");
-  let common = 0;
-
-  while (common < from.length && from[common] === to[common]) {
-    common += 1;
-  }
-
-  const relative =
-    "../".repeat(from.length - common) + to.slice(common).map(encodeSegment).join("/");
-
-  const destination = v.parse(markdownDestination, relative);
+  const destination = relativeNoteDestination(source.path, target);
 
   return Result.succeed({
     title,

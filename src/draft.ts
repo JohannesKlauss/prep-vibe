@@ -78,12 +78,10 @@ export class NoteDraft {
   }
 
   async createAndLink(plan: TypedCreatePlan): Result.ResultAsync<CreateReceipt, WorkspaceError> {
-    if (!(await this.flush())) {
-      return Result.fail(
-        this.state.kind === "blocked"
-          ? this.state.error
-          : { kind: "write-failed", message: "Prep Vibe couldn’t settle the draft’s edits." },
-      );
+    const flushed = await this.flushResult();
+
+    if (Result.isFailure(flushed)) {
+      return flushed;
     }
 
     await this.recovery;
@@ -117,6 +115,18 @@ export class NoteDraft {
 
   finishRecovery() {
     return this.recovery;
+  }
+
+  async flushResult(): Result.ResultAsync<void, WorkspaceError> {
+    if (await this.flush()) {
+      return Result.succeed(undefined);
+    }
+
+    return Result.fail(
+      this.state.kind === "blocked"
+        ? this.state.error
+        : { kind: "write-failed", message: "Prep Vibe couldn’t settle the draft’s edits." },
+    );
   }
 
   async flush(): Promise<boolean> {

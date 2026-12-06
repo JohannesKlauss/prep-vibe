@@ -29,6 +29,7 @@ import {
 } from "./draft-fixture.mjs";
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
+import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
 import {
@@ -1134,3 +1135,5 @@ registerCreateAndLinkSuite();
 registerNoteTabsSuite();
 
 registerNoteTypeSuite();
+
+registerNoteEmbedsSuite();
