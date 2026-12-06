@@ -687,14 +687,7 @@ function linkDeletionBoundaries(projection: PfmProjection, forward: boolean) {
   return [...linkBoundaries, ...hiddenBoundaries];
 }
 
-export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
-  const { selection } = view.state;
-
-  if (selection.ranges.length !== 1 || !selection.main.empty) return false;
-
-  const head = selection.main.head;
-  const boundaries = linkDeletionBoundaries(readPfmProjection(view.state), forward);
-
+function skipLinkBoundaries(head: number, boundaries: number[][]) {
   let target = head;
   let next = boundaries.find(([from, to]) => from === target && to !== target)?.[1];
 
@@ -703,6 +696,18 @@ export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
     next = boundaries.find(([from, to]) => from === target && to !== target)?.[1];
   }
 
+  return target;
+}
+
+export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
+  const { selection } = view.state;
+
+  if (selection.ranges.length !== 1 || !selection.main.empty) return false;
+
+  const head = selection.main.head;
+  const boundaries = linkDeletionBoundaries(readPfmProjection(view.state), forward);
+  const target = skipLinkBoundaries(head, boundaries);
+
   if (target !== head) {
     view.dispatch({ selection: { anchor: target } });
 
@@ -710,6 +715,26 @@ export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
   }
 
   return false;
+}
+
+function escapeAtDeletionBoundary(
+  view: EditorView,
+  forward: boolean,
+  head: number,
+  escape: SourceRange,
+  links: PfmProjection["inline"],
+) {
+  const character = view.state.sliceDoc(escape.toUtf16, escape.toUtf16 + 2);
+  const length = Array.from(character)[0]?.length ?? 0;
+  const end = escape.toUtf16 + length;
+
+  const inLink = links.some(
+    ({ content }) => content.fromUtf16 <= escape.fromUtf16 && end <= content.toUtf16,
+  );
+
+  const matches = forward ? [escape.fromUtf16, escape.toUtf16].includes(head) : head === end;
+
+  return inLink && matches ? { from: escape.fromUtf16, to: end } : undefined;
 }
 
 export function deleteEscapedLinkCharacter(view: EditorView, forward: boolean) {
@@ -721,22 +746,11 @@ export function deleteEscapedLinkCharacter(view: EditorView, forward: boolean) {
   const links = projection.inline.filter((span) => span.kind === "link");
 
   for (const escape of projection.escapes) {
-    const character = view.state.sliceDoc(escape.toUtf16, escape.toUtf16 + 2);
-    const length = Array.from(character)[0]?.length ?? 0;
-    const end = escape.toUtf16 + length;
+    const changes = escapeAtDeletionBoundary(view, forward, selection.main.head, escape, links);
 
-    const inLink = links.some(
-      ({ content }) => content.fromUtf16 <= escape.fromUtf16 && end <= content.toUtf16,
-    );
-
-    if (
-      inLink &&
-      (forward
-        ? selection.main.head === escape.fromUtf16 || selection.main.head === escape.toUtf16
-        : selection.main.head === end)
-    ) {
+    if (changes) {
       view.dispatch({
-        changes: { from: escape.fromUtf16, to: end },
+        changes,
         userEvent: forward ? "delete.forward" : "delete.backward",
         scrollIntoView: true,
       });
