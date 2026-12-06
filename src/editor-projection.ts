@@ -20,7 +20,7 @@ import { type ListItem, type TaskMarker, type PfmProjection, type SourceRange } 
 import { isHistoryTransaction } from "./editor-commands";
 import { Option } from "byenull";
 import { suppressStatTitle } from "./pfm-block-catalog";
-import { range, visibleInlineEnd, visibleInlineStart } from "./pfm-tree";
+import { range, visibleInlineEnd, visibleInlineStart, type InlineSpan } from "./pfm-tree";
 import {
   completeLinkDeletions,
   noteContext,
@@ -363,13 +363,12 @@ function inlineDecorations(state: EditorState, projection: PfmProjection) {
   const labels = fieldLabelEnds(projection);
 
   return projection.inline.flatMap((span) => {
-    const { range, content } = span;
+    const { content } = span;
     const style = inlineStyle(span, labels);
 
     return [
       Decoration.mark(style).range(content.fromUtf16, content.toUtf16),
-      hide(state, range.fromUtf16, content.fromUtf16),
-      hide(state, content.toUtf16, range.toUtf16),
+      ...inlineDelimiters(span).map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
     ];
   });
 }
@@ -637,20 +636,28 @@ function formattedDecorations(
   return Decoration.set(projected, true);
 }
 
-function concealedLinkRanges(projection: PfmProjection) {
+function inlineDelimiters(span: InlineSpan) {
+  return [
+    range(span.range.fromUtf16, span.content.fromUtf16),
+    range(span.content.toUtf16, span.range.toUtf16),
+  ];
+}
+
+function insideLinkLabel(projection: PfmProjection) {
   const links = projection.inline.filter((span) => span.kind === "link");
 
-  const insideLink = (span: SourceRange) =>
+  return (span: SourceRange) =>
     links.some(
       ({ content }) => content.fromUtf16 <= span.fromUtf16 && span.toUtf16 <= content.toUtf16,
     );
+}
+
+function concealedLinkRanges(projection: PfmProjection) {
+  const insideLink = insideLinkLabel(projection);
 
   const inline = projection.inline
     .filter((span) => span.kind === "link" || insideLink(span.range))
-    .flatMap((span) => [
-      range(span.range.fromUtf16, span.content.fromUtf16),
-      range(span.content.toUtf16, span.range.toUtf16),
-    ]);
+    .flatMap(inlineDelimiters);
 
   return [...inline, ...projection.escapes.filter(insideLink)];
 }
@@ -680,11 +687,13 @@ function linkDeletionBoundaries(projection: PfmProjection, forward: boolean) {
         ],
   );
 
-  const hiddenBoundaries = concealedLinkRanges(projection).map(({ fromUtf16, toUtf16 }) =>
+  return [...linkBoundaries, ...deletionBoundaries(concealedLinkRanges(projection), forward)];
+}
+
+function deletionBoundaries(ranges: SourceRange[], forward: boolean) {
+  return ranges.map(({ fromUtf16, toUtf16 }) =>
     forward ? [fromUtf16, toUtf16] : [toUtf16, fromUtf16],
   );
-
-  return [...linkBoundaries, ...hiddenBoundaries];
 }
 
 function skipLinkBoundaries(head: number, boundaries: number[][]) {
@@ -705,16 +714,18 @@ export function movePastLinkForDeletion(view: EditorView, forward: boolean) {
   if (selection.ranges.length !== 1 || !selection.main.empty) return false;
 
   const head = selection.main.head;
-  const boundaries = linkDeletionBoundaries(readPfmProjection(view.state), forward);
-  const target = skipLinkBoundaries(head, boundaries);
+  const projection = readPfmProjection(view.state);
+  const linkBoundaries = linkDeletionBoundaries(projection, forward);
+  const pastLink = skipLinkBoundaries(head, linkBoundaries);
 
-  if (target !== head) {
-    view.dispatch({ selection: { anchor: target } });
+  if (pastLink === head) return false;
 
-    return deleteEscapedLinkCharacter(view, forward);
-  }
+  // Only skip formatting outside links once deletion has crossed concealed link syntax.
+  const inlineBoundaries = deletionBoundaries(projection.inline.flatMap(inlineDelimiters), forward);
+  const target = skipLinkBoundaries(pastLink, [...linkBoundaries, ...inlineBoundaries]);
+  view.dispatch({ selection: { anchor: target } });
 
-  return false;
+  return deleteEscapedCharacter(view, forward, projection.escapes);
 }
 
 function escapeAtDeletionBoundary(
@@ -722,31 +733,25 @@ function escapeAtDeletionBoundary(
   forward: boolean,
   head: number,
   escape: SourceRange,
-  links: PfmProjection["inline"],
 ) {
   const character = view.state.sliceDoc(escape.toUtf16, escape.toUtf16 + 2);
   const length = Array.from(character)[0]?.length ?? 0;
   const end = escape.toUtf16 + length;
 
-  const inLink = links.some(
-    ({ content }) => content.fromUtf16 <= escape.fromUtf16 && end <= content.toUtf16,
-  );
-
   const matches = forward ? [escape.fromUtf16, escape.toUtf16].includes(head) : head === end;
 
-  return inLink && matches ? { from: escape.fromUtf16, to: end } : undefined;
+  return matches ? { from: escape.fromUtf16, to: end } : undefined;
 }
 
-export function deleteEscapedLinkCharacter(view: EditorView, forward: boolean) {
-  const { selection } = view.state;
+function deleteEscapedCharacter(
+  view: EditorView,
+  forward: boolean,
+  escapes: readonly SourceRange[],
+) {
+  const head = view.state.selection.main.head;
 
-  if (selection.ranges.length !== 1 || !selection.main.empty) return false;
-
-  const projection = readPfmProjection(view.state);
-  const links = projection.inline.filter((span) => span.kind === "link");
-
-  for (const escape of projection.escapes) {
-    const changes = escapeAtDeletionBoundary(view, forward, selection.main.head, escape, links);
+  for (const escape of escapes) {
+    const changes = escapeAtDeletionBoundary(view, forward, head, escape);
 
     if (changes) {
       view.dispatch({
@@ -760,6 +765,20 @@ export function deleteEscapedLinkCharacter(view: EditorView, forward: boolean) {
   }
 
   return false;
+}
+
+export function deleteEscapedLinkCharacter(view: EditorView, forward: boolean) {
+  const { selection } = view.state;
+
+  if (selection.ranges.length !== 1 || !selection.main.empty) return false;
+
+  const projection = readPfmProjection(view.state);
+
+  return deleteEscapedCharacter(
+    view,
+    forward,
+    projection.escapes.filter(insideLinkLabel(projection)),
+  );
 }
 
 export function movePastLinkForEnter(view: EditorView) {

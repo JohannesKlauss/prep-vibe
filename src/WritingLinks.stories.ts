@@ -19,33 +19,40 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const testMarker = `${pfmMarker}\n\n`;
-const linkDeletionWorkspace = glassStationWorkspace();
+
+function linkEditingWorkspace(...paragraphs: string[]): CampaignWorkspace {
+  const workspace = glassStationWorkspace();
+  const markdownLf = testMarker + paragraphs.join("\n\n");
+
+  return {
+    ...workspace,
+    async openDraft(handle, path) {
+      const opened = await workspace.readNote(handle, path);
+
+      if (Result.isFailure(opened)) return opened;
+
+      return Result.succeed({
+        kind: "ready",
+        snapshot: {
+          ...opened.value,
+          markdownLf,
+          lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf" as const),
+        },
+      });
+    },
+  };
+}
 
 export const NavigateAndBreakLink: Story = {
   args: {
-    workspace: {
-      ...linkDeletionWorkspace,
-      async openDraft(handle, path) {
-        const opened = await linkDeletionWorkspace.readNote(handle, path);
-
-        if (Result.isFailure(opened)) return opened;
-
-        return Result.succeed({
-          kind: "ready",
-          snapshot: {
-            ...opened.value,
-            markdownLf:
-              `${testMarker}Before [Roter Weg](<../Factions/Roter%20Weg.md>) after.\n\n` +
-              "See [**Bold**](<../Factions/Roter%20Weg.md>) next.\n\n" +
-              "[one](a)[two](b)\n\n" +
-              "[a **bc** d](a)\n\n" +
-              "[a \\] b](a)\n\n" +
-              "[a **\\]b**](a)",
-            lineEndings: ["lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf", "lf"],
-          },
-        });
-      },
-    } satisfies CampaignWorkspace,
+    workspace: linkEditingWorkspace(
+      "Before [Roter Weg](<../Factions/Roter%20Weg.md>) after.",
+      "See [**Bold**](<../Factions/Roter%20Weg.md>) next.",
+      "[one](a)[two](b)",
+      "[a **bc** d](a)",
+      "[a \\] b](a)",
+      "[a **\\]b**](a)",
+    ),
   },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
@@ -101,5 +108,36 @@ export const NavigateAndBreakLink: Story = {
     view.dispatch({ selection: { anchor: view.state.sliceDoc().indexOf("a **\\]b") + 2 } });
     await userEvent.keyboard("{Delete}");
     await expect(view.state.sliceDoc()).toContain("[a **b**](a)");
+  },
+};
+
+const adjacentDeletionCases = [
+  { before: "[ab](u)**cd**", after: "[ab](u)**d**", caret: 3, key: "Delete" },
+  { before: "[ef](u)\\]x", after: "[ef](u)x", caret: 3, key: "Delete" },
+  { before: "**gh**[ij](u)", after: "**g**[ij](u)", caret: 7, key: "Backspace" },
+  { before: "x\\][kl](u)", after: "x[kl](u)", caret: 4, key: "Backspace" },
+  { before: "[mn](u)**\\]o**", after: "[mn](u)**o**", caret: 3, key: "Delete" },
+];
+
+export const DeleteBesideLink: Story = {
+  args: { workspace: linkEditingWorkspace(...adjacentDeletionCases.map(({ before }) => before)) },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const view = EditorView.findFromDOM(editor);
+
+    if (!view) throw new Error("Missing editor view.");
+
+    editor.focus();
+
+    for (const { before, caret, key } of adjacentDeletionCases) {
+      const start = view.state.sliceDoc().indexOf(before);
+      view.dispatch({ selection: { anchor: start + caret } });
+      await userEvent.keyboard(`{${key}}`);
+    }
+
+    await expect(view.state.sliceDoc()).toBe(
+      testMarker + adjacentDeletionCases.map(({ after }) => after).join("\n\n"),
+    );
   },
 };
