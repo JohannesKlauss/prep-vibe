@@ -2,8 +2,12 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { remote } from "webdriverio";
+import { Key, remote } from "webdriverio";
 import { application } from "./wdio.conf.mjs";
+
+export async function toggleReading(client = browser) {
+  await client.keys([Key.Command, Key.Shift, "E"]);
+}
 
 export function fixtureDirectory() {
   const fixture = process.env.PREP_VIBE_NATIVE_TEST_DIR;

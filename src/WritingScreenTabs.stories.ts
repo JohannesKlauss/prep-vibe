@@ -10,6 +10,7 @@ import {
   editorScroller,
   keyboardCommand,
   primaryModifier,
+  readingShortcut,
   selectNodeText,
   setViewport,
 } from "../test/writing-screen";
@@ -66,7 +67,7 @@ export const OpenLinkedTabs: Story = {
     const mod = primaryModifier();
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
     await expect(origin).not.toHaveTextContent("Draft Signal Under Glass");
-    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     const readGallery = await canvas.findByRole("link", { name: "The Relay Gallery" });
     await commandClick(readGallery);
@@ -150,7 +151,7 @@ export const RetainTabWhenEvictionFails: Story = {
   },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Tab 1" }));
-    await userEvent.click(await canvas.findByRole("button", { name: "Read" }));
+    await userEvent.keyboard(readingShortcut());
 
     for (let index = 2; index <= 8; index += 1) {
       await commandClick(await canvas.findByRole("link", { name: `Open Tab ${index}` }));
@@ -160,7 +161,7 @@ export const RetainTabWhenEvictionFails: Story = {
     }
 
     await userEvent.keyboard("{Meta>}1{/Meta}");
-    await userEvent.click(await canvas.findByRole("button", { name: "Edit" }));
+    await userEvent.keyboard(readingShortcut());
     await userEvent.keyboard("Draft ");
     await userEvent.keyboard("{Meta>}8{/Meta}");
     await commandClick(await canvas.findByRole("link", { name: "Open Tab 9" }));

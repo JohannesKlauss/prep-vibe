@@ -411,7 +411,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     session: () => session,
     editor: (opened) => editors.get(opened),
     canEdit: canEditNote,
-    canSwitch: () => !going && !closing && !settlingTab && !parentChooser.room,
+    canSwitch: () => !!canNavigate() && !overlayVisible && !formatChoice,
     formatPending: () => !!formatChoice,
     report: (message) => (blockedMessage = message),
     focusNote,
@@ -462,11 +462,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     getAppUpdate: () => props().appUpdate,
     isClosing: () => closing,
     revealInRail() {
-      if (!campaign || emptyCampaign) return false;
-
-      rail.open = true;
-
-      return true;
+      if (campaign && !emptyCampaign) rail.open = true;
     },
     closeOverlay() {
       if (overlayVisible) closeRail();
@@ -1432,6 +1428,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       if (overlayVisible && !newNote.open) closeRail();
     },
     showNewNote: newNote.show,
+    toggleReading: () => void reading.toggle(),
   };
 
   function handleWindowKey(event: KeyboardEvent) {
@@ -1465,6 +1462,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       openFolder: () => void openFolder(),
       newNote: newNote.show,
       toggleRail,
+      toggleReading: shortcuts.toggleReading,
       close: () => void closeApp(),
       checkUpdate: () => void updates.check("menu"),
       edit: applyEditorMenuAction,
@@ -1641,7 +1639,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     linkedNote,
     openLinkedTab,
     chooseFormat,
-    toggleReading: reading.toggle,
     appendEdit,
     onCreateLinkedNote,
     showDeferredConflict,

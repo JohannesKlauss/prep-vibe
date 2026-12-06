@@ -393,10 +393,6 @@
     color: var(--ink);
   }
 
-  .back:focus-visible {
-    outline-offset: -1px;
-  }
-
   input {
     background: var(--canvas);
     border: 1px solid var(--divider);
@@ -437,7 +433,6 @@
 
   .option.active {
     background: var(--selection);
-    box-shadow: inset 0 0 0 1px var(--focus);
   }
 
   .option span {

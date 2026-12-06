@@ -148,10 +148,6 @@
     width: var(--marker-width);
   }
 
-  button:focus-visible {
-    outline-offset: -2px;
-  }
-
   button span {
     background: color-mix(in srgb, var(--secondary) 58%, var(--canvas));
     border-radius: 2px;

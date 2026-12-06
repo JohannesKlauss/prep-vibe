@@ -42,6 +42,7 @@ import {
   paste,
   selectLines,
   selection,
+  toggleReading,
 } from "./webdriver-fixture.mjs";
 
 async function expectFieldBoundaryEditing(label, value) {
@@ -582,7 +583,7 @@ describe("writing commands and clipboard in WKWebView", () => {
 
     await browser.keys("!");
     await expectBytes(note, inserted.replace(">)\n\nright", ">)!\n\nright"));
-    await $("button=Read").click();
+    await toggleReading();
     const preview = $('[aria-label="Note preview"]');
 
     await expect(preview.$("h2=Section")).toBeDisplayed();
@@ -644,7 +645,7 @@ describe("PFM reading and import in WKWebView", () => {
     await $("button=Signal Under Glass").click();
     await expect($(".note-bold=relay crew")).toBeDisplayed();
     await expect($(".note-italic=unlit")).toBeDisplayed();
-    await $("button=Read").click();
+    await toggleReading();
     const preview = $('[aria-label="Note preview"]');
     await expect(preview.$("strong=relay crew")).toBeDisplayed();
     await expect(preview.$("em=unlit")).toBeDisplayed();
@@ -656,7 +657,7 @@ describe("PFM reading and import in WKWebView", () => {
     await expect(preview.$("a, b, img")).not.toExist();
     await expect(preview.$('[data-note-path="Rooms/The Relay Gallery.md"]')).toBeDisplayed();
     await expect(preview).toHaveText(expect.stringContaining("<b>STANDBY</b>"));
-    await $("button=Edit").click();
+    await toggleReading();
 
     const line = "Mara repeats the call sign 🛰️ from the far side of the door.";
     const emoji = line.indexOf("🛰️");
@@ -686,10 +687,10 @@ describe("PFM reading and import in WKWebView", () => {
     const incomplete = replaced.replace("See [", "_See [");
     await expectBytes(note, incomplete);
     await expect($(".cm-line=_See The Relay Gallery.")).toBeDisplayed();
-    await $("button=Read").click();
+    await toggleReading();
     await expect(preview.$("h2=Relay hazard")).toBeDisplayed();
     await expect(preview).toHaveText(expect.stringContaining("_See The Relay Gallery."));
-    await $("button=Edit").click();
+    await toggleReading();
 
     await $("button=Draft Fidelity").click();
     await $("button=Signal Under Glass").click();
@@ -770,7 +771,7 @@ describe("PFM reading and import in WKWebView", () => {
     await expectBytes(file, checked);
     await browser.keys([Key.Command, "z"]);
     await expectBytes(file, renamed);
-    await $("button=Read").click();
+    await toggleReading();
     const preview = $('[aria-label="Note preview"]');
     await preview.$("input.note-task-checkbox").click();
     await expectBytes(file, checked);
@@ -778,7 +779,7 @@ describe("PFM reading and import in WKWebView", () => {
       preview.$(".note-task-complete=Wants someone to witness the last broadcast."),
     ).toBeDisplayed();
 
-    await $("button=Edit").click();
+    await toggleReading();
     await browser.execute(() => {
       const scroller = document.querySelector(".cm-scroller");
       scroller.scrollTop = scroller.scrollHeight;
@@ -805,7 +806,7 @@ describe("PFM reading and import in WKWebView", () => {
     await browser.keys(Key.Backspace);
     await expectBytes(file, renamedField.replace("[Relay access]", "[Relay acces]"));
 
-    await $("button=Read").click();
+    await toggleReading();
     await expect(preview.$("dt=HAir:")).toBeDisplayed();
     await expect(preview.$("dd=Thin")).toBeDisplayed();
   });
@@ -815,7 +816,7 @@ describe("PFM reading and import in WKWebView", () => {
     const original = readFileSync(note, "utf8");
     await $("button=Portability Exercise").click();
     await $("button=Import Obsidian Markdown").click();
-    await $("button=Read").click();
+    await toggleReading();
     const preview = $('[aria-label="Note preview"]');
     await expect(preview.$("strong=bold")).toBeDisplayed();
     await expect(preview.$("em=italics")).toBeDisplayed();
@@ -1018,7 +1019,7 @@ describe("save recovery and external edits in bundled WKWebView", () => {
             entry.isFile(),
           ),
       );
-      await $("button=Read").click();
+      await toggleReading();
       await $("p=Guard · Resolve 3").waitForDisplayed();
     } finally {
       chmodSync(sessions(), 0o755);

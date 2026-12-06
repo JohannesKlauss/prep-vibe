@@ -1,196 +1,112 @@
 <script lang="ts">
-  import { tick } from "svelte";
-  import type { UpdateFeedback, UpdateStage } from "./app-update-controls.svelte";
-  import type { UpdateOffer } from "./tauri-update";
-
-  type Props = {
-    offer?: UpdateOffer;
-    stage: UpdateStage;
-    feedback?: UpdateFeedback;
-    open: boolean;
-    inRail?: boolean;
-    activate: () => void;
-    check: () => void;
-    install: () => void;
-    dismiss: () => void;
-  };
+  import { CloudDownload, RotateCw } from "@lucide/svelte";
+  import { Tooltip } from "bits-ui";
+  import TooltipButton from "./TooltipButton.svelte";
+  import type { appUpdateControls } from "./app-update-controls.svelte";
 
   let {
-    offer,
-    stage,
-    feedback,
-    open,
+    updates,
     inRail = false,
-    activate,
-    check,
-    install,
-    dismiss,
-  }: Props = $props();
+  }: { updates: ReturnType<typeof appUpdateControls>; inRail?: boolean } = $props();
 
-  const controlsId = $props.id();
-  let icon = $state<HTMLButtonElement>();
-  const busy = $derived(stage === "installing" || stage === "restarting");
-  const canDismiss = $derived(open && !busy);
-  const label = $derived(offer ? `Update Prep Vibe to ${offer.version}` : "Prep Vibe update");
+  const { stage, progress, canActivate, label } = $derived(updates);
+  const downloading = $derived(stage === "downloading");
 
-  function close() {
-    dismiss();
-    void tick().then(() => icon?.focus());
-  }
-
-  function escape(event: KeyboardEvent) {
-    if (event.key === "Escape" && canDismiss) {
-      event.stopPropagation();
-      close();
-    }
-  }
+  const downloaded = $derived(
+    stage === "ready" || stage === "restarting" || stage === "installing",
+  );
 </script>
 
-<div class:rail-update={inRail} class:standalone={!inRail}>
-  {#if inRail}
-    <button
-      class="icon"
-      bind:this={icon}
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-expanded={open}
-      aria-controls={open ? controlsId : undefined}
-      onclick={canDismiss ? close : activate}
-      onkeydown={escape}
-    >
-      <svg
-        width="17"
-        height="17"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.7"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M5.2 17a4 4 0 0 1 .8-7.9 6.1 6.1 0 0 1 11.6-1.6A4.9 4.9 0 0 1 19 17" />
-        <path d="M12 12v9m-3-3 3 3 3-3" />
-      </svg>
-    </button>
-  {/if}
-  {#if open}
-    <section id={controlsId} aria-label="Prep Vibe update">
-      {#if offer}
-        <h2>Prep Vibe {offer.version}</h2>
-      {/if}
-      {#if feedback}
-        <p role="status">{feedback.message}</p>
-      {:else if stage === "downloading"}
-        <p role="status">Downloading update…</p>
-      {:else if stage === "installing"}
-        <p role="status">Saving and installing…</p>
-      {:else if stage === "restarting"}
-        <p role="status">Restarting Prep Vibe…</p>
-      {/if}
-      {#if !busy}
-        <div class="actions">
-          {#if stage === "ready" && offer}
-            <button type="button" class="primary" onclick={install} onkeydown={escape}
-              >Install and Restart</button
-            >
-          {:else if stage === "available" && offer && feedback?.action !== "check"}
-            <button type="button" class="primary" onclick={activate} onkeydown={escape}
-              >{feedback?.action === "download" ? "Retry Download" : "Download"}</button
-            >
-          {/if}
-          {#if feedback?.action === "check"}
-            <button type="button" class="primary" onclick={check} onkeydown={escape}
-              >Check Again</button
-            >
-          {/if}
-          <button type="button" onclick={close} onkeydown={escape}
-            >{offer ? "Later" : "Close"}</button
+<div class="update" class:rail-update={inRail}>
+  <Tooltip.Provider delayDuration={180} ignoreNonKeyboardFocus>
+    <TooltipButton {label} unavailable={!canActivate} onclick={updates.activate}>
+      <span class="icon" aria-hidden="true">
+        {#if downloaded}
+          <RotateCw size={16} />
+        {:else}
+          <CloudDownload size={downloading ? 12 : 16} />
+        {/if}
+        {#if downloading}
+          <svg
+            class:indeterminate={progress === undefined}
+            class="progress-ring"
+            width="25"
+            height="25"
+            viewBox="0 0 28 28"
+            fill="none"
+            stroke-width="1.5"
           >
-        </div>
-      {/if}
-    </section>
-  {/if}
+            <circle class="track" cx="14" cy="14" r="12" />
+            <circle
+              class="progress"
+              cx="14"
+              cy="14"
+              r="12"
+              pathLength="100"
+              stroke-dasharray={`${progress ?? 25} 100`}
+              stroke-linecap="round"
+              transform="rotate(-90 14 14)"
+            />
+          </svg>
+        {/if}
+      </span>
+    </TooltipButton>
+  </Tooltip.Provider>
 </div>
 
 <style>
-  .rail-update {
-    position: relative;
-    justify-self: stretch;
+  .update {
     display: flex;
+    flex: none;
+  }
+
+  .rail-update {
     justify-content: flex-end;
     padding: 5px 12px 9px;
   }
 
-  section {
-    background: var(--elevated);
-    border: 1px solid var(--divider);
-    border-radius: 8px;
-    padding: 11px;
+  .update :global([data-slot="button"]) {
+    height: 30px;
+    padding: 0;
+    width: 30px;
   }
 
-  .rail-update section {
-    position: absolute;
-    bottom: 100%;
-    inset-inline: 8px;
-    z-index: 1;
-  }
-
-  .standalone {
-    max-width: 290px;
-  }
-
-  h2 {
-    font-size: 13px;
-    margin: 0 0 8px;
-  }
-
-  p {
-    margin: 0 0 8px;
-    color: var(--secondary);
-    overflow-wrap: anywhere;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-
-  button {
-    background: transparent;
-    border: 1px solid var(--divider);
-    border-radius: var(--control-radius);
-    color: var(--ink);
-    cursor: pointer;
-    font: inherit;
-    min-height: 28px;
-    padding: 3px 8px;
-  }
-
-  button:hover {
-    background: var(--hover);
-  }
-
-  .primary {
-    background: var(--accent);
-    border-color: transparent;
-    color: var(--primary-ink);
-  }
-
-  .primary:hover {
-    background: var(--focus);
+  .update :global([aria-disabled="true"]) {
+    cursor: default;
   }
 
   .icon {
-    align-items: center;
-    border-color: transparent;
     color: var(--accent);
-    display: inline-flex;
-    justify-content: center;
-    min-height: 30px;
-    min-width: 30px;
-    padding: 3px;
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+
+  .progress-ring {
+    position: absolute;
+  }
+
+  .track {
+    stroke: var(--divider);
+  }
+
+  .progress {
+    stroke: currentColor;
+  }
+
+  .indeterminate {
+    animation: rotate 1s linear infinite;
+  }
+
+  @keyframes rotate {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .indeterminate {
+      animation: none;
+    }
   }
 </style>

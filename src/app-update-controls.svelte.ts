@@ -1,14 +1,14 @@
 import { Result } from "@praha/byethrow";
 import type { AppUpdate, UpdateCheck, UpdateError, UpdateOffer } from "./tauri-update";
 
-export type UpdateStage = "available" | "downloading" | "ready" | "installing" | "restarting";
+type UpdateStage = "available" | "downloading" | "ready" | "installing" | "restarting";
 
-export type UpdateFeedback = { message: string; action?: "check" | "download" };
+type UpdateFeedback = { message: string; action?: "check" };
 
 type UpdateHost = {
   getAppUpdate(): AppUpdate | undefined;
   isClosing(): boolean;
-  revealInRail(): boolean;
+  revealInRail(): void;
   closeOverlay(): void;
   beginInstallation(): boolean;
   flushForInstallation(): Promise<boolean>;
@@ -28,7 +28,6 @@ function downloadFeedback(error: UpdateError): UpdateFeedback {
       error.kind === "verification-failed"
         ? "Couldn’t verify this update. Try downloading it again."
         : "Couldn’t download the update. Check your connection and try again.",
-    action: "download",
   };
 }
 
@@ -45,15 +44,26 @@ export function appUpdateControls(host: UpdateHost) {
   let offer = $state<UpdateOffer>();
   let stage = $state<UpdateStage>("available");
   let feedback = $state<UpdateFeedback>();
-  let open = $state(false);
+  let progress = $state<number>();
   let checkFeedback = $state<UpdateFeedback>();
-  let pendingCheck: ReturnType<AppUpdate["check"]> | undefined;
+  let checking = $state(false);
+  let manualCheck = false;
+  const retryCheck = $derived(feedback?.action === "check");
 
-  function revealUpdate() {
-    checkFeedback = undefined;
+  const canActivate = $derived(
+    !host.isClosing() && !checking && (stage === "available" || stage === "ready"),
+  );
 
-    if (!host.revealInRail()) open = true;
-  }
+  const label = $derived(
+    {
+      downloading:
+        progress === undefined ? "Downloading update…" : `Downloading update… ${progress}%`,
+      ready: `Install and restart Prep Vibe (${offer?.version})`,
+      installing: "Saving and installing…",
+      restarting: "Restarting Prep Vibe…",
+      available: retryCheck ? "Check for updates again" : "Retry update download",
+    }[stage],
+  );
 
   function showCheckStatus(status: UpdateFeedback) {
     host.closeOverlay();
@@ -71,21 +81,26 @@ export function appUpdateControls(host: UpdateHost) {
   async function check(source: "launch" | "menu") {
     const app = host.getAppUpdate();
 
-    if (!app || host.isClosing()) return;
+    if (!app || host.isClosing() || stage === "restarting") return;
 
-    if (stage === "downloading" && offer) {
-      if (source === "menu") revealUpdate();
+    if (stage === "downloading") {
+      if (source === "menu") host.revealInRail();
 
       return;
     }
 
-    const pending = (pendingCheck ??= app.check());
-    const result = await pending;
+    if (source === "menu") manualCheck = true;
 
-    if (pending === pendingCheck) pendingCheck = undefined;
+    if (checking) return;
+
+    checking = true;
+    const result = await app.check();
+    const report = manualCheck;
+    checking = false;
+    manualCheck = false;
 
     if (Result.isFailure(result)) {
-      if (source === "menu") {
+      if (report) {
         showCheckStatus({
           message: "Couldn’t check for updates. Check your connection and try again.",
           action: "check",
@@ -95,21 +110,25 @@ export function appUpdateControls(host: UpdateHost) {
       return;
     }
 
-    applyCheckResult(result.value, source);
+    await applyCheckResult(result.value, report);
   }
 
-  function applyCheckResult(result: UpdateCheck, source: "launch" | "menu") {
+  async function applyCheckResult(result: UpdateCheck, report: boolean) {
     switch (result.kind) {
       case "available":
         showOffer(result.offer);
+        checkFeedback = undefined;
 
-        if (source === "menu") revealUpdate();
+        if (report) host.revealInRail();
+
+        await download();
         break;
       case "current":
-        open = false;
         offer = undefined;
+        feedback = undefined;
+        stage = "available";
 
-        if (source === "menu") {
+        if (report) {
           showCheckStatus({ message: `Prep Vibe ${result.version} is up to date.` });
         }
 
@@ -119,21 +138,20 @@ export function appUpdateControls(host: UpdateHost) {
     }
   }
 
-  async function activate() {
+  async function download() {
     const app = host.getAppUpdate();
-
-    if (host.isClosing() || pendingCheck) return;
 
     if (!app || !offer) return;
 
-    checkFeedback = undefined;
-    open = true;
-
-    if (stage !== "available") return;
+    if (!canActivate || stage !== "available") return;
 
     feedback = undefined;
+    progress = undefined;
     stage = "downloading";
-    const downloaded = await app.download(offer.id);
+
+    const downloaded = await app.download(offer.id, (percent) => {
+      progress = percent;
+    });
 
     if (Result.isSuccess(downloaded)) {
       stage = "ready";
@@ -155,7 +173,7 @@ export function appUpdateControls(host: UpdateHost) {
   async function install() {
     const app = host.getAppUpdate();
 
-    if (stage !== "ready" || pendingCheck) return;
+    if (!canActivate || stage !== "ready") return;
 
     if (!app || !offer) return;
 
@@ -171,7 +189,6 @@ export function appUpdateControls(host: UpdateHost) {
 
     try {
       if (!(await host.flushForInstallation())) {
-        open = false;
         host.closeOverlay();
 
         return;
@@ -183,6 +200,7 @@ export function appUpdateControls(host: UpdateHost) {
         stage = "restarting";
       } else {
         handleInstallError(installed.error);
+        host.closeOverlay();
       }
     } finally {
       finishInstallation();
@@ -197,6 +215,15 @@ export function appUpdateControls(host: UpdateHost) {
     host.finishInstallation();
   }
 
+  function activate() {
+    if (stage === "ready") {
+      void install();
+    } else if (stage === "available") {
+      if (retryCheck) void check("menu");
+      else void download();
+    }
+  }
+
   return {
     get offer() {
       return offer;
@@ -207,18 +234,20 @@ export function appUpdateControls(host: UpdateHost) {
     get feedback() {
       return feedback;
     },
-    get open() {
-      return open;
+    get progress() {
+      return progress;
+    },
+    get label() {
+      return label;
+    },
+    get canActivate() {
+      return canActivate;
     },
     get checkFeedback() {
       return checkFeedback;
     },
     check,
     activate,
-    install,
-    dismiss() {
-      open = false;
-    },
     dismissCheckStatus() {
       checkFeedback = undefined;
     },

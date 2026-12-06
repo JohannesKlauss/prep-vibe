@@ -1,6 +1,4 @@
 <script lang="ts">
-  import WritingUpdateControls from "./WritingUpdateControls.svelte";
-  import UpdateControls from "./UpdateControls.svelte";
   import type { WritingScreenModel } from "./writing-screen.svelte";
 
   let { screen, beforeDocument = false }: { screen: WritingScreenModel; beforeDocument?: boolean } =
@@ -8,7 +6,6 @@
 
   const {
     updates,
-    emptyCampaign,
     campaign,
     folderError,
     noteError,
@@ -37,21 +34,20 @@
 </script>
 
 {#if beforeDocument}
-  {#if updates.checkFeedback}
-    <div class="update-status">
-      <UpdateControls
-        open
-        stage="available"
-        feedback={updates.checkFeedback}
-        activate={updates.activate}
-        check={() => void updates.check("menu")}
-        install={() => undefined}
-        dismiss={updates.dismissCheckStatus}
-      />
-    </div>
-  {:else if emptyCampaign && updates.offer}
-    <div class="update-status empty-update">
-      <WritingUpdateControls {updates} inRail />
+  {#if updates.checkFeedback || updates.feedback}
+    <div class="notices update-notice">
+      {#if updates.checkFeedback}
+        <div class="notice">
+          <p role="status">{updates.checkFeedback.message}</p>
+          {#if updates.checkFeedback.action === "check"}
+            <button type="button" onclick={() => void updates.check("menu")}>Check Again</button>
+          {/if}
+          <button type="button" onclick={updates.dismissCheckStatus}>Close</button>
+        </div>
+      {/if}
+      {#if updates.feedback}
+        <p class="notice" role="status">{updates.feedback.message}</p>
+      {/if}
     </div>
   {/if}
   {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText || tabFailure || blockedUpdate)}
@@ -156,14 +152,8 @@
     cursor: progress;
   }
 
-  .update-status {
-    position: absolute;
-    inset: auto var(--footer-inset) 40px auto;
-    z-index: 1;
-  }
-
-  .empty-update {
-    width: min(var(--rail-width), calc(100% - 2 * var(--footer-inset)));
+  .update-notice .notice {
+    color: var(--ink);
   }
 
   .notices {

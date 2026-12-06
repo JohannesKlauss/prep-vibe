@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { commandClick, launchFixture, selectLines } from "./webdriver-fixture.mjs";
+import { commandClick, launchFixture, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 
 export function registerNoteTabsSuite() {
   it("keeps background writes and conflict recovery attached to their own tab in WKWebView", async () => {
@@ -108,7 +108,7 @@ export function registerNoteTabsSuite() {
       );
 
       chmodSync(rooms, 0o755);
-      await client.$("button=Read").click();
+      await toggleReading(client);
       await commandClick(client, ".note-reader [data-note-path]");
       await expect(conflict).toHaveText(expect.stringContaining("Review recovered changes"));
       await expect(conflict).toHaveText(expect.stringContaining("DestinationBD"));

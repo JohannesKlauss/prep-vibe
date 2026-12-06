@@ -1,7 +1,7 @@
 <script lang="ts">
   import NotesRail from "./NotesRail.svelte";
   import NoteTabs from "./NoteTabs.svelte";
-  import WritingUpdateControls from "./WritingUpdateControls.svelte";
+  import UpdateControls from "./UpdateControls.svelte";
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { Snippet } from "svelte";
 
@@ -30,11 +30,16 @@
     changeRoomParent,
     selectRoomParent,
   } = $derived(screen);
+
+  const updateInRail = $derived(campaign && !emptyCampaign && railOpen && !parentRoom);
 </script>
 
 <div
   class="window"
-  class:with-toolbar={nativeTitleBar || (compact && campaign && !emptyCampaign) || tabs.length}
+  class:with-toolbar={nativeTitleBar ||
+    (compact && campaign && !emptyCampaign) ||
+    tabs.length ||
+    (updates.offer && !updateInRail)}
   class:native-title-bar={nativeTitleBar}
   class:command-held={commandHeld}
   class:with-wide-rail={campaign && !emptyCampaign && railOpen && !overlayVisible}
@@ -65,6 +70,9 @@
       />
     {/if}
     <div class="titlebar-drag-space" data-tauri-drag-region={nativeTitleBar ? "" : undefined}></div>
+    {#if updates.offer && !updateInRail}
+      <UpdateControls {updates} />
+    {/if}
   </header>
   {#if campaign && !emptyCampaign}
     <div id={railId} class="rail" class:overlay={overlayVisible} hidden={!railOpen}>
@@ -77,8 +85,8 @@
         onParentDrop={(room, parent) => void changeRoomParent(room, parent)}
         onSelect={(path) => openNote(path)}
       />
-      {#if updates.offer && !parentRoom}
-        <WritingUpdateControls {updates} inRail />
+      {#if updates.offer && updateInRail}
+        <UpdateControls {updates} inRail />
       {/if}
     </div>
     {#if overlayVisible}
@@ -137,7 +145,7 @@
   }
 
   .native-title-bar header {
-    padding-inline-start: 78px;
+    padding-inline-start: 94px;
   }
 
   .titlebar-drag-space {

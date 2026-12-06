@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { launchFixture, paste, selectLines } from "./webdriver-fixture.mjs";
+import { launchFixture, paste, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 
 const types = ["General", "Session", "NPC", "Room", "Location", "Item", "Faction"];
 const npcYaml = 'type: npc\ntags: ["Glass", "Crew"]\nprivate: Keep this\n';
@@ -81,7 +81,7 @@ export function registerNoteTypeSuite() {
       }
 
       await openNote(client, "Glass General", null);
-      await client.$("button=Read").click();
+      await toggleReading(client);
       await expect(client.$(".note-reader h1")).toHaveText("Glass General");
       await expect(client.$(".editor-session:not([inert]) .note-body")).toHaveAttribute(
         "data-note-type",
@@ -107,7 +107,7 @@ export function registerNoteTypeSuite() {
       await expect(client.$(".cm-content")).toHaveText(
         expect.stringContaining("The relay is operational."),
       );
-      await client.$("button=Read").click();
+      await toggleReading(client);
       await expect(client.$(".note-reader h1")).toHaveText("Glass NPC");
     });
 

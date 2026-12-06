@@ -182,7 +182,7 @@
     {#if room}
       <section>
         <h2>Room</h2>
-        <p title={room.path}>{room.title}</p>
+        <p>{room.title}</p>
       </section>
       <section>
         <h2>Locations</h2>
@@ -194,7 +194,6 @@
                   class="rail-note"
                   type="button"
                   data-rail-note={location.path}
-                  title={location.path}
                   aria-current={dropParents.get(room.path) === location.path ? "true" : undefined}
                   onkeydown={(event) => confirmParent(event, location.path)}
                   onclick={() => onParentSelect?.(location.path)}>{location.title}</button
@@ -320,6 +319,11 @@
 
   nav :global(.rail-note:hover) {
     background: var(--hover);
+  }
+
+  nav :global(.rail-note:focus-visible) {
+    background: var(--selection);
+    text-decoration: underline;
   }
 
   nav :global(.rail-note[aria-current="true"]) {

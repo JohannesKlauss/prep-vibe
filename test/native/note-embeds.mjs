@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { launchFixture, selectLines } from "./webdriver-fixture.mjs";
+import { launchFixture, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 
 const sessionName = "Signal at Glass Station";
 const sessionSource = "---\ntype: session\n---\n" + pfmHeader + "The session begins.";
@@ -125,7 +125,7 @@ export function registerNoteEmbedsSuite() {
         await expect(reopened.$(hostEditor + ' [aria-label="Summary"]')).toHaveText(
           expect.stringContaining("Relay Custodian"),
         );
-        await reopened.$("button=Read").click();
+        await toggleReading(reopened);
         await expect(reopened.$('.note-reader [aria-label="Linked block"]')).toHaveText(
           expect.stringContaining(changedClue),
         );
@@ -171,7 +171,7 @@ export function registerNoteEmbedsSuite() {
         const { client } = app;
         await openCampaign(client);
         await client.$("button=" + sessionName).click();
-        await client.$("button=Read").click();
+        await toggleReading(client);
         const reader = client.$('[aria-label="Note preview"]');
 
         for (const reason of [
