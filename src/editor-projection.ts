@@ -20,7 +20,7 @@ import { type ListItem, type TaskMarker, type PfmProjection, type SourceRange } 
 import { isHistoryTransaction } from "./editor-commands";
 import { Option } from "byenull";
 import { suppressStatTitle } from "./pfm-block-catalog";
-import { range } from "./pfm-tree";
+import { range, visibleInlineEnd } from "./pfm-tree";
 import {
   completeLinkDeletions,
   noteContext,
@@ -638,10 +638,36 @@ function formattedDecorations(
 }
 
 function atomicHiddenRanges(state: EditorState): DecorationSet {
-  const { protection } = readPfmDocument(state);
+  const { protection, projection } = readPfmDocument(state);
   const ranges = protection.ranges.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16));
 
+  for (const span of projection.inline) {
+    if (span.kind === "link") {
+      ranges.push(
+        hide(state, span.range.fromUtf16, span.content.fromUtf16),
+        hide(state, span.content.toUtf16, span.range.toUtf16),
+      );
+    }
+  }
+
   return Decoration.set(ranges, true);
+}
+
+export function movePastLinkForEnter(view: EditorView) {
+  const { selection } = view.state;
+
+  if (selection.ranges.length !== 1 || !selection.main.empty) return false;
+
+  const projection = readPfmProjection(view.state);
+
+  const link = projection.inline.find(
+    (span) =>
+      span.kind === "link" && visibleInlineEnd(projection, span.content) === selection.main.head,
+  );
+
+  if (link) view.dispatch({ selection: { anchor: link.range.toUtf16 } });
+
+  return false;
 }
 
 function visibleSelection(state: EditorState): SelectionRange {

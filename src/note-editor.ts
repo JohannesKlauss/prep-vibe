@@ -12,7 +12,7 @@ import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type { TypedCreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
 import { editorLineEndings } from "./editor-line-endings";
-import { firstVisiblePosition, formattedNote } from "./editor-projection";
+import { firstVisiblePosition, formattedNote, movePastLinkForEnter } from "./editor-projection";
 import type { MountRoomParent } from "./editor-room-parent";
 import { planRoomParentChange, type RoomParentChange } from "./room-parent";
 import { notePropertiesFromSnapshot, type NoteProperties } from "./note-properties";
@@ -348,6 +348,7 @@ export function mountNoteEditor(
       editorLineEndings(snapshot.lineEndings),
       history(),
       keymap.of([
+        { key: "Enter", run: movePastLinkForEnter },
         { key: "Enter", run: addField },
         { key: "Enter", run: (view) => runFormatting("continue-list", view) },
         {
