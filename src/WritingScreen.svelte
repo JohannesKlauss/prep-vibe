@@ -21,10 +21,7 @@
     chooseConflict,
     keepEditing,
     closeApp,
-    newNoteOpen,
-    creatingNote,
-    createNote,
-    dismissNewNote,
+    newNote,
     handleWindowKey,
   } = $derived(screen);
 </script>
@@ -54,11 +51,11 @@
   onDiscard={() => closeApp(true)}
 />
 
-{#if campaign && newNoteOpen}
+{#if campaign && newNote.open}
   <NewNoteSheet
     {campaign}
-    creating={creatingNote}
-    onCreate={createNote}
-    onDismiss={dismissNewNote}
+    creating={newNote.creating}
+    onCreate={newNote.create}
+    onDismiss={newNote.dismiss}
   />
 {/if}

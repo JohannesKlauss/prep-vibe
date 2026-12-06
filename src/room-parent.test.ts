@@ -131,19 +131,6 @@ it("rejects a stale source or a non-Location parent", () => {
   ).toBeFailure((error) => expect(error).toBe("stale-source"));
 });
 
-it("replaces a malformed parent value without touching the next YAML property", () => {
-  const doc = "---\ntype: room\nparent:\n  - missing.md\nkeep: true\n---\n# Pressure Lock\n";
-  const state = EditorState.create({ doc });
-
-  expect(
-    planRoomParentChange(state, campaignFor(doc), { room, parent: Option.some(location) }),
-  ).toBeSuccess(({ changes }) => {
-    expect(changes.apply(state.doc).toString()).toBe(
-      "---\ntype: room\nparent: ../Locations/Outer%20Relay.md\nkeep: true\n---\n# Pressure Lock\n",
-    );
-  });
-});
-
 it("quotes a relative destination that starts with a percent escape in YAML", () => {
   const doc = "---\ntype: room\n---\n# Pressure Lock\n";
   const state = EditorState.create({ doc });
@@ -188,15 +175,25 @@ it("resolves a percent-encoded leading space in a Location's existing path", () 
   expect(resolveRoomParent(campaign.notes[0], campaign)).toEqual({ kind: "location", path: relay });
 });
 
-it("retains the comment when replacing a folded parent", () => {
-  const doc = "---\ntype: room\nparent: >- # planned route\n  Missing.md\nkeep: true\n---\n";
+it.each([
+  {
+    description: "a malformed parent while keeping the next property",
+    doc: "---\ntype: room\nparent:\n  - missing.md\nkeep: true\n---\n# Pressure Lock\n",
+    expected:
+      "---\ntype: room\nparent: ../Locations/Outer%20Relay.md\nkeep: true\n---\n# Pressure Lock\n",
+  },
+  {
+    description: "a folded parent while keeping its comment",
+    doc: "---\ntype: room\nparent: >- # planned route\n  Missing.md\nkeep: true\n---\n",
+    expected:
+      "---\ntype: room\nparent: ../Locations/Outer%20Relay.md # planned route\nkeep: true\n---\n",
+  },
+])("replaces $description", ({ doc, expected }) => {
   const state = EditorState.create({ doc });
 
   expect(
     planRoomParentChange(state, campaignFor(doc), { room, parent: Option.some(location) }),
   ).toBeSuccess(({ changes }) => {
-    expect(changes.apply(state.doc).toString()).toBe(
-      "---\ntype: room\nparent: ../Locations/Outer%20Relay.md # planned route\nkeep: true\n---\n",
-    );
+    expect(changes.apply(state.doc).toString()).toBe(expected);
   });
 });

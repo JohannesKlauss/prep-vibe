@@ -44,44 +44,48 @@ function findLocation(notes: readonly TypedNoteEntry[], path: NotePath) {
 
 type ParentCatalog = Pick<Campaign, "notes">;
 
+function linkedLocation(room: TypedNoteEntry, campaign: ParentCatalog, destination: string) {
+  if (!v.is(markdownDestination, destination)) return undefined;
+
+  const link = resolveNoteLink({ campaign, path: room.path }, destination);
+
+  return link.kind === "campaign-note" ? findLocation(campaign.notes, link.path) : undefined;
+}
+
 export function resolveRoomParent(room: TypedNoteEntry, campaign: ParentCatalog): RoomParent {
   const { type, parent: destination } = room.properties;
 
   if (type !== "room" || destination === undefined) return { kind: "unassigned" };
 
-  if (v.is(markdownDestination, destination)) {
-    const link = resolveNoteLink({ campaign, path: room.path }, destination);
+  const location = linkedLocation(room, campaign, destination);
 
-    if (link.kind === "campaign-note" && findLocation(campaign.notes, link.path)) {
-      return { kind: "location", path: link.path };
-    }
+  return location ? { kind: "location", path: location.path } : { kind: "unresolved", destination };
+}
+
+function notesByParent(notes: readonly TypedNoteEntry[]) {
+  const groups = new Map<NotePath | undefined, NoteEntry[]>();
+  const campaign = { notes };
+
+  for (const note of notes) {
+    const parent = resolveRoomParent(note, campaign);
+    const location = parent.kind === "location" ? parent.path : undefined;
+    const siblings = groups.get(location) ?? [];
+
+    siblings.push(note);
+    groups.set(location, siblings);
   }
 
-  return { kind: "unresolved", destination };
+  return groups;
 }
 
 export function groupNotesWithRooms(notes: readonly TypedNoteEntry[]): readonly RoomRailGroup[] {
-  const children = new Map<NotePath, NoteEntry[]>();
-  const topLevel: NoteEntry[] = [];
+  const groups = notesByParent(notes);
 
-  for (const entry of notes) {
-    const parent = resolveRoomParent(entry, { notes });
-
-    if (parent.kind === "location") {
-      const siblings = children.get(parent.path);
-
-      if (siblings) siblings.push(entry);
-      else children.set(parent.path, [entry]);
-    } else {
-      topLevel.push(entry);
-    }
-  }
-
-  return groupNotes(topLevel).map(({ label, notes }) => ({
+  return groupNotes(groups.get(undefined) ?? []).map(({ label, notes }) => ({
     label,
     notes: notes.map((note) => ({
       note,
-      rooms: children.get(note.path)?.sort(compareNotes) ?? [],
+      rooms: groups.get(note.path)?.sort(compareNotes) ?? [],
     })),
   }));
 }
@@ -108,9 +112,9 @@ function roomSource(
 function planParentProperty(
   state: EditorState,
   source: RoomSource,
-  destination?: string,
+  destination?: ReturnType<typeof relativeNoteDestination>,
 ): Result.Result<EditorChange, ParentError> {
-  const edit = parentPropertyEdit(source.header, source.yaml, destination);
+  const edit = parentPropertyEdit(source, destination);
 
   if (!edit) return Result.fail("metadata-unavailable");
 
@@ -128,20 +132,19 @@ function planParentProperty(
 }
 
 function sameParent(current: RoomParent, parent: NotePath | undefined) {
-  switch (current.kind) {
-    case "location":
-      return current.path === parent;
-    case "unassigned":
-      return parent === undefined;
-    case "unresolved":
-      return false;
-  }
+  if (current.kind === "location") return current.path === parent;
+
+  return current.kind === "unassigned" && parent === undefined;
 }
 
 function matchesContext(state: EditorState, campaign: Campaign, path: NotePath) {
   const context = state.facet(noteContext);
 
   return !context || (context.path === path && context.campaign.workspace === campaign.workspace);
+}
+
+function isAvailableParent(parent: NotePath | undefined, campaign: Campaign) {
+  return parent === undefined || findLocation(campaign.notes, parent) !== undefined;
 }
 
 export function planRoomParentChange(
@@ -155,7 +158,7 @@ export function planRoomParentChange(
 
   const parent = Option.unwrap(undefined)(change.parent);
 
-  if (parent && !findLocation(campaign.notes, parent)) return Result.fail("not-location");
+  if (!isAvailableParent(parent, campaign)) return Result.fail("not-location");
 
   if (!matchesContext(state, campaign, room.path)) return Result.fail("stale-source");
 

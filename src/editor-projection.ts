@@ -598,9 +598,11 @@ function formattedDecorations(
   const hidden = projection.protected;
   const noteTitle = state.facet(noteContext)?.title ?? fallbackTitle;
 
+  const { mountRoomParent, toggleTask } = actions ?? {};
+
   const decorations = [
-    ...titleDecorations(state, fallbackTitle, actions?.mountRoomParent),
-    ...blockDecorations(state, actions?.toggleTask),
+    ...titleDecorations(state, fallbackTitle, mountRoomParent),
+    ...blockDecorations(state, toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
   ];

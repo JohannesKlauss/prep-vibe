@@ -257,3 +257,21 @@ export class NoteDraft {
     }
   }
 }
+
+export type DraftTarget = { path: NotePath; draft: NoteDraft };
+
+export async function firstBlockedDraft(
+  targets: Iterable<DraftTarget>,
+  settle: (draft: NoteDraft) => Promise<boolean>,
+  skipped: ReadonlySet<NotePath> = new Set(),
+) {
+  const visited = new Set<NoteDraft>();
+
+  for (const target of targets) {
+    if (visited.has(target.draft) || skipped.has(target.path)) continue;
+
+    visited.add(target.draft);
+
+    if (!(await settle(target.draft))) return target;
+  }
+}

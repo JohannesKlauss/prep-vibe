@@ -1,3 +1,5 @@
+import { writingNewNote } from "./writing-new-note.svelte";
+import { writingReading } from "./writing-reading";
 import { writingRoomParent } from "./writing-room-parent.svelte";
 import {
   notePropertiesFromSnapshot,
@@ -15,7 +17,7 @@ import type { NavigationError } from "./go-command";
 import { GoNavigation, keyboardGoCommand, type GoView } from "./go-navigation";
 import type { EditorGoState } from "./note-editor";
 import type { EditorMenuAction } from "./editor-menu";
-import { NoteDraft, type DraftStatus } from "./draft";
+import { firstBlockedDraft, NoteDraft, type DraftStatus, type DraftTarget } from "./draft";
 import { draftRecovery, type AcceptedResolution, type ConflictReview } from "./draft-recovery";
 import { detectNoteFormat, prepareNote, type NoteFormat } from "./note-import";
 import {
@@ -67,8 +69,6 @@ type SessionPresentation = {
   status: DraftStatus;
   recoveryWarning: string;
 };
-
-type DraftTarget = { path: NotePath; draft: NoteDraft };
 
 type EditingSession = {
   snapshot: Snapshot;
@@ -165,8 +165,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   });
 
   let createError = $state("");
-  let newNoteOpen = $state(false);
-  let creatingNote = $state(false);
   let savingAgain = $state(false);
   let review = $state.raw<ConflictReview>();
 
@@ -184,7 +182,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   let exiting = false;
   let noteRequest = 0;
   let noteTransitions = 0;
-  let restoreNewNoteFocus: (() => void) | undefined;
   let documentPane: HTMLElement;
   let updateBlockedPath = $state<NotePath>();
 
@@ -201,7 +198,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return !!campaign && !emptyCampaign;
     },
     get toggleBlocked() {
-      return newNoteOpen || parentEdits.loading;
+      return newNote.open || parentEdits.loading;
     },
     focusDocument: (options) => documentPane.focus(options),
   });
@@ -359,25 +356,66 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   });
 
+  const newNote = writingNewNote({
+    campaign: () => campaign,
+    workspace: () => workspace,
+    editor: () => editor,
+    documentPane: () => documentPane,
+    canOpen: (): boolean =>
+      !!campaign &&
+      !changingNotes &&
+      !noteChooserOpen &&
+      !formatChoice &&
+      !reviewingDraft &&
+      !going,
+    onOpen: () => {
+      noteRequest += 1;
+    },
+    onDismiss: showDeferredConflict,
+    canSave: flushBeforeLeaving,
+    onCreate: showCreatedNote,
+    report: (message) => (blockedMessage = message),
+    errorMessage,
+  });
+
+  const changingNotes = $derived(opening || closing || settlingTab);
+  const noteChooserOpen = $derived(newNote.open || parentChooser.busy);
+  const reviewingDraft = $derived(!!review || closeBlocked);
+
+  const changingWorkspaceBlocked = $derived(
+    changingNotes || newNote.open || parentEdits.loading || going,
+  );
+
+  const retryBlocked = $derived(closing || closeBlocked || going);
+  const draftToRetry = $derived(actionableDraft?.draft);
+
   function goInteractionAvailable() {
     return (
-      !opening &&
-      !closing &&
-      !newNoteOpen &&
-      !parentChooser.busy &&
+      !changingNotes &&
+      !noteChooserOpen &&
       !readingDocument &&
       !formatChoice &&
       !overlayVisible &&
-      !review &&
-      !closeBlocked &&
-      !savingAgain &&
-      !settlingTab
+      !reviewingDraft &&
+      !savingAgain
     );
   }
 
   const showGo = $derived(!going && goInteractionAvailable() && goState?.available);
   const isMac = /Mac/.test(navigator.platform);
   const commandModifier = isMac ? "⌘" : "Ctrl+";
+
+  const reading = writingReading({
+    isMac,
+    documentPane: () => documentPane,
+    session: () => session,
+    editor: (opened) => editors.get(opened),
+    canEdit: canEditNote,
+    canSwitch: () => !going && !closing && !settlingTab && !parentChooser.room,
+    formatPending: () => !!formatChoice,
+    report: (message) => (blockedMessage = message),
+    focusNote,
+  });
 
   function setCampaign(opened: Campaign) {
     noteRequest += 1;
@@ -414,9 +452,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
-  const installTransitionBlocked = $derived(
-    opening || closing || newNoteOpen || going || settlingTab || parentChooser.busy,
-  );
+  const installTransitionBlocked = $derived(changingNotes || noteChooserOpen || going);
 
   const installDraftBlocked = $derived(
     formatChoice || savingAgain || review || closeBlocked || retainedReturnText,
@@ -446,7 +482,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return true;
     },
     async flushForInstallation() {
-      const blocked = await firstBlockedDraft((opened) => opened.draft.flush());
+      const blocked = await firstBlockedDraft(draftsToSettle(), (draft) => draft.flush());
 
       if (!blocked && !review) return true;
 
@@ -496,21 +532,14 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     return canLeave(current) && (await current?.draft.flush()) !== false && canLeave(current);
   }
 
-  async function firstBlockedDraft(
-    settle: (target: Pick<DraftTarget, "draft">) => Promise<boolean>,
-    skipped?: ReadonlySet<NotePath>,
-  ): Promise<DraftTarget | undefined> {
+  function* draftsToSettle() {
     const parent = parentEdits.pending;
 
-    if (parent && !skipped?.has(parent.path) && !(await settle(parent))) return parent;
+    if (parent) yield parent;
 
-    const opened = await tabSessions.firstBlockedSession((session) => {
-      const handled = session.draft === parent?.draft || skipped?.has(session.snapshot.path);
-
-      return handled ? Promise.resolve(true) : settle(session);
-    });
-
-    return opened && { path: opened.snapshot.path, draft: opened.draft };
+    for (const { snapshot, draft } of tabSessions.openedSessions) {
+      yield { path: snapshot.path, draft };
+    }
   }
 
   function errorMessage(error: NavigationError) {
@@ -524,93 +553,23 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
-  function captureNewNoteFocus() {
-    if (editor?.hasFocus()) return editor.focus;
+  function showCreatedNote(created: Snapshot, request: NewNoteRequest) {
+    if (!campaign) return;
 
-    const focused = document.activeElement;
+    campaign = {
+      ...campaign,
+      notes: [
+        ...campaign.notes,
+        { path: created.path, title: request.title, properties: { type: request.noteType } },
+      ],
+    };
+    goNavigation.clearReturn();
+    noteError = "";
+    blockedMessage = "";
 
-    const trigger =
-      focused instanceof HTMLElement && focused !== document.body ? focused : documentPane;
+    if (compact) rail.open = false;
 
-    return () => trigger.focus({ preventScroll: true });
-  }
-
-  function showNewNote() {
-    if (
-      !campaign ||
-      opening ||
-      closing ||
-      newNoteOpen ||
-      parentChooser.busy ||
-      formatChoice ||
-      review ||
-      closeBlocked ||
-      going ||
-      settlingTab
-    ) {
-      return;
-    }
-
-    if (editor?.isCreating() || editor?.isComposing()) {
-      blockedMessage = editor.isCreating()
-        ? "Wait for the new note to finish."
-        : "Finish composing text before creating a note.";
-
-      return;
-    }
-
-    noteRequest += 1;
-    restoreNewNoteFocus = captureNewNoteFocus();
-    newNoteOpen = true;
-  }
-
-  function dismissNewNote() {
-    newNoteOpen = false;
-    restoreNewNoteFocus?.();
-    restoreNewNoteFocus = undefined;
-    showDeferredConflict();
-  }
-
-  async function createNote(request: NewNoteRequest): Promise<string> {
-    if (!campaign || campaign.workspace !== request.workspace || creatingNote) {
-      return "Prep Vibe couldn’t create the note. Try again.";
-    }
-
-    creatingNote = true;
-
-    try {
-      if (!(await flushBeforeLeaving())) {
-        return "The current note couldn’t be saved. Cancel to review it before creating another note.";
-      }
-
-      const result = await workspace.createNote(request);
-
-      if (Result.isFailure(result)) {
-        return errorMessage(result.error);
-      }
-
-      campaign = {
-        ...campaign,
-        notes: [
-          ...campaign.notes,
-          { path: result.value.path, title: request.title, properties: { type: request.noteType } },
-        ],
-      };
-      goNavigation.clearReturn();
-      noteError = "";
-      blockedMessage = "";
-
-      if (compact) rail.open = false;
-      mountSnapshot(result.value, "pfm", tabSessions.planOpen(result.value.path, "replace"));
-      newNoteOpen = false;
-      restoreNewNoteFocus = undefined;
-      await tick();
-      editor?.focus("end");
-
-      return "";
-    } finally {
-      creatingNote = false;
-    }
+    mountSnapshot(created, "pfm", tabSessions.planOpen(created.path, "replace"));
   }
 
   async function onCreateLinkedNote(plan: TypedCreatePlan) {
@@ -645,12 +604,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   function showDeferredConflict() {
     if (
-      newNoteOpen ||
-      parentChooser.busy ||
-      opening ||
-      closing ||
+      noteChooserOpen ||
+      changingNotes ||
       going ||
-      settlingTab ||
       review ||
       formatChoice ||
       goNavigation.isReturning() ||
@@ -682,9 +638,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   async function retrySave() {
-    const currentDraft = actionableDraft?.draft;
+    const currentDraft = draftToRetry;
 
-    if (!currentDraft || savingAgain || closing || closeBlocked || going) {
+    if (!currentDraft || savingAgain || retryBlocked) {
       return;
     }
 
@@ -759,25 +715,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
   }
 
-  function captureConflictPreview(path: NotePath) {
-    if (path !== snapshot?.path || !parentEdits.handles(path)) return undefined;
-
-    const preview = activeReadingPreview();
-
-    return preview && { top: preview.scrollTop, left: preview.scrollLeft };
-  }
-
-  async function restoreConflictPreview(path: NotePath, position: { top: number; left: number }) {
-    await tick();
-
-    if (session?.snapshot.path === path && !formatChoice) {
-      session.view.reading = editor?.readDocument();
-      await tick();
-      activeReadingPreview()?.scrollTo(position.left, position.top);
-      await focusNote();
-    }
-  }
-
   async function chooseConflict(choice: ConflictChoice) {
     if (!campaign || !review || closing || closeBlocked) return;
 
@@ -785,7 +722,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     const opened = tabSessions.find(path);
     const parentChange = parentEdits.handles(path);
     const background = parentChange && path !== snapshot?.path;
-    const preview = captureConflictPreview(path);
+    const preview = parentChange && !background ? reading.position() : undefined;
     const conflictDraft = opened?.draft ?? parentEdits.draftFor(path);
     const intent = recoveredIntent ?? { mode: "replace", preserveGoReturn: true };
     const preferredFormat = parentChange ? opened?.format : intent.preferredFormat;
@@ -823,7 +760,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       focusOnOpen: !preview,
     });
 
-    if (preview) await restoreConflictPreview(path, preview);
+    if (preview) await reading.restore(path, preview);
   }
 
   function cancelRecovered() {
@@ -846,17 +783,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   async function closeApp(discard = false) {
-    if (
-      opening ||
-      closing ||
-      newNoteOpen ||
-      parentEdits.loading ||
-      choosing ||
-      going ||
-      settlingTab ||
-      !requestExit ||
-      (closeBlocked && !discard)
-    ) {
+    if (changingWorkspaceBlocked || choosing || !requestExit || (closeBlocked && !discard)) {
       return;
     }
 
@@ -879,7 +806,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       if (discard && exitBlocked) approvedDiscards.add(exitBlocked.path);
 
       const blocked = await firstBlockedDraft(
-        (opened) => opened.draft.saveOrRecover(),
+        draftsToSettle(),
+        (draft) => draft.saveOrRecover(),
         approvedDiscards,
       );
 
@@ -904,17 +832,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   async function openFolder(retry = false) {
-    if (
-      opening ||
-      closing ||
-      newNoteOpen ||
-      parentEdits.loading ||
-      review ||
-      closeBlocked ||
-      going ||
-      settlingTab ||
-      !canLeave(session)
-    ) {
+    if (changingWorkspaceBlocked || reviewingDraft || !canLeave(session)) {
       return;
     }
 
@@ -924,7 +842,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     changingCampaign = true;
     noteRequest += 1;
 
-    const blocked = await firstBlockedDraft((opened) => opened.draft.saveOrRecover(retry));
+    const blocked = await firstBlockedDraft(draftsToSettle(), (draft) =>
+      draft.saveOrRecover(retry),
+    );
 
     if (blocked) {
       tabFailure = { path: blocked.path, retry: () => void openFolder(true) };
@@ -1048,7 +968,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     if (choice) {
       formatHeading?.focus();
     } else if (readingDocument) {
-      activeReadingPreview()?.focus({ preventScroll: true });
+      reading.focus();
     } else if (editor) {
       editor.focus();
     } else {
@@ -1063,23 +983,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       await openNote(activeTab.path, "replace", focus);
     } else if (focus) {
       await focusNote();
-    }
-  }
-
-  async function toggleReading() {
-    if (going || closing || settlingTab || parentChooser.room || !session) {
-      return;
-    }
-
-    if (editor?.isCreating()) {
-      blockedMessage = "Wait for the new note to finish.";
-    } else if (readingDocument) {
-      session.view.reading = undefined;
-      await focusNote();
-    } else if (editor?.isComposing()) {
-      blockedMessage = "Finish composing text before opening the preview.";
-    } else {
-      session.view.reading = editor?.readDocument();
     }
   }
 
@@ -1112,72 +1015,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     );
   }
 
-  function activeReadingPreview() {
-    return documentPane?.querySelector<HTMLElement>(".editor-session:not(.parked) .note-preview");
-  }
-
-  async function updateReadingTask(opened: EditingSession, from: number) {
-    const activeEditor = editors.get(opened);
-
-    if (!opened.view.reading || !canEditNote(opened) || !activeEditor?.toggleTask(from)) {
-      return;
-    }
-
-    const preview = activeReadingPreview();
-    const focusTask = preview?.contains(document.activeElement);
-    opened.view.reading = activeEditor.readDocument();
-
-    if (focusTask) {
-      await tick();
-
-      if (opened === session) {
-        preview
-          ?.querySelector<HTMLInputElement>(`input[data-marker="${from}"]`)
-          ?.focus({ preventScroll: true });
-      }
-    }
-  }
-
-  function handleReadingHistory(event: KeyboardEvent) {
-    const modifier = isMac ? event.metaKey : event.ctrlKey;
-    const opened = session;
-    const preview = activeReadingPreview();
-
-    if (
-      !opened?.view.reading ||
-      !canEditNote(opened) ||
-      !modifier ||
-      event.altKey ||
-      event.key.toLowerCase() !== "z" ||
-      !preview?.contains(document.activeElement)
-    ) {
-      return;
-    }
-
-    if (editor?.runHistory(event.shiftKey)) {
-      event.preventDefault();
-      opened.view.reading = editor.readDocument();
-
-      void tick().then(() => {
-        if (opened === session) {
-          preview.focus({ preventScroll: true });
-        }
-      });
-    }
-  }
-
   function canNavigate() {
     return (
-      campaign &&
-      !opening &&
-      !closing &&
-      !newNoteOpen &&
-      !parentChooser.busy &&
-      !review &&
-      !closeBlocked &&
-      !going &&
-      !settlingTab &&
-      !savingAgain
+      campaign && !changingNotes && !noteChooserOpen && !reviewingDraft && !going && !savingAgain
     );
   }
 
@@ -1589,13 +1429,13 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       if (formatChoice && !overlayVisible && canNavigate()) dismissFormat();
     },
     closeOverlay() {
-      if (overlayVisible && !newNoteOpen) closeRail();
+      if (overlayVisible && !newNote.open) closeRail();
     },
-    showNewNote,
+    showNewNote: newNote.show,
   };
 
   function handleWindowKey(event: KeyboardEvent) {
-    handleReadingHistory(event);
+    reading.handleHistory(event);
     commandHeld = event.metaKey;
 
     if (parentChooser.room && event.key === "Escape") {
@@ -1623,7 +1463,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     const unsubscribe = subscribeToWritingMenu(props(), {
       go: (command) => void goNavigation.run(command),
       openFolder: () => void openFolder(),
-      newNote: showNewNote,
+      newNote: newNote.show,
       toggleRail,
       close: () => void closeApp(),
       checkUpdate: () => void updates.check("menu"),
@@ -1763,12 +1603,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get parentRoom() {
       return parentChooser.room;
     },
-    get creatingNote() {
-      return creatingNote;
-    },
-    get newNoteOpen() {
-      return newNoteOpen;
-    },
+    newNote,
     set documentPane(value: HTMLElement) {
       documentPane = value;
     },
@@ -1806,19 +1641,17 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     linkedNote,
     openLinkedTab,
     chooseFormat,
-    toggleReading,
+    toggleReading: reading.toggle,
     appendEdit,
     onCreateLinkedNote,
     showDeferredConflict,
     canEditNote,
-    updateReadingTask,
+    updateReadingTask: reading.updateTask,
     retrySave,
     cancelRecovered,
     chooseConflict,
     keepEditing,
     closeApp,
-    createNote,
-    dismissNewNote,
   };
 }
 
