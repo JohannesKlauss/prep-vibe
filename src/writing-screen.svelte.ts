@@ -411,16 +411,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     session: () => session,
     editor: (opened) => editors.get(opened),
     canEdit: canEditNote,
-    canSwitch: () =>
-      !going &&
-      !closing &&
-      !settlingTab &&
-      !overlayVisible &&
-      !newNote.open &&
-      !review &&
-      !closeBlocked &&
-      !formatChoice &&
-      !parentChooser.room,
+    canSwitch: () => !!canNavigate() && !overlayVisible && !formatChoice,
     formatPending: () => !!formatChoice,
     report: (message) => (blockedMessage = message),
     focusNote,

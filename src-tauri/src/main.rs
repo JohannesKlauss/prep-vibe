@@ -461,6 +461,13 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     ))]
     insert_update_menu(app, &menu)?;
     let toggle = MenuItem::with_id(app, TOGGLE_RAIL, "Toggle Notes Rail", true, None::<&str>)?;
+    let reading = MenuItem::with_id(
+        app,
+        TOGGLE_READING,
+        "Toggle Reading Mode",
+        true,
+        Some("CmdOrCtrl+Shift+E"),
+    )?;
     let format = format_menu(app)?;
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
@@ -498,17 +505,8 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                 "View" => {
                     menu.insert(&format, index)?;
                     menu.insert(&go, index + 2)?;
+                    submenu.prepend(&reading)?;
                     submenu.prepend(&toggle)?;
-                    submenu.insert(
-                        &MenuItem::with_id(
-                            app,
-                            TOGGLE_READING,
-                            "Toggle Reading Mode",
-                            true,
-                            Some("CmdOrCtrl+Shift+E"),
-                        )?,
-                        1,
-                    )?;
                 }
                 #[cfg(target_os = "macos")]
                 "Edit" => submenu.append(&MenuItem::with_id(

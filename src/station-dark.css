@@ -106,8 +106,9 @@ body {
   outline: none;
 }
 
-:is(button, summary, select):focus-visible {
+:is(button, summary, select, input:not([type="checkbox"]), textarea, [tabindex="0"]):focus-visible {
   background-color: var(--selection);
+  color: var(--ink);
 }
 
 a:focus-visible {
@@ -287,6 +288,10 @@ aside.note-rich {
 
 .note-task-checkbox:enabled {
   cursor: pointer;
+}
+
+.note-task:has(> .note-task-checkbox:focus-visible) {
+  background-color: var(--selection);
 }
 
 .note-task-complete {

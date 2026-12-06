@@ -9,20 +9,11 @@
     inRail = false,
   }: { updates: ReturnType<typeof appUpdateControls>; inRail?: boolean } = $props();
 
-  const { offer, stage, progress, canActivate, feedback } = $derived(updates);
+  const { stage, progress, canActivate, label } = $derived(updates);
   const downloading = $derived(stage === "downloading");
+
   const downloaded = $derived(
     stage === "ready" || stage === "restarting" || stage === "installing",
-  );
-  const label = $derived(
-    {
-      downloading:
-        progress === undefined ? "Downloading update…" : `Downloading update… ${progress}%`,
-      ready: `Install and restart Prep Vibe (${offer?.version})`,
-      installing: "Saving and installing…",
-      restarting: "Restarting Prep Vibe…",
-      available: feedback?.action === "check" ? "Check for updates again" : "Retry update download",
-    }[stage],
   );
 </script>
 

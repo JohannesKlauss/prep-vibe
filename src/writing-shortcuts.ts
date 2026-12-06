@@ -9,8 +9,8 @@ type ShortcutHost = {
   closeTab(tab: TabId): void;
   dismissFormat(): void;
   closeOverlay(): void;
-  showNewNote(): void;
-  toggleReading(): void;
+  showNewNote: () => void;
+  toggleReading: () => void;
 };
 
 export function commandOnly(event: KeyboardEvent | MouseEvent) {
@@ -53,16 +53,16 @@ function readingShortcut(event: KeyboardEvent, isMac: boolean) {
   return primary && event.shiftKey && !event.altKey && event.key.toLowerCase() === "e";
 }
 
+function runShortcut(event: KeyboardEvent, action: () => void) {
+  event.preventDefault();
+
+  if (firstPress(event)) action();
+}
+
 export function handleWritingShortcut(host: ShortcutHost, event: KeyboardEvent) {
   if (handleTabShortcut(host, event)) return;
 
-  if (readingShortcut(event, host.isMac)) {
-    event.preventDefault();
-
-    if (firstPress(event)) host.toggleReading();
-
-    return;
-  }
+  if (readingShortcut(event, host.isMac)) return runShortcut(event, host.toggleReading);
 
   if (event.key === "Escape") {
     host.dismissFormat();
@@ -70,8 +70,6 @@ export function handleWritingShortcut(host: ShortcutHost, event: KeyboardEvent) 
   }
 
   if (host.canCreateNote && newNoteShortcut(event, host.isMac)) {
-    event.preventDefault();
-
-    if (firstPress(event)) host.showNewNote();
+    runShortcut(event, host.showNewNote);
   }
 }

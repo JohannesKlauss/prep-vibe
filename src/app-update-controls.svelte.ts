@@ -3,7 +3,7 @@ import type { AppUpdate, UpdateCheck, UpdateError, UpdateOffer } from "./tauri-u
 
 type UpdateStage = "available" | "downloading" | "ready" | "installing" | "restarting";
 
-type UpdateFeedback = { message: string; action?: "check" | "download" };
+type UpdateFeedback = { message: string; action?: "check" };
 
 type UpdateHost = {
   getAppUpdate(): AppUpdate | undefined;
@@ -28,7 +28,6 @@ function downloadFeedback(error: UpdateError): UpdateFeedback {
       error.kind === "verification-failed"
         ? "Couldn’t verify this update. Try downloading it again."
         : "Couldn’t download the update. Check your connection and try again.",
-    action: "download",
   };
 }
 
@@ -49,6 +48,18 @@ export function appUpdateControls(host: UpdateHost) {
   let checkFeedback = $state<UpdateFeedback>();
   let checking = $state(false);
   let manualCheck = false;
+  const retryCheck = $derived(feedback?.action === "check");
+
+  const label = $derived(
+    {
+      downloading:
+        progress === undefined ? "Downloading update…" : `Downloading update… ${progress}%`,
+      ready: `Install and restart Prep Vibe (${offer?.version})`,
+      installing: "Saving and installing…",
+      restarting: "Restarting Prep Vibe…",
+      available: retryCheck ? "Check for updates again" : "Retry update download",
+    }[stage],
+  );
 
   function showCheckStatus(status: UpdateFeedback) {
     host.closeOverlay();
@@ -126,7 +137,9 @@ export function appUpdateControls(host: UpdateHost) {
   async function download() {
     const app = host.getAppUpdate();
 
-    if (!app || !offer || host.isClosing() || checking || stage !== "available") return;
+    if (!app || !offer) return;
+
+    if (host.isClosing() || checking || stage !== "available") return;
 
     feedback = undefined;
     progress = undefined;
@@ -202,7 +215,7 @@ export function appUpdateControls(host: UpdateHost) {
     if (stage === "ready") {
       void install();
     } else if (stage === "available") {
-      if (feedback?.action === "check") void check("menu");
+      if (retryCheck) void check("menu");
       else void download();
     }
   }
@@ -219,6 +232,9 @@ export function appUpdateControls(host: UpdateHost) {
     },
     get progress() {
       return progress;
+    },
+    get label() {
+      return label;
     },
     get canActivate() {
       return !host.isClosing() && !checking && (stage === "available" || stage === "ready");

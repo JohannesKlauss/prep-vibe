@@ -76,12 +76,7 @@ export function writingReading<Session extends ReadingSession>(host: ReadingHost
     }
 
     session.view.reading = editor?.readDocument();
-
-    if (session.view.reading) {
-      await tick();
-
-      if (session === host.session()) focus();
-    }
+    await refocus(session, activePreview);
   }
 
   function editablePreview(session?: Session) {

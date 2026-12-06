@@ -19,7 +19,7 @@
     const bounds = tabList.getBoundingClientRect();
     const card = tab.getBoundingClientRect();
 
-    if (card.left < bounds.left) {
+    if (card.width > bounds.width || card.left < bounds.left) {
       tabList.scrollLeft += card.left - bounds.left;
     } else if (card.right > bounds.right) {
       tabList.scrollLeft += card.right - bounds.right;
@@ -110,8 +110,7 @@
     color: var(--secondary);
     display: flex;
     flex: none;
-    max-width: 100%;
-    min-width: min(184px, 100%);
+    min-width: 184px;
     position: relative;
   }
 

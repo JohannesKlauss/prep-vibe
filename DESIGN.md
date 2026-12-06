@@ -217,15 +217,15 @@ Use small radii for controls (4–6 pt), 8 pt for transient surfaces, and 11 pt 
 ### Controls and navigation
 
 - **Buttons.** Keep routine commands in compact controls and menus. Use an accent fill for a clear primary action such as Apply and an outlined action for peer choices. Give hover a tonal fill or a brighter primary fill.
-- **Notes rail.** Place a 30 pt inline search field above folder groups and single-line note titles with ellipsis. Use a recessed fill for the field and the accent outline for keyboard focus. Use main ink, tinted selection, and slightly stronger weight for the current note. Keep the sidebar toggle available when the rail overlays the canvas.
-- **Lookup field.** Set the field into the elevated panel with a canvas fill and a clear focus outline. Show titles and muted paths in the scrollable results. Keep the query active when results are empty.
+- **Notes rail.** Place a 30 pt inline search field above folder groups and single-line note titles with ellipsis. Use a recessed fill for the field and tint it on keyboard focus. Use main ink, tinted selection, and slightly stronger weight for the current note. Keep the sidebar toggle available when the rail overlays the canvas.
+- **Lookup field.** Set the field into the elevated panel with a canvas fill and tint it on keyboard focus. Show titles and muted paths in the scrollable results. Keep the query active when results are empty.
 
 ### Context at the caret
 
-- **Link picker.** Anchor the result list beside the insertion point. Flip above when the lower edge is tight, clamp within the editor, and scroll results inside the picker. Keep keyboard input in the editor and announce the active option. Combine a tinted fill and an inset focus stroke on that option.
+- **Link picker.** Anchor the result list beside the insertion point. Flip above when the lower edge is tight, clamp within the editor, and scroll results inside the picker. Keep keyboard input in the editor and announce the active option. Mark the active option with a tinted fill.
 - **Popover alignment.** Align headings, row labels, secondary text, and shortcut hints on one leading edge. Extend row highlights into the padding on both sides, as in the notes rail.
 - **Link preview.** Use the same elevated surface with the linked title, optional type, and brief excerpt. Anchor it to the originating link and keep the writing position stable on dismissal.
-- **Focus.** Use a 2 px outline with a 2 px offset for keyboard-focused controls, a 1 px inset focus stroke on the active picker option, and the accent caret or visible selection in the editor. Distinguish unresolved and ambiguous links through underline style and status color.
+- **Focus.** Use a background fill for keyboard-focused controls and active picker options. Underline the focused note tab or rail row to distinguish it from selection. Use the accent caret or visible selection in the editor. Distinguish unresolved and ambiguous links through underline style and status color.
 
 ### Footer and recovery
 

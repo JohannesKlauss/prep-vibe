@@ -15,14 +15,14 @@ export type WritingMenuSubscriptions = {
 };
 
 type WritingMenuActions = {
-  go(command: GoCommand): void;
-  openFolder(): void;
-  newNote(): void;
-  toggleRail(): void;
-  toggleReading(): void;
-  close(): void;
-  checkUpdate(): void;
-  edit(action: EditorMenuAction): void;
+  go: (command: GoCommand) => void;
+  openFolder: () => void;
+  newNote: () => void;
+  toggleRail: () => void;
+  toggleReading: () => void;
+  close: () => void;
+  checkUpdate: () => void;
+  edit: (action: EditorMenuAction) => void;
 };
 
 function unsubscribeFromMenu(subscriptions: readonly (Promise<() => void> | undefined)[]) {
@@ -35,15 +35,18 @@ export function subscribeToWritingMenu(
   menu: WritingMenuSubscriptions,
   actions: WritingMenuActions,
 ) {
+  const commands: [Subscribe<void> | undefined, () => void][] = [
+    [menu.subscribeToOpenFolder, actions.openFolder],
+    [menu.subscribeToNewNote, actions.newNote],
+    [menu.subscribeToToggleRail, actions.toggleRail],
+    [menu.subscribeToToggleReading, actions.toggleReading],
+    [menu.subscribeToClose, actions.close],
+    [menu.subscribeToCheckUpdate, actions.checkUpdate],
+  ];
   const subscriptions = [
-    menu.subscribeToGo?.((command) => actions.go(command)),
-    menu.subscribeToOpenFolder?.(() => actions.openFolder()),
-    menu.subscribeToNewNote?.(() => actions.newNote()),
-    menu.subscribeToToggleRail?.(() => actions.toggleRail()),
-    menu.subscribeToToggleReading?.(() => actions.toggleReading()),
-    menu.subscribeToClose?.(() => actions.close()),
-    menu.subscribeToCheckUpdate?.(() => actions.checkUpdate()),
-    menu.subscribeToEditorMenu?.((action) => actions.edit(action)),
+    menu.subscribeToGo?.(actions.go),
+    ...commands.map(([subscribe, run]) => subscribe?.(run)),
+    menu.subscribeToEditorMenu?.(actions.edit),
   ];
 
   return () => unsubscribeFromMenu(subscriptions);
