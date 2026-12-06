@@ -66,7 +66,16 @@ async function submitCreateAtCaret(client, title, type = "General note") {
   await client.keys([" ", "@"]);
   await paste({ "text/plain": title }, client);
   const steps = ["General note", "Session", "NPC", "Room"].indexOf(type);
-  await client.$('[role="option"][aria-selected="true"]').waitForDisplayed();
+  const create = client.$(".note-type-picker").$("button*=Create");
+  const selected = client.$('[role="option"][aria-selected="true"]');
+
+  await client.waitUntil(
+    async () => (await create.isDisplayed()) || (await selected.isDisplayed()),
+  );
+
+  if (await create.isDisplayed()) await client.keys([Key.ArrowUp, Key.Enter]);
+
+  await selected.waitForDisplayed();
   await client.keys([...Array(steps).fill(Key.ArrowDown), Key.Enter]);
 }
 
