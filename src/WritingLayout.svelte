@@ -186,10 +186,12 @@
 
   .rail {
     background: var(--rail);
+    border-start-end-radius: 8px;
     display: grid;
     grid-area: rail;
     grid-template-rows: minmax(0, 1fr) auto;
     min-height: 0;
+    overflow: hidden;
     width: var(--rail-width);
   }
 
