@@ -35,12 +35,14 @@ const EDITOR_MENU: &str = "editor-menu";
 const GO_COMMAND: &str = "go-command";
 const GO_FOLLOW: &str = "go-follow";
 const GO_RETURN: &str = "go-return";
+const GO_SEARCH: &str = "go-search-notes";
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum GoCommand {
     Follow,
     Return,
+    SearchNotes,
 }
 
 fn emit_go_to_window(window: &WebviewWindow, command: GoCommand) -> tauri::Result<()> {
@@ -74,27 +76,31 @@ fn register_go_shortcuts(app: AppHandle) {
         let modifiers =
             key.modifierFlags() & (Flags::Command | Flags::Control | Flags::Option | Flags::Shift);
 
-        let command_enter = matches!(key.keyCode(), RETURN_KEY | KEYPAD_ENTER_KEY)
-            && modifiers.contains(Flags::Command);
-        if !command_enter || modifiers.intersects(Flags::Control | Flags::Option) {
-            return event.as_ptr();
-        }
+        let search = modifiers == Flags::Command
+            && key
+                .charactersIgnoringModifiers()
+                .is_some_and(|characters| characters.to_string().eq_ignore_ascii_case("p"));
+        let command = if search {
+            GoCommand::SearchNotes
+        } else {
+            match key.keyCode() {
+                RETURN_KEY | KEYPAD_ENTER_KEY if modifiers == Flags::Command => GoCommand::Follow,
+                RETURN_KEY | KEYPAD_ENTER_KEY if modifiers == (Flags::Command | Flags::Shift) => {
+                    GoCommand::Return
+                }
+                _ => return event.as_ptr(),
+            }
+        };
 
         if !key.isARepeat() {
-            let command = if modifiers.contains(Flags::Shift) {
-                GoCommand::Return
-            } else {
-                GoCommand::Follow
-            };
             let _ = emit_go_command(&app, command);
         }
 
         null_mut()
     });
 
-    // WKWebView can consume Command–Return before the Go menu receives it.
-    // Install one app-local handler before the responder chain. Returning null
-    // consumes the chord so it cannot also dispatch from the menu or insert a newline.
+    // Handle Go shortcuts before WKWebView or the menu responder can act on them.
+    // Returning null keeps each keypress on one dispatch path.
     // AppKit keeps the block for the application's lifetime.
     unsafe {
         NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler)
@@ -464,6 +470,13 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
         app,
+        GO_SEARCH,
+        "Search Notes…",
+        true,
+        Some("CmdOrCtrl+P"),
+    )?)?;
+    go.append(&MenuItem::with_id(
+        app,
         MAKE_PASSAGE_LINKABLE,
         "Make Passage Linkable",
         true,
@@ -531,6 +544,7 @@ fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
         ),
         GO_FOLLOW => emit_go_command(app, GoCommand::Follow),
         GO_RETURN => emit_go_command(app, GoCommand::Return),
+        GO_SEARCH => emit_go_command(app, GoCommand::SearchNotes),
         #[cfg(target_os = "macos")]
         PASTE_PLAIN => paste_plain(app),
         _ => {

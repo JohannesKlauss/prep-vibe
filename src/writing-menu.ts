@@ -1,5 +1,5 @@
 import type { EditorMenuAction } from "./editor-menu";
-import type { GoCommand } from "./go-command";
+import type { NativeGoCommand } from "./go-command";
 
 type Subscribe<Value> = (run: (value: Value) => void) => Promise<() => void>;
 
@@ -9,12 +9,12 @@ export type WritingMenuSubscriptions = {
   subscribeToOpenFolder?: Subscribe<void>;
   subscribeToToggleRail?: Subscribe<void>;
   subscribeToClose?: Subscribe<void>;
-  subscribeToGo?: Subscribe<GoCommand>;
+  subscribeToGo?: Subscribe<NativeGoCommand>;
   subscribeToEditorMenu?: Subscribe<EditorMenuAction>;
 };
 
 type WritingMenuActions = {
-  go(command: GoCommand): void;
+  go(command: NativeGoCommand): void;
   openFolder(): void;
   newNote(): void;
   toggleRail(): void;

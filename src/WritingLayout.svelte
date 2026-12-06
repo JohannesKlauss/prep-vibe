@@ -5,7 +5,15 @@
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { Snippet } from "svelte";
 
-  let { screen, children }: { screen: WritingScreenModel; children: Snippet } = $props();
+  let {
+    screen,
+    children,
+    search,
+  }: {
+    screen: WritingScreenModel;
+    children: Snippet;
+    search?: Snippet;
+  } = $props();
 
   const {
     nativeTitleBar,
@@ -36,10 +44,10 @@
   class="window"
   class:with-toolbar={nativeTitleBar || (compact && campaign && !emptyCampaign) || tabs.length}
   class:native-title-bar={nativeTitleBar}
-  class:command-held={commandHeld}
+  class:command-held={commandHeld && !search}
   class:with-wide-rail={campaign && !emptyCampaign && railOpen && !overlayVisible}
 >
-  <header data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
+  <header inert={!!search} data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
     {#if campaign && !emptyCampaign && (compact || tabs.length > 0)}
       <button
         class="rail-toggle"
@@ -59,15 +67,32 @@
         {tabs}
         active={activeTab?.id}
         notes={campaign.notes}
-        {commandHeld}
+        commandHeld={commandHeld && !search}
         onActivate={activateNoteTab}
         onClose={(tab) => void closeNoteTab(tab)}
       />
     {/if}
     <div class="titlebar-drag-space" data-tauri-drag-region={nativeTitleBar ? "" : undefined}></div>
+    {#if campaign}
+      <button
+        class="search-toggle"
+        type="button"
+        aria-label="Search Notes…"
+        aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
+        title={`Search Notes… (${screen.commandModifier}P)`}
+        tabindex={overlayVisible ? -1 : undefined}
+        onclick={screen.search.toggle}><span class="search-icon" aria-hidden="true"></span></button
+      >
+    {/if}
   </header>
   {#if campaign && !emptyCampaign}
-    <div id={railId} class="rail" class:overlay={overlayVisible} hidden={!railOpen}>
+    <div
+      id={railId}
+      class="rail"
+      class:overlay={overlayVisible}
+      hidden={!railOpen}
+      inert={!!search}
+    >
       <NotesRail
         hidden={!railOpen}
         notes={campaign.notes}
@@ -87,13 +112,25 @@
         type="button"
         aria-label="Close notes rail"
         tabindex="-1"
+        inert={!!search}
         onclick={closeRail}
       ></button>
     {/if}
   {/if}
-  <div class="reading-pane" inert={overlayVisible}>
+  <div class="reading-pane" inert={overlayVisible || !!search}>
     {@render children()}
   </div>
+  {#if search}
+    <button
+      class="search-scrim"
+      type="button"
+      aria-label="Dismiss Search Notes"
+      tabindex="-1"
+      onmousedown={(event) => event.preventDefault()}
+      onclick={() => void screen.search.dismiss()}
+    ></button>
+    <div class="search-layer">{@render search()}</div>
+  {/if}
 </div>
 
 <style>
@@ -156,6 +193,61 @@
     padding: 0;
     place-items: center;
     width: 27px;
+  }
+
+  .search-toggle {
+    border: 0;
+    color: var(--secondary);
+    display: grid;
+    flex: none;
+    height: 28px;
+    padding: 0 2px 2px 0;
+    place-items: center;
+    width: 28px;
+  }
+
+  .search-icon {
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    height: 11px;
+    position: relative;
+    width: 11px;
+  }
+
+  .search-icon::after {
+    background: currentColor;
+    border-radius: 1px;
+    bottom: -2px;
+    content: "";
+    height: 1.5px;
+    position: absolute;
+    right: -4px;
+    transform: rotate(45deg);
+    width: 5px;
+  }
+
+  button.search-scrim {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    cursor: default;
+    inset: 0;
+    position: absolute;
+    z-index: 4;
+  }
+
+  button.search-scrim:hover {
+    background: transparent;
+  }
+
+  .search-layer {
+    grid-area: document;
+    min-height: 0;
+    min-width: 0;
+    overflow: clip;
+    pointer-events: none;
+    position: relative;
+    z-index: 5;
   }
 
   button {

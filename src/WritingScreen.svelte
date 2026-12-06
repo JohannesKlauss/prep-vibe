@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SearchNotes from "./SearchNotes.svelte";
   import WritingLayout from "./WritingLayout.svelte";
   import WritingDocument from "./WritingDocument.svelte";
   import WritingNotices from "./WritingNotices.svelte";
@@ -12,6 +13,8 @@
 
   const {
     campaign,
+    search,
+    openSearchResult,
     review,
     choiceError,
     choosing,
@@ -32,7 +35,19 @@
   onblur={() => (screen.commandHeld = false)}
 />
 
-<WritingLayout {screen}>
+{#snippet searchOverlay()}
+  {#if campaign}
+    <SearchNotes
+      {campaign}
+      textSearch={search.text}
+      sourceGeneration={search.generation}
+      onOpen={(result) => void openSearchResult(result)}
+      onDismiss={() => void search.dismiss()}
+    />
+  {/if}
+{/snippet}
+
+<WritingLayout {screen} search={search.open ? searchOverlay : undefined}>
   <WritingNotices {screen} beforeDocument />
   <WritingDocument {screen} />
   <WritingNotices {screen} />

@@ -99,7 +99,12 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
               directive(item, "PrepVibeFieldGroup");
             }
 
-            directive(paragraph ?? item, "PrepVibeField");
+            const row = paragraph ?? item;
+
+            const searchPassage =
+              row.attrs["data-search-passage"] || item.attrs["data-search-passage"];
+
+            directive(row, "PrepVibeField", searchPassage ? { searchPassage: "true" } : {});
             label.type = "directive_label";
           }
         };
@@ -109,3 +114,35 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
 }
 
 export type { ReadingDecoration };
+
+export function searchPassageMarker(offset: number): ParsePlugin {
+  function mark(node: ParseNode) {
+    if (node.position?.start.offset === offset) {
+      node.attrs["data-search-passage"] = true;
+    }
+  }
+
+  function wrap(node: ParseNode) {
+    if (node.position?.start.offset === offset) {
+      return () =>
+        node
+          .wrap_from("html", {
+            tag: "div",
+            attributes: { "data-search-passage": "wrapper" },
+          })
+          .close();
+    }
+  }
+
+  return {
+    name: "prep-vibe-search-passage",
+    heading: { parse: mark },
+    paragraph: { parse: mark },
+    list_item: { parse: mark },
+    table_header: { parse: mark },
+    table_row: { parse: mark },
+    code_fence: { parse: wrap },
+    directive_container: { parse: wrap },
+    directive_leaf: { parse: wrap },
+  };
+}

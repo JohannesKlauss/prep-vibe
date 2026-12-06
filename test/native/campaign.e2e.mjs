@@ -30,6 +30,7 @@ import {
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
+import { registerNoteSearchSuite } from "./note-search.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
 import { registerPointerSelectionSuite } from "./pointer-selection.mjs";
@@ -1135,6 +1136,8 @@ describe("save recovery and external edits in bundled WKWebView", () => {
 registerCreateAndLinkSuite();
 
 registerNoteTabsSuite();
+
+registerNoteSearchSuite();
 
 registerNoteTypeSuite();
 

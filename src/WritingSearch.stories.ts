@@ -1,0 +1,119 @@
+import type { Meta, StoryObj } from "@storybook/svelte-vite";
+import { expect, waitFor } from "storybook/test";
+import { glassStationWorkspace } from "../test/glass-station-workspace";
+import { editorScroller, primaryModifier, setViewport } from "../test/writing-screen";
+import WritingScreen from "./WritingScreen.svelte";
+
+const meta = {
+  title: "Campaign/Search Notes",
+  component: WritingScreen,
+  args: { workspace: glassStationWorkspace() },
+} satisfies Meta<typeof WritingScreen>;
+
+export default meta;
+
+type Story = StoryObj<typeof meta>;
+
+export const SearchFromWriting: Story = {
+  beforeEach: () => setViewport(1080, 360),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    editor.focus();
+    await userEvent.keyboard("Draft ");
+    await userEvent.keyboard(
+      "{ArrowLeft}{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}",
+    );
+    await waitFor(() => expect(getSelection()?.toString()).toBe("Draft"));
+    const scroller = editorScroller(editor);
+    const top = scroller.scrollTop;
+
+    const mod = primaryModifier();
+    const shortcut = `{${mod}>}p{/${mod}}`;
+    await userEvent.keyboard(shortcut);
+    const search = await canvas.findByRole("combobox", { name: "Search Notes" });
+    await expect(search).toHaveFocus();
+    await expect(search).toHaveAttribute("placeholder", "search everything...");
+    await expect(canvas.queryByRole("listbox")).toBeNull();
+
+    await userEvent.keyboard("{Meta>}0{/Meta}");
+    await expect(search).toHaveFocus();
+    await userEvent.keyboard("relay");
+    await expect(await canvas.findByRole("group", { name: "Notes" })).toBeVisible();
+    await expect(await canvas.findByRole("group", { name: "content" })).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(canvas.getByRole("option", { selected: true })).toHaveAttribute(
+      "aria-keyshortcuts",
+      "Meta+2",
+    );
+
+    await userEvent.keyboard(shortcut);
+    await expect(editor).toHaveFocus();
+    await expect(getSelection()?.toString()).toBe("Draft");
+    await expect(scroller.scrollTop).toBe(top);
+    await expect(canvas.getAllByRole("tab")).toHaveLength(1);
+  },
+};
+
+export const JumpToContentInEditAndRead: Story = {
+  beforeEach: () => setViewport(1080, 360),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const mod = primaryModifier();
+    const shortcut = `{${mod}>}p{/${mod}}`;
+    await userEvent.keyboard(shortcut);
+    await userEvent.keyboard("relay record 008");
+    const content = await canvas.findByRole("group", { name: "content" });
+    await expect(content.querySelector(".excerpt")).toHaveTextContent("Relay Record 008");
+    await userEvent.keyboard("{Enter}");
+
+    const destination = await canvas.findByRole("tab", {
+      name: "Signal at Glass Station",
+      selected: true,
+    });
+
+    const panel = document.getElementById(destination.getAttribute("aria-controls") ?? "");
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await expect(editor).toHaveFocus();
+
+    const isInViewport = (target: Element | null | undefined, viewport: HTMLElement) => {
+      const match = target?.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+
+      return match && match.top >= bounds.top && match.bottom <= bounds.bottom;
+    };
+
+    await waitFor(async () => {
+      const heading = Array.from(editor.querySelectorAll(".cm-line")).find(
+        (line) => line.textContent === "Relay Record 008",
+      );
+
+      await expect(isInViewport(heading, editorScroller(editor))).toBe(true);
+    });
+
+    await userEvent.click(canvas.getByRole("button", { name: "Read" }));
+    const preview = await canvas.findByRole("article", { name: "Note preview" });
+    const viewport = preview.parentElement;
+
+    if (!viewport) throw new Error("Missing reader scroll container");
+
+    viewport.scrollTop = 0;
+    await userEvent.keyboard(shortcut);
+    await userEvent.keyboard("relay record 008");
+
+    const result = await canvas.findByRole("option", {
+      name: /Signal at Glass Station.*Relay Record 008/i,
+    });
+
+    await userEvent.click(result);
+    await expect(viewport).toHaveFocus();
+    await expect(canvas.getAllByRole("tab")).toHaveLength(2);
+    await waitFor(async () => {
+      const heading = Array.from(panel?.querySelectorAll("h2") ?? []).find(
+        (line) => line.textContent === "Relay Record 008",
+      );
+
+      await expect(isInViewport(heading, viewport)).toBe(true);
+    });
+  },
+};

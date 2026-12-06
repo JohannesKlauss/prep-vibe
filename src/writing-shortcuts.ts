@@ -60,3 +60,28 @@ export function handleWritingShortcut(host: ShortcutHost, event: KeyboardEvent) 
     if (firstPress(event)) host.showNewNote();
   }
 }
+
+type SearchInputAction =
+  | { kind: "up" | "down" | "dismiss" | "select" | "consume" }
+  | { kind: "shortcut"; digit: string };
+
+const searchActions = new Map<string, SearchInputAction>([
+  ["ArrowUp", { kind: "up" }],
+  ["ArrowDown", { kind: "down" }],
+  ["Escape", { kind: "dismiss" }],
+  ["Enter", { kind: "select" }],
+  ["Tab", { kind: "consume" }],
+]);
+
+export function searchInputAction(event: KeyboardEvent): SearchInputAction | undefined {
+  if (event.isComposing || event.key === "Process" || event.keyCode === 229) return;
+
+  if (commandOnly(event) && /^[0-9]$/.test(event.key)) {
+    return event.repeat ? { kind: "consume" } : { kind: "shortcut", digit: event.key };
+  }
+
+  const action = searchActions.get(event.key);
+  const repeatedAction = event.repeat && (action?.kind === "dismiss" || action?.kind === "select");
+
+  return repeatedAction ? { kind: "consume" } : action;
+}

@@ -476,6 +476,9 @@ export function mountNoteEditor(
     captureReturnPoint: () => captureReturnPoint(view, snapshot.path),
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
     focusReturnPoint: (point: ReturnPoint) => focusRestoredPosition(view, point),
+    scrollToPassage(from: number) {
+      view.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
+    },
     insertTypedText(text: string) {
       const before = view.state.doc;
 

@@ -1,3 +1,4 @@
+import { ChangeSet } from "@codemirror/state";
 import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import type { ParsePlugin } from "@mdsvex/parse";
@@ -19,6 +20,24 @@ type ReadingInput =
   | { kind: "literal"; text: string };
 
 type ReadingEdit = { span: SourceRange; replace: (text: string) => string };
+
+function readingOffsets(source: string, edits: readonly ReadingEdit[]) {
+  const changes = ChangeSet.of(
+    edits.map(({ span: { fromUtf16: from, toUtf16: to }, replace }) => ({
+      from,
+      to,
+      insert: replace(source.slice(from, to)),
+    })),
+    source.length,
+  ).desc;
+
+  const inverted = changes.invertedDesc;
+
+  return {
+    fromSource: (offset: number) => changes.mapPos(offset, 1),
+    toSource: (offset: number, association: -1 | 1) => inverted.mapPos(offset, association),
+  };
+}
 
 type PositionedDecoration = { start: number; decoration: ReadingDecoration };
 
@@ -159,7 +178,7 @@ export function prepareReading(
   projection: PfmProjection,
   context: NoteContext,
   anchorRanges: readonly SourceRange[],
-): ReadingInput {
+) {
   const anchors = new Set(anchorRanges);
 
   const conceal = projection.protected.map((span) => ({
@@ -167,10 +186,17 @@ export function prepareReading(
     replace: (text: string) => (anchors.has(span) && text.endsWith("\n") ? "\n" : ""),
   }));
 
-  const fallback: ReadingInput = {
-    kind: "literal",
-    text: replaceRanges(markdownLf, conceal) ?? "",
-  };
+  function projected(content: ReadingInput, edits: readonly ReadingEdit[]) {
+    return { content, offsets: () => readingOffsets(markdownLf, edits) };
+  }
+
+  const fallback = projected(
+    {
+      kind: "literal",
+      text: replaceRanges(markdownLf, conceal) ?? "",
+    },
+    conceal,
+  );
 
   if (projection.failed) {
     return fallback;
@@ -203,7 +229,11 @@ export function prepareReading(
 
     const plugins = readingPlugins(markdownLf, edits, readingDecorations(projection, context));
 
-    return plugins ? { kind: "pfm", safeSource, plugins } : { kind: "pfm", safeSource };
+    const content = plugins
+      ? { kind: "pfm" as const, safeSource, plugins }
+      : { kind: "pfm" as const, safeSource };
+
+    return projected(content, edits);
   } catch {
     return fallback;
   }

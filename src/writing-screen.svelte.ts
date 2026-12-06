@@ -10,7 +10,10 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { embedWorkspace } from "./embed-workspace";
 import type { EmbedSource } from "./embed-content";
-import type { NoteContext } from "./pfm";
+import type { NoteContext, SourceRange } from "./pfm";
+import { searchToggleKey, writingSearch } from "./writing-search.svelte";
+import { resolveSearchJump } from "./search-note-passages";
+import type { RankedExcerpt, SearchResult } from "./note-search";
 import { flushSync, onMount, tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./go-command";
@@ -55,6 +58,7 @@ type NoteIntent = {
   mode: OpenMode;
   preserveGoReturn?: boolean;
   preferredFormat?: NoteFormat;
+  excerpt?: RankedExcerpt;
 };
 
 type NoteOpening = NoteIntent & {
@@ -66,6 +70,7 @@ type NoteOpening = NoteIntent & {
 
 type SessionPresentation = {
   reading: ReturnType<Editor["readDocument"]>;
+  searchJump?: SourceRange;
   status: DraftStatus;
   recoveryWarning: string;
 };
@@ -74,6 +79,7 @@ type EditingSession = {
   snapshot: Snapshot;
   format: NoteFormat;
   draft: NoteDraft;
+  preparedForImport: boolean;
   importNotices: readonly string[];
   view: SessionPresentation;
 };
@@ -88,6 +94,7 @@ export type WritingScreenProps = WritingMenuSubscriptions & {
 
 type Editor = Pick<
   ReturnType<typeof mountNoteEditor>,
+  | "scrollToPassage"
   | "focusReturnPoint"
   | "insertTypedText"
   | "hasFocus"
@@ -131,6 +138,41 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   let goState = $state.raw<EditorGoState>();
   const editors = new SvelteMap<EditingSession, Editor>();
   const editor = $derived(session && editors.get(session));
+
+  const openEditors = $derived.by(() => {
+    const mounted = new Map<NotePath, EditingSession>();
+
+    for (const { path } of tabs) {
+      const opened = tabSessions.find(path);
+
+      if (opened && editors.has(opened)) mounted.set(path, opened);
+    }
+
+    return mounted;
+  });
+
+  const search = writingSearch({
+    campaign: () => campaign,
+    canOpen: (): boolean => Boolean(canNavigate() && !formatChoice && !editor?.isComposing()),
+    onOpen: () => (noteRequest += 1),
+    canRestoreFocus: (): boolean =>
+      Boolean(campaign && !opening && !closing && !reviewingDraft && !noteChooserOpen),
+    documentPane: () => documentPane,
+    mounted: () => openEditors,
+    readDraft(opened) {
+      if (!campaign) return;
+
+      return editors.get(opened)?.readEmbedSource({ campaign, path: opened.snapshot.path })
+        ?.markdown;
+    },
+    readNote: (handle, path) => workspace.readNote(handle, path),
+  });
+
+  $effect.pre(() => {
+    if (search.open && (opening || closing || reviewingDraft || newNote.open)) {
+      void search.dismiss(false);
+    }
+  });
 
   const embeds = embedWorkspace({
     workspace: () => workspace,
@@ -391,6 +433,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   function goInteractionAvailable() {
     return (
+      !search.open &&
       !changingNotes &&
       !noteChooserOpen &&
       !readingDocument &&
@@ -418,6 +461,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   });
 
   function setCampaign(opened: Campaign) {
+    void search.dismiss(false);
     noteRequest += 1;
     campaign = opened;
     const startingTabs = initialTabLayout ?? (opened.key ? readTabLayout(opened.key) : undefined);
@@ -505,6 +549,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     }
 
     embeds.invalidate(opened.snapshot.path);
+    search.recordEdit(opened);
     goNavigation.recordEdit(opened, step);
   }
 
@@ -942,6 +987,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
         (status) => handleSaveStatus(opened.path, mounted, status),
         prepared.value.preparation,
       ),
+      preparedForImport: !!prepared.value.preparation,
       importNotices: prepared.value.notices,
       view,
     };
@@ -957,6 +1003,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     if (
       active !== activeTab ||
       choice !== formatChoice ||
+      search.open ||
       opening ||
       closing ||
       review ||
@@ -1105,18 +1152,18 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   async function placeNote(
     path: NotePath,
-    mode: OpenMode,
+    intent: NoteIntent,
     mount: (transition: TabTransition) => boolean,
     focus: boolean,
     retry = false,
   ) {
-    const transition = tabSessions.planOpen(path, mode);
+    const transition = tabSessions.planOpen(path, intent.mode);
 
-    if (mode === "append" && transition.retiring) {
+    if (intent.mode === "append" && transition.retiring) {
       const retryOpen = () => {
         if (canNavigate()) {
           noteRequest += 1;
-          void placeNote(path, mode, mount, focus, true);
+          void placeNote(path, intent, mount, focus, true);
         }
       };
 
@@ -1133,9 +1180,51 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
     if (focus) {
       await focusNote();
+
+      if (intent.excerpt) jumpToSearchExcerpt(intent.excerpt);
     } else {
       showDeferredConflict();
     }
+  }
+
+  function jumpToSearchExcerpt(excerpt: RankedExcerpt) {
+    if (!campaign || !session || !editor || review || search.open) return;
+
+    const path = session.snapshot.path;
+    const note = campaign.notes.find((entry) => entry.path === path);
+
+    if (!note || excerpt.passage.path !== path) return;
+
+    const source = search.source(note, session, excerpt.passage.version.kind === "saved");
+
+    if (!source) return;
+
+    const target = resolveSearchJump(excerpt, source, { campaign, path, title: note.title });
+
+    if (Option.isNone(target)) return;
+
+    if (session.view.reading) {
+      session.view.reading = editor.readDocument();
+      session.view.searchJump = target.value;
+    } else {
+      editor.scrollToPassage(target.value.fromUtf16);
+    }
+  }
+
+  async function openSearchResult(result: SearchResult) {
+    if (!search.open) return;
+
+    const handle = campaign?.workspace;
+    await search.dismiss();
+
+    if (handle !== campaign?.workspace || search.open) return;
+
+    await openNote(
+      result.note.path,
+      "append",
+      true,
+      result.kind === "text" ? result.excerpts[0] : undefined,
+    );
   }
 
   async function finishOpen(pending: NoteOpening, format?: NoteFormat) {
@@ -1165,7 +1254,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
     await placeNote(
       opened.path,
-      mode,
+      pending,
       (transition) => {
         if (!mountSnapshot(opened, chosen, transition, warning)) {
           return false;
@@ -1222,6 +1311,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     focus: boolean;
     tab?: NoteTab;
     wasOverlay: boolean;
+    excerpt?: RankedExcerpt;
   };
 
   function isCurrentSelection(selection: Selection) {
@@ -1267,7 +1357,12 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     noteError = "";
     blockedMessage = "";
 
-    const intent: NoteIntent = { mode, preserveGoReturn: !!tab, preferredFormat: tab?.format };
+    const intent: NoteIntent = {
+      mode,
+      preserveGoReturn: !!tab,
+      preferredFormat: tab?.format,
+      excerpt: selection.excerpt,
+    };
 
     if (opened?.kind === "needs-review") {
       formatChoice = undefined;
@@ -1288,7 +1383,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   async function showSelectedSession(path: NotePath, intent: NoteIntent) {
     await placeNote(
       path,
-      intent.mode,
+      intent,
       (transition) => {
         if (!showNote(transition)) return false;
 
@@ -1326,7 +1421,12 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     await showSelectedDraft(opened?.value, selection);
   }
 
-  async function openNote(path: NotePath, mode: OpenMode = "replace", focus = true) {
+  async function openNote(
+    path: NotePath,
+    mode: OpenMode = "replace",
+    focus = true,
+    excerpt?: RankedExcerpt,
+  ) {
     if (!campaign || !canNavigate()) return;
 
     if (!parentChooser.canOpenNote(path, !!tabSessions.find(path))) return;
@@ -1336,7 +1436,15 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     const tab = tabs.find((item) => item.path === path);
 
     if (tab && tabSessions.find(path)) {
-      selectMountedTab(tab, mode);
+      if (excerpt) {
+        noteRequest += 1;
+
+        if (overlayVisible) rail.open = false;
+
+        await showSelectedSession(path, { mode, excerpt });
+      } else {
+        selectMountedTab(tab, mode);
+      }
 
       return;
     }
@@ -1351,6 +1459,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       focus,
       tab,
       wasOverlay: overlayVisible,
+      excerpt,
     };
 
     try {
@@ -1394,7 +1503,18 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   function handleGoKey(event: KeyboardEvent) {
-    if (props().subscribeToGo || !editor?.goState()) {
+    if (!props().subscribeToGo && searchToggleKey(event, isMac)) {
+      if (!campaign) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+
+      if (!event.repeat && !event.isComposing && event.keyCode !== 229) search.toggle();
+
+      return;
+    }
+
+    if (props().subscribeToGo || search.open || !editor?.goState()) {
       return;
     }
 
@@ -1435,8 +1555,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   };
 
   function handleWindowKey(event: KeyboardEvent) {
-    reading.handleHistory(event);
     commandHeld = event.metaKey;
+
+    if (search.open) return;
+
+    reading.handleHistory(event);
 
     if (parentChooser.room && event.key === "Escape") {
       event.preventDefault();
@@ -1461,7 +1584,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     window.addEventListener("keydown", handleGoKey, true);
 
     const unsubscribe = subscribeToWritingMenu(props(), {
-      go: (command) => void goNavigation.run(command),
+      go(command) {
+        if (command === "search-notes") search.toggle();
+        else if (!search.open) void goNavigation.run(command);
+      },
       openFolder: () => void openFolder(),
       newNote: newNote.show,
       toggleRail,
@@ -1487,6 +1613,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     updates,
     workspace: () => workspace,
     goNavigation,
+    search,
+    openSearchResult,
     tabSessions,
     editors,
     get nativeTitleBar() {

@@ -70,6 +70,10 @@
     return editor?.focusReturnPoint(point) ?? false;
   }
 
+  export function scrollToPassage(from: number) {
+    editor?.scrollToPassage(from);
+  }
+
   export function insertTypedText(text: string) {
     return editor?.insertTypedText(text) ?? false;
   }
