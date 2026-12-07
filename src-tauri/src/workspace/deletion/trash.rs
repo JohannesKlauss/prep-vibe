@@ -83,9 +83,8 @@ impl From<io::Error> for TrashError {
     }
 }
 
-#[cfg(target_os = "macos")]
 impl TrashTarget<'_> {
-    pub(super) fn verify_path(&self) -> Result<(), TrashError> {
+    pub(super) fn verified_bytes(&self) -> Result<Vec<u8>, TrashError> {
         let visible = fs::symlink_metadata(self.path).map_err(|_| TrashError::TargetChanged)?;
         if !visible.is_file() || FileIdentity::of(&visible) != Some(self.identity) {
             return Err(TrashError::TargetChanged);
@@ -100,7 +99,7 @@ impl TrashTarget<'_> {
         if Revision::of(&bytes) != *self.revision {
             return Err(TrashError::TargetChanged);
         }
-        Ok(())
+        Ok(bytes)
     }
 }
 
@@ -160,7 +159,7 @@ pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashErr
         return Err(TrashError::TargetChanged);
     }
     let reference = NSURL::URLWithString(&encoded).ok_or(TrashError::Unconfirmed)?;
-    target.verify_path()?;
+    target.verified_bytes()?;
 
     let mut resulting_url = None;
     NSFileManager::defaultManager()

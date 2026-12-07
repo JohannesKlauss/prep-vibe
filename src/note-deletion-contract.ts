@@ -52,10 +52,19 @@ export type DeleteReceipt = {
   rewrites: readonly CommittedRewrite[];
 };
 
+export type RestoreNoteRequest = {
+  workspace: WorkspaceHandle;
+  operationId: DeleteOperationId;
+  deletionId: DeletionId;
+  rewrites: readonly NoteRewrite[];
+};
+
+export type RestoreReceipt = { target: Snapshot; sources: readonly Snapshot[] };
+
 export type DeleteRestoreError =
   | WorkspaceError
   | {
-      kind: "unreadable-notes" | "stale-preview" | "recovery-incomplete";
+      kind: "unreadable-notes" | "stale-preview" | "restore-blocked" | "recovery-incomplete";
       paths: readonly NotePath[];
       message: string;
     }

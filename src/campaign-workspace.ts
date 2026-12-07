@@ -5,6 +5,8 @@ import type {
   DeleteNoteRequest,
   DeleteReceipt,
   DeleteRestoreError,
+  RestoreNoteRequest,
+  RestoreReceipt,
 } from "./note-deletion-contract";
 import type { NoteProperties, NoteType } from "./note-properties";
 
@@ -185,6 +187,7 @@ export interface CampaignWorkspace {
     path: NotePath,
   ): Result.ResultAsync<readonly NotePath[], DeleteRestoreError>;
   deleteNote(input: DeleteNoteRequest): Result.ResultAsync<DeleteReceipt, DeleteRestoreError>;
+  restoreNote(input: RestoreNoteRequest): Result.ResultAsync<RestoreReceipt, DeleteRestoreError>;
   createNote(input: NewNoteRequest): Result.ResultAsync<Snapshot, WorkspaceError>;
   createAndLink(input: TypedCreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
   recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;

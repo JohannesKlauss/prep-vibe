@@ -21,7 +21,8 @@ mod create;
 mod deletion;
 mod draft;
 pub use deletion::{
-    DeleteNoteRequest, DeleteReceipt, NoteMutationOutcome, delete_note, deletion_catalog,
+    DeleteNoteRequest, DeleteReceipt, NoteMutationOutcome, RestoreNoteRequest, RestoreReceipt,
+    delete_note, deletion_catalog, restore_note,
 };
 mod recovery;
 pub use commit::{SaveReceipt, save_draft};

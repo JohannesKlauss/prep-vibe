@@ -13,13 +13,21 @@ use super::{
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Intent {
-    workspace: WorkspaceHandle,
+    pub(super) workspace: WorkspaceHandle,
     operation_id: Uuid,
-    deletion_id: Uuid,
+    pub(super) deletion_id: Uuid,
     pub(super) target: NotePath,
     pub(super) observed: HashMap<NotePath, Revision>,
     pub(super) identity: FileIdentity,
     pub(super) trash_item: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) restore: Option<Restoration>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+pub(super) struct Restoration {
+    pub(super) operation_id: Uuid,
+    pub(super) finished: bool,
 }
 
 impl Intent {
@@ -36,6 +44,7 @@ impl Intent {
             observed,
             identity,
             trash_item: None,
+            restore: None,
         }
     }
 
@@ -55,6 +64,10 @@ impl Intent {
 
     pub(super) fn completed(&self) -> bool {
         self.trash_item.is_some()
+    }
+
+    pub(super) fn is_restored(&self) -> bool {
+        self.restore.is_some_and(|restore| restore.finished)
     }
 
     pub(super) fn receipt(&self) -> DeleteReceipt {

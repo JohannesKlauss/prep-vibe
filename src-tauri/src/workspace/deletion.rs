@@ -12,9 +12,11 @@ use super::{
 };
 
 mod journal;
+mod restoration;
 mod trash;
 
 use journal::{CampaignJournal, DeleteJournal, Intent};
+pub use restoration::{RestoreNoteRequest, RestoreReceipt, restore_note};
 use trash::{TrashError, TrashTarget};
 
 #[derive(Debug, Deserialize)]
@@ -95,6 +97,10 @@ pub enum DeleteFailure {
         message: &'static str,
     },
     StalePreview {
+        paths: Vec<NotePath>,
+        message: &'static str,
+    },
+    RestoreBlocked {
         paths: Vec<NotePath>,
         message: &'static str,
     },
@@ -334,7 +340,7 @@ fn retry_intent(
     approval: (&Intent, &HashMap<NotePath, Revision>),
 ) -> Result<Option<DeleteReceipt>, DeleteRestoreError> {
     let (intent, versions) = approval;
-    if !intent.matches(request, versions) {
+    if !intent.matches(request, versions) || intent.is_restored() {
         return Err(WorkspaceError::invalid_request().into());
     }
 
@@ -368,9 +374,7 @@ impl RecoveryReport {
     fn unavailable() -> Self {
         Self {
             paths: Vec::new(),
-            warning: Some(
-                "Prep Vibe couldn’t read or update its deletion journal. Delete is unavailable until it can access the journal.",
-            ),
+            warning: Some("Prep Vibe couldn’t read or update its note mutation journal."),
         }
     }
 }
@@ -391,7 +395,12 @@ fn recover_records(
 ) -> Result<RecoveryReport, WorkspaceError> {
     let mut report = RecoveryReport::default();
     for (record, intent) in journal.records()? {
-        if intent.completed() || trash::original_at_origin(active, &intent) {
+        let safe_to_retire = if intent.restore.is_some() {
+            restoration::resolved_on_open(active, &intent)
+        } else {
+            intent.completed() || trash::original_at_origin(active, &intent)
+        };
+        if safe_to_retire {
             if record.retire().is_err() {
                 report.warning = RecoveryReport::unavailable().warning;
             }

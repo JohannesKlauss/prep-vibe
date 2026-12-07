@@ -173,6 +173,7 @@
               onPropertiesChange={(properties) =>
                 screen.reconcileProperties(opened.snapshot.path, properties)}
               onEdit={(step, status) => appendEdit(opened, step, status)}
+              nextActionOrder={screen.restoration.nextActionOrder}
               onCreate={onCreateLinkedNote}
               onBlockedEdit={() => {
                 screen.blockedMessage =

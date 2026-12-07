@@ -176,6 +176,15 @@ const deleteReceipt = v.strictObject({
   rewrites: v.strictTuple([]),
 });
 
+const restoreRequest = v.strictObject({
+  workspace: workspaceHandle,
+  operationId: deleteOperationId,
+  deletionId,
+  rewrites: v.strictTuple([]),
+});
+
+const restoreReceipt = v.strictObject({ target: snapshot, sources: v.strictTuple([]) });
+
 const draftOpen = v.variant("kind", [
   v.strictObject({ kind: v.literal("ready"), snapshot }),
   v.strictObject({ kind: v.literal("needs-review"), conflict }),
@@ -209,7 +218,12 @@ const workspaceError = v.union([
 const deleteError = v.union([
   workspaceError,
   v.strictObject({
-    kind: v.picklist(["unreadable-notes", "stale-preview", "recovery-incomplete"]),
+    kind: v.picklist([
+      "unreadable-notes",
+      "stale-preview",
+      "restore-blocked",
+      "recovery-incomplete",
+    ]),
     paths: v.pipe(v.array(notePath), v.nonEmpty()),
     message,
   }),
@@ -227,6 +241,7 @@ type CommandArgs =
   | { request: v.InferOutput<typeof newNoteRequest> }
   | { request: v.InferOutput<typeof createRequest> }
   | { request: v.InferOutput<typeof deleteRequest> }
+  | { request: v.InferOutput<typeof restoreRequest> }
   | { draft: v.InferOutput<typeof draftRequest> };
 
 type InvokeCommand = (command: string, args?: CommandArgs) => ReturnType<typeof invoke>;
@@ -350,6 +365,13 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
       }
 
       return result;
+    },
+    async restoreNote(input) {
+      const request = v.safeParse(restoreRequest, input);
+
+      return request.success
+        ? invokeReply("restore_note", restoreReceipt, deleteError, { request: request.output })
+        : Result.fail(invalidReply);
     },
     async createNote(input) {
       const parsed = v.safeParse(newNoteRequest, input);

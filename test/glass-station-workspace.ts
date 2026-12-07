@@ -10,7 +10,7 @@ import {
   type CampaignWorkspace,
   type OpenOutcome,
 } from "../src/campaign-workspace";
-import { deletionId } from "../src/note-deletion-contract";
+import { deletionId, type DeletionId } from "../src/note-deletion-contract";
 import { leadingTitle } from "../src/note-document";
 import { notePropertiesFromSnapshot } from "../src/note-properties";
 import { pfmMarker } from "../src/note-protection";
@@ -66,6 +66,7 @@ export function glassStationWorkspace(
 ): CampaignWorkspace {
   const documents = new Map(sources);
   const revisions = new Map<string, number>();
+  const trash = new Map<DeletionId, { path: string; markdownLf: string }>();
 
   const noteRevision = (path: string) =>
     v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
@@ -90,12 +91,53 @@ export function glassStationWorkspace(
         });
       }
 
+      const markdownLf = documents.get(target);
+
+      if (markdownLf === undefined) {
+        return Result.fail({ kind: "note-unavailable", message: "The note is unavailable." });
+      }
+
+      const id = v.parse(deletionId, crypto.randomUUID());
+      trash.set(id, { path: target, markdownLf });
       documents.delete(target);
 
       return Result.succeed({
-        deletionId: v.parse(deletionId, crypto.randomUUID()),
+        deletionId: id,
         target,
         rewrites: [],
+      });
+    },
+    async restoreNote({ deletionId, rewrites }) {
+      const item = trash.get(deletionId);
+
+      if (!item || rewrites.length) {
+        return Result.fail({ kind: "invalid-request", message: "The deletion is unavailable." });
+      }
+
+      const path = v.parse(notePath, item.path);
+
+      if (documents.has(path)) {
+        return Result.fail({
+          kind: "restore-blocked",
+          paths: [path],
+          message: "A file already exists at the original path.",
+        });
+      }
+
+      documents.set(path, item.markdownLf);
+      trash.delete(deletionId);
+
+      return Result.succeed({
+        target: {
+          path,
+          revision: noteRevision(path),
+          markdownLf: item.markdownLf,
+          lineEndings: item.markdownLf
+            .split("\n")
+            .slice(1)
+            .map(() => "lf" as const),
+        },
+        sources: [],
       });
     },
     async createNote({ workspace, target, initialMarkdownLf }) {

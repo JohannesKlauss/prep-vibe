@@ -19,6 +19,65 @@ const SOURCE: &str = "Source.md";
 const TARGET_BYTES: &[u8] = b"\xef\xbb\xbf# Target\r\n\rDraft edit\n";
 const SOURCE_BYTES: &[u8] = b"# Source";
 
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation() {
+    let fixture = Fixture::new();
+    let deleted = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let operation_id = Uuid::new_v4();
+    let request = || RestoreNoteRequest {
+        workspace: fixture.workspace.clone(),
+        operation_id,
+        deletion_id: deleted.deletion_id,
+        rewrites: vec![],
+    };
+    let target = fixture.root.join(TARGET);
+    let error = restoration::restore_with(&fixture.store, request(), |checkpoint| {
+        if matches!(checkpoint, restoration::Checkpoint::BeforeMove) {
+            fs::write(&target, b"Replacement").unwrap();
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RestoreBlocked { paths, .. })
+        if paths == [NotePath(TARGET.into())]
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"Replacement");
+    fs::remove_file(&target).unwrap();
+
+    let error = restoration::restore_with(&fixture.store, request(), |checkpoint| {
+        if matches!(checkpoint, restoration::Checkpoint::AfterMove) {
+            return Err(WorkspaceError::recovery_needed());
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+    ));
+    let restored = restore_note(&fixture.store, request()).unwrap();
+    assert_eq!(restored.target.path, NotePath(TARGET.into()));
+    assert_eq!(restored.target.revision, Revision::of(TARGET_BYTES));
+    assert_eq!(fs::read(target).unwrap(), TARGET_BYTES);
+    assert!(!fixture.directory.path().join("Trash.md").exists());
+    assert_eq!(
+        restore_note(&fixture.store, request())
+            .unwrap()
+            .target
+            .revision,
+        restored.target.revision
+    );
+}
+
 impl Fixture {
     fn new() -> Self {
         let directory = TempDir::new().unwrap();
@@ -367,7 +426,7 @@ fn refuses_target_bytes_changed_at_the_trash_boundary() {
         fixture.request(Uuid::new_v4()),
         |target| {
             fs::write(target.path, edited)?;
-            target.verify_path()?;
+            target.verified_bytes()?;
             panic!("Trash should not proceed with the late edit");
         },
         |_| Ok(()),
