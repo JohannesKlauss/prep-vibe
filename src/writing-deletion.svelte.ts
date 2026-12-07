@@ -6,7 +6,12 @@ import type {
   Snapshot,
   TypedNoteEntry,
 } from "./campaign-workspace";
-import { firstBlockedDraft, type DraftTarget, type NoteDraft } from "./draft";
+import type { DraftTarget, NoteDraft } from "./draft";
+import {
+  readMutationSnapshot,
+  refreshMutationSources,
+  settleMutationDrafts,
+} from "./note-mutation-sources";
 import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion";
 import {
   newDeleteOperationId,
@@ -42,7 +47,8 @@ type DeletionHost = {
   onStart(): void;
   pendingSource(path: NotePath): PendingSource | undefined;
   draftsToSettle(): Iterable<DraftTarget>;
-  canSettle(path: NotePath): boolean;
+  canSettle: (path: NotePath) => boolean;
+  onSource(snapshot: Snapshot): void;
   onDelete(receipt: DeleteReceipt, note: TypedNoteEntry): void;
   onDismiss(): void;
 };
@@ -55,22 +61,6 @@ function catalogDifference(campaign: Campaign, paths: readonly NotePath[]) {
     ...[...actual].filter((path) => !expected.has(path)),
     ...[...expected].filter((path) => !actual.has(path)),
   ];
-}
-
-async function readSnapshot(
-  workspace: CampaignWorkspace,
-  handle: Campaign["workspace"],
-  path: NotePath,
-) {
-  try {
-    const read = await workspace.readNote(handle, path);
-
-    if (Result.isSuccess(read) && read.value.path === path) return { path, snapshot: read.value };
-  } catch {
-    // A failed adapter read still belongs to this catalog path.
-  }
-
-  return { path };
 }
 
 async function readDeletionSources(
@@ -94,7 +84,7 @@ async function readDeletionSources(
     const batch = await Promise.all(
       campaign.notes
         .slice(index, index + readLimit)
-        .map(({ path }) => readSnapshot(workspace, campaign.workspace, path)),
+        .map(({ path }) => readMutationSnapshot(workspace, campaign.workspace, path)),
     );
 
     for (const { path, snapshot } of batch) {
@@ -153,9 +143,7 @@ function changedSinceApproval(current: readonly Snapshot[], approved: readonly A
 }
 
 async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
-  const drafts = [...host.draftsToSettle()];
-  const composing = drafts.find(({ path }) => !host.canSettle(path));
-  const blocked = composing ?? (await firstBlockedDraft(drafts, (draft) => draft.flush()));
+  const blocked = await settleMutationDrafts([...host.draftsToSettle()], host.canSettle);
 
   if (blocked) {
     return Result.fail<DeleteRestoreError>({
@@ -252,6 +240,15 @@ export function writingDeletion(host: DeletionHost) {
     const result = await commitNoteDeletion(host, approved);
 
     if (Result.isFailure(result)) {
+      if (result.error.kind === "recovery-incomplete") {
+        await refreshMutationSources(
+          host.workspace(),
+          approved.campaign.workspace,
+          approved.preview.rewrites.map(({ base }) => base.path),
+          (source) => host.onSource(source),
+        );
+      }
+
       reportError(dialog.note, result.error);
 
       return;

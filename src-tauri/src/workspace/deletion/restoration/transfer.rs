@@ -43,7 +43,8 @@ impl<'a> TrashTransfer<'a> {
 
     pub(super) fn verify_available(&self, path: &NotePath) -> Result<(), DeleteRestoreError> {
         if self.staged_item_exists().map_err(|_| incomplete(path))? {
-            return Ok(());
+            let staging = self.open_staging().map_err(|_| incomplete(path))?;
+            return self.verify_staged(&staging).map_err(|_| incomplete(path));
         }
         self.item.verified_bytes().map_err(|_| unavailable(path))?;
         Ok(())
@@ -145,7 +146,10 @@ impl<'a> TrashTransfer<'a> {
     }
 }
 
-fn destination_parent(active: &ActiveWorkspace, path: &NotePath) -> Option<FileIdentity> {
+pub(super) fn destination_parent(
+    active: &ActiveWorkspace,
+    path: &NotePath,
+) -> Option<FileIdentity> {
     let original = active.root_path.join(&path.0);
     let parent = original.parent()?;
     if fs::canonicalize(parent).as_deref().ok() != Some(parent) {

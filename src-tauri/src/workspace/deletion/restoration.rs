@@ -75,7 +75,9 @@ pub(super) fn restore_with(
         .records()?
         .into_iter()
         .find(|(_, intent)| {
-            intent.workspace == request.workspace && intent.deletion_id == request.deletion_id
+            intent.workspace == request.workspace
+                && intent.deletion_id == request.deletion_id
+                && intent.completed()
         })
         .ok_or_else(invalid)?;
     journal.check_pending_sources(&deletion.1.target, &request.rewrites, &deletion.1)?;
@@ -90,43 +92,13 @@ fn restore_intent(
     request: RestoreNoteRequest,
     mut checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RestoreReceipt, DeleteRestoreError> {
-    let source_set: std::collections::HashSet<_> =
-        intent.rewrites.iter().map(Rewrite::path).collect();
-    if request.rewrites.len() != source_set.len()
-        || request
-            .rewrites
-            .iter()
-            .any(|rewrite| !source_set.contains(&rewrite.base.path))
-        || intent
-            .restore
-            .as_ref()
-            .is_some_and(|restore| restore.operation_id != request.operation_id)
-    {
-        return Err(WorkspaceError::invalid_request().into());
+    verify_request(&intent, &request)?;
+    if let Some(receipt) = resume_restore(active, &record, &mut intent, &request)? {
+        return Ok(receipt);
     }
+
     let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
     let transfer = TrashTransfer::new(item, intent.deletion_id);
-    if let Some(restore) = &intent.restore {
-        record.sync_publication()?;
-        if let Some(bytes) = moved_bytes(active, &intent, &item) {
-            if !restore
-                .rewrites
-                .iter()
-                .map(Rewrite::request)
-                .eq(&request.rewrites)
-            {
-                return Err(WorkspaceError::invalid_request().into());
-            }
-
-            return finish(active, &record, &mut intent, bytes);
-        }
-        if restore.finished {
-            return Err(incomplete(&intent.target));
-        }
-        retry_unmoved(active, &intent, &transfer)?;
-        record.abandon_restore()?;
-    }
-
     destination_available(active, &intent.target)?;
     transfer.verify_available(&intent.target)?;
     let staged = StagedRewrites::prepare(active, request.rewrites)
@@ -143,31 +115,97 @@ fn restore_intent(
         finished: false,
         rewrites: staged.into_journal(),
     });
-    record.persist(&intent)?;
+    record.begin(active, &intent)?;
 
-    let result = publish_restore(active, &intent, &mut checkpoint);
-    if let Err(error) = result {
-        if matches!(
-            error,
-            DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
-        ) {
-            return Err(error);
-        }
-        let restore = intent
-            .restore
-            .as_ref()
-            .expect("restore intent was recorded");
-        let paths = rewrites::rollback(active, &restore.rewrites);
-        if !paths.is_empty() {
-            return Err(rewrites::incomplete(paths));
-        }
-        record.abandon_restore()?;
-        return Err(error);
-    }
+    publish_restore(active, &intent, &mut checkpoint)
+        .map_err(|error| abort_restore(active, &record, &intent, error))?;
 
     let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
-    let bytes = moved_bytes(active, &intent, &item).ok_or_else(|| unresolved_move(&intent))?;
+    let bytes = moved_bytes(active, &intent, &item).ok_or_else(|| intent.unresolved())?;
     finish(active, &record, &mut intent, bytes)
+}
+
+fn verify_request(intent: &Intent, request: &RestoreNoteRequest) -> Result<(), WorkspaceError> {
+    let source_set: std::collections::HashSet<_> =
+        intent.rewrites.iter().map(Rewrite::path).collect();
+    if request.rewrites.len() != source_set.len() {
+        return Err(WorkspaceError::invalid_request());
+    }
+    if request
+        .rewrites
+        .iter()
+        .any(|rewrite| !source_set.contains(&rewrite.base.path))
+    {
+        return Err(WorkspaceError::invalid_request());
+    }
+    if intent
+        .restore
+        .as_ref()
+        .is_some_and(|restore| restore.operation_id != request.operation_id)
+    {
+        return Err(WorkspaceError::invalid_request());
+    }
+
+    Ok(())
+}
+
+fn resume_restore(
+    active: &ActiveWorkspace,
+    record: &DeleteJournal,
+    intent: &mut Intent,
+    request: &RestoreNoteRequest,
+) -> Result<Option<RestoreReceipt>, DeleteRestoreError> {
+    let Some(restore) = &intent.restore else {
+        return Ok(None);
+    };
+    record.sync_publication()?;
+    let item = trash_target(intent).ok_or_else(WorkspaceError::invalid_request)?;
+    if let Some(bytes) = moved_bytes(active, intent, &item) {
+        if !restore
+            .rewrites
+            .iter()
+            .map(Rewrite::request)
+            .eq(&request.rewrites)
+        {
+            return Err(WorkspaceError::invalid_request().into());
+        }
+
+        return finish(active, record, intent, bytes).map(Some);
+    }
+    if restore.finished {
+        return Err(incomplete(&intent.target));
+    }
+
+    let transfer = TrashTransfer::new(item, intent.deletion_id);
+    let paths = roll_back_unmoved(active, intent, &transfer);
+    if !paths.is_empty() {
+        return Err(rewrites::incomplete(paths));
+    }
+    record.abandon_restore()?;
+    intent.restore = None;
+    Ok(None)
+}
+
+fn abort_restore(
+    active: &ActiveWorkspace,
+    record: &DeleteJournal,
+    intent: &Intent,
+    error: DeleteRestoreError,
+) -> DeleteRestoreError {
+    if matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+    ) {
+        return error;
+    }
+    let paths = rewrites::rollback(active, intent.operation_rewrites());
+    if !paths.is_empty() {
+        return rewrites::incomplete(paths);
+    }
+
+    record
+        .abandon_restore()
+        .map_or_else(DeleteRestoreError::from, |()| error)
 }
 
 fn publish_restore(
@@ -183,7 +221,7 @@ fn publish_restore(
     for rewrite in &restore.rewrites {
         checkpoint(Checkpoint::BeforeSource)?;
         rewrite.publish(active)?;
-        checkpoint(Checkpoint::AfterSource).map_err(|_| unresolved_move(intent))?;
+        checkpoint(Checkpoint::AfterSource).map_err(|_| intent.unresolved())?;
     }
 
     checkpoint(Checkpoint::BeforeMove)?;
@@ -205,43 +243,12 @@ fn publish_restore(
                 error,
                 DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
             ) {
-                unresolved_move(intent)
+                intent.unresolved()
             } else {
                 error
             }
         })?;
-    checkpoint(Checkpoint::AfterMove).map_err(|_| unresolved_move(intent))
-}
-
-fn unresolved_move(intent: &Intent) -> DeleteRestoreError {
-    let Some(restore) = &intent.restore else {
-        return incomplete(&intent.target);
-    };
-    if restore.rewrites.is_empty() {
-        return incomplete(&intent.target);
-    }
-
-    let mut paths = vec![intent.target.clone()];
-    paths.extend(
-        restore
-            .rewrites
-            .iter()
-            .map(|rewrite| rewrite.path().clone()),
-    );
-    rewrites::incomplete(paths)
-}
-
-fn retry_unmoved(
-    active: &ActiveWorkspace,
-    intent: &Intent,
-    transfer: &TrashTransfer<'_>,
-) -> Result<(), DeleteRestoreError> {
-    let paths = roll_back_unmoved(active, intent, transfer);
-    if paths.is_empty() {
-        Ok(())
-    } else {
-        Err(rewrites::incomplete(paths))
-    }
+    checkpoint(Checkpoint::AfterMove).map_err(|_| intent.unresolved())
 }
 
 fn trash_target(intent: &Intent) -> Option<TrashTarget<'_>> {
@@ -314,7 +321,11 @@ fn destination_available(
     path: &NotePath,
 ) -> Result<(), DeleteRestoreError> {
     match active.root.symlink_metadata(&path.0) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            transfer::destination_parent(active, path)
+                .map(|_| ())
+                .ok_or_else(|| folder_unavailable(path))
+        }
         Ok(_) => Err(occupied(path)),
         Err(_) => Err(folder_unavailable(path)),
     }

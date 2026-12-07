@@ -10,7 +10,6 @@ use uuid::Uuid;
 use super::{
     ActiveWorkspace, DeleteCheckpoint, DeleteEffects, DeleteNoteRequest, DeleteReceipt,
     DeleteRestoreError, NotePath, Revision, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    incomplete,
     rewrites::{self, Rewrite},
     stale,
     trash::{self, FileIdentity, TrashError, TrashTarget},
@@ -26,6 +25,8 @@ pub(super) struct Intent {
     pub(super) observed: HashMap<NotePath, Revision>,
     pub(super) identity: FileIdentity,
     pub(super) trash_item: Option<PathBuf>,
+    #[serde(default)]
+    source_recovery_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) restore: Option<Restoration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -54,6 +55,7 @@ impl Intent {
             observed,
             identity,
             trash_item: None,
+            source_recovery_required: false,
             restore: None,
             rewrites: vec![],
         }
@@ -79,13 +81,37 @@ impl Intent {
     }
 
     pub(super) fn completed(&self) -> bool {
-        self.trash_item.is_some()
+        self.trash_item.is_some() && !self.source_recovery_required
     }
 
     pub(super) fn is_restored(&self) -> bool {
         self.restore
             .as_ref()
             .is_some_and(|restore| restore.finished)
+    }
+
+    pub(super) fn operation_rewrites(&self) -> &[Rewrite] {
+        self.restore
+            .as_ref()
+            .map_or(&self.rewrites, |restore| &restore.rewrites)
+    }
+
+    fn operation_paths(&self) -> impl Iterator<Item = &NotePath> {
+        std::iter::once(&self.target).chain(self.operation_rewrites().iter().map(Rewrite::path))
+    }
+
+    pub(super) fn unresolved_paths(&self) -> Vec<NotePath> {
+        self.operation_paths().cloned().collect()
+    }
+
+    pub(super) fn unresolved(&self) -> DeleteRestoreError {
+        rewrites::incomplete(self.unresolved_paths())
+    }
+
+    fn settled(&self) -> bool {
+        self.restore
+            .as_ref()
+            .map_or(self.completed(), |restore| restore.finished)
     }
 
     pub(super) fn recovery_paths(&self, active: &ActiveWorkspace) -> Vec<NotePath> {
@@ -95,13 +121,16 @@ impl Intent {
         if self.completed() {
             return vec![];
         }
-        if trash::original_at_origin(active, self) {
+        if let Some(item) = &self.trash_item
+            && trash::verifies_move(active, self, item)
+        {
+            return rewrites::unverified(active, &self.rewrites);
+        }
+        if self.trash_item.is_none() && trash::original_at_origin(active, self) {
             return rewrites::rollback(active, &self.rewrites);
         }
 
-        let mut paths = vec![self.target.clone()];
-        paths.extend(self.rewrites.iter().map(|rewrite| rewrite.path().clone()));
-        paths
+        self.unresolved_paths()
     }
 
     pub(super) fn receipt(&self) -> DeleteReceipt {
@@ -258,27 +287,15 @@ impl CampaignJournal {
             .map(|rewrite| &rewrite.base.path)
             .chain(std::iter::once(target))
             .collect();
-        let mut blocked = Vec::new();
-        for (_, intent) in self.records()? {
-            if intent.operation_id == except.operation_id {
-                continue;
-            }
-
-            let unfinished = match &intent.restore {
-                Some(restore) if !restore.finished => &restore.rewrites,
-                None if !intent.completed() => &intent.rewrites,
-                _ => continue,
-            };
-            for path in unfinished
-                .iter()
-                .map(Rewrite::path)
-                .chain(std::iter::once(&intent.target))
-            {
-                if paths.contains(path) {
-                    blocked.push(path.clone());
-                }
-            }
-        }
+        let records = self.records()?;
+        let mut blocked: Vec<_> = records
+            .iter()
+            .map(|(_, intent)| intent)
+            .filter(|intent| intent.operation_id != except.operation_id && !intent.settled())
+            .flat_map(Intent::operation_paths)
+            .filter(|path| paths.contains(path))
+            .cloned()
+            .collect();
         if blocked.is_empty() {
             return Ok(());
         }
@@ -335,7 +352,29 @@ impl DeleteJournal {
         Ok(Some(intent))
     }
 
+    pub(super) fn begin(
+        &self,
+        active: &ActiveWorkspace,
+        intent: &Intent,
+    ) -> Result<(), DeleteRestoreError> {
+        if let Err(error) = self.publish(intent) {
+            let paths = rewrites::rollback(active, intent.operation_rewrites());
+            return if paths.is_empty() {
+                Err(error.into())
+            } else {
+                Err(rewrites::incomplete(paths))
+            };
+        }
+
+        Ok(self.sync_publication()?)
+    }
+
     pub(super) fn persist(&self, intent: &Intent) -> Result<(), WorkspaceError> {
+        self.publish(intent)?;
+        self.sync_publication()
+    }
+
+    fn publish(&self, intent: &Intent) -> Result<(), WorkspaceError> {
         let failed = WorkspaceError::recovery_needed;
         let directory = self.0.parent().ok_or_else(failed)?;
         let path = if intent.restore.is_some() {
@@ -347,12 +386,12 @@ impl DeleteJournal {
         let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|_| failed())?;
         serde_json::to_writer(&mut file, intent).map_err(|_| failed())?;
         file.as_file().sync_all().map_err(|_| failed())?;
-        if intent.completed() {
+        if intent.trash_item.is_some() {
             file.persist(path).map_err(|_| failed())?;
         } else {
             file.persist_noclobber(path).map_err(|_| failed())?;
         }
-        self.sync_publication()
+        Ok(())
     }
 
     pub(super) fn sync_publication(&self) -> Result<(), WorkspaceError> {
@@ -394,7 +433,7 @@ impl DeleteJournal {
                 rewrite.path().clone(),
                 rewrite.committed().snapshot.revision.clone(),
             );
-            checkpoint(DeleteCheckpoint::AfterSource).map_err(|_| unresolved_move(&intent))?;
+            checkpoint(DeleteCheckpoint::AfterSource).map_err(|_| intent.unresolved())?;
         }
 
         // Other editors do not participate in the campaign lock.
@@ -426,15 +465,20 @@ impl DeleteJournal {
             Err(_) if trash::original_at_origin(active, &intent) => {
                 return Err(self.abort(active, &intent.rewrites, unavailable(target)));
             }
-            Err(_) => return Err(unresolved_move(&intent)),
+            Err(_) => return Err(intent.unresolved()),
         };
-        checkpoint(DeleteCheckpoint::AfterTrash).map_err(|_| unresolved_move(&intent))?;
+        checkpoint(DeleteCheckpoint::AfterTrash).map_err(|_| intent.unresolved())?;
         if !trash::verifies_move(active, &intent, &item) {
-            return Err(unresolved_move(&intent));
+            return Err(intent.unresolved());
         }
         intent.trash_item = Some(item);
-        self.persist(&intent)
-            .map_err(|_| unresolved_move(&intent))?;
+        let unverified = rewrites::unverified(active, &intent.rewrites);
+        intent.source_recovery_required = !unverified.is_empty();
+        self.persist(&intent).map_err(|_| intent.unresolved())?;
+        if intent.source_recovery_required {
+            return Err(rewrites::incomplete(unverified));
+        }
+
         Ok(intent.receipt())
     }
 
@@ -461,16 +505,6 @@ impl DeleteJournal {
         remove_record(&self.0)?;
         remove_record(&self.restore_path())
     }
-}
-
-fn unresolved_move(intent: &Intent) -> DeleteRestoreError {
-    if intent.rewrites.is_empty() {
-        return incomplete(&intent.target);
-    }
-
-    let mut paths = vec![intent.target.clone()];
-    paths.extend(intent.rewrites.iter().map(|rewrite| rewrite.path().clone()));
-    rewrites::incomplete(paths)
 }
 
 fn read_record(path: &Path) -> Result<Option<Vec<u8>>, WorkspaceError> {

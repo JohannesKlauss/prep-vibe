@@ -444,6 +444,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     },
     draftsToSettle,
     canSettle: (path) => canLeave(tabSessions.find(path)),
+    onSource: applyRewrittenSource,
     onDelete: applyDeletedNote,
     onDismiss: showDeferredConflict,
   });
@@ -458,6 +459,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     },
     draftsToSettle,
     canSettle: (path) => canLeave(tabSessions.find(path)),
+    onSource: applyRewrittenSource,
     onRestore: applyRestoredNote,
     onDismiss: showDeferredConflict,
   });

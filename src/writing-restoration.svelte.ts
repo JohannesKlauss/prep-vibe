@@ -8,7 +8,12 @@ import {
   type DeleteRestoreError,
   type DeletionId,
 } from "./note-deletion-contract";
-import { firstBlockedDraft, type DraftTarget } from "./draft";
+import type { DraftTarget } from "./draft";
+import {
+  readMutationSources,
+  refreshMutationSources,
+  settleMutationDrafts,
+} from "./note-mutation-sources";
 import { planNoteRestoration, restoreBlocked } from "./note-restoration";
 import { chooseUndo, type DeletionHistoryEntry } from "./writing-undo";
 
@@ -24,7 +29,8 @@ type RestorationHost = {
   writingOrder(): Option.Option<number>;
   undoWriting(): void;
   draftsToSettle(): Iterable<DraftTarget>;
-  canSettle(path: NotePath): boolean;
+  canSettle: (path: NotePath) => boolean;
+  onSource(snapshot: Snapshot): void;
   onRestore(target: Snapshot, sources: readonly Snapshot[], title: string): void;
   onDismiss(): void;
 };
@@ -32,22 +38,14 @@ type RestorationHost = {
 async function commitRestoration(host: RestorationHost, campaign: Campaign, entry: Entry) {
   const paths = new Set(entry.receipt.rewrites.map(({ snapshot }) => snapshot.path));
   const drafts = [...host.draftsToSettle()].filter(({ path }) => paths.has(path));
-  const composing = drafts.find(({ path }) => !host.canSettle(path));
-  const blocked = composing ?? (await firstBlockedDraft(drafts, (draft) => draft.flush()));
+  const blocked = await settleMutationDrafts(drafts, host.canSettle);
 
   if (blocked) return Result.fail(restoreBlocked([blocked.path]));
 
   const workspace = host.workspace();
 
-  const snapshots = await Promise.all(
-    [...paths].map(async (path) => {
-      const read = await workspace.readNote(campaign.workspace, path);
-
-      return Result.isSuccess(read) && read.value.path === path ? [read.value] : [];
-    }),
-  );
-
-  const plan = planNoteRestoration(entry.receipt, snapshots.flat());
+  const sources = await readMutationSources(workspace, campaign.workspace, [...paths]);
+  const plan = planNoteRestoration(entry.receipt, sources);
 
   if (Result.isFailure(plan)) return plan;
 
@@ -114,6 +112,15 @@ export function writingRestoration(host: RestorationHost) {
     const result = await commitRestoration(host, campaign, entry);
 
     if (Result.isFailure(result)) {
+      if (result.error.kind === "recovery-incomplete") {
+        await refreshMutationSources(
+          host.workspace(),
+          campaign.workspace,
+          entry.receipt.rewrites.map(({ snapshot }) => snapshot.path),
+          (source) => host.onSource(source),
+        );
+      }
+
       confirmation = { path, kind: "error", error: result.error };
     } else if (result.value.target.path !== path) {
       confirmation = {

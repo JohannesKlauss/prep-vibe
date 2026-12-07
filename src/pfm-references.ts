@@ -58,6 +58,17 @@ function embedReaches(cursor: Cursor, context: NoteContext, target: NotePath) {
   }
 }
 
+function rawLink(cursor: Cursor, span: SourceRange): LocatedLink | undefined {
+  const parsed = v.safeParse(destinationMeta, cursor.meta());
+
+  if (!parsed.success) return;
+
+  const { value_start: start, value_end: end, source } = cursor;
+  const label = source[end + 1] === "(" ? range(start, end) : undefined;
+
+  return { span, destination: parsed.output.href, label };
+}
+
 function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
   const definitions = new Map<number, LocatedDefinition>();
   const containers: SourceRange[] = [];
@@ -88,17 +99,9 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
       }
 
       case "link": {
-        const parsed = v.safeParse(destinationMeta, cursor.meta());
+        const link = rawLink(cursor, span);
 
-        if (parsed.success) {
-          const { href } = parsed.output;
-          const { value_start: start, value_end: end, source } = cursor;
-          const label = source[end + 1] === "(" ? range(start, end) : undefined;
-          links.push(
-            { span, destination: href, label },
-            { span, destination: markdownHref(href), label },
-          );
-        }
+        if (link) links.push(link);
 
         return false;
       }
@@ -165,7 +168,10 @@ function collectInlineLinks(
 ) {
   // CommonMark recognizes forms PFM leaves unprojected, including shortcuts and
   // definitions nested in quotes or lists. Keep PFM locations for authored PFM syntax.
-  const links = [...raw.links];
+  const links = raw.links.flatMap((link) => [
+    link,
+    { ...link, destination: markdownHref(link.destination) },
+  ]);
 
   for (const { fromUtf16, toUtf16 } of raw.containers) {
     for (const { span, destination, label } of inlineMarkdownLinks(
@@ -181,6 +187,41 @@ function collectInlineLinks(
   }
 
   return links;
+}
+
+function coveredStart(span: SourceRange, ranges: readonly SourceRange[]) {
+  return ranges.some(
+    ({ fromUtf16, toUtf16 }) => fromUtf16 <= span.fromUtf16 && span.fromUtf16 < toUtf16,
+  );
+}
+
+function matchingLinks(
+  raw: RawReferences,
+  links: readonly LocatedLink[],
+  ignored: readonly SourceRange[],
+  source: string,
+  context: NoteContext,
+  target: NotePath,
+) {
+  const byStart = new Map<number, LocatedReference>();
+  const authored = new Map(raw.links.map((link) => [link.span.fromUtf16, link]));
+
+  for (const { span, destination, label } of links) {
+    const start = span.fromUtf16;
+
+    if (byStart.has(start) || !reaches(context, destination, target)) continue;
+
+    if (coveredStart(span, ignored) || /^\[\[[^\]\n]+\]\]/.test(source.slice(start, span.toUtf16)))
+      continue;
+
+    const rawLink = authored.get(start);
+    const resolved = rawLink && resolveNoteLink(context, rawLink.destination);
+    // Keep an ambiguous destination visible in preflight. PFM owns the destination when it resolves.
+    const conflicts = resolved?.kind === "campaign-note" && resolved.path !== target;
+    byStart.set(start, { span, kind: "link", label: conflicts ? undefined : label });
+  }
+
+  return byStart.values();
 }
 
 export function sourceReferences(source: string, context: NoteContext, target: NotePath) {
@@ -201,7 +242,6 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     }
   }
 
-  const inlineByStart = new Map<number, LocatedReference>();
   const references = definitionTable(definitions);
   const links = collectInlineLinks(raw, readable, references);
 
@@ -209,23 +249,7 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     links.push(...multilineMarkdownLinks(lines, readable, references));
   }
 
-  for (const { span, destination, label } of links) {
-    if (!reaches(context, destination, target)) continue;
-
-    if (
-      ignored.some(
-        (literal) => literal.fromUtf16 <= span.fromUtf16 && span.fromUtf16 < literal.toUtf16,
-      )
-    )
-      continue;
-
-    if (/^\[\[[^\]\n]+\]\]/.test(source.slice(span.fromUtf16, span.toUtf16))) continue;
-    const previous = inlineByStart.get(span.fromUtf16);
-
-    if (!previous?.label) inlineByStart.set(span.fromUtf16, { span, kind: "link", label });
-  }
-
-  return [...occurrences, ...inlineByStart.values()].sort(
+  return [...occurrences, ...matchingLinks(raw, links, ignored, source, context, target)].sort(
     (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
   );
 }

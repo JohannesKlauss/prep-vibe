@@ -334,7 +334,7 @@ fn delete_with(
     let mut intent = Intent::new(&request, versions, source.identity);
     campaign_journal.check_pending_sources(target, &request.rewrites, &intent)?;
     intent.rewrites = rewrites::StagedRewrites::prepare(active, request.rewrites)?.into_journal();
-    journal.persist(&intent)?;
+    journal.begin(active, &intent)?;
     let effects = DeleteEffects {
         trash: move_to_trash,
         checkpoint,
@@ -376,7 +376,7 @@ fn retry_intent(
     }
 
     if !trash::original_at_origin(active, intent) {
-        return Err(incomplete(target));
+        return Err(intent.unresolved());
     }
     Ok(None)
 }

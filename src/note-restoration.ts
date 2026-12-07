@@ -10,12 +10,30 @@ import type {
 
 type Unchanged = { before: number; after: number; length: number };
 
+function unchangedEdges(before: string, after: string) {
+  const max = Math.min(before.length, after.length);
+  let prefix = 0;
+  let suffix = 0;
+
+  while (prefix < max && before[prefix] === after[prefix]) prefix += 1;
+
+  while (suffix < max - prefix && before.at(-suffix - 1) === after.at(-suffix - 1)) suffix += 1;
+
+  return [
+    { before: 0, after: 0, length: prefix },
+    { before: before.length - suffix, after: after.length - suffix, length: suffix },
+  ].filter(({ length }) => length > 0);
+}
+
 function unchangedRanges(before: string, after: string) {
   const ranges: Unchanged[] = [];
   let from = 0;
   let to = 0;
+  const chunks = diffChars(before, after, { maxEditLength: 2_000 });
 
-  for (const chunk of diffChars(before, after, { maxEditLength: 2_000 }) ?? []) {
+  if (!chunks) return unchangedEdges(before, after);
+
+  for (const chunk of chunks) {
     const length = chunk.value.length;
 
     if (!chunk.added && !chunk.removed) ranges.push({ before: from, after: to, length });
@@ -65,7 +83,10 @@ function mapInverse(change: RangeEdit, base: Snapshot, current: Snapshot, unchan
       const context = base.markdownLf.slice(contextFrom, contextTo);
       const shift = after - before;
 
-      return uniquePosition(current.markdownLf, context, contextFrom + shift) ? [shift] : [];
+      return uniquePosition(base.markdownLf, context, contextFrom) &&
+        uniquePosition(current.markdownLf, context, contextFrom + shift)
+        ? [shift]
+        : [];
     });
 
   if (candidates.length !== 1) return;

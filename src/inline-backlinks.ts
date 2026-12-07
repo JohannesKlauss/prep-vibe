@@ -23,6 +23,8 @@ function labelMarkup(label: string) {
       case "emphasis":
       case "strong_emphasis":
       case "strikethrough":
+      case "subscript":
+      case "superscript":
         ranges.push(range(start - 2, from - 2), range(to - 2, end - 2));
     }
 
@@ -42,7 +44,7 @@ function blockEscape(source: string, start: number, label: string) {
   if (!beginsContainer(before)) return;
 
   const marker =
-    /^[ \t]*(?:[-+#](?=[ \t]|$)|\d{1,9}[.)](?=[ \t]|$)|[-=](?=[-=]*[ \t]*(?:\n|$))|:(?=:))/.exec(
+    /^[ \t]*(?:([-+]|#{1,6})(?=[ \t]|$)|\d{1,9}[.)](?=[ \t]|$)|[-=](?=[-=]*[ \t]*(?:\n|$))|:(?=:))/.exec(
       label,
     );
 
@@ -79,8 +81,10 @@ function emphasisMarkers(
 ) {
   const before = source.slice(0, span.fromUtf16).match(/.$/su)?.[0];
   const after = source.slice(span.toUtf16).match(/^./su)?.[0];
-  const opens = /^[_*]/.test(label) && markup.some(({ fromUtf16 }) => fromUtf16 === 0);
-  const closes = /[_*]$/.test(label) && markup.some(({ toUtf16 }) => toUtf16 === label.length);
+  const opens = /^(?:[_*]|~~)/.test(label) && markup.some(({ fromUtf16 }) => fromUtf16 === 0);
+
+  const closes =
+    /(?:[_*]|~~)$/.test(label) && markup.some(({ toUtf16 }) => toUtf16 === label.length);
 
   return {
     before: opens && needsIntrawordMarker(before) ? "|" : "",

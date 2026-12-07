@@ -10,6 +10,8 @@ import {
   type Snapshot,
 } from "./campaign-workspace";
 import { planNoteDeletion } from "./note-deletion";
+import { planNoteRestoration } from "./note-restoration";
+import { deletionId } from "./note-deletion-contract";
 import { notePropertiesFromSnapshot } from "./note-properties";
 
 function fixture(files: Record<string, string>) {
@@ -184,6 +186,9 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
   expect(
     Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
   ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
+  expect(Result.isSuccess(result) && result.value.rewrites.length).toBe(
+    path === "A&amp;.md" ? 1 : 0,
+  );
 });
 
 test("unwraps inline labels and keeps later reference forms blocked", () => {
@@ -212,4 +217,81 @@ test("unwraps inline labels and keeps later reference forms blocked", () => {
       plan.value.rewrites.flatMap(({ changes }) => changes.map(({ insertLf }) => insertLf)),
   ).toEqual(["_Quiet_ and *bold*", "see \\[map\\] and `code`", "1\\. item", "quoted\n> label"]);
   expect(Result.isSuccess(plan) && plan.value.blocked).toBe(true);
+});
+
+test("blocks restoration when a deleted paragraph and a surviving paragraph match", () => {
+  const block = "Before ".repeat(12) + "Harbor" + " after".repeat(12) + "\n\n";
+  const { sources, target } = fixture({ "Target.md": "Target", "Source.md": block + block });
+  const snapshot = sources[1];
+  const fromUtf16 = block.indexOf("Harbor");
+
+  const receipt = {
+    deletionId: v.parse(deletionId, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
+    target,
+    rewrites: [
+      {
+        snapshot,
+        inverse: [
+          { fromUtf16, toUtf16: fromUtf16 + 6, insertLf: "[Harbor](Target.md)", lineEndings: [] },
+        ],
+      },
+    ],
+  };
+
+  const current: Snapshot = {
+    ...snapshot,
+    markdownLf: block,
+    lineEndings: ["lf", "lf"],
+    revision: v.parse(revision, "b".repeat(64)),
+  };
+
+  const result = planNoteRestoration(receipt, [current]);
+
+  expect(Result.isFailure(result) && result.error).toMatchObject({
+    kind: "restore-blocked",
+    paths: ["Source.md"],
+  });
+});
+
+test("preserves PFM subscript, superscript, and intraword strikethrough", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": "[H~2~O](Target.md) [E = mc^2^](Target.md) x[~~word~~](Target.md)y",
+  });
+
+  const result = planNoteDeletion(campaign, target, sources);
+
+  expect(
+    Result.isSuccess(result) && result.value.rewrites[0].changes.map(({ insertLf }) => insertLf),
+  ).toEqual(["H~2~O", "E = mc^2^", "|~~word~~|"]);
+});
+
+test("restores a unique earlier label after a large unrelated paste", () => {
+  const { sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": "Meet at Harbor after sunset.\n\n",
+  });
+
+  const snapshot = sources[1];
+
+  const receipt = {
+    deletionId: v.parse(deletionId, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
+    target,
+    rewrites: [
+      {
+        snapshot,
+        inverse: [{ fromUtf16: 8, toUtf16: 14, insertLf: "[Harbor](Target.md)", lineEndings: [] }],
+      },
+    ],
+  };
+
+  const current: Snapshot = {
+    ...snapshot,
+    markdownLf: snapshot.markdownLf + "A long unrelated passage. ".repeat(120),
+    revision: v.parse(revision, "b".repeat(64)),
+  };
+
+  const result = planNoteRestoration(receipt, [current]);
+
+  expect(Result.isSuccess(result) && result.value[0].changes).toEqual(receipt.rewrites[0].inverse);
 });

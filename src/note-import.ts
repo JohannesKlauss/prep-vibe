@@ -1,6 +1,6 @@
 import { migrate_document } from "@mdsvex/migrate";
 import { Result } from "@praha/byethrow";
-import { diffChars } from "diff";
+import { diffSource } from "./source-diff";
 import type { Snapshot } from "./campaign-workspace";
 import { stageSourceChanges } from "./editor-line-endings";
 import {
@@ -24,43 +24,17 @@ export function detectNoteFormat(source: string) {
   return markerEnd(source) ? "marked-pfm" : "needs-choice";
 }
 
-function diffSource(
+function diffImportedRange(
   source: string,
   range: HiddenRange,
   replacement: string,
   changes: SourceChange[],
 ) {
-  // Bound the effort on divergent documents such as large legacy tables.
-  const chunks = diffChars(source.slice(range.from, range.to), replacement, {
-    maxEditLength: 10_000,
-  });
+  const planned = diffSource(source.slice(range.from, range.to), replacement, range.from);
 
-  if (!chunks) {
-    throw new Error("Markdown conversion exceeded the diff limit.");
-  }
+  if (!planned) throw new Error("Markdown conversion exceeded the diff limit.");
 
-  let offset = range.from;
-  let pending: SourceChange | undefined;
-
-  for (const chunk of chunks) {
-    if (!chunk.added && !chunk.removed) {
-      pending = undefined;
-      offset += chunk.value.length;
-      continue;
-    }
-
-    if (!pending) {
-      pending = { from: offset, to: offset, insert: "" };
-      changes.push(pending);
-    }
-
-    if (chunk.added) {
-      pending.insert += chunk.value;
-    } else {
-      offset += chunk.value.length;
-      pending.to = offset;
-    }
-  }
+  changes.push(...planned);
 }
 
 function placeholderPrefix(source: string) {
@@ -121,7 +95,7 @@ function migratedChanges(note: ObsidianImport, anchors: ImportAnchor[], output: 
       throw new Error("Markdown conversion moved or duplicated a protected comment.");
     }
 
-    diffSource(
+    diffImportedRange(
       source,
       { from: previousSource, to: anchor.from },
       insert + output.slice(previousOutput, pos),
@@ -132,7 +106,7 @@ function migratedChanges(note: ObsidianImport, anchors: ImportAnchor[], output: 
     insert = "";
   }
 
-  diffSource(
+  diffImportedRange(
     source,
     { from: previousSource, to: source.length },
     insert + output.slice(previousOutput),

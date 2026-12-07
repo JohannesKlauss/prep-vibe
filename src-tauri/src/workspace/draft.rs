@@ -180,7 +180,60 @@ pub(super) fn rewrite_source(
         }
     }
 
-    Ok((rewritten, inverse))
+    canonicalize_rewrite(rewritten, inverse)
+}
+
+fn canonicalize_rewrite(
+    rewritten: Source,
+    mut inverse: Vec<RangeEdit>,
+) -> Result<(Source, Vec<RangeEdit>), WorkspaceError> {
+    let joins = joined_newlines(&rewritten);
+    if joins.is_empty() {
+        return Ok((rewritten, inverse));
+    }
+
+    for change in &mut inverse {
+        // A CR followed immediately by an LF becomes one physical line ending.
+        // Include that ending in any inverse patch whose boundary it straddles.
+        if joins.binary_search(&change.from_utf16).is_ok() {
+            change.from_utf16 -= 1;
+            change.insert_lf.insert(0, '\n');
+            change.line_endings.insert(0, LineEnding::Cr);
+        }
+        if joins.binary_search(&change.to_utf16).is_ok() {
+            change.to_utf16 = change
+                .to_utf16
+                .checked_add(1)
+                .ok_or_else(WorkspaceError::invalid_request)?;
+            change.insert_lf.push('\n');
+            change.line_endings.push(LineEnding::Lf);
+        }
+
+        change.from_utf16 -= joins.partition_point(|&join| join < change.from_utf16) as u32;
+        change.to_utf16 -= joins.partition_point(|&join| join < change.to_utf16) as u32;
+    }
+
+    Ok((Source::from_bytes(&rewritten.to_bytes())?, inverse))
+}
+
+fn joined_newlines(source: &Source) -> Vec<u32> {
+    let mut previous = None;
+    let mut offset = 0usize;
+    let mut joins = Vec::new();
+
+    for (line, &ending) in source.markdown_lf.split('\n').zip(&source.line_endings) {
+        if line.is_empty()
+            && previous == Some(LineEnding::Cr)
+            && ending == LineEnding::Lf
+            && let Ok(position) = u32::try_from(offset)
+        {
+            joins.push(position);
+        }
+        previous = Some(ending);
+        offset += line.encode_utf16().count() + 1;
+    }
+
+    joins
 }
 
 fn apply_edit_step(source: &mut Source, step: &EditStep) -> Result<(), WorkspaceError> {

@@ -981,3 +981,87 @@ fn restore_checks_the_source_set_and_uses_the_committed_inverse() {
     }
     fixture.assert_target_intact();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restores_an_empty_label_between_cr_and_lf_after_unrelated_writing() {
+    let fixture = Fixture::new();
+    let source = fixture.root.join(SOURCE);
+    let original = b"Before\r[](Target.md)\nAfter";
+    fs::write(&source, original).unwrap();
+    let mut request = fixture.request(Uuid::new_v4());
+    let base = &mut request.observed[1];
+    base.revision = Revision::of(original);
+    request.rewrites.push(NoteRewrite {
+        base: base.clone(),
+        changes: vec![RangeEdit {
+            from_utf16: 7,
+            to_utf16: 20,
+            insert_lf: String::new(),
+            line_endings: vec![],
+        }],
+    });
+    let receipt = delete_with(
+        &fixture.store,
+        request,
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let rewrite = &receipt.rewrites[0];
+    assert_eq!(fs::read(&source).unwrap(), b"Before\r\nAfter");
+    assert_eq!(rewrite.snapshot.markdown_lf, "Before\nAfter");
+
+    let edited = b"Before\r\nAfter, with an edit";
+    fs::write(&source, edited).unwrap();
+    restore_note(
+        &fixture.store,
+        RestoreNoteRequest {
+            rewrites: vec![NoteRewrite {
+                base: NoteVersion {
+                    path: NotePath(SOURCE.into()),
+                    revision: Revision::of(edited),
+                },
+                changes: rewrite.inverse.clone(),
+            }],
+            ..fixture.restore_request(receipt.deletion_id)
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(&source).unwrap(),
+        b"Before\r[](Target.md)\nAfter, with an edit"
+    );
+}
+
+#[test]
+fn reports_a_newer_source_written_at_the_trash_boundary() {
+    let fixture = Fixture::new();
+    let request = backlink_request(&fixture);
+    let source = fixture.root.join(SOURCE);
+    let newer = b"A with a newer change";
+    let failure = delete_with(
+        &fixture.store,
+        request,
+        |target| {
+            fs::write(&source, newer)?;
+            fixture.trash(target)
+        },
+        |_| Ok(()),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        failure,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { paths, .. })
+            if paths == [NotePath(SOURCE.into())]
+    ));
+
+    let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+    assert_eq!(reopened.deletion_recovery, [NotePath(SOURCE.into())]);
+    assert_eq!(fs::read(source).unwrap(), newer);
+    assert_eq!(fs::read(fixture.root.join(SECOND)).unwrap(), LABEL_BYTES);
+    assert_eq!(
+        fs::read(fixture.directory.path().join("Trash.md")).unwrap(),
+        TARGET_BYTES
+    );
+}

@@ -9,7 +9,7 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
-import { diffChars } from "diff";
+import { diffSource } from "./source-diff";
 import type {
   TypedCreatePlan,
   EditStep,
@@ -53,40 +53,10 @@ type TransactionCallbacks = {
   onInputStateChange: (view: EditorView) => void;
 };
 
-function snapshotChanges(before: string, after: string) {
-  const chunks = diffChars(before, after, { maxEditLength: 10_000 });
-
-  if (!chunks) return [{ from: 0, to: before.length, insert: after }];
-
-  const changes: { from: number; to: number; insert: string }[] = [];
-  let previous: (typeof changes)[number] | undefined;
-  let offset = 0;
-
-  for (const chunk of chunks) {
-    if (!chunk.added && !chunk.removed) {
-      previous = undefined;
-      offset += chunk.value.length;
-      continue;
-    }
-
-    if (!previous) {
-      previous = { from: offset, to: offset, insert: "" };
-      changes.push(previous);
-    }
-
-    if (chunk.added) {
-      previous.insert += chunk.value;
-    } else {
-      offset += chunk.value.length;
-      previous.to = offset;
-    }
-  }
-
-  return changes;
-}
-
 export function applyCommittedSnapshot(view: EditorView, snapshot: Snapshot) {
-  const changes = snapshotChanges(view.state.sliceDoc(), snapshot.markdownLf);
+  const before = view.state.sliceDoc();
+  const after = snapshot.markdownLf;
+  const changes = diffSource(before, after) ?? [{ from: 0, to: before.length, insert: after }];
 
   const transaction = view.state.update({
     changes,
