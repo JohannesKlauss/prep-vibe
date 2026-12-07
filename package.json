@@ -12,10 +12,11 @@
     "design:build": "vp build --config docs/design/preview/vite.config.mjs",
     "storybook": "storybook dev -p 6006",
     "check:native": "node tools/check-cargo-age.mjs",
-    "check:native:all": "sh tools/check-native.sh",
+    "check:native:all": "python3 tools/native-vm.py check",
     "check:lint-policy": "node tools/check-lint-policy.mjs",
     "check:svelte-health": "node tools/check-svelte-health.mjs",
-    "test:native": "wdio run test/native/wdio.conf.mjs"
+    "native:vm": "python3 tools/native-vm.py",
+    "test:native": "python3 tools/native-vm.py test"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

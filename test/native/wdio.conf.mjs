@@ -1,6 +1,7 @@
 import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { captureScreenshot, recordDesktop } from "../../tools/native-vm-capture.mjs";
 
 import {
   draftFilename,
@@ -15,6 +16,19 @@ import {
 } from "./draft-fixture.mjs";
 
 let fixture;
+let failedCaptures = 0;
+let finishRecording;
+const artifacts = process.env.PREP_VIBE_NATIVE_ARTIFACTS;
+
+export function captureTestArtifact(filename) {
+  if (!artifacts) return;
+
+  try {
+    captureScreenshot(join(artifacts, filename));
+  } catch (error) {
+    console.warn("Could not capture the guest desktop.", error);
+  }
+}
 
 export const application = resolve(
   "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe Native Test.app/Contents/MacOS/prep-vibe",
@@ -74,8 +88,23 @@ export const config = {
     writeFileSync(outside, "# Outside campaign");
     symlinkSync(outside, join(campaign, "Escaping note.md"));
     process.env.PREP_VIBE_NATIVE_TEST_DIR = fixture;
+
+    if (artifacts) {
+      finishRecording = recordDesktop(join(artifacts, "native-tests.mov"));
+    }
   },
-  onComplete() {
+  afterTest(_test, _context, { passed }) {
+    if (!passed) captureTestArtifact(`failure-${++failedCaptures}.png`);
+  },
+  async onComplete() {
+    if (finishRecording) {
+      try {
+        await finishRecording();
+      } catch (error) {
+        console.warn("Could not record the guest desktop.", error);
+      }
+    }
+
     if (fixture) {
       rmSync(fixture, { recursive: true, force: true });
     }
