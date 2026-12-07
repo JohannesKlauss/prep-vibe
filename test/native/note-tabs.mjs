@@ -162,7 +162,9 @@ export function registerNoteTabsSuite() {
 
       app = await launchFixture(fixture);
       const restored = app.client;
-      await restored.$(".editor-session:not([inert])").$(".cm-line=Gallery").waitForDisplayed();
+      const restoredEditor = restored.$(".editor-session:not([inert])");
+      await restoredEditor.waitForDisplayed();
+      await restoredEditor.$(".cm-line=Gallery").waitForDisplayed();
       expect(await restored.$$('[role="tab"] .tab-label').map((tab) => tab.getText())).toEqual([
         "Draft",
         "Gallery",
@@ -175,10 +177,9 @@ export function registerNoteTabsSuite() {
       unlinkSync(gallery);
       app = await launchFixture(fixture);
       const afterDeletion = app.client;
-      await afterDeletion
-        .$(".editor-session:not([inert])")
-        .$(".cm-line=Archive")
-        .waitForDisplayed();
+      const adjacentEditor = afterDeletion.$(".editor-session:not([inert])");
+      await adjacentEditor.waitForDisplayed();
+      await adjacentEditor.$(".cm-line=Archive").waitForDisplayed();
       expect(await afterDeletion.$$('[role="tab"] .tab-label').map((tab) => tab.getText())).toEqual(
         ["Draft", "Archive"],
       );
