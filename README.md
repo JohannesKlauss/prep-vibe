@@ -4,7 +4,7 @@ Prep Vibe opens a local campaign folder on macOS and opens its Markdown notes fo
 
 ## Clean checkout
 
-Install Node 24.23.0, pnpm 12.26.0, and rustup. The checked-in toolchain file provisions Rust 1.100.1, rustfmt, and Clippy. An Apple Silicon Mac running macOS 26 with Xcode or Command Line Tools and a macOS 26 or newer SDK is required for the native checks.
+Install Node 24.23.0, pnpm 12.26.0, and rustup. The checked-in toolchain file provisions Rust 1.100.1, rustfmt, and Clippy. The native checks run on arm64 macOS 26 with Xcode or Command Line Tools and a macOS 26 or newer SDK.
 
 On Linux, run these from the repository root.
 
@@ -19,18 +19,22 @@ pnpm exec playwright install --with-deps chromium
 pnpm exec vitest run --project storybook
 ```
 
-On macOS, install dependencies to enable the Vite+ pre-push hook. Every push runs the native checks, including both app builds and the WKWebView tests. Run the same checks manually with:
+On macOS, install dependencies to enable the Vite+ pre-push hook. The hook runs both app builds and the WKWebView tests in a shared headless Tart VM. Set up that VM once per Mac account, then run the checks from any worktree.
 
 ```sh
+brew install openai/tools/tart
 pnpm install --frozen-lockfile
+pnpm native:vm setup
 pnpm check:native:all
 ```
+
+See the [native VM workflow](docs/agents/native-vm.md) for installing Tart, launching the app and collecting screenshots and video.
 
 The pre-commit hook runs `pnpm check:svelte-health` on all staged versions of tracked Svelte components. It runs rsvelte and reviews generated script-only views with the locally installed and authenticated `cs-mcp` server. Every finding fails the check. Reported paths and line numbers point to the original components; CodeScene does not review the template. Stage any fixes before rerunning it. This local check does not run in CI.
 
 The check also limits a component to 500 physical lines and seven `$state` or `$state.raw` calls in its instance script. A trailing newline does not add a line; module scripts and `$state.snapshot` calls do not count toward the state limit.
 
-Check hook installation with `pnpm exec vp hooks status`; if another hooks directory is configured, Vite+ preserves it and you must resolve that conflict and enable the hook with `pnpm exec vp hooks enable`. The hook requires an Apple Silicon Mac with macOS 26 and SDK 26 or newer, and checks the current working tree, so commit the changes you intend to push and keep it clean. Git hooks can be bypassed and do not run for server-side changes. PR CI checks the Cargo dependency cooldown on Linux. Release CI runs the native suite before packaging.
+Check hook installation with `pnpm exec vp hooks status`. If another hooks directory is configured, Vite+ preserves it. Resolve that conflict and enable the hook with `pnpm exec vp hooks enable`. The VM checks the current working tree, so commit the changes you intend to push and keep it clean. PR CI checks the Cargo dependency cooldown on Linux. Release CI runs the native suite directly on its dedicated macOS runner before packaging.
 
 The seven-day cooldown applies to the complete npm and Cargo dependency graphs. The Cargo lockfile check must pass before compilation. The pinned Storybook release declares an optional Vite+ peer range that excludes Vite+ 1.8.0. The scoped override adds that exact version for Storybook 10.6.9. Chromium Storybook tests exercise the combination.
 
@@ -39,6 +43,17 @@ For #60, the owner approved an npm cooldown exception for `mdsvex`, `@mdsvex/par
 The owner approved a temporary Cargo exception for #51 for the locked `pin-project-lite@0.2.19` after crates.io yanked the older compatible releases. The verifier still checks its publication time and yank status. The release meets the ordinary seven-day minimum on December 9, 2026 at 16:29:14 UTC.
 
 ## Installed walkthrough
+
+For agent validation, build the ordinary app from the current worktree and keep the guest desktop available across app quits.
+
+```sh
+pnpm native:vm run -- /bin/sh -c '
+  APPLE_SIGNING_IDENTITY=- pnpm exec tauri build --target aarch64-apple-darwin --bundles app -- --locked &&
+  exec /usr/bin/caffeinate -i
+'
+```
+
+Run the walkthrough inside that guest using the [shared VM workflow](docs/agents/native-vm.md).
 
 Copy `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Prep Vibe.app` to Applications. Copy `test/fixtures/glass-station` into a temporary local folder twice so that the original fixture stays intact.
 

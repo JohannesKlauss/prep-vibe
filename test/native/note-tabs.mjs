@@ -131,6 +131,7 @@ export function registerNoteTabsSuite() {
     const root = join(fixture, "Glass Station");
     const gallery = join(root, "Gallery.md");
     const selected = '[role="tab"][aria-selected="true"] .tab-label';
+    const activeEditor = ".editor-session:not([inert])";
 
     mkdirSync(root);
     writeFileSync(
@@ -157,12 +158,17 @@ export function registerNoteTabsSuite() {
       await client.waitUntil(async () => (await client.$(selected).getText()) === "Archive");
       await client.keys([Key.Command, "2"]);
       await client.waitUntil(async () => (await client.$(selected).getText()) === "Gallery");
+
+      // WebKit batches localStorage writes. Relaunch after the saved layout has time to reach disk.
+      await client.pause(3_000);
       await client.closeWindow().catch(() => undefined);
       expect(await app.exited).toEqual([0, null]);
 
       app = await launchFixture(fixture);
       const restored = app.client;
-      await restored.$(".editor-session:not([inert])").$(".cm-line=Gallery").waitForDisplayed();
+      const restoredEditor = restored.$(activeEditor);
+      await restoredEditor.waitForDisplayed();
+      await restoredEditor.$(".cm-line=Gallery").waitForDisplayed();
       expect(await restored.$$('[role="tab"] .tab-label').map((tab) => tab.getText())).toEqual([
         "Draft",
         "Gallery",
@@ -175,10 +181,9 @@ export function registerNoteTabsSuite() {
       unlinkSync(gallery);
       app = await launchFixture(fixture);
       const afterDeletion = app.client;
-      await afterDeletion
-        .$(".editor-session:not([inert])")
-        .$(".cm-line=Archive")
-        .waitForDisplayed();
+      const remainingEditor = afterDeletion.$(activeEditor);
+      await remainingEditor.waitForDisplayed();
+      await remainingEditor.$(".cm-line=Archive").waitForDisplayed();
       expect(await afterDeletion.$$('[role="tab"] .tab-label').map((tab) => tab.getText())).toEqual(
         ["Draft", "Archive"],
       );

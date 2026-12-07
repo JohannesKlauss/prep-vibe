@@ -19,3 +19,7 @@ Use the CodeScene CodeHealth MCP server for Code Health reviews. Use `code_healt
 Before committing, `pnpm check:svelte-health` checks staged Svelte components with rsvelte and CodeScene. CodeScene does not analyze `.svelte` directly: the command reviews temporary JavaScript/TypeScript views containing only one script block, with positions preserved. Reported paths and lines refer to the original component; findings without a line apply to the script as a whole. Stage fixes before rerunning the check.
 
 The same check limits each component to 500 physical lines and seven `$state` or `$state.raw` calls in its instance script. Split responsibilities by ownership and keep state behind cohesive, substitutable interfaces.
+
+## Native macOS validation
+
+Run `pnpm check:native:all` for the full check and `pnpm test:native` for the WKWebView suite. Both use the shared `prep-vibe-native` Tart VM from the current worktree. Use `pnpm native:vm app` to validate the bundled app and `pnpm native:vm screenshot` or `pnpm native:vm record 10` in a second terminal in the same worktree. Use the VM for app launches so native windows and input stay on the guest desktop. See [the VM workflow](docs/agents/native-vm.md).

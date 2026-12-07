@@ -35,6 +35,7 @@ import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
 import { registerPointerSelectionSuite } from "./pointer-selection.mjs";
 import { registerRoomParentSuite } from "./room-parents.mjs";
+import { captureTestArtifact } from "./wdio.conf.mjs";
 import {
   clickTextEdge,
   expectBytes,
@@ -233,6 +234,7 @@ describe("installed campaign workspace in WKWebView", () => {
     await expect($(".cm-line*=The receiver repeats")).toHaveText(
       "The receiver repeats the crew manifest until the station answers",
     );
+    captureTestArtifact("native-tests.png");
     await expect($("button=Escaping note")).not.toExist();
 
     const fixture = fixtureDirectory();

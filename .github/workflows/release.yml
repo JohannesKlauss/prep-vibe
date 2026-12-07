@@ -63,7 +63,7 @@ jobs:
       - name: Run native checks and WKWebView tests
         run: |
           rustup toolchain install --no-self-update --target aarch64-apple-darwin
-          pnpm check:native:all
+          sh tools/check-native.sh
       - name: Build the release app with the updater enabled
         env:
           TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
