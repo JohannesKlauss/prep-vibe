@@ -18,12 +18,18 @@ use uuid::Uuid;
 
 mod commit;
 mod create;
+mod deletion;
 mod draft;
+pub use deletion::{
+    DeleteNoteRequest, DeleteReceipt, NoteMutationOutcome, delete_note, deletion_catalog,
+};
 mod recovery;
 pub use commit::{SaveReceipt, save_draft};
 #[cfg(feature = "native-test")]
 pub use create::{CreateCheckpoint, create_with_checkpoint};
 pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, create_note};
+#[cfg(feature = "native-test")]
+pub use deletion::delete_with_trash_failure;
 pub use draft::DraftChanges;
 use recovery::{Conflict, PendingConflict};
 pub use recovery::{
@@ -127,6 +133,8 @@ pub struct Campaign {
     key: String,
     notes: Vec<NoteEntry>,
     create_directories: create::CreateDirectories,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    deletion_recovery: Vec<NotePath>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -214,6 +222,7 @@ impl WorkspaceError {
 struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
+    root_path: PathBuf,
     recovery_key: String,
     create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
@@ -325,6 +334,7 @@ fn load_campaign(
         handle: handle.clone(),
         create_directories: create::create_directories(&root),
         root,
+        root_path: canonical,
         recovery_key,
         sources: HashMap::new(),
         conflicts: HashMap::new(),
@@ -339,18 +349,45 @@ fn load_campaign(
     recovery::include_unavailable_create_drafts(store, &active, &mut notes)?;
     notes.sort_by(|left, right| left.path.0.cmp(&right.path.0));
 
+    let deletion_recovery = deletion::recover_on_open(store, &active)?;
     let campaign = Campaign {
         workspace: handle.clone(),
         key: active.recovery_key.clone(),
         notes,
         create_directories: active.create_directories.clone(),
+        deletion_recovery,
     };
 
     Ok((active, campaign))
 }
 
 fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
-    for entry in root.read_dir(directory)? {
+    visit_notes(root, directory, false, &mut |path| {
+        notes.extend(catalog_entry(root, path));
+    })
+}
+
+fn visit_notes(
+    root: &Dir,
+    directory: &Path,
+    strict: bool,
+    visit: &mut impl FnMut(&Path),
+) -> io::Result<()> {
+    let entries = match root.read_dir(directory) {
+        Err(error)
+            if !strict
+                && directory != Path::new(".")
+                && matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+                ) =>
+        {
+            return Ok(());
+        }
+        entries => entries?,
+    };
+
+    for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
@@ -363,27 +400,13 @@ fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::R
         };
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
-            scan_subdirectory(root, &path, notes)?;
+            visit_notes(root, &path, strict, visit)?;
         } else if file_type.is_file() {
-            notes.extend(catalog_entry(root, &path));
+            visit(&path);
         }
     }
 
     Ok(())
-}
-
-fn scan_subdirectory(root: &Dir, path: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
-    match scan_notes(root, path, notes) {
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-            ) =>
-        {
-            Ok(())
-        }
-        result => result,
-    }
 }
 
 fn catalog_entry(root: &Dir, relative: &Path) -> Option<NoteEntry> {

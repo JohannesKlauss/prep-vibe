@@ -1,6 +1,11 @@
 import { Result } from "@praha/byethrow";
 import type { Option } from "byenull";
 import * as v from "valibot";
+import type {
+  DeleteNoteRequest,
+  DeleteReceipt,
+  DeleteRestoreError,
+} from "./note-deletion-contract";
 import type { NoteProperties, NoteType } from "./note-properties";
 
 export const notePath = v.pipe(
@@ -91,6 +96,7 @@ export type Campaign = {
   key?: CampaignKey;
   notes: readonly TypedNoteEntry[];
   createDirectories: CreateDirectories;
+  deletionRecovery?: readonly NotePath[];
 };
 
 export type Snapshot = {
@@ -173,6 +179,11 @@ export interface CampaignWorkspace {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
+  deletionCatalog(
+    workspace: WorkspaceHandle,
+    path: NotePath,
+  ): Result.ResultAsync<readonly NotePath[], DeleteRestoreError>;
+  deleteNote(input: DeleteNoteRequest): Result.ResultAsync<DeleteReceipt, DeleteRestoreError>;
   createNote(input: NewNoteRequest): Result.ResultAsync<Snapshot, WorkspaceError>;
   createAndLink(input: TypedCreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
   recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;

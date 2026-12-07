@@ -2912,6 +2912,7 @@ dependencies = [
  "block2",
  "cap-std",
  "objc2-app-kit",
+ "objc2-foundation",
  "pulldown-cmark",
  "semver",
  "serde",

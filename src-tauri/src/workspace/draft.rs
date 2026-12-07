@@ -9,7 +9,7 @@ use super::{
     normalize_line_endings, open_markdown,
 };
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RangeEdit {
     pub(super) from_utf16: u32,

@@ -23,6 +23,7 @@ import {
   revision,
   workspaceHandle,
 } from "./campaign-workspace";
+import { deleteOperationId, deletionId } from "./note-deletion-contract";
 import { noteType, parseNoteProperties } from "./note-properties";
 
 const normalizedMarkdown = v.pipe(
@@ -61,6 +62,7 @@ const catalog = v.nullable(
     key: campaignKey,
     notes: v.array(v.pipe(catalogEntryWire, v.transform(decodeNoteEntry))),
     createDirectories,
+    deletionRecovery: v.optional(v.array(notePath)),
   }),
 );
 
@@ -150,6 +152,29 @@ const snapshot = v.pipe(
   ),
 );
 
+const noteVersion = v.strictObject({ path: notePath, revision });
+
+const deleteRequest = v.pipe(
+  v.strictObject({
+    workspace: workspaceHandle,
+    operationId: deleteOperationId,
+    target: notePath,
+    observed: v.pipe(v.array(noteVersion), v.nonEmpty()),
+    rewrites: v.tuple([]),
+  }),
+  v.check(
+    ({ observed, target }) =>
+      observed.some(({ path }) => path === target) &&
+      new Set(observed.map(({ path }) => path)).size === observed.length,
+  ),
+);
+
+const deleteReceipt = v.strictObject({
+  deletionId,
+  target: notePath,
+  rewrites: v.tuple([]),
+});
+
 const draftOpen = v.variant("kind", [
   v.strictObject({ kind: v.literal("ready"), snapshot }),
   v.strictObject({ kind: v.literal("needs-review"), conflict }),
@@ -180,9 +205,19 @@ const workspaceError = v.union([
   v.strictObject({ kind: v.picklist(["folder-unavailable", "note-unavailable"]), message }),
 ]);
 
+const deleteError = v.union([
+  workspaceError,
+  v.strictObject({
+    kind: v.picklist(["unreadable-notes", "stale-preview", "recovery-incomplete"]),
+    paths: v.pipe(v.array(notePath), v.nonEmpty()),
+    message,
+  }),
+  v.strictObject({ kind: v.literal("trash-unavailable"), path: notePath, message }),
+]);
+
 const replyEnvelope = v.variant("status", [
   v.strictObject({ status: v.literal("ok"), value: v.unknown() }),
-  v.strictObject({ status: v.literal("error"), error: workspaceError }),
+  v.strictObject({ status: v.literal("error"), error: v.unknown() }),
 ]);
 
 type CommandArgs =
@@ -190,6 +225,7 @@ type CommandArgs =
   | v.InferOutput<typeof conflictRequest>
   | { request: v.InferOutput<typeof newNoteRequest> }
   | { request: v.InferOutput<typeof createRequest> }
+  | { request: v.InferOutput<typeof deleteRequest> }
   | { draft: v.InferOutput<typeof draftRequest> };
 
 type InvokeCommand = (command: string, args?: CommandArgs) => ReturnType<typeof invoke>;
@@ -209,12 +245,13 @@ function hasMismatchedConflict(error: WorkspaceError, path: NotePath) {
 }
 
 export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): CampaignWorkspace {
-  async function call<T extends v.GenericSchema, E = WorkspaceError>(
+  async function invokeReply<T extends v.GenericSchema, E extends v.GenericSchema, F>(
     command: string,
     value: T,
+    error: E,
     args?: CommandArgs,
-    unconfirmed?: E,
-  ): Result.ResultAsync<v.InferOutput<T>, WorkspaceError | E> {
+    unconfirmed?: F,
+  ): Result.ResultAsync<v.InferOutput<T>, v.InferOutput<E> | RecoveryError | F> {
     try {
       const reply = v.safeParse(replyEnvelope, await invokeCommand(command, args));
 
@@ -223,7 +260,9 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
       }
 
       if (reply.output.status === "error") {
-        return Result.fail(reply.output.error);
+        const parsed = v.safeParse(error, reply.output.error);
+
+        return Result.fail(parsed.success ? parsed.output : (unconfirmed ?? invalidReply));
       }
 
       const parsed = v.safeParse(value, reply.output.value);
@@ -239,6 +278,15 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
         },
       );
     }
+  }
+
+  function call<T extends v.GenericSchema, E = WorkspaceError>(
+    command: string,
+    value: T,
+    args?: CommandArgs,
+    unconfirmed?: E,
+  ) {
+    return invokeReply(command, value, workspaceError, args, unconfirmed);
   }
 
   async function recoveryCall<T extends v.GenericSchema>(
@@ -270,6 +318,38 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
   return {
     openLast: () => open("open_last"),
     chooseAndOpen: () => open("choose_and_open"),
+    async deletionCatalog(workspace, path) {
+      const parsed = v.safeParse(readRequest, { workspace, path });
+
+      return parsed.success
+        ? invokeReply("deletion_catalog", v.array(notePath), deleteError, parsed.output)
+        : Result.fail(invalidReply);
+    },
+    async deleteNote(input) {
+      const parsed = v.safeParse(deleteRequest, input);
+
+      if (!parsed.success) return Result.fail(invalidReply);
+
+      const unconfirmed = {
+        kind: "recovery-incomplete" as const,
+        paths: [input.target],
+        message: "Prep Vibe couldn’t confirm the Trash move. Check this note in Finder or Trash.",
+      };
+
+      const result = await invokeReply(
+        "delete_note",
+        deleteReceipt,
+        deleteError,
+        { request: parsed.output },
+        unconfirmed,
+      );
+
+      if (Result.isSuccess(result) && result.value.target !== input.target) {
+        return Result.fail(unconfirmed);
+      }
+
+      return result;
+    },
     async createNote(input) {
       const parsed = v.safeParse(newNoteRequest, input);
 

@@ -1,0 +1,107 @@
+import { Result } from "@praha/byethrow";
+import { expect, test } from "vite-plus/test";
+import * as v from "valibot";
+import {
+  defaultCreateDirectories,
+  notePath,
+  revision,
+  workspaceHandle,
+  type Campaign,
+  type Snapshot,
+} from "./campaign-workspace";
+import { planNoteDeletion } from "./note-deletion";
+import { notePropertiesFromSnapshot } from "./note-properties";
+
+function fixture(files: Record<string, string>) {
+  const sources: Snapshot[] = Object.entries(files).map(([path, markdownLf]) => ({
+    path: v.parse(notePath, path),
+    revision: v.parse(revision, "a".repeat(64)),
+    markdownLf,
+    lineEndings: markdownLf
+      .split("\n")
+      .slice(1)
+      .map(() => "lf"),
+  }));
+
+  const campaign: Campaign = {
+    workspace: v.parse(workspaceHandle, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
+    notes: sources.map((source) => ({
+      path: source.path,
+      title: "Same title",
+      properties: notePropertiesFromSnapshot(source),
+    })),
+    createDirectories: defaultCreateDirectories,
+  };
+
+  return { campaign, sources, target: sources[0].path };
+}
+
+test("plans one occurrence per authored reference across the complete catalog", () => {
+  const { campaign, sources, target } = fixture({
+    "Locations/Target.md": "---\ntype: location\n---\n\n[Self](Target.md)",
+    "Notes/Source.md": [
+      "[First](../Locations/Target.md#spot) [Second](../Locations/Target.md)",
+      "",
+      "[Full][dest] [dest][] [dest]",
+      "",
+      '[dest]: <../Locations/Target.md> "title"',
+      "",
+      '::NoteEmbed[Summary](destination="../Locations/Target.md")',
+      "",
+      '::NpcStatBlock[Card](note="../Locations/Target.md")',
+      "",
+      "`[Code](../Locations/Target.md)` [[dest]] ![[dest]] [[Locations/Target]]",
+      "",
+      "<!-- [Comment](../Locations/Target.md) -->",
+      "",
+      "```md",
+      "[Fenced](../Locations/Target.md)",
+      "```",
+      "",
+      "~~~",
+      "[Tilde fence](../Locations/Target.md)",
+      "~~~",
+      "",
+      "    [Indented code](../Locations/Target.md)",
+    ].join("\n"),
+    "Rooms/Source.md": "---\ntype: room\nparent: ../Locations/Target.md\n---\n",
+  });
+
+  const result = planNoteDeletion(campaign, target, sources);
+  expect(Result.isSuccess(result) && result.value.occurrences).toEqual([
+    { source: "Notes/Source.md", kind: "link", excerpt: "[First](../Locations/Target.md#spot)" },
+    { source: "Notes/Source.md", kind: "link", excerpt: "[Second](../Locations/Target.md)" },
+    { source: "Notes/Source.md", kind: "link", excerpt: "[Full][dest]" },
+    { source: "Notes/Source.md", kind: "link", excerpt: "[dest][]" },
+    { source: "Notes/Source.md", kind: "link", excerpt: "[dest]" },
+    {
+      source: "Notes/Source.md",
+      kind: "reference-definition",
+      excerpt: '[dest]: <../Locations/Target.md> "title"',
+    },
+    {
+      source: "Notes/Source.md",
+      kind: "embed",
+      excerpt: '::NoteEmbed[Summary](destination="../Locations/Target.md")',
+    },
+    {
+      source: "Notes/Source.md",
+      kind: "embed",
+      excerpt: '::NpcStatBlock[Card](note="../Locations/Target.md")',
+    },
+    { source: "Rooms/Source.md", kind: "room-parent", excerpt: "parent: ../Locations/Target.md" },
+  ]);
+});
+
+test("refuses a preview when a catalog source is missing", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Unreadable.md": "Source",
+  });
+
+  const plan = planNoteDeletion(campaign, target, sources.slice(0, 1));
+  expect(Result.isFailure(plan) && plan.error).toMatchObject({
+    kind: "unreadable-notes",
+    paths: ["Unreadable.md"],
+  });
+});

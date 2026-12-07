@@ -17,6 +17,7 @@
     current?: NotePath;
     parentRoom?: NotePath;
     onSelect: (path: NotePath) => void;
+    onDelete?: (path: NotePath, origin: HTMLButtonElement) => void;
     onParentSelect?: (path: NotePath) => void;
     onParentDrop?: (room: NotePath, parent: NotePath) => void;
   };
@@ -28,6 +29,7 @@
     current,
     parentRoom,
     onSelect,
+    onDelete,
     onParentSelect,
     onParentDrop,
   }: Props = $props();
@@ -247,6 +249,7 @@
     {target}
     {destination}
     {onSelect}
+    {onDelete}
   />
 {/snippet}
 

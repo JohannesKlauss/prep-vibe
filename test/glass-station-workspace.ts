@@ -10,6 +10,7 @@ import {
   type CampaignWorkspace,
   type OpenOutcome,
 } from "../src/campaign-workspace";
+import { deletionId } from "../src/note-deletion-contract";
 import { leadingTitle } from "../src/note-document";
 import { notePropertiesFromSnapshot } from "../src/note-properties";
 import { pfmMarker } from "../src/note-protection";
@@ -70,6 +71,32 @@ export function glassStationWorkspace(
     v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
 
   return {
+    async deletionCatalog() {
+      return Result.succeed(Array.from(documents.keys(), (path) => v.parse(notePath, path)));
+    },
+    async deleteNote({ target, observed, rewrites }) {
+      if (
+        rewrites.length ||
+        observed.length !== documents.size ||
+        observed.some(
+          ({ path, revision }) => !documents.has(path) || noteRevision(path) !== revision,
+        )
+      ) {
+        return Result.fail({
+          kind: "stale-preview",
+          paths: [target],
+          message: "The notes changed.",
+        });
+      }
+
+      documents.delete(target);
+
+      return Result.succeed({
+        deletionId: v.parse(deletionId, crypto.randomUUID()),
+        target,
+        rewrites: [],
+      });
+    },
     async createNote({ workspace, target, initialMarkdownLf }) {
       if (documents.has(target)) {
         return Result.fail({ kind: "path-taken", path: target });

@@ -231,6 +231,37 @@ async fn read_note(
 }
 
 #[tauri::command]
+async fn deletion_catalog(
+    app: AppHandle,
+    workspace: WorkspaceHandle,
+    path: NotePath,
+) -> workspace::NoteMutationOutcome<Vec<NotePath>> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    spawn_blocking(move || workspace::deletion_catalog(&store, workspace, path))
+        .await
+        .unwrap_or_else(|_| Err(WorkspaceError::recovery_needed().into()))
+        .into()
+}
+
+#[tauri::command]
+async fn delete_note(
+    app: AppHandle,
+    request: workspace::DeleteNoteRequest,
+) -> workspace::NoteMutationOutcome<workspace::DeleteReceipt> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    spawn_blocking(move || {
+        #[cfg(feature = "native-test")]
+        if native_test_directory().is_some_and(|directory| directory.join("fail-trash").is_file()) {
+            return workspace::delete_with_trash_failure(&store, request);
+        }
+        workspace::delete_note(&store, request)
+    })
+    .await
+    .unwrap_or_else(|_| Err(WorkspaceError::recovery_needed().into()))
+    .into()
+}
+
+#[tauri::command]
 async fn open_draft(
     app: AppHandle,
     workspace: WorkspaceHandle,
@@ -647,6 +678,8 @@ fn main() {
             open_last,
             choose_and_open,
             read_note,
+            deletion_catalog,
+            delete_note,
             open_draft,
             save_draft,
             create_note,
