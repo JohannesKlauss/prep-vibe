@@ -1,12 +1,18 @@
-use std::{collections::HashMap, fs, io, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ActiveWorkspace, DeleteNoteRequest, DeleteReceipt, NotePath, Revision, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore,
+    ActiveWorkspace, DeleteCheckpoint, DeleteEffects, DeleteNoteRequest, DeleteReceipt,
+    DeleteRestoreError, NotePath, Revision, WorkspaceError, WorkspaceHandle, WorkspaceStore,
+    incomplete,
     trash::{self, FileIdentity},
+    unavailable,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -168,6 +174,41 @@ impl DeleteJournal {
         fs::File::open(parent)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| failed())
+    }
+
+    pub(super) fn move_to_trash(
+        &self,
+        active: &ActiveWorkspace,
+        mut intent: Intent,
+        effects: DeleteEffects<
+            impl FnOnce(&Path, FileIdentity) -> io::Result<PathBuf>,
+            impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
+        >,
+    ) -> Result<DeleteReceipt, DeleteRestoreError> {
+        let DeleteEffects {
+            trash: move_to_trash,
+            mut checkpoint,
+        } = effects;
+        let target = &intent.target;
+        checkpoint(DeleteCheckpoint::BeforeTrash)?;
+        if !trash::at_origin(active, &intent) {
+            return Err(incomplete(target));
+        }
+        let item = match move_to_trash(&active.root_path.join(&target.0), intent.identity) {
+            Ok(item) => item,
+            Err(_) if trash::at_origin(active, &intent) => {
+                self.retire()?;
+                return Err(unavailable(target));
+            }
+            Err(_) => return Err(incomplete(target)),
+        };
+        checkpoint(DeleteCheckpoint::AfterTrash).map_err(|_| incomplete(target))?;
+        if !trash::verifies_move(active, &intent, &item) {
+            return Err(incomplete(target));
+        }
+        intent.trash_item = Some(item);
+        self.persist(&intent).map_err(|_| incomplete(target))?;
+        Ok(intent.receipt())
     }
 
     pub(super) fn retire(&self) -> Result<(), WorkspaceError> {

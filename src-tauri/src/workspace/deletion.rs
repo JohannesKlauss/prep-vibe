@@ -241,6 +241,11 @@ pub enum DeleteCheckpoint {
     AfterTrash,
 }
 
+struct DeleteEffects<Move, Checkpoint> {
+    trash: Move,
+    checkpoint: Checkpoint,
+}
+
 pub fn delete_note(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
@@ -265,7 +270,7 @@ fn delete_with(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
     move_to_trash: impl FnOnce(&Path, trash::FileIdentity) -> std::io::Result<PathBuf>,
-    mut checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
+    checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let versions = request.versions()?;
     let mut active = store.active()?;
@@ -305,7 +310,11 @@ fn delete_with(
             intent
         }
     };
-    let receipt = move_with_journal(active, &journal, intent, move_to_trash, &mut checkpoint)?;
+    let effects = DeleteEffects {
+        trash: move_to_trash,
+        checkpoint,
+    };
+    let receipt = journal.move_to_trash(active, intent, effects)?;
 
     active.sources.remove(target);
     active.conflicts.remove(target);
@@ -339,35 +348,6 @@ fn retry_intent(
         return Err(incomplete(target));
     }
     Ok(None)
-}
-
-fn move_with_journal(
-    active: &ActiveWorkspace,
-    journal: &DeleteJournal,
-    mut intent: Intent,
-    move_to_trash: impl FnOnce(&Path, trash::FileIdentity) -> std::io::Result<PathBuf>,
-    checkpoint: &mut impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
-) -> Result<DeleteReceipt, DeleteRestoreError> {
-    let target = &intent.target;
-    checkpoint(DeleteCheckpoint::BeforeTrash)?;
-    if !trash::at_origin(active, &intent) {
-        return Err(incomplete(target));
-    }
-    let item = match move_to_trash(&active.root_path.join(&target.0), intent.identity) {
-        Ok(item) => item,
-        Err(_) if trash::at_origin(active, &intent) => {
-            journal.retire()?;
-            return Err(unavailable(target));
-        }
-        Err(_) => return Err(incomplete(target)),
-    };
-    checkpoint(DeleteCheckpoint::AfterTrash).map_err(|_| incomplete(target))?;
-    if !trash::verifies_move(active, &intent, &item) {
-        return Err(incomplete(target));
-    }
-    intent.trash_item = Some(item);
-    journal.persist(&intent).map_err(|_| incomplete(target))?;
-    Ok(intent.receipt())
 }
 
 pub(super) fn recover_on_open(

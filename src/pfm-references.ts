@@ -135,13 +135,8 @@ function mergeDefinitions(
 }
 
 function definitionTable(definitions: ReturnType<typeof mergeDefinitions>) {
-  const references = new Map<string, { href: string; title: string }>();
-
-  for (const { key, value } of definitions) {
-    if (!references.has(key)) references.set(key, value);
-  }
-
-  return Object.fromEntries(references);
+  // The first definition for a label takes precedence.
+  return Object.fromEntries([...definitions].reverse().map(({ key, value }) => [key, value]));
 }
 
 function collectInlineLinks(
@@ -198,7 +193,7 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     inlineByStart.set(span.fromUtf16, { span, kind: "link" });
   }
 
-  for (const occurrence of inlineByStart.values()) occurrences.push(occurrence);
-
-  return occurrences.sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+  return [...occurrences, ...inlineByStart.values()].sort(
+    (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
+  );
 }
