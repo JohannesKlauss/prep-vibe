@@ -45,7 +45,7 @@ export type {
 
 // These nodes can represent source syntax whose default runtime rendering is
 // inappropriate for campaign notes. A second parse checks the reader's input.
-const literalKinds = new Set([
+export const literalKinds = new Set([
   "html",
   "html_comment",
   "mustache",
@@ -60,7 +60,7 @@ const literalKinds = new Set([
 
 const verbatimKinds = new Set(["code_fence", "definition", "table", "thematic_break"]);
 
-function maskConcealedSource(markdownLf: string, protectedRanges: readonly SourceRange[]) {
+export function maskConcealedSource(markdownLf: string, protectedRanges: readonly SourceRange[]) {
   const masked = replaceRanges(
     markdownLf,
     protectedRanges.map((span) => ({
@@ -76,7 +76,7 @@ function maskConcealedSource(markdownLf: string, protectedRanges: readonly Sourc
   return masked;
 }
 
-function parseProjection(markdownLf: string, protectedRanges: readonly SourceRange[]) {
+export function parsePfmSyntax(markdownLf: string, protectedRanges: readonly SourceRange[]) {
   const { nodes, source, errors } = parse_markdown_svelte(
     maskConcealedSource(markdownLf, protectedRanges),
   );
@@ -257,7 +257,7 @@ function analyzeProjection(
   protectedRanges: readonly SourceRange[],
 ): PfmProjection {
   try {
-    const tree = parseProjection(markdownLf, protectedRanges);
+    const tree = parsePfmSyntax(markdownLf, protectedRanges);
     const projection = collectProjection(tree, context);
     const passages = collectBlockTargets(tree, markdownLf, projection.directives);
     const markers = passages.markers.map(({ range }) => range);

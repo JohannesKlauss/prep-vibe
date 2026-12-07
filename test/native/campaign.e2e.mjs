@@ -29,6 +29,7 @@ import {
 } from "./draft-fixture.mjs";
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
+import { registerNoteDeletionSuite } from "./note-deletion.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
 import { registerNoteSearchSuite } from "./note-search.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
@@ -1149,3 +1150,5 @@ registerRoomParentSuite();
 registerNoteEmbedsSuite();
 
 registerPointerSelectionSuite();
+
+registerNoteDeletionSuite();

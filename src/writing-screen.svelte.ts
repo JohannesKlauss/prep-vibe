@@ -1,4 +1,5 @@
 import { writingNewNote } from "./writing-new-note.svelte";
+import { writingDeletion } from "./writing-deletion.svelte";
 import { writingReading } from "./writing-reading";
 import { writingRoomParent } from "./writing-room-parent.svelte";
 import {
@@ -239,7 +240,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return !!campaign && !emptyCampaign;
     },
     get toggleBlocked() {
-      return newNote.open || parentEdits.loading;
+      return newNote.open || parentEdits.loading || deletion.active;
     },
     focusDocument: (options) => documentPane.focus(options),
   });
@@ -420,12 +421,33 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     errorMessage,
   });
 
+  const deletion = writingDeletion({
+    campaign: () => campaign,
+    workspace: () => workspace,
+    canStart: () => !!canNavigate() && !search.open && !formatChoice && !retainedReturnText,
+    onStart() {
+      noteRequest += 1;
+    },
+    pendingSource(path) {
+      const opened = tabSessions.find(path);
+
+      if (!opened?.draft.hasPendingEdits) return;
+      const source = editors.get(opened)?.readDraftSource();
+
+      return source && { draft: opened.draft, markdownLf: source.markdownLf };
+    },
+    draftsToSettle,
+    canSettle: (path) => canLeave(tabSessions.find(path)),
+    onDelete: applyDeletedNote,
+    onDismiss: showDeferredConflict,
+  });
+
   const changingNotes = $derived(opening || closing || settlingTab);
-  const noteChooserOpen = $derived(newNote.open || parentChooser.busy);
+  const noteChooserOpen = $derived(newNote.open || parentChooser.busy || deletion.active);
   const reviewingDraft = $derived(!!review || closeBlocked);
 
   const changingWorkspaceBlocked = $derived(
-    changingNotes || newNote.open || parentEdits.loading || going,
+    changingNotes || newNote.open || parentEdits.loading || going || deletion.active,
   );
 
   const retryBlocked = $derived(closing || closeBlocked || going);
@@ -722,6 +744,17 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     const removal = tab && tabSessions.planClose(tab.id);
 
     if (removal) tabSessions.commit(removal);
+  }
+
+  function applyDeletedNote(path: NotePath) {
+    discardConflictSession(path, tabSessions.find(path));
+    approvedDiscards.delete(path);
+    removeDeletedNote(path);
+    embeds.refresh();
+
+    if (compact) rail.open = false;
+    else if (!activeTab) rail.open = true;
+    void focusActiveTab();
   }
 
   function applyAcceptedConflict(
@@ -1053,7 +1086,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       !exiting &&
       opened !== settlingSession &&
       !review &&
-      !closeBlocked
+      !closeBlocked &&
+      !deletion.active
     );
   }
 
@@ -1539,7 +1573,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   function handleWindowKey(event: KeyboardEvent) {
     commandHeld = event.metaKey;
 
-    if (search.open) return;
+    if (search.open || deletion.active) return;
 
     reading.handleHistory(event);
 
@@ -1554,7 +1588,14 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   function applyEditorMenuAction(action: EditorMenuAction) {
-    if (closing || readingDocument || formatChoice || overlayVisible || review || closeBlocked)
+    if (
+      closing ||
+      readingDocument ||
+      formatChoice ||
+      overlayVisible ||
+      reviewingDraft ||
+      deletion.active
+    )
       return;
 
     goNavigation.interruptReturn();
@@ -1596,6 +1637,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     updates,
     workspace: () => workspace,
     goNavigation,
+    deletion,
     search,
     openSearchResult,
     readingJump,

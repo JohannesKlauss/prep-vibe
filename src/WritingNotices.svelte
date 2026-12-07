@@ -50,6 +50,19 @@
       {/if}
     </div>
   {/if}
+  {#if campaign?.deletionRecovery?.length || campaign?.deletionRecoveryWarning}
+    <div class="notices">
+      {#if campaign.deletionRecovery?.length}
+        <p class="notice" role="alert">
+          Prep Vibe couldn’t verify the Trash move. Check these notes in Finder or Trash.
+          {campaign.deletionRecovery.join(", ")}
+        </p>
+      {/if}
+      {#if campaign.deletionRecoveryWarning}
+        <p class="notice" role="alert">{campaign.deletionRecoveryWarning}</p>
+      {/if}
+    </div>
+  {/if}
   {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText || tabFailure || blockedUpdate)}
     <div class="notices">
       {#if folderError}

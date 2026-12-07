@@ -114,6 +114,7 @@ pub(super) fn create_note_with_sync(
     title.validate_target(&target, folder)?;
     title.validate_starter(note_type, &initial_markdown_lf)?;
 
+    let _lock = store.lock_note_writes(active)?;
     let directory = notes_directory(active, &target, Some(note_type), true)
         .map_err(|_| new_note_write_failed())?;
     let name = target_name(&target)?;
@@ -187,6 +188,7 @@ pub fn create_with_checkpoint(
         .as_mut()
         .filter(|active| active.handle == request.draft.workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
+    let _lock = store.lock_note_writes(active)?;
     let (mut intent, journal) = record_intent(store, active, request)?;
     checkpoint(CreateCheckpoint::IntentRecorded)?;
 
@@ -465,6 +467,7 @@ pub(super) fn resume_on_open(
         else {
             continue;
         };
+        let _lock = store.lock_note_writes(active)?;
         if intent.phase == Phase::Complete {
             let _ = journal.retire(active, &intent);
         } else if resume_intent(active, &journal, &mut intent, |_| Ok(())).is_err() {

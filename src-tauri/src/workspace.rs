@@ -18,12 +18,18 @@ use uuid::Uuid;
 
 mod commit;
 mod create;
+mod deletion;
 mod draft;
+pub use deletion::{
+    DeleteNoteRequest, DeleteReceipt, NoteMutationOutcome, delete_note, deletion_catalog,
+};
 mod recovery;
 pub use commit::{SaveReceipt, save_draft};
 #[cfg(feature = "native-test")]
 pub use create::{CreateCheckpoint, create_with_checkpoint};
 pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, create_note};
+#[cfg(feature = "native-test")]
+pub use deletion::delete_with_trash_failure;
 pub use draft::DraftChanges;
 use recovery::{Conflict, PendingConflict};
 pub use recovery::{
@@ -46,10 +52,13 @@ impl NotePath {
                 .0
                 .split('/')
                 .all(|part| !matches!(part, "" | "." | ".."))
-            && Path::new(&self.0)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && is_markdown(Path::new(&self.0))
     }
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -127,6 +136,10 @@ pub struct Campaign {
     key: String,
     notes: Vec<NoteEntry>,
     create_directories: create::CreateDirectories,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    deletion_recovery: Vec<NotePath>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deletion_recovery_warning: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -172,7 +185,7 @@ impl<T> From<Result<T, WorkspaceError>> for Outcome<T> {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum WorkspaceError {
-    FolderUnavailable { message: &'static str },
+    FolderUnavailable { message: String },
     NoteUnavailable { message: &'static str },
     InvalidRequest { message: &'static str },
     RecoveryNeeded { message: &'static str },
@@ -184,7 +197,9 @@ pub enum WorkspaceError {
 impl WorkspaceError {
     pub fn folder_unavailable() -> Self {
         Self::FolderUnavailable {
-            message: "Prep Vibe couldn’t open that campaign folder. Choose a folder you can access.",
+            message:
+                "Prep Vibe couldn’t open that campaign folder. Choose a folder you can access."
+                    .into(),
         }
     }
 
@@ -214,6 +229,7 @@ impl WorkspaceError {
 struct ActiveWorkspace {
     handle: WorkspaceHandle,
     root: Dir,
+    root_path: PathBuf,
     recovery_key: String,
     create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
@@ -270,6 +286,27 @@ impl WorkspaceStore {
             .lock()
             .map_err(|_| WorkspaceError::recovery_needed())
     }
+
+    fn campaign_lock(&self, active: &ActiveWorkspace) -> Result<fs::File, WorkspaceError> {
+        let failed = WorkspaceError::recovery_needed;
+        let profile = self.last_file.parent().ok_or_else(failed)?;
+        let locks = profile.join("delete-locks");
+        fs::create_dir_all(&locks).map_err(|_| failed())?;
+        fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(locks.join(format!("{}.lock", active.recovery_key)))
+            .map_err(|_| failed())
+    }
+
+    fn lock_note_writes(&self, active: &ActiveWorkspace) -> Result<fs::File, WorkspaceError> {
+        let lock = self.campaign_lock(active)?;
+        lock.lock_shared()
+            .map_err(|_| WorkspaceError::recovery_needed())?;
+        Ok(lock)
+    }
 }
 
 pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, WorkspaceError> {
@@ -325,6 +362,7 @@ fn load_campaign(
         handle: handle.clone(),
         create_directories: create::create_directories(&root),
         root,
+        root_path: canonical,
         recovery_key,
         sources: HashMap::new(),
         conflicts: HashMap::new(),
@@ -339,46 +377,87 @@ fn load_campaign(
     recovery::include_unavailable_create_drafts(store, &active, &mut notes)?;
     notes.sort_by(|left, right| left.path.0.cmp(&right.path.0));
 
+    let deletion_recovery = deletion::recover_on_open(store, &active);
     let campaign = Campaign {
         workspace: handle.clone(),
         key: active.recovery_key.clone(),
         notes,
         create_directories: active.create_directories.clone(),
+        deletion_recovery: deletion_recovery.paths,
+        deletion_recovery_warning: deletion_recovery.warning,
     };
 
     Ok((active, campaign))
 }
 
 fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
-    for entry in root.read_dir(directory)? {
-        let entry = entry?;
+    visit_notes(root, directory, false, &mut |path| {
+        notes.extend(catalog_entry(root, path));
+        Ok(())
+    })
+}
+
+fn catalog_scan_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{path:?}: {error}"))
+}
+
+fn visible_catalog_entry(name: &std::ffi::OsStr, strict: bool) -> bool {
+    !name.as_encoded_bytes().starts_with(b".") && (strict || name.to_str().is_some())
+}
+
+fn visit_notes(
+    root: &Dir,
+    directory: &Path,
+    strict: bool,
+    visit: &mut impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if directory.to_str().is_none() {
+        return Err(catalog_scan_error(
+            directory,
+            io::Error::other("Unreadable folder name"),
+        ));
+    }
+    let entries = root
+        .read_dir(directory)
+        .map_err(|error| catalog_scan_error(directory, error))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|error| catalog_scan_error(directory, error))?;
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
+        if !visible_catalog_entry(&name, strict) {
             continue;
-        };
+        }
         let path = if directory == Path::new(".") {
             PathBuf::from(name)
         } else {
             directory.join(name)
         };
-        let file_type = entry.file_type()?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| catalog_scan_error(&path, error))?;
         if file_type.is_dir() {
-            scan_subdirectory(root, &path, notes)?;
+            visit_note_subdirectory(root, &path, strict, visit)?;
         } else if file_type.is_file() {
-            notes.extend(catalog_entry(root, &path));
+            visit(&path)?;
         }
     }
 
     Ok(())
 }
 
-fn scan_subdirectory(root: &Dir, path: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
-    match scan_notes(root, path, notes) {
+fn visit_note_subdirectory(
+    root: &Dir,
+    path: &Path,
+    strict: bool,
+    visit: &mut impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    match visit_notes(root, path, strict, visit) {
         Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-            ) =>
+            if !strict
+                && matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+                ) =>
         {
             Ok(())
         }

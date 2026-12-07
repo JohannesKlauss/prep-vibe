@@ -55,6 +55,14 @@ export class NoteDraft {
     this.state = { kind: "ready", base, pending: [] };
   }
 
+  get hasPendingEdits() {
+    return this.state.pending.length > 0;
+  }
+
+  get savedRevision() {
+    return this.state.base;
+  }
+
   append(step: EditStep) {
     const pending = this.preparation ? [this.preparation, step] : [...this.state.pending, step];
     this.preparation = undefined;

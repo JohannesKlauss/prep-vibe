@@ -3,6 +3,7 @@
   import WritingLayout from "./WritingLayout.svelte";
   import WritingDocument from "./WritingDocument.svelte";
   import WritingNotices from "./WritingNotices.svelte";
+  import DeleteNoteDialog from "./DeleteNoteDialog.svelte";
   import DraftDialogs from "./DraftDialogs.svelte";
   import NewNoteSheet from "./NewNoteSheet.svelte";
   import { writingScreen, type WritingScreenProps } from "./writing-screen.svelte";
@@ -53,6 +54,8 @@
   <WritingDocument {screen} />
   <WritingNotices {screen} />
 </WritingLayout>
+
+<DeleteNoteDialog deletion={screen.deletion} notes={campaign?.notes ?? []} />
 
 <DraftDialogs
   conflict={review?.conflict}

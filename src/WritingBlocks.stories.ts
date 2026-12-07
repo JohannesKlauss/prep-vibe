@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { glassStationWorkspace } from "../test/glass-station-workspace";
@@ -141,13 +142,17 @@ export const CompactBlocksInDaylight: Story = {
     const rail = await canvas.findByRole("button", { name: "Notes rail" });
     await userEvent.click(rail);
     await userEvent.click(canvas.getByRole("button", { name: "Block catalog" }));
-    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const scroller = editorScroller(editor);
-    scroller.scrollTop = scroller.scrollHeight;
-    const deck = await canvas.findByText("Deck:", { selector: ".note-field-label" });
-    const deckValue = canvas.getByText("02", { selector: ".note-field-value" });
-    const heading = canvas.getByRole("heading", { name: /^Gallery access$/ });
-    const addField = canvas.getByRole("button", { name: "Add field to Gallery access" });
+    const panel = await canvas.findByRole("tabpanel", { name: "Block catalog" });
+    const note = within(panel);
+    const editor = await note.findByRole("textbox", { name: "Campaign note" });
+    const view = EditorView.findFromDOM(editor)!;
+    // Let CodeMirror measure and render the virtualized end of the document.
+    view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.length, { y: "end" }) });
+
+    const deck = await note.findByText("Deck:", { selector: ".note-field-label" });
+    const deckValue = note.getByText("02", { selector: ".note-field-value" });
+    const heading = note.getByRole("heading", { name: /^Gallery access$/ });
+    const addField = note.getByRole("button", { name: "Add field to Gallery access" });
     const headingBounds = heading.getBoundingClientRect();
     const actionBounds = addField.getBoundingClientRect();
     await expect(actionBounds.top).toBeGreaterThanOrEqual(headingBounds.top);
@@ -291,7 +296,6 @@ export const EditReferenceText: Story = {
     await userEvent.keyboard(`{${wordModifier}>}{Shift>}{ArrowLeft}{/Shift}{/${wordModifier}}`);
     await expect(getSelection()?.toString()).toBe("Arc");
 
-    const { EditorView } = await import("@codemirror/view");
     const view = EditorView.findFromDOM(editor)!;
     const source = view.state.sliceDoc();
     const field = canvas.getByText("Weapon:", { selector: ".note-field-label" });

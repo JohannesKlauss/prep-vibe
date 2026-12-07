@@ -110,6 +110,7 @@
         onParentSelect={selectRoomParent}
         onParentDrop={(room, parent) => void changeRoomParent(room, parent)}
         onSelect={(path) => openNote(path)}
+        onDelete={screen.deletion.requestDelete}
       />
       {#if updates.offer && updateInRail}
         <UpdateControls {updates} inRail />
