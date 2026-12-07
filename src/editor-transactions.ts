@@ -9,9 +9,16 @@ import {
 } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
-import type { TypedCreatePlan, EditStep, RangeEdit, NoteEntry } from "./campaign-workspace";
+import { diffChars } from "diff";
+import type {
+  TypedCreatePlan,
+  EditStep,
+  RangeEdit,
+  NoteEntry,
+  Snapshot,
+} from "./campaign-workspace";
 import { isHistoryTransaction } from "./editor-commands";
-import { endingState, suppliedEndings } from "./editor-line-endings";
+import { committedEndings, endingState, suppliedEndings } from "./editor-line-endings";
 import { blockedEdit } from "./editor-projection";
 import { noteContext, projectEditorChanges, touchesHiddenText } from "./editor-pfm-state";
 import type { ActiveQuery } from "./general-note";
@@ -45,6 +52,57 @@ type TransactionCallbacks = {
   canAnchor: () => boolean;
   onInputStateChange: (view: EditorView) => void;
 };
+
+function snapshotChanges(before: string, after: string) {
+  const chunks = diffChars(before, after, { maxEditLength: 10_000 });
+
+  if (!chunks) return [{ from: 0, to: before.length, insert: after }];
+
+  const changes: { from: number; to: number; insert: string }[] = [];
+  let previous: (typeof changes)[number] | undefined;
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    if (!chunk.added && !chunk.removed) {
+      previous = undefined;
+      offset += chunk.value.length;
+      continue;
+    }
+
+    if (!previous) {
+      previous = { from: offset, to: offset, insert: "" };
+      changes.push(previous);
+    }
+
+    if (chunk.added) {
+      previous.insert += chunk.value;
+    } else {
+      offset += chunk.value.length;
+      previous.to = offset;
+    }
+  }
+
+  return changes;
+}
+
+export function applyCommittedSnapshot(view: EditorView, snapshot: Snapshot) {
+  const changes = snapshotChanges(view.state.sliceDoc(), snapshot.markdownLf);
+
+  const transaction = view.state.update({
+    changes,
+    annotations: [
+      Transaction.addToHistory.of(false),
+      isolateHistory.of("full"),
+      committedEndings.of(snapshot.lineEndings),
+    ],
+    filter: false,
+  });
+
+  // This snapshot already came from a successful native write.
+  view.update([transaction]);
+
+  return transaction.docChanged ? transaction.state.field(endingState).step : undefined;
+}
 
 function committedComposition(staged: Composition) {
   const changes: ChangeSpec[] = [];

@@ -90,17 +90,15 @@ const rangeEdit = v.pipe(
   ),
 );
 
-const editStep = v.strictObject({
-  changes: v.pipe(
-    v.array(rangeEdit),
-    v.nonEmpty(),
-    v.check((changes) =>
-      changes.every(
-        (change, index) => index === 0 || changes[index - 1].toUtf16 <= change.fromUtf16,
-      ),
-    ),
+const rangeEdits = v.pipe(
+  v.array(rangeEdit),
+  v.nonEmpty(),
+  v.check((changes) =>
+    changes.every((change, index) => index === 0 || changes[index - 1].toUtf16 <= change.fromUtf16),
   ),
-});
+);
+
+const editStep = v.strictObject({ changes: rangeEdits });
 
 const draftFields = {
   workspace: workspaceHandle,
@@ -155,35 +153,65 @@ const snapshot = v.pipe(
 
 const noteVersion = v.strictObject({ path: notePath, revision });
 
+function uniquePaths(paths: readonly NotePath[]) {
+  return new Set(paths).size === paths.length;
+}
+
+const noteRewrites = v.pipe(
+  v.array(v.strictObject({ base: noteVersion, changes: rangeEdits })),
+  v.check((rewrites) => uniquePaths(rewrites.map(({ base }) => base.path))),
+);
+
 const deleteRequest = v.pipe(
   v.strictObject({
     workspace: workspaceHandle,
     operationId: deleteOperationId,
     target: notePath,
     observed: v.pipe(v.array(noteVersion), v.nonEmpty()),
-    rewrites: v.strictTuple([]),
+    rewrites: noteRewrites,
   }),
-  v.check(
-    ({ observed, target }) =>
-      observed.some(({ path }) => path === target) &&
-      new Set(observed.map(({ path }) => path)).size === observed.length,
+  v.check(({ observed, target, rewrites }) => {
+    const revisions = new Map(observed.map(({ path, revision }) => [path, revision]));
+
+    return (
+      revisions.has(target) &&
+      revisions.size === observed.length &&
+      rewrites.every(
+        ({ base }) => base.path !== target && revisions.get(base.path) === base.revision,
+      )
+    );
+  }),
+);
+
+const committedRewrite = v.pipe(
+  v.strictObject({ snapshot, inverse: rangeEdits }),
+  v.check(({ snapshot, inverse }) =>
+    inverse.every(({ toUtf16 }) => toUtf16 <= snapshot.markdownLf.length),
   ),
 );
 
 const deleteReceipt = v.strictObject({
   deletionId,
   target: notePath,
-  rewrites: v.strictTuple([]),
+  rewrites: v.array(committedRewrite),
 });
 
 const restoreRequest = v.strictObject({
   workspace: workspaceHandle,
   operationId: deleteOperationId,
   deletionId,
-  rewrites: v.strictTuple([]),
+  rewrites: noteRewrites,
 });
 
-const restoreReceipt = v.strictObject({ target: snapshot, sources: v.strictTuple([]) });
+const restoreReceipt = v.strictObject({ target: snapshot, sources: v.array(snapshot) });
+
+function matchesRewritePaths(expected: readonly NotePath[], actual: readonly NotePath[]) {
+  return (
+    actual.length === expected.length &&
+    uniquePaths(actual) &&
+    actual.every((path) => expected.includes(path))
+  );
+}
 
 const draftOpen = v.variant("kind", [
   v.strictObject({ kind: v.literal("ready"), snapshot }),
@@ -222,6 +250,7 @@ const deleteError = v.union([
       "unreadable-notes",
       "stale-preview",
       "restore-blocked",
+      "rewrite-failed",
       "recovery-incomplete",
     ]),
     paths: v.pipe(v.array(notePath), v.nonEmpty()),
@@ -360,7 +389,14 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
         unconfirmed,
       );
 
-      if (Result.isSuccess(result) && result.value.target !== input.target) {
+      if (
+        Result.isSuccess(result) &&
+        (result.value.target !== input.target ||
+          !matchesRewritePaths(
+            input.rewrites.map(({ base }) => base.path),
+            result.value.rewrites.map(({ snapshot }) => snapshot.path),
+          ))
+      ) {
         return Result.fail(unconfirmed);
       }
 
@@ -369,9 +405,26 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
     async restoreNote(input) {
       const request = v.safeParse(restoreRequest, input);
 
-      return request.success
-        ? invokeReply("restore_note", restoreReceipt, deleteError, { request: request.output })
-        : Result.fail(invalidReply);
+      if (!request.success) return Result.fail(invalidReply);
+
+      const result = await invokeReply(
+        "restore_note",
+        restoreReceipt,
+        deleteError,
+        { request: request.output },
+        invalidReply,
+      );
+
+      if (
+        Result.isSuccess(result) &&
+        !matchesRewritePaths(
+          input.rewrites.map(({ base }) => base.path),
+          result.value.sources.map(({ path }) => path),
+        )
+      )
+        return Result.fail(invalidReply);
+
+      return result;
     },
     async createNote(input) {
       const parsed = v.safeParse(newNoteRequest, input);

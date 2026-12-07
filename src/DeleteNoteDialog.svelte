@@ -30,8 +30,13 @@
     return groups;
   });
 
+  const referenceCount = $derived(
+    confirmation?.kind === "preview" ? confirmation.occurrences.length : 0,
+  );
+
   const busy = $derived(confirmation?.kind === "deleting");
-  const ready = $derived(confirmation?.kind === "preview" && !references.size);
+  const blocked = $derived(confirmation?.kind === "preview" && confirmation.blocked);
+  const ready = $derived(confirmation?.kind === "preview" && !blocked);
 
   const referenceLabels = {
     link: "Link",
@@ -73,8 +78,11 @@
             {"message" in confirmation.error
               ? confirmation.error.message
               : "This note changed outside Prep Vibe."}
-          {:else if references.size}
+          {:else if blocked}
             Remove these references before moving this note to Trash.
+          {:else if referenceCount}
+            The note will move to Trash. {referenceCount}
+            {referenceCount === 1 ? "link will" : "links will"} keep their text.
           {:else}
             This note will be moved to the Mac Trash.
           {/if}
@@ -111,7 +119,7 @@
 
         <div class="actions">
           <AlertDialog.Cancel class="note-mutation-cancel" disabled={busy}>
-            {confirmation.kind === "error" || references.size ? "Close" : "Cancel"}
+            {confirmation.kind === "error" || blocked ? "Close" : "Cancel"}
           </AlertDialog.Cancel>
           {#if ready || busy}
             <button type="button" disabled={busy} onclick={deletion.confirm}>Move to Trash</button>

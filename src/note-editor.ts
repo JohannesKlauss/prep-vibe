@@ -54,7 +54,11 @@ import {
   type ReturnPoint,
 } from "./go-command";
 import { noteTypePicker } from "./note-type-picker.svelte";
-import { editorTransactions, type CreatedLink } from "./editor-transactions";
+import {
+  applyCommittedSnapshot,
+  editorTransactions,
+  type CreatedLink,
+} from "./editor-transactions";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
 import { observeHeadlines, type WatchHeadlines } from "./note-headlines";
@@ -462,6 +466,7 @@ export function mountNoteEditor(
 
   return {
     changeRoomParent,
+    applyCommittedSnapshot: (committed: Snapshot) => applyCommittedSnapshot(view, committed),
     readDraftSource() {
       return { markdownLf: view.state.sliceDoc(), document: readPfmDocument(view.state) };
     },

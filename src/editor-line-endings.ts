@@ -10,7 +10,12 @@ import {
 } from "@codemirror/state";
 import type { EditStep, LineEnding, RangeEdit, Snapshot } from "./campaign-workspace";
 
-const restoreEndings = StateEffect.define<readonly LineEnding[]>();
+const restoreEndings = StateEffect.define<readonly LineEnding[]>({
+  // A mapped history event inherits endings for the lines it actually changes.
+  map: (endings, changes) => (changes.empty ? endings : undefined),
+});
+
+export const committedEndings = Annotation.define<readonly LineEnding[]>();
 export const suppliedEndings = Annotation.define<readonly LineEnding[]>();
 
 type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
@@ -199,11 +204,15 @@ function applyEndings(before: readonly LineEnding[], doc: Text, step: EditStep) 
 export const endingState = StateField.define<EndingState>({
   create: () => ({ endings: [] }),
   update(value, tr) {
+    const committed = tr.annotation(committedEndings);
+
+    if (!tr.docChanged && committed) return { endings: committed };
+
     if (!tr.docChanged) {
       return value;
     }
 
-    const restored = tr.effects.find((effect) => effect.is(restoreEndings))?.value;
+    const restored = committed ?? tr.effects.find((effect) => effect.is(restoreEndings))?.value;
     const step = toEditStep(tr, value.endings, restored);
 
     const endings =

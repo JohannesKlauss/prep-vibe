@@ -7,6 +7,7 @@ use super::{
     ActiveWorkspace, CampaignJournal, DeleteFailure, DeleteJournal, DeleteRestoreError, Intent,
     NotePath, NoteRewrite, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
     journal::Restoration,
+    rewrites::{self, Rewrite, StagedRewrites},
     trash::{self, TrashTarget},
 };
 use crate::workspace::draft::{Source, note_directory, sync_directory};
@@ -27,10 +28,12 @@ pub struct RestoreNoteRequest {
 #[serde(rename_all = "camelCase")]
 pub struct RestoreReceipt {
     pub(super) target: Snapshot,
-    sources: Vec<Snapshot>,
+    pub(super) sources: Vec<Snapshot>,
 }
 
 pub(super) enum Checkpoint {
+    BeforeSource,
+    AfterSource,
     BeforeMove,
     AfterStaging,
     AfterMove,
@@ -55,13 +58,13 @@ pub(super) fn restore_with(
     {
         return Err(invalid().into());
     }
-    if !request.rewrites.is_empty() {
+    if !rewrites::valid_requests(&request.rewrites) {
         return Err(invalid().into());
     }
 
-    let active = store.active()?;
+    let mut active = store.active()?;
     let active = active
-        .as_ref()
+        .as_mut()
         .filter(|active| active.handle == request.workspace)
         .ok_or_else(invalid)?;
     let journal =
@@ -75,54 +78,170 @@ pub(super) fn restore_with(
             intent.workspace == request.workspace && intent.deletion_id == request.deletion_id
         })
         .ok_or_else(invalid)?;
-    restore_intent(active, deletion, request.operation_id, checkpoint)
+    journal.check_pending_sources(&deletion.1.target, &request.rewrites, &deletion.1)?;
+    let receipt = restore_intent(active, deletion, request, checkpoint)?;
+    rewrites::remember_sources(active, &receipt.sources);
+    Ok(receipt)
 }
 
 fn restore_intent(
     active: &ActiveWorkspace,
     (record, mut intent): (DeleteJournal, Intent),
-    operation_id: Uuid,
+    request: RestoreNoteRequest,
     mut checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RestoreReceipt, DeleteRestoreError> {
-    if intent
-        .restore
-        .is_some_and(|restore| restore.operation_id != operation_id)
+    let source_set: std::collections::HashSet<_> =
+        intent.rewrites.iter().map(Rewrite::path).collect();
+    if request.rewrites.len() != source_set.len()
+        || request
+            .rewrites
+            .iter()
+            .any(|rewrite| !source_set.contains(&rewrite.base.path))
+        || intent
+            .restore
+            .as_ref()
+            .is_some_and(|restore| restore.operation_id != request.operation_id)
     {
         return Err(WorkspaceError::invalid_request().into());
     }
     let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
     let transfer = TrashTransfer::new(item, intent.deletion_id);
+    if let Some(restore) = &intent.restore {
+        record.sync_publication()?;
+        if let Some(bytes) = moved_bytes(active, &intent, &item) {
+            if !restore
+                .rewrites
+                .iter()
+                .map(Rewrite::request)
+                .eq(&request.rewrites)
+            {
+                return Err(WorkspaceError::invalid_request().into());
+            }
 
-    if intent.restore.is_some()
-        && let Some(bytes) = moved_bytes(active, &intent, &item)
-    {
-        return finish(active, &record, &mut intent, bytes);
-    }
-    if intent.is_restored() {
-        return Err(incomplete(&intent.target));
+            return finish(active, &record, &mut intent, bytes);
+        }
+        if restore.finished {
+            return Err(incomplete(&intent.target));
+        }
+        retry_unmoved(active, &intent, &transfer)?;
+        record.abandon_restore()?;
     }
 
     destination_available(active, &intent.target)?;
     transfer.verify_available(&intent.target)?;
-    if intent.restore.is_none() {
-        intent.restore = Some(Restoration {
-            operation_id,
-            finished: false,
-        });
-        record.persist(&intent)?;
-    } else {
-        record.sync_publication()?;
+    let staged = StagedRewrites::prepare(active, request.rewrites)
+        .map_err(|error| match error {
+            DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. }) =>
+                DeleteRestoreError::Operation(DeleteFailure::RestoreBlocked {
+                    paths,
+                    message: "The notes changed while Prep Vibe was preparing to restore their links.",
+                }),
+            other => other,
+        })?;
+    intent.restore = Some(Restoration {
+        operation_id: request.operation_id,
+        finished: false,
+        rewrites: staged.into_journal(),
+    });
+    record.persist(&intent)?;
+
+    let result = publish_restore(active, &intent, &mut checkpoint);
+    if let Err(error) = result {
+        if matches!(
+            error,
+            DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+        ) {
+            return Err(error);
+        }
+        let restore = intent
+            .restore
+            .as_ref()
+            .expect("restore intent was recorded");
+        let paths = rewrites::rollback(active, &restore.rewrites);
+        if !paths.is_empty() {
+            return Err(rewrites::incomplete(paths));
+        }
+        record.abandon_restore()?;
+        return Err(error);
+    }
+
+    let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
+    let bytes = moved_bytes(active, &intent, &item).ok_or_else(|| unresolved_move(&intent))?;
+    finish(active, &record, &mut intent, bytes)
+}
+
+fn publish_restore(
+    active: &ActiveWorkspace,
+    intent: &Intent,
+    checkpoint: &mut impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
+) -> Result<(), DeleteRestoreError> {
+    let target = &intent.target;
+    let restore = intent
+        .restore
+        .as_ref()
+        .expect("restore intent was recorded");
+    for rewrite in &restore.rewrites {
+        checkpoint(Checkpoint::BeforeSource)?;
+        rewrite.publish(active)?;
+        checkpoint(Checkpoint::AfterSource).map_err(|_| unresolved_move(intent))?;
     }
 
     checkpoint(Checkpoint::BeforeMove)?;
-    let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
+    let changed = rewrites::unverified(active, &restore.rewrites);
+    if !changed.is_empty() {
+        return Err(DeleteRestoreError::Operation(
+            DeleteFailure::RestoreBlocked {
+                paths: changed,
+                message: "The notes changed while Prep Vibe was restoring their links.",
+            },
+        ));
+    }
+    let item = trash_target(intent).ok_or_else(WorkspaceError::invalid_request)?;
     let transfer = TrashTransfer::new(item, intent.deletion_id);
-    transfer.publish(active, &intent.target, || {
-        checkpoint(Checkpoint::AfterStaging)
-    })?;
-    checkpoint(Checkpoint::AfterMove).map_err(|_| incomplete(&intent.target))?;
-    let bytes = moved_bytes(active, &intent, &item).ok_or_else(|| incomplete(&intent.target))?;
-    finish(active, &record, &mut intent, bytes)
+    transfer
+        .publish(active, target, || checkpoint(Checkpoint::AfterStaging))
+        .map_err(|error| {
+            if matches!(
+                error,
+                DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+            ) {
+                unresolved_move(intent)
+            } else {
+                error
+            }
+        })?;
+    checkpoint(Checkpoint::AfterMove).map_err(|_| unresolved_move(intent))
+}
+
+fn unresolved_move(intent: &Intent) -> DeleteRestoreError {
+    let Some(restore) = &intent.restore else {
+        return incomplete(&intent.target);
+    };
+    if restore.rewrites.is_empty() {
+        return incomplete(&intent.target);
+    }
+
+    let mut paths = vec![intent.target.clone()];
+    paths.extend(
+        restore
+            .rewrites
+            .iter()
+            .map(|rewrite| rewrite.path().clone()),
+    );
+    rewrites::incomplete(paths)
+}
+
+fn retry_unmoved(
+    active: &ActiveWorkspace,
+    intent: &Intent,
+    transfer: &TrashTransfer<'_>,
+) -> Result<(), DeleteRestoreError> {
+    let paths = roll_back_unmoved(active, intent, transfer);
+    if paths.is_empty() {
+        Ok(())
+    } else {
+        Err(rewrites::incomplete(paths))
+    }
 }
 
 fn trash_target(intent: &Intent) -> Option<TrashTarget<'_>> {
@@ -143,21 +262,51 @@ fn moved_bytes(
     (origin.identity == item.identity && item.item_is_elsewhere()).then_some(origin.bytes)
 }
 
-pub(super) fn resolved_on_open(active: &ActiveWorkspace, intent: &Intent) -> bool {
-    if intent.is_restored() {
-        return true;
+pub(super) fn resolve_on_open(active: &ActiveWorkspace, intent: &Intent) -> Vec<NotePath> {
+    let Some(restore) = &intent.restore else {
+        return vec![intent.target.clone()];
+    };
+    if restore.finished {
+        return vec![];
     }
     let Some(item) = trash_target(intent) else {
-        return false;
+        return vec![intent.target.clone()];
     };
     let transfer = TrashTransfer::new(item, intent.deletion_id);
     if moved_bytes(active, intent, &item).is_some() {
-        return sync_destination(active, &intent.target).is_ok() && transfer.finish().is_ok();
+        let mut paths = rewrites::unverified(active, &restore.rewrites);
+        if sync_destination(active, &intent.target).is_err() || transfer.finish().is_err() {
+            paths.push(intent.target.clone());
+        }
+        return paths;
     }
-    if transfer.staged_item_exists().is_ok_and(|exists| exists) {
-        return transfer.roll_back().is_ok();
+
+    roll_back_unmoved(active, intent, &transfer)
+}
+
+fn roll_back_unmoved(
+    active: &ActiveWorkspace,
+    intent: &Intent,
+    transfer: &TrashTransfer<'_>,
+) -> Vec<NotePath> {
+    let restore = intent
+        .restore
+        .as_ref()
+        .expect("restore intent was recorded");
+    let settled = transfer.roll_back().is_ok()
+        && trash_target(intent).is_some_and(|item| item.verified_bytes().is_ok());
+    if settled {
+        return rewrites::rollback(active, &restore.rewrites);
     }
-    item.verified_bytes().is_ok() && transfer.finish().is_ok()
+
+    let mut paths = vec![intent.target.clone()];
+    paths.extend(
+        restore
+            .rewrites
+            .iter()
+            .map(|rewrite| rewrite.path().clone()),
+    );
+    paths
 }
 
 fn destination_available(
@@ -187,7 +336,12 @@ fn finish(
     let source = Source::from_bytes(&bytes)?;
     let target = source.into_snapshot(path.clone(), revision.clone());
     let failure = || incomplete(path);
-    let restore = intent.restore.ok_or_else(failure)?;
+    let restore = intent.restore.as_mut().ok_or_else(failure)?;
+    let sources = rewrites::snapshots(&restore.rewrites);
+    let unresolved = rewrites::unverified(active, &restore.rewrites);
+    if !unresolved.is_empty() {
+        return Err(rewrites::incomplete(unresolved));
+    }
     if restore.finished {
         record.sync_publication().map_err(|_| failure())?;
     } else {
@@ -196,18 +350,16 @@ fn finish(
         TrashTransfer::new(item, intent.deletion_id)
             .finish()
             .map_err(|_| failure())?;
-        intent.restore = Some(Restoration {
-            finished: true,
-            ..restore
-        });
+        intent
+            .restore
+            .as_mut()
+            .expect("restore intent was recorded")
+            .finished = true;
         record
             .persist(intent)
             .map_err(|_| incomplete(&target.path))?;
     }
-    Ok(RestoreReceipt {
-        target,
-        sources: vec![],
-    })
+    Ok(RestoreReceipt { target, sources })
 }
 
 fn blocked(path: &NotePath, message: &'static str) -> DeleteRestoreError {

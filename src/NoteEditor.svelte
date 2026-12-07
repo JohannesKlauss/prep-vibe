@@ -119,6 +119,10 @@
     return editor?.readDocument();
   }
 
+  export function applyCommittedSnapshot(committed: Snapshot) {
+    return editor?.applyCommittedSnapshot(committed);
+  }
+
   export function readDraftSource() {
     return editor?.readDraftSource();
   }

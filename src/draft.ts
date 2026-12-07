@@ -117,7 +117,8 @@ export class NoteDraft {
     }
   }
 
-  accept(revision: Revision) {
+  accept(revision: Revision, preparation?: EditStep) {
+    this.preparation = preparation;
     this.state = { kind: "ready", base: revision, pending: [] };
   }
 

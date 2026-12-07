@@ -185,3 +185,31 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
     Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
   ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
 });
+
+test("unwraps inline labels and keeps later reference forms blocked", () => {
+  const { campaign, sources, target } = fixture({
+    "A place.md": "Target",
+    "Source.md": [
+      "[_Quiet_ and *bold*](A%20place.md#spot) [see \\[map\\] and `code`](<A place.md>)",
+      "",
+      "[1. item](A%20place.md)",
+      "",
+      "[[map]](A%20place.md)",
+      "",
+      "> See [quoted",
+      "> label](",
+      "> A%20place.md).",
+      "",
+      "[Reference][where]",
+      "",
+      "[where]: A%20place.md",
+    ].join("\n"),
+  });
+
+  const plan = planNoteDeletion(campaign, target, sources);
+  expect(
+    Result.isSuccess(plan) &&
+      plan.value.rewrites.flatMap(({ changes }) => changes.map(({ insertLf }) => insertLf)),
+  ).toEqual(["_Quiet_ and *bold*", "see \\[map\\] and `code`", "1\\. item", "quoted\n> label"]);
+  expect(Result.isSuccess(plan) && plan.value.blocked).toBe(true);
+});

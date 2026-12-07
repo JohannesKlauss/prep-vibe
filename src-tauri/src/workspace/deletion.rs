@@ -13,6 +13,7 @@ use super::{
 
 mod journal;
 mod restoration;
+mod rewrites;
 mod trash;
 
 pub(super) use journal::DeletionSession;
@@ -20,20 +21,18 @@ use journal::{CampaignJournal, DeleteJournal, Intent};
 pub use restoration::{RestoreNoteRequest, RestoreReceipt, restore_note};
 use trash::{TrashError, TrashTarget};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NoteVersion {
     path: NotePath,
     revision: Revision,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NoteRewrite {
-    #[serde(rename = "base")]
-    _base: NoteVersion,
-    #[serde(rename = "changes")]
-    _changes: Vec<RangeEdit>,
+    base: NoteVersion,
+    changes: Vec<RangeEdit>,
 }
 
 #[derive(Deserialize)]
@@ -46,7 +45,7 @@ pub struct DeleteNoteRequest {
     rewrites: Vec<NoteRewrite>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CommittedRewrite {
     snapshot: Snapshot,
@@ -109,6 +108,10 @@ pub enum DeleteFailure {
         path: NotePath,
         message: &'static str,
     },
+    RewriteFailed {
+        paths: Vec<NotePath>,
+        message: &'static str,
+    },
     RecoveryIncomplete {
         paths: Vec<NotePath>,
         message: &'static str,
@@ -152,7 +155,7 @@ impl NoteVersion {
 
 impl DeleteNoteRequest {
     fn versions(&self) -> Result<HashMap<NotePath, Revision>, WorkspaceError> {
-        if self.operation_id.is_nil() || !self.rewrites.is_empty() {
+        if self.operation_id.is_nil() || !rewrites::valid_requests(&self.rewrites) {
             return Err(WorkspaceError::invalid_request());
         }
         if !self.observed.iter().all(NoteVersion::is_valid) {
@@ -165,7 +168,13 @@ impl DeleteNoteRequest {
             .map(|version| (version.path.clone(), version.revision.clone()))
             .collect();
 
-        if versions.len() != self.observed.len() || !versions.contains_key(&self.target) {
+        if versions.len() != self.observed.len()
+            || !versions.contains_key(&self.target)
+            || self.rewrites.iter().any(|rewrite| {
+                rewrite.base.path == self.target
+                    || versions.get(&rewrite.base.path) != Some(&rewrite.base.revision)
+            })
+        {
             return Err(WorkspaceError::invalid_request());
         }
 
@@ -253,6 +262,8 @@ fn verify_catalog(
 
 #[derive(Clone, Copy)]
 pub enum DeleteCheckpoint {
+    BeforeSource,
+    AfterSource,
     BeforeTrash,
     AfterTrash,
 }
@@ -290,48 +301,50 @@ fn delete_with(
         .filter(|active| active.handle == request.workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
     let target = &request.target;
-    let revision = &versions[target];
     let campaign_journal = CampaignJournal::for_deletion(store, active)?;
     if active.deletion_session.is_none() {
         active.deletion_session = Some(campaign_journal.hold_session(&active.handle)?);
     }
     let journal = campaign_journal.record(request.operation_id);
 
-    let existing = journal.read()?;
-    if let Some(intent) = &existing
-        && let Some(receipt) = retry_intent(active, &journal, &request, (intent, &versions))?
-    {
-        return Ok(receipt);
+    if let Some(intent) = journal.read()? {
+        if let Some(receipt) = retry_intent(active, &journal, &request, (&intent, &versions))? {
+            return Ok(receipt);
+        }
+
+        let unresolved = rewrites::rollback(active, &intent.rewrites);
+        if !unresolved.is_empty() {
+            return Err(rewrites::incomplete(unresolved));
+        }
+        journal.retire()?;
     }
 
     if !campaign_journal.clear_unmoved_target(active, target, request.operation_id)? {
         return Err(incomplete(target));
     }
-    let source =
-        trash::origin(active, target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
+    verify_catalog(active, &versions)?;
+    let source = trash::origin(active, target, &versions[target])
+        .ok_or_else(|| stale(vec![target.clone()]))?;
     if recovery::review_recovery(store, active, target, Some(&source.bytes))?.is_some() {
         return Err(WorkspaceError::RecoveryNeeded {
             message: "Review the note’s recovered edits before deleting it.",
         }
         .into());
     }
-    let intent = match existing {
-        Some(intent) => {
-            journal.sync_publication()?;
-            intent
-        }
-        None => {
-            let intent = Intent::new(&request, versions, source.identity);
-            journal.persist(&intent)?;
-            intent
-        }
-    };
+    let mut intent = Intent::new(&request, versions, source.identity);
+    campaign_journal.check_pending_sources(target, &request.rewrites, &intent)?;
+    intent.rewrites = rewrites::StagedRewrites::prepare(active, request.rewrites)?.into_journal();
+    journal.persist(&intent)?;
     let effects = DeleteEffects {
         trash: move_to_trash,
         checkpoint,
     };
     let receipt = journal.move_to_trash(active, intent, effects)?;
 
+    rewrites::remember_sources(
+        active,
+        receipt.rewrites.iter().map(|rewrite| &rewrite.snapshot),
+    );
     active.sources.remove(target);
     active.conflicts.remove(target);
     Ok(receipt)
@@ -400,11 +413,18 @@ fn recover_records(
     journal.prune_stale_sessions()?;
     let mut report = RecoveryReport::default();
     for (record, intent) in journal.records()? {
-        if intent.completed() && journal.session_is_live(&intent.workspace)? {
+        if intent.completed()
+            && intent
+                .restore
+                .as_ref()
+                .is_none_or(|restore| restore.finished)
+            && journal.session_is_live(&intent.workspace)?
+        {
             continue;
         }
-        if !intent.recovery_resolved(active) {
-            report.paths.push(intent.target);
+        let unresolved = intent.recovery_paths(active);
+        if !unresolved.is_empty() {
+            report.paths.extend(unresolved);
             continue;
         }
         if record.retire().is_err() {

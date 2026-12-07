@@ -9,7 +9,7 @@ use super::{
     normalize_line_endings, open_markdown,
 };
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RangeEdit {
     pub(super) from_utf16: u32,
@@ -131,6 +131,58 @@ pub(super) fn materialize_draft(
     Ok(source)
 }
 
+pub(super) fn rewrite_source(
+    source: Source,
+    changes: &[RangeEdit],
+) -> Result<(Source, Vec<RangeEdit>), WorkspaceError> {
+    let rewritten = materialize_draft(
+        source.clone(),
+        &[EditStep {
+            changes: changes.to_vec(),
+        }],
+    )?;
+    let mut inverse: Vec<RangeEdit> = Vec::with_capacity(changes.len());
+    let mut cursor = Offset::default();
+    let mut rewritten_end = 0u32;
+
+    for change in changes {
+        let unchanged = change.from_utf16 - cursor.utf16 as u32;
+        rewritten_end = rewritten_end
+            .checked_add(unchanged)
+            .ok_or_else(WorkspaceError::invalid_request)?;
+        advance(&mut cursor, &source.markdown_lf, change.from_utf16)?;
+        let start = cursor;
+        advance(&mut cursor, &source.markdown_lf, change.to_utf16)?;
+
+        let insert_len = u32::try_from(change.insert_lf.encode_utf16().count())
+            .map_err(|_| WorkspaceError::invalid_request())?;
+        let from_utf16 = rewritten_end;
+        rewritten_end = rewritten_end
+            .checked_add(insert_len)
+            .ok_or_else(WorkspaceError::invalid_request)?;
+        let original = &source.markdown_lf[start.byte..cursor.byte];
+        let endings = &source.line_endings[start.ending..cursor.ending];
+
+        if let Some(previous) = inverse
+            .last_mut()
+            .filter(|previous| previous.to_utf16 == from_utf16)
+        {
+            previous.to_utf16 = rewritten_end;
+            previous.insert_lf.push_str(original);
+            previous.line_endings.extend_from_slice(endings);
+        } else {
+            inverse.push(RangeEdit {
+                from_utf16,
+                to_utf16: rewritten_end,
+                insert_lf: original.into(),
+                line_endings: endings.to_vec(),
+            });
+        }
+    }
+
+    Ok((rewritten, inverse))
+}
+
 fn apply_edit_step(source: &mut Source, step: &EditStep) -> Result<(), WorkspaceError> {
     if step.changes.is_empty() {
         return Err(WorkspaceError::invalid_request());
@@ -204,7 +256,7 @@ pub(super) fn replace_note(
     result
 }
 
-fn write_replacement(
+pub(super) fn write_replacement(
     mut file: &File,
     bytes: &[u8],
     permissions: Option<Permissions>,
@@ -217,7 +269,7 @@ fn write_replacement(
     file.sync_all().map_err(|_| write_failed())
 }
 
-fn publish_replacement(
+pub(super) fn publish_replacement(
     directory: &Dir,
     temporary: &Path,
     name: &Path,

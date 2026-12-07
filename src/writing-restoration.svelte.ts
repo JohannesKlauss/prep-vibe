@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
-import type { Campaign, CampaignWorkspace, Snapshot } from "./campaign-workspace";
+import type { Campaign, CampaignWorkspace, NotePath, Snapshot } from "./campaign-workspace";
 import {
   newDeleteOperationId,
   type DeleteOperationId,
@@ -8,6 +8,8 @@ import {
   type DeleteRestoreError,
   type DeletionId,
 } from "./note-deletion-contract";
+import { firstBlockedDraft, type DraftTarget } from "./draft";
+import { planNoteRestoration, restoreBlocked } from "./note-restoration";
 import { chooseUndo, type DeletionHistoryEntry } from "./writing-undo";
 
 type Entry = DeletionHistoryEntry & { operationId: DeleteOperationId; title: string };
@@ -21,9 +23,41 @@ type RestorationHost = {
   workspace(): CampaignWorkspace;
   writingOrder(): Option.Option<number>;
   undoWriting(): void;
-  onRestore(target: Snapshot, title: string): void;
+  draftsToSettle(): Iterable<DraftTarget>;
+  canSettle(path: NotePath): boolean;
+  onRestore(target: Snapshot, sources: readonly Snapshot[], title: string): void;
   onDismiss(): void;
 };
+
+async function commitRestoration(host: RestorationHost, campaign: Campaign, entry: Entry) {
+  const paths = new Set(entry.receipt.rewrites.map(({ snapshot }) => snapshot.path));
+  const drafts = [...host.draftsToSettle()].filter(({ path }) => paths.has(path));
+  const composing = drafts.find(({ path }) => !host.canSettle(path));
+  const blocked = composing ?? (await firstBlockedDraft(drafts, (draft) => draft.flush()));
+
+  if (blocked) return Result.fail(restoreBlocked([blocked.path]));
+
+  const workspace = host.workspace();
+
+  const snapshots = await Promise.all(
+    [...paths].map(async (path) => {
+      const read = await workspace.readNote(campaign.workspace, path);
+
+      return Result.isSuccess(read) && read.value.path === path ? [read.value] : [];
+    }),
+  );
+
+  const plan = planNoteRestoration(entry.receipt, snapshots.flat());
+
+  if (Result.isFailure(plan)) return plan;
+
+  return workspace.restoreNote({
+    workspace: campaign.workspace,
+    operationId: entry.operationId,
+    deletionId: entry.receipt.deletionId,
+    rewrites: plan.value,
+  });
+}
 
 export function writingRestoration(host: RestorationHost) {
   const history: Entry[] = [];
@@ -74,15 +108,10 @@ export function writingRestoration(host: RestorationHost) {
 
     if (!entry || !campaign) return;
 
-    const { target: path, deletionId } = entry.receipt;
+    const { target: path } = entry.receipt;
     confirmation = { path, kind: "restoring" };
 
-    const result = await host.workspace().restoreNote({
-      workspace: campaign.workspace,
-      operationId: entry.operationId,
-      deletionId,
-      rewrites: [],
-    });
+    const result = await commitRestoration(host, campaign, entry);
 
     if (Result.isFailure(result)) {
       confirmation = { path, kind: "error", error: result.error };
@@ -100,7 +129,7 @@ export function writingRestoration(host: RestorationHost) {
     } else {
       history.pop();
       confirmation = undefined;
-      host.onRestore(result.value.target, entry.title);
+      host.onRestore(result.value.target, result.value.sources, entry.title);
       host.onDismiss();
     }
   }

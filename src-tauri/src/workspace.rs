@@ -151,7 +151,7 @@ enum LineEnding {
     Cr,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     path: NotePath,

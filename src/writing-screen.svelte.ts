@@ -110,6 +110,7 @@ type Editor = Pick<
   | "isCreating"
   | "anchorEmbedTarget"
   | "changeRoomParent"
+  | "applyCommittedSnapshot"
 > & {
   readDraftSource(): ReturnType<ReturnType<typeof mountNoteEditor>["readDraftSource"]> | undefined;
   readEmbedSource(context: NoteContext): EmbedSource | undefined;
@@ -455,6 +456,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       if (readingDocument) reading.runHistory(false);
       else editor?.runHistory(false);
     },
+    draftsToSettle,
+    canSettle: (path) => canLeave(tabSessions.find(path)),
     onRestore: applyRestoredNote,
     onDismiss: showDeferredConflict,
   });
@@ -765,9 +768,32 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     if (removal) tabSessions.commit(removal);
   }
 
+  function applyRewrittenSource(committed: Snapshot) {
+    reconcileProperties(committed.path, notePropertiesFromSnapshot(committed));
+    const opened = tabSessions.find(committed.path);
+
+    if (!opened) return;
+
+    const prepared = prepareNote(committed, opened.format);
+    const snapshot = Result.isSuccess(prepared) ? prepared.value.snapshot : committed;
+    const preparation = Result.isSuccess(prepared) ? prepared.value.preparation : undefined;
+    opened.draft.accept(committed.revision, preparation);
+    opened.snapshot = snapshot;
+    opened.preparedForImport = !!preparation;
+
+    const mounted = editors.get(opened);
+    const step = mounted?.applyCommittedSnapshot(snapshot);
+
+    if (step) appendEdit(opened, step, "saved");
+
+    if (opened.view.reading) opened.view.reading = mounted?.readDocument();
+  }
+
   function applyDeletedNote(receipt: DeleteReceipt, note: TypedNoteEntry) {
     const path = receipt.target;
     restoration.record(receipt, note.title);
+
+    for (const rewrite of receipt.rewrites) applyRewrittenSource(rewrite.snapshot);
 
     for (const mounted of editors.values()) mounted.isolateWritingGroup();
 
@@ -781,7 +807,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     void focusActiveTab();
   }
 
-  function applyRestoredNote(target: Snapshot, title: string) {
+  function applyRestoredNote(target: Snapshot, sources: readonly Snapshot[], title: string) {
     if (!campaign) return;
 
     const { path } = target;
@@ -789,6 +815,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       ...campaign,
       notes: [...campaign.notes, { path, title, properties: notePropertiesFromSnapshot(target) }],
     };
+
+    for (const source of sources) applyRewrittenSource(source);
     embeds.refresh();
   }
 

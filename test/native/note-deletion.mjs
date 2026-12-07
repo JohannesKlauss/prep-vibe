@@ -233,6 +233,8 @@ export function registerNoteDeletionSuite() {
       }
     });
 
+    it("cleans up inline backlinks and restores them around later writing", restoreInlineBacklinks);
+
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
 
     it("names unreadable and changed notes and keeps the target tab open when Trash fails", async () => {
@@ -388,6 +390,115 @@ async function restoreAcrossTabs() {
     await app?.exited;
 
     for (const path of [older, newer]) rmSync(trashPath(path), { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+async function restoreInlineBacklinks() {
+  const name = `Target ${randomUUID()}.md`;
+  const target = `Locations/${name}`;
+  const link = `../${target.replaceAll(" ", "%20")}`;
+  const first = `[_Harbor_ and *docks*](${link}#north)`;
+  const second = `[read [map]](${link})`;
+  const edge = `[1. item](${link})`;
+  const literal = "`" + first + "`";
+  const opening = pfmHeader + "# Source\r\n\rDraft text\n\n";
+  const original = opening + `${first} then ${second}\r\n\r${literal}\n`;
+  const cleaned = opening + `_Harbor_ and *docks* then read \\[map\\]\r\n\r${literal}\n`;
+  const other = pfmHeader + "# Other\n\n" + edge + "\r\n";
+  const otherCleaned = pfmHeader + "# Other\n\n1\\. item\r\n";
+  const targetBytes = pfmHeader + "# Harbor\r\n\r## North\n";
+
+  const { fixture, root } = fixtureWithNotes({
+    [target]: targetBytes,
+    "Notes/Source.md": original,
+    "Notes/Other.md": other,
+    "Keep.md": pfmHeader + "# Keep\n\nUnrelated",
+  });
+
+  const source = join(root, "Notes/Source.md");
+  const otherPath = join(root, "Notes/Other.md");
+  const pause = join(fixture, "pause-save");
+  const trash = join(homedir(), ".Trash", name);
+  let app;
+
+  const drafted = (text, append) => text.replace("Draft text", "Draft text" + append);
+  const undo = (client) => client.keys([Key.Command, "z"]);
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    const sheet = client.$(dialog);
+    await openCampaign(client);
+    await client.$('button[data-rail-note="Notes/Source.md"]').click();
+    await client.$(activeEditor).waitForDisplayed();
+
+    writeFileSync(pause, "");
+    await selectLines("Draft text", 10, { client });
+    await client.keys("X");
+    await client.waitUntil(() => existsSync(join(fixture, "save-paused")));
+    await backspaceOnRow(client, target);
+    await expect(sheet.$$("code")).toBeElementsArrayOfSize(3);
+    await expect(sheet).toHaveText(expect.stringContaining(first));
+    await expect(sheet).toHaveText(expect.stringContaining(second));
+    await expect(sheet).toHaveText(expect.stringContaining(edge));
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet).toHaveText(expect.stringContaining("Saving changes"));
+    expect(readFileSync(source, "utf8")).toBe(original);
+    unlinkSync(pause);
+
+    await expect(sheet).not.toBeDisplayed();
+    await expect(client.$(activeEditor)).toBeFocused();
+    expect(existsSync(join(root, target))).toBe(false);
+    expect(readFileSync(source, "utf8")).toBe(drafted(cleaned, "X"));
+    expect(readFileSync(otherPath, "utf8")).toBe(otherCleaned);
+    await expect(client.$(".cm-line=Draft textX")).toBeDisplayed();
+    await expect(client.$(`${activeEditor} [data-note-path]`)).not.toExist();
+
+    await undo(client);
+    await expect(sheet).toHaveText(expect.stringContaining(`Restore ${name}?`));
+    await sheet.$("button=Cancel").click();
+    await selectLines("Draft textX", 11, { client });
+    await client.keys("Y");
+    await undo(client);
+    await expect(client.$(".cm-line=Draft textX")).toBeDisplayed();
+    await expect(client.$(`${activeEditor} [data-note-path]`)).not.toExist();
+    await client.keys([Key.Command, Key.Shift, "Z"]);
+    await expect(client.$(".cm-line=Draft textXY")).toBeDisplayed();
+    await client.$('button[data-rail-note="Keep.md"]').click();
+    await expect(client.$(".cm-line=Unrelated")).toBeDisplayed();
+
+    // Two copies give the same inverse patch two possible locations.
+    const ambiguous = otherCleaned + "\n" + otherCleaned;
+    writeFileSync(otherPath, ambiguous);
+    await undo(client);
+    await sheet.$("button=Restore").click();
+    await expect(sheet).toHaveText(expect.stringContaining("Notes/Other.md"));
+    expect(existsSync(join(root, target))).toBe(false);
+    expect(readFileSync(source, "utf8")).toBe(drafted(cleaned, "XY"));
+    expect(readFileSync(otherPath, "utf8")).toBe(ambiguous);
+    await sheet.$("button=OK").click();
+
+    writeFileSync(otherPath, otherCleaned);
+    await undo(client);
+    await sheet.$("button=Restore").click();
+    await expect(sheet).not.toBeDisplayed();
+    expect(readFileSync(join(root, target), "utf8")).toBe(targetBytes);
+    expect(readFileSync(source, "utf8")).toBe(drafted(original, "XY"));
+    expect(readFileSync(otherPath, "utf8")).toBe(other);
+    await expect(client.$(".cm-line=Unrelated")).toBeDisplayed();
+
+    app.child.kill();
+    await app.exited;
+    app = await launchFixture(fixture);
+    await expect(app.client.$('button[data-rail-note="Notes/Source.md"]')).toBeDisplayed();
+    await app.client.$('button[data-rail-note="Notes/Source.md"]').click();
+    await expect(app.client.$(`${activeEditor} [data-note-path]`)).toBeDisplayed();
+    await expect(app.client.$(".cm-line=Draft textXY")).toBeDisplayed();
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    rmSync(trash, { force: true });
     rmSync(fixture, { recursive: true, force: true });
   }
 }

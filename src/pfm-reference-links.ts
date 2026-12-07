@@ -4,7 +4,7 @@ import type Token from "markdown-it/lib/token.mjs";
 import link from "markdown-it/lib/rules_inline/link.mjs";
 import { range, type SourceRange } from "./pfm-tree";
 
-type ResolvedLink = { span: SourceRange; destination: string };
+type ResolvedLink = { span: SourceRange; destination: string; label?: SourceRange };
 
 type LinkDefinition = { href: string; title: string };
 
@@ -45,7 +45,15 @@ markdown.inline.ruler.at("link", (state, silent) => {
     const token = state.tokens.slice(nextToken).find((token) => token.type === "link_open");
     const destination = token?.attrGet("href");
 
-    if (destination) scan.links.push({ span: range(start, state.pos), destination });
+    if (destination) {
+      const labelEnd = state.md.helpers.parseLinkLabel(state, start, true);
+      const inline = labelEnd >= 0 && state.src[labelEnd + 1] === "(" && state.pos > labelEnd + 2;
+      scan.links.push({
+        span: range(start, state.pos),
+        destination,
+        label: inline ? range(start + 1, labelEnd) : undefined,
+      });
+    }
   }
 
   return true;
@@ -139,9 +147,10 @@ export function multilineMarkdownLinks(
   };
 
   return inlineMarkdownLinks(locations.map(({ text }) => text).join("\n"), references).map(
-    ({ span, destination }) => ({
+    ({ span, destination, label }) => ({
       span: range(sourceOffset(span.fromUtf16), sourceOffset(span.toUtf16 - 1) + 1),
       destination,
+      label: label && range(sourceOffset(label.fromUtf16), sourceOffset(label.toUtf16)),
     }),
   );
 }

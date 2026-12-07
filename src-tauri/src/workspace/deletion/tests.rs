@@ -521,7 +521,9 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
         request(),
         |target| fixture.trash(target),
         |checkpoint| match checkpoint {
-            DeleteCheckpoint::BeforeTrash => Ok(()),
+            DeleteCheckpoint::BeforeSource
+            | DeleteCheckpoint::AfterSource
+            | DeleteCheckpoint::BeforeTrash => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
         },
     )
@@ -749,6 +751,7 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
                 ));
                 Ok(())
             }
+            DeleteCheckpoint::BeforeSource | DeleteCheckpoint::AfterSource => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
         },
     );
@@ -823,4 +826,158 @@ fn a_completed_retry_requires_the_journal_directory_sync() {
         ))
     ));
     assert_eq!(retry().unwrap().deletion_id, completed.deletion_id);
+}
+
+const SECOND: &str = "Other.md";
+const LINK_BYTES: &[u8] = b"\xef\xbb\xbf[A](Target.md)\r\n\rDraft\n";
+const LABEL_BYTES: &[u8] = b"\xef\xbb\xbfA\r\n\rDraft\n";
+
+fn backlink_request(fixture: &Fixture) -> DeleteNoteRequest {
+    let mut request = fixture.request(Uuid::new_v4());
+    request.observed.retain(|version| version.path.0 != SOURCE);
+
+    for path in [SOURCE, SECOND] {
+        fs::write(fixture.root.join(path), LINK_BYTES).unwrap();
+        let base = NoteVersion {
+            path: NotePath(path.into()),
+            revision: Revision::of(LINK_BYTES),
+        };
+        request.observed.push(base.clone());
+        request.rewrites.push(NoteRewrite {
+            base,
+            changes: vec![RangeEdit {
+                from_utf16: 0,
+                to_utf16: 14,
+                insert_lf: "A".into(),
+                line_endings: vec![],
+            }],
+        });
+    }
+
+    request
+}
+
+#[test]
+fn delete_rolls_back_published_sources_if_the_next_write_or_trash_fails() {
+    for fail_write in [true, false] {
+        let fixture = Fixture::new();
+        let request = backlink_request(&fixture);
+        let writes = Cell::new(0);
+        let result = delete_with(
+            &fixture.store,
+            request,
+            |_| {
+                assert!(!fail_write);
+                assert_eq!(fs::read(fixture.root.join(SECOND)).unwrap(), LABEL_BYTES);
+                Err(TrashError::Unconfirmed)
+            },
+            |checkpoint| {
+                if matches!(checkpoint, DeleteCheckpoint::AfterSource) {
+                    assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
+                    writes.set(writes.get() + 1);
+                }
+                if fail_write
+                    && writes.get() == 1
+                    && matches!(checkpoint, DeleteCheckpoint::BeforeSource)
+                {
+                    return Err(WorkspaceError::recovery_needed());
+                }
+
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        fixture.assert_target_intact();
+        for path in [SOURCE, SECOND] {
+            assert_eq!(fs::read(fixture.root.join(path)).unwrap(), LINK_BYTES);
+        }
+        let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+        assert!(reopened.deletion_recovery.is_empty());
+    }
+}
+
+#[test]
+fn reopening_rolls_back_an_interrupted_rewrite_and_preserves_a_newer_source() {
+    for newer in [false, true] {
+        let fixture = Fixture::new();
+        let request = backlink_request(&fixture);
+        let result = delete_with(
+            &fixture.store,
+            request,
+            |_| panic!("Trash should follow the entire rewrite batch"),
+            |checkpoint| {
+                if matches!(checkpoint, DeleteCheckpoint::AfterSource) {
+                    assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
+                    return Err(WorkspaceError::recovery_needed());
+                }
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(DeleteRestoreError::Operation(
+                DeleteFailure::RecoveryIncomplete { .. }
+            ))
+        ));
+        if newer {
+            fs::write(fixture.root.join(SOURCE), b"A with newer writing").unwrap();
+        }
+
+        for _ in 0..2 {
+            let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+            assert_eq!(fs::read(fixture.root.join(SECOND)).unwrap(), LINK_BYTES);
+            if newer {
+                assert_eq!(reopened.deletion_recovery, [NotePath(SOURCE.into())]);
+                assert_eq!(
+                    fs::read(fixture.root.join(SOURCE)).unwrap(),
+                    b"A with newer writing"
+                );
+            } else {
+                assert!(reopened.deletion_recovery.is_empty());
+                assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LINK_BYTES);
+            }
+            fixture.assert_target_intact();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_checks_the_source_set_and_uses_the_committed_inverse() {
+    let fixture = Fixture::new();
+    let deleted = delete_with(
+        &fixture.store,
+        backlink_request(&fixture),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let empty = fixture.restore_request(deleted.deletion_id);
+    assert!(matches!(
+        restore_note(&fixture.store, empty),
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::InvalidRequest { .. }
+        ))
+    ));
+    assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
+
+    let mut request = fixture.restore_request(deleted.deletion_id);
+    request.rewrites = deleted
+        .rewrites
+        .into_iter()
+        .map(|rewrite| NoteRewrite {
+            base: NoteVersion {
+                path: rewrite.snapshot.path,
+                revision: rewrite.snapshot.revision,
+            },
+            changes: rewrite.inverse,
+        })
+        .collect();
+    let receipt = restore_note(&fixture.store, request).unwrap();
+    assert_eq!(receipt.sources.len(), 2);
+
+    for path in [SOURCE, SECOND] {
+        assert_eq!(fs::read(fixture.root.join(path)).unwrap(), LINK_BYTES);
+    }
+    fixture.assert_target_intact();
 }

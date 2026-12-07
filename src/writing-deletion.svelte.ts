@@ -27,7 +27,12 @@ type Approval = {
 
 type Confirmation =
   | { kind: "checking" | "deleting"; note: TypedNoteEntry }
-  | { kind: "preview"; note: TypedNoteEntry; occurrences: DeletionPreview["occurrences"] }
+  | {
+      kind: "preview";
+      note: TypedNoteEntry;
+      occurrences: DeletionPreview["occurrences"];
+      blocked: boolean;
+    }
   | { kind: "error"; note: TypedNoteEntry; error: DeleteRestoreError };
 
 type DeletionHost = {
@@ -178,12 +183,18 @@ async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
 
   if (changed.length) return Result.fail(stalePreview(changed));
 
+  const plan = planNoteDeletion(campaign, target, read.value);
+
+  if (Result.isFailure(plan)) return plan;
+
+  if (plan.value.blocked) return Result.fail(stalePreview([target]));
+
   return workspace.deleteNote({
     workspace: campaign.workspace,
     operationId: newDeleteOperationId(),
     target,
-    observed: read.value.map(({ path, revision }) => ({ path, revision })),
-    rewrites: approval.preview.rewrites,
+    observed: plan.value.observed,
+    rewrites: plan.value.rewrites,
   });
 }
 
@@ -220,13 +231,18 @@ export function writingDeletion(host: DeletionHost) {
     }
 
     approval = planned.value;
-    confirmation = { note, kind: "preview", occurrences: approval.preview.occurrences };
+    confirmation = {
+      note,
+      kind: "preview",
+      occurrences: approval.preview.occurrences,
+      blocked: approval.preview.blocked,
+    };
   }
 
   async function confirm() {
     const dialog = confirmation;
 
-    if (dialog?.kind !== "preview" || dialog.occurrences.length) return;
+    if (dialog?.kind !== "preview" || dialog.blocked) return;
 
     if (!approval) return;
 

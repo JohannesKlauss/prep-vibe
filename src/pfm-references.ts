@@ -27,9 +27,13 @@ const definitionMeta = v.object({ href: v.string(), label: v.string() });
 const inlineContainers = new Set(["paragraph", "heading", "table_cell"]);
 const literalNodes = new Set([...literalKinds, "code_fence", "directive_label"]);
 
-type LocatedReference = { span: SourceRange; kind: ReferenceOccurrence["kind"] };
+type LocatedReference = {
+  span: SourceRange;
+  kind: ReferenceOccurrence["kind"];
+  label?: SourceRange;
+};
 
-type LocatedLink = { span: SourceRange; destination: string };
+type LocatedLink = { span: SourceRange; destination: string; label?: SourceRange };
 
 type LocatedDefinition = ReturnType<typeof markdownBlocks>["definitions"][number] & {
   rawHref?: string;
@@ -88,7 +92,12 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
 
         if (parsed.success) {
           const { href } = parsed.output;
-          links.push({ span, destination: href }, { span, destination: markdownHref(href) });
+          const { value_start: start, value_end: end, source } = cursor;
+          const label = source[end + 1] === "(" ? range(start, end) : undefined;
+          links.push(
+            { span, destination: href, label },
+            { span, destination: markdownHref(href), label },
+          );
         }
 
         return false;
@@ -159,13 +168,14 @@ function collectInlineLinks(
   const links = [...raw.links];
 
   for (const { fromUtf16, toUtf16 } of raw.containers) {
-    for (const { span, destination } of inlineMarkdownLinks(
+    for (const { span, destination, label } of inlineMarkdownLinks(
       source.slice(fromUtf16, toUtf16),
       definitions,
     )) {
       links.push({
         span: range(fromUtf16 + span.fromUtf16, fromUtf16 + span.toUtf16),
         destination,
+        label: label && range(fromUtf16 + label.fromUtf16, fromUtf16 + label.toUtf16),
       });
     }
   }
@@ -199,11 +209,20 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     links.push(...multilineMarkdownLinks(lines, readable, references));
   }
 
-  for (const { span, destination } of links) {
+  for (const { span, destination, label } of links) {
     if (!reaches(context, destination, target)) continue;
 
-    if (definitionRanges.some((definition) => intersects(definition, span))) continue;
-    inlineByStart.set(span.fromUtf16, { span, kind: "link" });
+    if (
+      ignored.some(
+        (literal) => literal.fromUtf16 <= span.fromUtf16 && span.fromUtf16 < literal.toUtf16,
+      )
+    )
+      continue;
+
+    if (/^\[\[[^\]\n]+\]\]/.test(source.slice(span.fromUtf16, span.toUtf16))) continue;
+    const previous = inlineByStart.get(span.fromUtf16);
+
+    if (!previous?.label) inlineByStart.set(span.fromUtf16, { span, kind: "link", label });
   }
 
   return [...occurrences, ...inlineByStart.values()].sort(

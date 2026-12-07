@@ -43,6 +43,13 @@
               Move this note back from Trash. Your current tab stays open.
             {/if}
           </AlertDialog.Description>
+          {#if confirmation.kind === "error" && "paths" in confirmation.error}
+            <ul class="paths" aria-label="Affected notes">
+              {#each confirmation.error.paths.filter((path) => path !== confirmation?.path) as path (path)}
+                <li class="path">{path}</li>
+              {/each}
+            </ul>
+          {/if}
         </div>
         <div class="actions">
           <AlertDialog.Cancel class="note-mutation-cancel" disabled={busy}>

@@ -1,13 +1,14 @@
 import { Result } from "@praha/byethrow";
 import type { Campaign, NotePath, Snapshot } from "./campaign-workspace";
+import { planInlineBacklinks } from "./inline-backlinks";
 import type {
   DeletionPreview,
   DeleteRestoreError,
   ReferenceOccurrence,
+  NoteRewrite,
 } from "./note-deletion-contract";
 import { readFrontmatter } from "./note-document";
 import { notePropertiesFromSnapshot, readYamlProperties } from "./note-properties";
-import { sourceReferences } from "./pfm-references";
 import { resolveRoomParent } from "./room-parent";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
@@ -24,36 +25,24 @@ function roomParentExcerpt(markdownLf: string, fallback: string) {
     : fallback;
 }
 
-function noteReferences(
+function roomReference(
   source: Snapshot,
   campaign: Campaign,
   target: NotePath,
-): ReferenceOccurrence[] {
-  const { path, markdownLf } = source;
+): ReferenceOccurrence | undefined {
+  const room = campaign.notes.find((note) => note.path === source.path);
 
-  const occurrences = sourceReferences(markdownLf, { campaign, path }, target).map(
-    ({ kind, span }) => ({
-      source: path,
-      kind,
-      excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
-    }),
-  );
-
-  const room = campaign.notes.find((note) => note.path === path);
-
-  if (!room) return occurrences;
+  if (!room) return;
 
   const parent = resolveRoomParent(room, campaign);
 
-  if (parent.kind === "location" && parent.path === target) {
-    occurrences.unshift({
-      source: path,
-      kind: "room-parent",
-      excerpt: roomParentExcerpt(markdownLf, `parent: ${room.properties.parent}`),
-    });
-  }
+  if (parent.kind !== "location" || parent.path !== target) return;
 
-  return occurrences;
+  return {
+    source: source.path,
+    kind: "room-parent",
+    excerpt: roomParentExcerpt(source.markdownLf, `parent: ${room.properties.parent}`),
+  };
 }
 
 export function unreadableNotes(paths: readonly NotePath[]): DeleteRestoreError {
@@ -116,15 +105,28 @@ export function planNoteDeletion(
 
   const unreadable: NotePath[] = [];
   const occurrences: ReferenceOccurrence[] = [];
+  const rewrites: NoteRewrite[] = [];
+  let blocked = false;
 
   for (const source of sources) {
     if (source.path === target) continue;
 
-    try {
-      for (const occurrence of noteReferences(source, catalog.value, target))
-        occurrences.push(occurrence);
-    } catch {
+    const plan = planInlineBacklinks(catalog.value, target, source);
+
+    if (Result.isFailure(plan)) {
       unreadable.push(source.path);
+      continue;
+    }
+
+    const { occurrences: references, changes } = plan.value;
+    const room = roomReference(source, catalog.value, target);
+
+    if (room) occurrences.push(room);
+    occurrences.push(...references);
+    blocked ||= !!room || references.length !== changes.length;
+
+    if (changes.length) {
+      rewrites.push({ base: { path: source.path, revision: source.revision }, changes });
     }
   }
 
@@ -134,6 +136,7 @@ export function planNoteDeletion(
     target,
     occurrences,
     observed: sources.map(({ path, revision }) => ({ path, revision })),
-    rewrites: [],
+    rewrites,
+    blocked,
   });
 }
