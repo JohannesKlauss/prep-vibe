@@ -1,4 +1,8 @@
-use std::{collections::HashMap, fs, io, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -95,7 +99,7 @@ pub(super) struct CampaignJournal {
 
 pub(in crate::workspace) struct DeletionSession {
     path: PathBuf,
-    _lock: fs::File,
+    lock: fs::File,
 }
 
 impl Drop for DeletionSession {
@@ -149,9 +153,10 @@ impl CampaignJournal {
         let failed = WorkspaceError::recovery_needed;
         let path = self.session_path(workspace)?;
         fs::create_dir_all(&self.directory).map_err(|_| failed())?;
-        let file = fs::File::create_new(&path).map_err(|_| failed())?;
-        file.try_lock().map_err(|_| failed())?;
-        Ok(DeletionSession { path, _lock: file })
+        let lock = fs::File::create_new(&path).map_err(|_| failed())?;
+        let session = DeletionSession { path, lock };
+        session.lock.try_lock().map_err(|_| failed())?;
+        Ok(session)
     }
 
     pub(super) fn session_is_live(
@@ -175,27 +180,42 @@ impl CampaignJournal {
         }
     }
 
-    pub(super) fn records(&self) -> Result<Vec<(DeleteJournal, Intent)>, WorkspaceError> {
+    pub(super) fn prune_stale_sessions(&self) -> Result<(), WorkspaceError> {
+        for id in self.file_ids(&[".lock"])? {
+            self.session_is_live(&WorkspaceHandle(id.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn file_ids(&self, suffixes: &[&str]) -> Result<HashSet<Uuid>, WorkspaceError> {
         let entries = match fs::read_dir(&self.directory) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
             Err(_) => return Err(WorkspaceError::recovery_needed()),
         };
         let prefix = format!("{}-", self.key);
-        let mut intents = Vec::new();
+        let mut ids = HashSet::new();
         for entry in entries {
             let entry = entry.map_err(|_| WorkspaceError::recovery_needed())?;
             let name = entry.file_name();
             let id = name
                 .to_str()
                 .and_then(|name| name.strip_prefix(&prefix))
-                .and_then(|name| name.strip_suffix(".json"))
+                .and_then(|name| suffixes.iter().find_map(|suffix| name.strip_suffix(suffix)))
                 .and_then(|id| Uuid::parse_str(id).ok());
             if let Some(id) = id {
-                let journal = DeleteJournal(entry.path(), id);
-                if let Some(intent) = journal.read()? {
-                    intents.push((journal, intent));
-                }
+                ids.insert(id);
+            }
+        }
+        Ok(ids)
+    }
+
+    pub(super) fn records(&self) -> Result<Vec<(DeleteJournal, Intent)>, WorkspaceError> {
+        let mut intents = Vec::new();
+        for id in self.file_ids(&[".restore.json", ".json"])? {
+            let journal = self.record(id);
+            if let Some(intent) = journal.read()? {
+                intents.push((journal, intent));
             }
         }
         Ok(intents)
@@ -224,11 +244,18 @@ impl CampaignJournal {
 pub(super) struct DeleteJournal(PathBuf, Uuid);
 
 impl DeleteJournal {
+    fn restore_path(&self) -> PathBuf {
+        // Earlier builds only retire the original deletion journal filename.
+        self.0.with_extension("restore.json")
+    }
+
     pub(super) fn read(&self) -> Result<Option<Intent>, WorkspaceError> {
-        let bytes = match fs::read(&self.0) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(WorkspaceError::recovery_needed()),
+        let bytes = match read_record(&self.restore_path())? {
+            Some(bytes) => Some(bytes),
+            None => read_record(&self.0)?,
+        };
+        let Some(bytes) = bytes else {
+            return Ok(None);
         };
         let intent: Intent =
             serde_json::from_slice(&bytes).map_err(|_| WorkspaceError::recovery_needed())?;
@@ -244,14 +271,19 @@ impl DeleteJournal {
     pub(super) fn persist(&self, intent: &Intent) -> Result<(), WorkspaceError> {
         let failed = WorkspaceError::recovery_needed;
         let directory = self.0.parent().ok_or_else(failed)?;
+        let path = if intent.restore.is_some() {
+            self.restore_path()
+        } else {
+            self.0.clone()
+        };
         fs::create_dir_all(directory).map_err(|_| failed())?;
         let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|_| failed())?;
         serde_json::to_writer(&mut file, intent).map_err(|_| failed())?;
         file.as_file().sync_all().map_err(|_| failed())?;
         if intent.completed() {
-            file.persist(&self.0).map_err(|_| failed())?;
+            file.persist(path).map_err(|_| failed())?;
         } else {
-            file.persist_noclobber(&self.0).map_err(|_| failed())?;
+            file.persist_noclobber(path).map_err(|_| failed())?;
         }
         self.sync_publication()
     }
@@ -322,6 +354,23 @@ impl DeleteJournal {
     }
 
     pub(super) fn retire(&self) -> Result<(), WorkspaceError> {
-        fs::remove_file(&self.0).map_err(|_| WorkspaceError::recovery_needed())
+        remove_record(&self.0)?;
+        remove_record(&self.restore_path())
+    }
+}
+
+fn read_record(path: &Path) -> Result<Option<Vec<u8>>, WorkspaceError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(WorkspaceError::recovery_needed()),
+    }
+}
+
+fn remove_record(path: &Path) -> Result<(), WorkspaceError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(WorkspaceError::recovery_needed()),
     }
 }

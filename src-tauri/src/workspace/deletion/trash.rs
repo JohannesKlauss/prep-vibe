@@ -18,7 +18,7 @@ pub(super) struct FileIdentity {
 
 impl FileIdentity {
     #[cfg(unix)]
-    fn of(metadata: &fs::Metadata) -> Option<Self> {
+    pub(super) fn of(metadata: &fs::Metadata) -> Option<Self> {
         Some(Self {
             device: metadata.dev(),
             inode: metadata.ino(),
@@ -26,7 +26,7 @@ impl FileIdentity {
     }
 
     #[cfg(not(unix))]
-    fn of(_metadata: &fs::Metadata) -> Option<Self> {
+    pub(super) fn of(_metadata: &fs::Metadata) -> Option<Self> {
         None
     }
 }
@@ -98,8 +98,12 @@ impl TrashTarget<'_> {
             return Err(TrashError::TargetChanged);
         }
 
-        let mut file = fs::File::open(self.path)?;
-        if FileIdentity::of(&file.metadata()?) != Some(self.identity) {
+        self.read_verified(fs::File::open(self.path)?)
+    }
+
+    pub(super) fn read_verified(&self, mut file: fs::File) -> Result<Vec<u8>, TrashError> {
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || FileIdentity::of(&metadata) != Some(self.identity) {
             return Err(TrashError::TargetChanged);
         }
         let mut bytes = Vec::new();

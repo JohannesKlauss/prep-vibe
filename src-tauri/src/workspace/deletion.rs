@@ -397,6 +397,7 @@ fn recover_records(
     journal: CampaignJournal,
     active: &ActiveWorkspace,
 ) -> Result<RecoveryReport, WorkspaceError> {
+    journal.prune_stale_sessions()?;
     let mut report = RecoveryReport::default();
     for (record, intent) in journal.records()? {
         if intent.completed() && journal.session_is_live(&intent.workspace)? {

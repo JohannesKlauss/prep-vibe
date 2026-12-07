@@ -320,14 +320,13 @@ pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, Work
     };
     let root =
         serde_json::from_slice::<PathBuf>(&bytes).map_err(|_| WorkspaceError::recovery_needed())?;
-    let (new_workspace, campaign) = load_campaign(store, &root)?;
-    *active = Some(new_workspace);
-    Ok(Some(campaign))
+    let prepared = load_campaign(store, &root)?;
+    Ok(Some(activate_campaign(store, &mut active, prepared)))
 }
 
 pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, WorkspaceError> {
     let mut active = store.active()?;
-    let (new_workspace, campaign) = load_campaign(store, &root)?;
+    let prepared = load_campaign(store, &root)?;
     let dir = store
         .last_file
         .parent()
@@ -343,8 +342,19 @@ pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, 
         .persist(&store.last_file)
         .map_err(|_| WorkspaceError::recovery_needed())?;
 
-    *active = Some(new_workspace);
-    Ok(campaign)
+    Ok(activate_campaign(store, &mut active, prepared))
+}
+
+fn activate_campaign(
+    store: &WorkspaceStore,
+    current: &mut Option<ActiveWorkspace>,
+    (workspace, mut campaign): (ActiveWorkspace, Campaign),
+) -> Campaign {
+    let active = current.insert(workspace);
+    let recovery = deletion::recover_on_open(store, active);
+    campaign.deletion_recovery = recovery.paths;
+    campaign.deletion_recovery_warning = recovery.warning;
+    campaign
 }
 
 fn load_campaign(
@@ -380,14 +390,13 @@ fn load_campaign(
     recovery::include_unavailable_create_drafts(store, &active, &mut notes)?;
     notes.sort_by(|left, right| left.path.0.cmp(&right.path.0));
 
-    let deletion_recovery = deletion::recover_on_open(store, &active);
     let campaign = Campaign {
         workspace: handle.clone(),
         key: active.recovery_key.clone(),
         notes,
         create_directories: active.create_directories.clone(),
-        deletion_recovery: deletion_recovery.paths,
-        deletion_recovery_warning: deletion_recovery.warning,
+        deletion_recovery: Vec::new(),
+        deletion_recovery_warning: None,
     };
 
     Ok((active, campaign))

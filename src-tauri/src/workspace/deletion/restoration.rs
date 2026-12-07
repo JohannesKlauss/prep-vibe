@@ -110,6 +110,8 @@ fn restore_intent(
             finished: false,
         });
         record.persist(&intent)?;
+    } else {
+        record.sync_publication()?;
     }
 
     checkpoint(Checkpoint::BeforeMove)?;
