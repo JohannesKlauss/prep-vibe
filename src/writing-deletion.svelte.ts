@@ -6,8 +6,8 @@ import type {
   Snapshot,
   TypedNoteEntry,
 } from "./campaign-workspace";
-import type { NoteDraft } from "./draft";
-import { planNoteDeletion, unreadableNotes } from "./note-deletion";
+import { firstBlockedDraft, type DraftTarget, type NoteDraft } from "./draft";
+import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion";
 import {
   newDeleteOperationId,
   type DeleteRestoreError,
@@ -35,7 +35,8 @@ type DeletionHost = {
   canStart(): boolean;
   onStart(): void;
   pendingSource(path: NotePath): PendingSource | undefined;
-  settleDrafts(): Promise<NotePath | undefined>;
+  draftsToSettle(): Iterable<DraftTarget>;
+  canSettle(path: NotePath): boolean;
   onDelete(path: NotePath): void;
   onDismiss(): void;
 };
@@ -48,6 +49,22 @@ function catalogDifference(campaign: Campaign, paths: readonly NotePath[]) {
     ...[...actual].filter((path) => !expected.has(path)),
     ...[...expected].filter((path) => !actual.has(path)),
   ];
+}
+
+async function readSnapshot(
+  workspace: CampaignWorkspace,
+  handle: Campaign["workspace"],
+  path: NotePath,
+) {
+  try {
+    const read = await workspace.readNote(handle, path);
+
+    if (Result.isSuccess(read) && read.value.path === path) return { path, snapshot: read.value };
+  } catch {
+    // A failed adapter read still belongs to this catalog path.
+  }
+
+  return { path };
 }
 
 async function readDeletionSources(
@@ -69,18 +86,9 @@ async function readDeletionSources(
 
   for (let index = 0; index < campaign.notes.length; index += readLimit) {
     const batch = await Promise.all(
-      campaign.notes.slice(index, index + readLimit).map(async ({ path }) => {
-        try {
-          const read = await workspace.readNote(campaign.workspace, path);
-
-          if (Result.isSuccess(read) && read.value.path === path)
-            return { path, snapshot: read.value };
-        } catch {
-          // A failed adapter read still belongs to this catalog path.
-        }
-
-        return { path };
-      }),
+      campaign.notes
+        .slice(index, index + readLimit)
+        .map(({ path }) => readSnapshot(workspace, campaign.workspace, path)),
     );
 
     for (const { path, snapshot } of batch) {
@@ -90,14 +98,6 @@ async function readDeletionSources(
   }
 
   return unreadable.length ? Result.fail(unreadableNotes(unreadable)) : Result.succeed(sources);
-}
-
-function stalePreview(paths: readonly NotePath[]): DeleteRestoreError {
-  return {
-    kind: "stale-preview",
-    paths,
-    message: "The campaign’s notes changed. Open Delete again to check the latest notes.",
-  };
 }
 
 function approveSources(
@@ -147,12 +147,14 @@ function changedSinceApproval(current: readonly Snapshot[], approved: readonly A
 }
 
 async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
-  const blocked = await host.settleDrafts();
+  const drafts = [...host.draftsToSettle()];
+  const composing = drafts.find(({ path }) => !host.canSettle(path));
+  const blocked = composing ?? (await firstBlockedDraft(drafts, (draft) => draft.flush()));
 
   if (blocked) {
     return Result.fail<DeleteRestoreError>({
       kind: "write-failed",
-      message: `Prep Vibe couldn’t finish saving “${blocked}”. Review its draft and try again.`,
+      message: `Prep Vibe couldn’t finish saving “${blocked.path}”. Review its draft and try again.`,
     });
   }
 

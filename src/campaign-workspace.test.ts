@@ -240,6 +240,7 @@ it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slic
   const operation = "b9e40505-7eff-4d35-a71f-cc4ca9079aea";
   const path = v.parse(notePath, sessionPath);
   const noted = { path, revision: v.parse(revision, snapshot.revision) };
+
   const request = {
     workspace: v.parse(workspaceHandle, workspaceId),
     operationId: v.parse(deleteOperationId, operation),
@@ -247,9 +248,12 @@ it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slic
     observed: [noted],
     rewrites: [],
   };
+
   const calls: string[] = [];
+
   const workspace = createCampaignWorkspace(async (command) => {
     calls.push(command);
+
     return {
       status: "ok",
       value: { deletionId: operation, target: path, rewrites: [{ snapshot, inverse: [] }] },

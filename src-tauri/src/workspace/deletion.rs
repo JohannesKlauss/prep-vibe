@@ -136,25 +136,31 @@ fn unavailable(path: &NotePath) -> DeleteRestoreError {
     })
 }
 
+impl NoteVersion {
+    fn is_valid(&self) -> bool {
+        self.path.is_valid() && self.revision.is_valid()
+    }
+}
+
 impl DeleteNoteRequest {
     fn versions(&self) -> Result<HashMap<NotePath, Revision>, WorkspaceError> {
-        if self.operation_id.is_nil() || !self.rewrites.is_empty() || !self.target.is_valid() {
+        if self.operation_id.is_nil() || !self.rewrites.is_empty() {
+            return Err(WorkspaceError::invalid_request());
+        }
+        if !self.observed.iter().all(NoteVersion::is_valid) {
             return Err(WorkspaceError::invalid_request());
         }
 
-        let mut versions = HashMap::new();
-        for NoteVersion { path, revision } in &self.observed {
-            if !path.is_valid()
-                || !revision.is_valid()
-                || versions.insert(path.clone(), revision.clone()).is_some()
-            {
-                return Err(WorkspaceError::invalid_request());
-            }
-        }
+        let versions: HashMap<_, _> = self
+            .observed
+            .iter()
+            .map(|version| (version.path.clone(), version.revision.clone()))
+            .collect();
 
-        if !versions.contains_key(&self.target) {
+        if versions.len() != self.observed.len() || !versions.contains_key(&self.target) {
             return Err(WorkspaceError::invalid_request());
         }
+
         Ok(versions)
     }
 }

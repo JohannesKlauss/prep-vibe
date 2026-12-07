@@ -378,19 +378,24 @@ fn note_directory(
     directory: &Path,
     strict: bool,
 ) -> io::Result<Option<cap_std::fs::ReadDir>> {
-    match root.read_dir(directory) {
+    let entries = root.read_dir(directory);
+    if strict || directory == Path::new(".") {
+        return entries
+            .map(Some)
+            .map_err(|error| catalog_scan_error(directory, error));
+    }
+
+    match entries {
         Ok(entries) => Ok(Some(entries)),
-        Err(error) => {
-            let nested = directory != Path::new(".");
-            let unavailable = matches!(
+        Err(error)
+            if matches!(
                 error.kind(),
                 io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-            );
-            if !strict && nested && unavailable {
-                return Ok(None);
-            }
-            Err(catalog_scan_error(directory, error))
+            ) =>
+        {
+            Ok(None)
         }
+        Err(error) => Err(catalog_scan_error(directory, error)),
     }
 }
 

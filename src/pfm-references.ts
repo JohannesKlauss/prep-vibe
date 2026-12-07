@@ -101,81 +101,104 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
   return { embeds, links, definitions, containers, literals };
 }
 
-export function sourceReferences(source: string, context: NoteContext, target: NotePath) {
-  const protectedRanges = protectPfm(source).ranges;
-  const body = maskConcealedSource(source, protectedRanges);
-
-  // Hide literal text from Markdown's block scan without turning the prose
-  // after an inline comment into an artificial indented code block.
-  const outline = replaceRanges(
+function markdownOutline(source: string, ranges: readonly SourceRange[]) {
+  // Hide literal text without turning prose after a protected inline comment into indented code.
+  return replaceRanges(
     source,
-    protectedRanges.map((span) => ({
+    ranges.map((span) => ({
       span,
       replace: (text) => {
-        const wholeLine = span.fromUtf16 === 0 || source[span.fromUtf16 - 1] === "\n";
+        const startsLine = span.fromUtf16 === 0 || source[span.fromUtf16 - 1] === "\n";
 
-        const throughEnd =
+        const endsLine =
           source[span.toUtf16] === "\n" || text.endsWith("\n") || span.toUtf16 === source.length;
 
-        const mask = wholeLine && throughEnd ? " " : ".";
-
-        return text.replace(/[^\n]/g, mask);
+        return text.replace(/[^\n]/g, startsLine && endsLine ? " " : ".");
       },
     })),
   );
+}
 
-  const blocks = markdownBlocks(outline ?? body);
-  const syntax = parsePfmSyntax(body, blocks.code);
-  const raw = collectRawReferences(syntax, context, target);
+type RawReferences = ReturnType<typeof collectRawReferences>;
 
-  for (const definition of blocks.definitions) {
+function mergeDefinitions(
+  raw: RawReferences,
+  definitions: ReturnType<typeof markdownBlocks>["definitions"],
+) {
+  for (const definition of definitions) {
     if (!raw.literals.some((literal) => intersects(literal, definition.span))) {
       raw.definitions.set(definition.span.fromUtf16, definition);
     }
   }
 
+  return [...raw.definitions.values()].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+}
+
+function definitionTable(definitions: ReturnType<typeof mergeDefinitions>) {
   const references = new Map<string, { href: string; title: string }>();
 
-  const occurrences = new Map<number, LocatedReference>(
-    raw.embeds.map((item) => [item.span.fromUtf16, item]),
-  );
-
-  for (const [start, { key, value, span }] of [...raw.definitions].sort(([a], [b]) => a - b)) {
+  for (const { key, value } of definitions) {
     if (!references.has(key)) references.set(key, value);
-
-    if (reaches(context, value.href, target)) {
-      occurrences.set(start, { span, kind: "reference-definition" });
-    }
   }
 
-  // CommonMark recognizes forms PFM leaves unprojected, including shortcut
-  // references and definitions nested in quotes or lists. Keep PFM locations as
-  // a fallback for syntax in authored directives.
-  const definitionRanges = Array.from(raw.definitions.values(), ({ span }) => span);
+  return Object.fromEntries(references);
+}
 
-  const readable = maskConcealedSource(
-    syntax.source,
-    [...raw.literals, ...definitionRanges].sort((a, b) => a.fromUtf16 - b.fromUtf16),
-  );
-
-  const definitions = Object.fromEntries(references);
-  const inlineByStart = new Map(raw.links.map((item) => [item.span.fromUtf16, item]));
+function collectInlineLinks(
+  raw: RawReferences,
+  source: string,
+  definitions: ReturnType<typeof definitionTable>,
+) {
+  // CommonMark recognizes forms PFM leaves unprojected, including shortcuts and
+  // definitions nested in quotes or lists. Keep PFM locations for authored PFM syntax.
+  const links = [...raw.links];
 
   for (const { fromUtf16, toUtf16 } of raw.containers) {
     for (const { span, destination } of inlineMarkdownLinks(
-      readable.slice(fromUtf16, toUtf16),
+      source.slice(fromUtf16, toUtf16),
       definitions,
     )) {
-      const start = fromUtf16 + span.fromUtf16;
-      inlineByStart.set(start, { span: range(start, fromUtf16 + span.toUtf16), destination });
+      links.push({
+        span: range(fromUtf16 + span.fromUtf16, fromUtf16 + span.toUtf16),
+        destination,
+      });
     }
   }
 
-  for (const [start, { span, destination }] of inlineByStart) {
-    if (!occurrences.has(start) && reaches(context, destination, target)) {
-      occurrences.set(start, { span, kind: "link" });
-    }
+  return links;
+}
+
+export function sourceReferences(source: string, context: NoteContext, target: NotePath) {
+  const protectedRanges = protectPfm(source).ranges;
+  const body = maskConcealedSource(source, protectedRanges);
+  const blocks = markdownBlocks(markdownOutline(source, protectedRanges) ?? body);
+  const syntax = parsePfmSyntax(body, blocks.code);
+  const raw = collectRawReferences(syntax, context, target);
+  const definitions = mergeDefinitions(raw, blocks.definitions);
+  const definitionRanges = definitions.map(({ span }) => span);
+  const ignored = [...raw.literals, ...definitionRanges].sort((a, b) => a.fromUtf16 - b.fromUtf16);
+  const readable = maskConcealedSource(syntax.source, ignored);
+  const occurrences = [...raw.embeds];
+
+  for (const { span, value } of definitions) {
+    if (reaches(context, value.href, target))
+      occurrences.push({ span, kind: "reference-definition" });
   }
 
-  return [...occurrences.values()].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+  const inlineByStart = new Map<number, LocatedReference>();
+
+  for (const { span, destination } of collectInlineLinks(
+    raw,
+    readable,
+    definitionTable(definitions),
+  )) {
+    if (!reaches(context, destination, target)) continue;
+
+    if (definitionRanges.some((definition) => intersects(definition, span))) continue;
+    inlineByStart.set(span.fromUtf16, { span, kind: "link" });
+  }
+
+  for (const occurrence of inlineByStart.values()) occurrences.push(occurrence);
+
+  return occurrences.sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 }

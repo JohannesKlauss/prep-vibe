@@ -75,13 +75,14 @@ export function glassStationWorkspace(
       return Result.succeed(Array.from(documents.keys(), (path) => v.parse(notePath, path)));
     },
     async deleteNote({ target, observed, rewrites }) {
-      if (
-        rewrites.length ||
-        observed.length !== documents.size ||
-        observed.some(
-          ({ path, revision }) => !documents.has(path) || noteRevision(path) !== revision,
-        )
-      ) {
+      if (rewrites.length)
+        return Result.fail({ kind: "invalid-request", message: "Unexpected note rewrite." });
+
+      const unchanged = observed.every(
+        ({ path, revision }) => documents.has(path) && noteRevision(path) === revision,
+      );
+
+      if (observed.length !== documents.size || !unchanged) {
         return Result.fail({
           kind: "stale-preview",
           paths: [target],

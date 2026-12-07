@@ -424,8 +424,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const deletion = writingDeletion({
     campaign: () => campaign,
     workspace: () => workspace,
-    canStart: () =>
-      !!canNavigate() && !search.open && !formatChoice && !exiting && !retainedReturnText,
+    canStart: () => !!canNavigate() && !search.open && !formatChoice && !retainedReturnText,
     onStart() {
       noteRequest += 1;
     },
@@ -437,15 +436,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
       return source && { draft: opened.draft, markdownLf: source.markdownLf };
     },
-    async settleDrafts() {
-      for (const opened of tabSessions.openedSessions) {
-        if (!canLeave(opened)) return opened.snapshot.path;
-      }
-
-      const blocked = await firstBlockedDraft(draftsToSettle(), (draft) => draft.flush());
-
-      return blocked?.path;
-    },
+    draftsToSettle,
+    canSettle: (path) => canLeave(tabSessions.find(path)),
     onDelete: applyDeletedNote,
     onDismiss: showDeferredConflict,
   });
@@ -1601,8 +1593,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       readingDocument ||
       formatChoice ||
       overlayVisible ||
-      review ||
-      closeBlocked ||
+      reviewingDraft ||
       deletion.active
     )
       return;

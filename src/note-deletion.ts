@@ -40,9 +40,12 @@ function noteReferences(
   );
 
   const room = campaign.notes.find((note) => note.path === path);
-  const parent = room && resolveRoomParent(room, campaign);
 
-  if (room && parent?.kind === "location" && parent.path === target) {
+  if (!room) return occurrences;
+
+  const parent = resolveRoomParent(room, campaign);
+
+  if (parent.kind === "location" && parent.path === target) {
     occurrences.unshift({
       source: path,
       kind: "room-parent",
@@ -61,36 +64,55 @@ export function unreadableNotes(paths: readonly NotePath[]): DeleteRestoreError 
   };
 }
 
+export function stalePreview(paths: readonly NotePath[]): DeleteRestoreError {
+  return {
+    kind: "stale-preview",
+    paths,
+    message: "The campaign’s notes changed. Open Delete again to check the latest notes.",
+  };
+}
+
+function catalogAtPreview(
+  campaign: Campaign,
+  target: NotePath,
+  sources: readonly Snapshot[],
+): Result.Result<Campaign, DeleteRestoreError> {
+  const remaining = new Map(sources.map((source) => [source.path, source]));
+
+  if (remaining.size !== sources.length) return Result.fail(stalePreview([target]));
+
+  const missing: NotePath[] = [];
+
+  const notes = campaign.notes.map((note) => {
+    const source = remaining.get(note.path);
+
+    if (!source) {
+      missing.push(note.path);
+
+      return note;
+    }
+
+    remaining.delete(note.path);
+
+    return { ...note, properties: notePropertiesFromSnapshot(source) };
+  });
+
+  if (missing.length) return Result.fail(unreadableNotes(missing));
+
+  if (remaining.size || !notes.some(({ path }) => path === target))
+    return Result.fail(stalePreview([target]));
+
+  return Result.succeed({ ...campaign, notes });
+}
+
 export function planNoteDeletion(
   campaign: Campaign,
   target: NotePath,
   sources: readonly Snapshot[],
 ): Result.Result<DeletionPreview, DeleteRestoreError> {
-  const byPath = new Map(sources.map((source) => [source.path, source]));
-  const missing = campaign.notes.flatMap(({ path }) => (byPath.has(path) ? [] : [path]));
+  const catalog = catalogAtPreview(campaign, target, sources);
 
-  if (missing.length) return Result.fail(unreadableNotes(missing));
-
-  if (
-    !byPath.has(target) ||
-    sources.length !== byPath.size ||
-    byPath.size !== campaign.notes.length
-  ) {
-    return Result.fail({
-      kind: "stale-preview",
-      paths: [target],
-      message: "The campaign’s notes changed. Open Delete again to check the latest notes.",
-    });
-  }
-
-  const catalog = {
-    ...campaign,
-    notes: campaign.notes.map((note) => {
-      const source = byPath.get(note.path);
-
-      return source ? { ...note, properties: notePropertiesFromSnapshot(source) } : note;
-    }),
-  };
+  if (Result.isFailure(catalog)) return catalog;
 
   const unreadable: NotePath[] = [];
   const occurrences: ReferenceOccurrence[] = [];
@@ -99,7 +121,7 @@ export function planNoteDeletion(
     if (source.path === target) continue;
 
     try {
-      for (const occurrence of noteReferences(source, catalog, target))
+      for (const occurrence of noteReferences(source, catalog.value, target))
         occurrences.push(occurrence);
     } catch {
       unreadable.push(source.path);

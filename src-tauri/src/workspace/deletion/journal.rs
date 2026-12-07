@@ -47,6 +47,10 @@ impl Intent {
             && &self.observed == observed
     }
 
+    fn pending_target(&self, target: &NotePath) -> bool {
+        self.target == *target && !self.completed()
+    }
+
     pub(super) fn completed(&self) -> bool {
         self.trash_item.is_some()
     }
@@ -88,10 +92,10 @@ impl DeleteJournal {
         };
         let intent: Intent =
             serde_json::from_slice(&bytes).map_err(|_| WorkspaceError::recovery_needed())?;
-        if intent.operation_id != self.1
-            || !intent.target.is_valid()
-            || !intent.observed.contains_key(&intent.target)
-        {
+        if intent.operation_id != self.1 {
+            return Err(WorkspaceError::recovery_needed());
+        }
+        if !intent.target.is_valid() || !intent.observed.contains_key(&intent.target) {
             return Err(WorkspaceError::recovery_needed());
         }
         Ok(Some(intent))
@@ -133,7 +137,7 @@ impl DeleteJournal {
         operation: Uuid,
     ) -> Result<bool, WorkspaceError> {
         for (journal, intent) in Self::read_campaign(store, active)? {
-            if intent.target != *target || intent.operation_id == operation || intent.completed() {
+            if intent.operation_id == operation || !intent.pending_target(target) {
                 continue;
             }
 
