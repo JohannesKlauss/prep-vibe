@@ -11,6 +11,7 @@ import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion
 import {
   newDeleteOperationId,
   type DeleteRestoreError,
+  type DeleteReceipt,
   type DeletionPreview,
 } from "./note-deletion-contract";
 
@@ -37,7 +38,7 @@ type DeletionHost = {
   pendingSource(path: NotePath): PendingSource | undefined;
   draftsToSettle(): Iterable<DraftTarget>;
   canSettle(path: NotePath): boolean;
-  onDelete(path: NotePath): void;
+  onDelete(receipt: DeleteReceipt, note: TypedNoteEntry): void;
   onDismiss(): void;
 };
 
@@ -242,7 +243,7 @@ export function writingDeletion(host: DeletionHost) {
 
     row = undefined;
     confirmation = undefined;
-    host.onDelete(result.value.target);
+    host.onDelete(result.value, dialog.note);
   }
 
   function dismiss() {

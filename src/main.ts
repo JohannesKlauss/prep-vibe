@@ -25,6 +25,8 @@ if (target) {
       requestExit: (discard?: readonly Pick<DraftChanges, "workspace" | "path">[]) =>
         invoke<void>("close_after_flush", { discard }),
       subscribeToClose: (close: () => void) => listen("check-close", close),
+      subscribeToUndo: (undo: () => void) =>
+        listen("undo", undo, { target: { kind: "WebviewWindow", label: "main" } }),
       subscribeToEditorMenu: (run: (action: EditorMenuAction) => void) =>
         listen(
           "editor-menu",

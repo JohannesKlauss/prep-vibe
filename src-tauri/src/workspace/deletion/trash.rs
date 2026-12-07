@@ -18,7 +18,7 @@ pub(super) struct FileIdentity {
 
 impl FileIdentity {
     #[cfg(unix)]
-    fn of(metadata: &fs::Metadata) -> Option<Self> {
+    pub(super) fn of(metadata: &fs::Metadata) -> Option<Self> {
         Some(Self {
             device: metadata.dev(),
             inode: metadata.ino(),
@@ -26,7 +26,7 @@ impl FileIdentity {
     }
 
     #[cfg(not(unix))]
-    fn of(_metadata: &fs::Metadata) -> Option<Self> {
+    pub(super) fn of(_metadata: &fs::Metadata) -> Option<Self> {
         None
     }
 }
@@ -65,6 +65,7 @@ pub(super) fn original_at_origin(active: &ActiveWorkspace, intent: &Intent) -> b
     open_origin(active, &intent.target).is_some_and(|(_, identity)| identity == intent.identity)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct TrashTarget<'a> {
     pub(super) path: &'a Path,
     pub(super) identity: FileIdentity,
@@ -83,16 +84,26 @@ impl From<io::Error> for TrashError {
     }
 }
 
-#[cfg(target_os = "macos")]
 impl TrashTarget<'_> {
-    pub(super) fn verify_path(&self) -> Result<(), TrashError> {
+    pub(super) fn item_is_elsewhere(&self) -> bool {
+        match fs::symlink_metadata(self.path) {
+            Ok(metadata) => FileIdentity::of(&metadata) != Some(self.identity),
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        }
+    }
+
+    pub(super) fn verified_bytes(&self) -> Result<Vec<u8>, TrashError> {
         let visible = fs::symlink_metadata(self.path).map_err(|_| TrashError::TargetChanged)?;
         if !visible.is_file() || FileIdentity::of(&visible) != Some(self.identity) {
             return Err(TrashError::TargetChanged);
         }
 
-        let mut file = fs::File::open(self.path)?;
-        if FileIdentity::of(&file.metadata()?) != Some(self.identity) {
+        self.read_verified(fs::File::open(self.path)?)
+    }
+
+    pub(super) fn read_verified(&self, mut file: fs::File) -> Result<Vec<u8>, TrashError> {
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || FileIdentity::of(&metadata) != Some(self.identity) {
             return Err(TrashError::TargetChanged);
         }
         let mut bytes = Vec::new();
@@ -100,7 +111,7 @@ impl TrashTarget<'_> {
         if Revision::of(&bytes) != *self.revision {
             return Err(TrashError::TargetChanged);
         }
-        Ok(())
+        Ok(bytes)
     }
 }
 
@@ -160,7 +171,7 @@ pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashErr
         return Err(TrashError::TargetChanged);
     }
     let reference = NSURL::URLWithString(&encoded).ok_or(TrashError::Unconfirmed)?;
-    target.verify_path()?;
+    target.verified_bytes()?;
 
     let mut resulting_url = None;
     NSFileManager::defaultManager()

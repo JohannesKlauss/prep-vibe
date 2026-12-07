@@ -5,6 +5,7 @@
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { TypedCreatePlan, EditStep, Snapshot } from "./campaign-workspace";
   import { Result } from "@praha/byethrow";
+  import { Option } from "byenull";
   import type { BlockTarget, NoteContext } from "./pfm";
   import type { EmbedSource } from "./embed-content";
   import type { EmbedWorkspace } from "./embed-workspace";
@@ -19,6 +20,7 @@
     context: NoteContext;
     title: string | undefined;
     onEdit: (step: EditStep, status: "pending" | "saved") => void;
+    nextActionOrder: () => number;
     onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onAnchorMessage: (message: string) => void;
@@ -36,6 +38,7 @@
     context,
     title,
     onEdit,
+    nextActionOrder,
     onCreate,
     onBlockedEdit,
     onAnchorMessage,
@@ -98,6 +101,14 @@
     return editor?.runHistory(redoing) ?? false;
   }
 
+  export function nextWritingUndo() {
+    return editor?.nextWritingUndo() ?? Option.none();
+  }
+
+  export function isolateWritingGroup() {
+    editor?.isolateWritingGroup();
+  }
+
   export function changeRoomParent(
     ...args: Parameters<ReturnType<typeof mountNoteEditor>["changeRoomParent"]>
   ) {
@@ -146,6 +157,7 @@
       mountRoomParent: screen ? (target) => mountRoomParent(screen, target) : undefined,
       onPropertiesChange,
       onEdit,
+      nextActionOrder,
       onCreate,
       onBlockedEdit,
       onAnchorMessage,

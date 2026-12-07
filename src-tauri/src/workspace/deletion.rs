@@ -12,9 +12,12 @@ use super::{
 };
 
 mod journal;
+mod restoration;
 mod trash;
 
+pub(super) use journal::DeletionSession;
 use journal::{CampaignJournal, DeleteJournal, Intent};
+pub use restoration::{RestoreNoteRequest, RestoreReceipt, restore_note};
 use trash::{TrashError, TrashTarget};
 
 #[derive(Debug, Deserialize)]
@@ -95,6 +98,10 @@ pub enum DeleteFailure {
         message: &'static str,
     },
     StalePreview {
+        paths: Vec<NotePath>,
+        message: &'static str,
+    },
+    RestoreBlocked {
         paths: Vec<NotePath>,
         message: &'static str,
     },
@@ -285,6 +292,9 @@ fn delete_with(
     let target = &request.target;
     let revision = &versions[target];
     let campaign_journal = CampaignJournal::for_deletion(store, active)?;
+    if active.deletion_session.is_none() {
+        active.deletion_session = Some(campaign_journal.hold_session(&active.handle)?);
+    }
     let journal = campaign_journal.record(request.operation_id);
 
     let existing = journal.read()?;
@@ -334,7 +344,7 @@ fn retry_intent(
     approval: (&Intent, &HashMap<NotePath, Revision>),
 ) -> Result<Option<DeleteReceipt>, DeleteRestoreError> {
     let (intent, versions) = approval;
-    if !intent.matches(request, versions) {
+    if !intent.matches(request, versions) || intent.is_restored() {
         return Err(WorkspaceError::invalid_request().into());
     }
 
@@ -368,9 +378,7 @@ impl RecoveryReport {
     fn unavailable() -> Self {
         Self {
             paths: Vec::new(),
-            warning: Some(
-                "Prep Vibe couldn’t read or update its deletion journal. Delete is unavailable until it can access the journal.",
-            ),
+            warning: Some("Prep Vibe couldn’t read or update its note mutation journal."),
         }
     }
 }
@@ -389,14 +397,18 @@ fn recover_records(
     journal: CampaignJournal,
     active: &ActiveWorkspace,
 ) -> Result<RecoveryReport, WorkspaceError> {
+    journal.prune_stale_sessions()?;
     let mut report = RecoveryReport::default();
     for (record, intent) in journal.records()? {
-        if intent.completed() || trash::original_at_origin(active, &intent) {
-            if record.retire().is_err() {
-                report.warning = RecoveryReport::unavailable().warning;
-            }
-        } else {
+        if intent.completed() && journal.session_is_live(&intent.workspace)? {
+            continue;
+        }
+        if !intent.recovery_resolved(active) {
             report.paths.push(intent.target);
+            continue;
+        }
+        if record.retire().is_err() {
+            report.warning = RecoveryReport::unavailable().warning;
         }
     }
     report.paths.sort_by(|left, right| left.0.cmp(&right.0));

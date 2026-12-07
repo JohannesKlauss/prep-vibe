@@ -1,5 +1,6 @@
 <script lang="ts">
   import { AlertDialog } from "bits-ui";
+  import "./note-mutation.css";
   import type { NotePath, TypedNoteEntry } from "./campaign-workspace";
   import type { ReferenceOccurrence } from "./note-deletion-contract";
   import type { writingDeletion } from "./writing-deletion.svelte";
@@ -47,9 +48,9 @@
   }}
 >
   <AlertDialog.Portal>
-    <AlertDialog.Overlay class="delete-note-overlay" />
+    <AlertDialog.Overlay class="note-mutation-overlay" />
     <AlertDialog.Content
-      class="delete-note-dialog"
+      class="note-mutation-dialog delete-note-dialog"
       onEscapeKeydown={(event) => {
         if (busy) event.preventDefault();
       }}
@@ -109,7 +110,7 @@
         {/if}
 
         <div class="actions">
-          <AlertDialog.Cancel class="delete-note-cancel" disabled={busy}>
+          <AlertDialog.Cancel class="note-mutation-cancel" disabled={busy}>
             {confirmation.kind === "error" || references.size ? "Close" : "Cancel"}
           </AlertDialog.Cancel>
           {#if ready || busy}
@@ -122,28 +123,9 @@
 </AlertDialog.Root>
 
 <style>
-  :global(.delete-note-overlay) {
-    position: fixed;
-    inset: 0;
-    background: rgb(0 0 0 / 48%);
-    z-index: 30;
-  }
-
   :global(.delete-note-dialog) {
-    position: fixed;
-    inset: 50% auto auto 50%;
-    transform: translate(-50%, -50%);
     width: min(510px, calc(100% - 32px));
-    max-height: calc(100dvh - 32px);
-    overflow: auto;
-    z-index: 31;
     padding: 24px;
-    background: var(--elevated);
-    color: var(--ink);
-    border: 1px solid var(--divider);
-    border-radius: 8px;
-    box-shadow: 0 16px 48px rgb(0 0 0 / 40%);
-    overflow-wrap: anywhere;
   }
 
   :global(.delete-note-title) {
@@ -213,7 +195,7 @@
   }
 
   button,
-  :global(.delete-note-cancel) {
+  :global(.delete-note-dialog .note-mutation-cancel) {
     background: transparent;
     border: 1px solid var(--divider);
     border-radius: var(--control-radius);
@@ -226,13 +208,11 @@
     color: var(--danger);
   }
 
-  button:enabled:hover,
-  :global(.delete-note-cancel:enabled:hover) {
+  button:enabled:hover {
     background: var(--hover);
   }
 
-  button:disabled,
-  :global(.delete-note-cancel:disabled) {
+  button:disabled {
     opacity: 0.55;
   }
 </style>

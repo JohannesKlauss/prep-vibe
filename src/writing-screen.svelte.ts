@@ -1,5 +1,6 @@
 import { writingNewNote } from "./writing-new-note.svelte";
 import { writingDeletion } from "./writing-deletion.svelte";
+import { writingRestoration } from "./writing-restoration.svelte";
 import { writingReading } from "./writing-reading";
 import { writingRoomParent } from "./writing-room-parent.svelte";
 import {
@@ -46,13 +47,15 @@ import {
   type NewNoteRequest,
   type NotePath,
   type Snapshot,
+  type TypedNoteEntry,
 } from "./campaign-workspace";
 
 import { writingRail } from "./writing-rail.svelte";
-import { commandOnly, handleWritingShortcut } from "./writing-shortcuts";
+import { commandOnly, handleWritingShortcut, undoShortcut } from "./writing-shortcuts";
 import { appUpdateControls } from "./app-update-controls.svelte";
 import { subscribeToWritingMenu, type WritingMenuSubscriptions } from "./writing-menu";
 import type { mountNoteEditor } from "./note-editor";
+import type { DeleteReceipt } from "./note-deletion-contract";
 
 type NoteIntent = {
   mode: OpenMode;
@@ -100,6 +103,8 @@ type Editor = Pick<
   | "focus"
   | "runMenuAction"
   | "runHistory"
+  | "nextWritingUndo"
+  | "isolateWritingGroup"
   | "toggleTask"
   | "isComposing"
   | "isCreating"
@@ -240,7 +245,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return !!campaign && !emptyCampaign;
     },
     get toggleBlocked() {
-      return newNote.open || parentEdits.loading || deletion.active;
+      return newNote.open || parentEdits.loading || noteMutationActive;
     },
     focusDocument: (options) => documentPane.focus(options),
   });
@@ -442,12 +447,25 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     onDismiss: showDeferredConflict,
   });
 
+  const restoration = writingRestoration({
+    campaign: () => campaign,
+    workspace: () => workspace,
+    writingOrder: () => editor?.nextWritingUndo() ?? Option.none(),
+    undoWriting: () => {
+      if (readingDocument) reading.runHistory(false);
+      else editor?.runHistory(false);
+    },
+    onRestore: applyRestoredNote,
+    onDismiss: showDeferredConflict,
+  });
+
+  const noteMutationActive = $derived(deletion.active || restoration.active);
   const changingNotes = $derived(opening || closing || settlingTab);
-  const noteChooserOpen = $derived(newNote.open || parentChooser.busy || deletion.active);
+  const noteChooserOpen = $derived(newNote.open || parentChooser.busy || noteMutationActive);
   const reviewingDraft = $derived(!!review || closeBlocked);
 
   const changingWorkspaceBlocked = $derived(
-    changingNotes || newNote.open || parentEdits.loading || going || deletion.active,
+    changingNotes || newNote.open || parentEdits.loading || going || noteMutationActive,
   );
 
   const retryBlocked = $derived(closing || closeBlocked || going);
@@ -486,6 +504,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     search.close();
     noteRequest += 1;
     campaign = opened;
+    restoration.reset();
     const startingTabs = initialTabLayout ?? (opened.key ? readTabLayout(opened.key) : undefined);
     tabSessions.reset(startingTabs, opened.notes);
     updateBlockedPath = undefined;
@@ -746,7 +765,12 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     if (removal) tabSessions.commit(removal);
   }
 
-  function applyDeletedNote(path: NotePath) {
+  function applyDeletedNote(receipt: DeleteReceipt, note: TypedNoteEntry) {
+    const path = receipt.target;
+    restoration.record(receipt, note.title);
+
+    for (const mounted of editors.values()) mounted.isolateWritingGroup();
+
     discardConflictSession(path, tabSessions.find(path));
     approvedDiscards.delete(path);
     removeDeletedNote(path);
@@ -755,6 +779,17 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     if (compact) rail.open = false;
     else if (!activeTab) rail.open = true;
     void focusActiveTab();
+  }
+
+  function applyRestoredNote(target: Snapshot, title: string) {
+    if (!campaign) return;
+
+    const { path } = target;
+    campaign = {
+      ...campaign,
+      notes: [...campaign.notes, { path, title, properties: notePropertiesFromSnapshot(target) }],
+    };
+    embeds.refresh();
   }
 
   function applyAcceptedConflict(
@@ -1087,7 +1122,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       opened !== settlingSession &&
       !review &&
       !closeBlocked &&
-      !deletion.active
+      !noteMutationActive
     );
   }
 
@@ -1573,7 +1608,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   function handleWindowKey(event: KeyboardEvent) {
     commandHeld = event.metaKey;
 
-    if (search.open || deletion.active) return;
+    if (search.open || noteMutationActive) return;
 
     reading.handleHistory(event);
 
@@ -1587,6 +1622,43 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     handleWritingShortcut(shortcuts, event);
   }
 
+  function textControlOwnsUndo() {
+    const focus = document.activeElement;
+
+    if (focus instanceof HTMLTextAreaElement) return true;
+
+    if (focus instanceof HTMLInputElement) {
+      return ["text", "search", "url", "tel", "email", "password", "number"].includes(focus.type);
+    }
+
+    return focus instanceof HTMLElement && focus.isContentEditable && !focus.matches(".cm-content");
+  }
+
+  function requestUndo() {
+    if (!canNavigate()) return;
+
+    if (search.open || formatChoice) return;
+
+    if (editor?.isComposing() || editor?.isCreating()) return;
+
+    restoration.requestUndo();
+  }
+
+  function handleUndoKey(event: KeyboardEvent) {
+    if (!campaign || !undoShortcut(event, isMac)) return;
+
+    if (event.isComposing || textControlOwnsUndo()) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    requestUndo();
+  }
+
+  function undoFromMenu() {
+    if (textControlOwnsUndo()) document.execCommand("undo");
+    else requestUndo();
+  }
+
   function applyEditorMenuAction(action: EditorMenuAction) {
     if (
       closing ||
@@ -1594,7 +1666,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       formatChoice ||
       overlayVisible ||
       reviewingDraft ||
-      deletion.active
+      noteMutationActive
     )
       return;
 
@@ -1605,6 +1677,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   onMount(() => {
     const unwatchViewport = rail.watchViewport();
     window.addEventListener("keydown", handleGoKey, true);
+    window.addEventListener("keydown", handleUndoKey, true);
 
     const unsubscribe = subscribeToWritingMenu(props(), {
       go(command) {
@@ -1618,6 +1691,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       close: () => void closeApp(),
       checkUpdate: () => void updates.check("menu"),
       edit: applyEditorMenuAction,
+      undo: undoFromMenu,
     });
 
     void restore().then(() => updates.check("launch"));
@@ -1625,6 +1699,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     return () => {
       unwatchViewport();
       window.removeEventListener("keydown", handleGoKey, true);
+      window.removeEventListener("keydown", handleUndoKey, true);
       unsubscribe();
     };
   });
@@ -1638,6 +1713,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     workspace: () => workspace,
     goNavigation,
     deletion,
+    restoration,
     search,
     openSearchResult,
     readingJump,

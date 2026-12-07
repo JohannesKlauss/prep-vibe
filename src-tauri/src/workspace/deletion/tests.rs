@@ -12,6 +12,7 @@ struct Fixture {
     root: PathBuf,
     store: WorkspaceStore,
     workspace: WorkspaceHandle,
+    target: NotePath,
 }
 
 const TARGET: &str = "Target.md";
@@ -19,12 +20,294 @@ const SOURCE: &str = "Source.md";
 const TARGET_BYTES: &[u8] = b"\xef\xbb\xbf# Target\r\n\rDraft edit\n";
 const SOURCE_BYTES: &[u8] = b"# Source";
 
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation() {
+    let fixture = Fixture::new();
+    let deleted = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let another_window = WorkspaceStore::new(fixture.store.last_file.clone());
+    restore_campaign(&another_window).unwrap().unwrap();
+
+    let operation_id = Uuid::new_v4();
+    let request = || RestoreNoteRequest {
+        workspace: fixture.workspace.clone(),
+        operation_id,
+        deletion_id: deleted.deletion_id,
+        rewrites: vec![],
+    };
+    let target = fixture.root.join(TARGET);
+    let error = restoration::restore_with(&fixture.store, request(), |checkpoint| {
+        if matches!(checkpoint, restoration::Checkpoint::BeforeMove) {
+            fs::write(&target, b"Replacement").unwrap();
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RestoreBlocked { paths, .. })
+        if paths == [NotePath(TARGET.into())]
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"Replacement");
+    fs::remove_file(&target).unwrap();
+
+    let error = restoration::restore_with(&fixture.store, request(), |checkpoint| {
+        if matches!(checkpoint, restoration::Checkpoint::AfterMove) {
+            return Err(WorkspaceError::recovery_needed());
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+    ));
+    let restored = restore_note(&fixture.store, request()).unwrap();
+    assert_eq!(
+        (&restored.target.path, &restored.target.revision),
+        (&NotePath(TARGET.into()), &Revision::of(TARGET_BYTES))
+    );
+    assert_eq!(fs::read(target).unwrap(), TARGET_BYTES);
+    assert!(!fixture.directory.path().join("Trash.md").exists());
+    let retried = restore_note(&fixture.store, request()).unwrap();
+    assert_eq!(retried.target.revision, restored.target.revision);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reopening_returns_a_staged_restore_to_trash_and_expires_its_deletion() {
+    let fixture = Fixture::new();
+    let deleted = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let operation_id = Uuid::new_v4();
+    let deletion_id = deleted.deletion_id;
+    let request = |workspace| RestoreNoteRequest {
+        workspace,
+        operation_id,
+        deletion_id,
+        rewrites: vec![],
+    };
+    let error =
+        restoration::restore_with(&fixture.store, request(fixture.workspace), |checkpoint| {
+            match checkpoint {
+                restoration::Checkpoint::AfterStaging => Err(WorkspaceError::recovery_needed()),
+                _ => Ok(()),
+            }
+        })
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+    ));
+    let item = fixture.directory.path().join("Trash.md");
+    assert!(!item.exists());
+    assert!(!fixture.root.join(TARGET).exists());
+
+    let campaign = restore_campaign(&fixture.store).unwrap().unwrap();
+    assert!(campaign.deletion_recovery.is_empty());
+    assert_eq!(fs::read(item).unwrap(), TARGET_BYTES);
+    assert!(!fixture.root.join(TARGET).exists());
+    let expired = restore_note(&fixture.store, request(campaign.workspace));
+    assert!(matches!(
+        expired,
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::InvalidRequest { .. }
+        ))
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reopening_keeps_a_replaced_staged_item_and_reports_the_original_note() {
+    let fixture = Fixture::new();
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let staged = fixture.staged_item(deleted.deletion_id);
+    let moved_elsewhere = fixture.directory.path().join("Moved.md");
+    let result = restoration::restore_with(
+        &fixture.store,
+        fixture.restore_request(deleted.deletion_id),
+        |checkpoint| {
+            if matches!(checkpoint, restoration::Checkpoint::AfterStaging) {
+                fs::rename(&staged, &moved_elsewhere).unwrap();
+                fs::write(&staged, TARGET_BYTES).unwrap();
+                return Err(WorkspaceError::recovery_needed());
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RecoveryIncomplete { .. }
+        ))
+    ));
+
+    for _ in 0..2 {
+        let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+        assert_eq!(reopened.deletion_recovery, [NotePath(TARGET.into())]);
+        for preserved in [&staged, &moved_elsewhere] {
+            assert_eq!(fs::read(preserved).unwrap(), TARGET_BYTES);
+        }
+        for absent in [
+            fixture.directory.path().join("Trash.md"),
+            fixture.root.join(TARGET),
+        ] {
+            assert!(!absent.exists(), "{absent:?} should be absent");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_returns_the_note_to_trash_when_its_parent_moves_during_staging() {
+    let fixture = Fixture::with_target("Notes/Target.md");
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let request = fixture.restore_request(deleted.deletion_id);
+    let operation = request.operation_id;
+    let original = fixture.root.join("Notes");
+    let relocated = fixture.root.join("Relocated");
+
+    let result = restoration::restore_with(&fixture.store, request, |checkpoint| {
+        if matches!(checkpoint, restoration::Checkpoint::AfterStaging) {
+            fs::rename(&original, &relocated).unwrap();
+            fs::create_dir(&original).unwrap();
+        }
+        Ok(())
+    });
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(DeleteFailure::RestoreBlocked { paths, .. }))
+        if paths == [fixture.target.clone()]
+    ));
+    for parent in [&original, &relocated] {
+        assert!(
+            fs::read_dir(parent).unwrap().next().is_none(),
+            "{parent:?} should be empty"
+        );
+    }
+    assert_eq!(
+        fs::read(fixture.directory.path().join("Trash.md")).unwrap(),
+        TARGET_BYTES
+    );
+
+    fs::remove_dir(&original).unwrap();
+    fs::rename(&relocated, &original).unwrap();
+    let retry = RestoreNoteRequest {
+        operation_id: operation,
+        ..fixture.restore_request(deleted.deletion_id)
+    };
+    restore_note(&fixture.store, retry).unwrap();
+    assert_eq!(fs::read(original.join(TARGET)).unwrap(), TARGET_BYTES);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn retry_waits_for_a_durable_restore_intent_before_moving_the_note() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let operation_id = Uuid::new_v4();
+    let profile = fixture.store.last_file.parent().unwrap();
+    let trash = fixture.directory.path().join("Trash.md");
+    let restore = || {
+        restore_note(
+            &fixture.store,
+            RestoreNoteRequest {
+                operation_id,
+                ..fixture.restore_request(deleted.deletion_id)
+            },
+        )
+    };
+
+    // Restore can publish a journal entry, but syncing the profile still fails.
+    fs::set_permissions(profile, fs::Permissions::from_mode(0o300)).unwrap();
+    let initial = restore();
+    let retry = restore();
+    fs::set_permissions(profile, fs::Permissions::from_mode(0o700)).unwrap();
+
+    for result in [initial, retry] {
+        assert!(matches!(
+            result,
+            Err(DeleteRestoreError::Workspace(
+                WorkspaceError::RecoveryNeeded { .. }
+            ))
+        ));
+    }
+    assert!(!fixture.root.join(TARGET).exists());
+    assert_eq!(fs::read(trash).unwrap(), TARGET_BYTES);
+    restore().unwrap();
+    assert_eq!(fs::read(fixture.root.join(TARGET)).unwrap(), TARGET_BYTES);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn interrupted_restore_survives_legacy_deletion_record_cleanup() {
+    let fixture = Fixture::new();
+    let delete_operation = Uuid::new_v4();
+    let deleted = fixture.delete_target(delete_operation);
+    let key = fixture
+        .store
+        .active()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .recovery_key
+        .clone();
+    let journal = fixture.directory.path().join("private/delete-intents");
+    let legacy_record = journal.join(format!("{key}-{delete_operation}.json"));
+    let trash = fixture.directory.path().join("Trash.md");
+    let result = restoration::restore_with(
+        &fixture.store,
+        fixture.restore_request(deleted.deletion_id),
+        |checkpoint| match checkpoint {
+            restoration::Checkpoint::AfterStaging => Err(WorkspaceError::recovery_needed()),
+            _ => Ok(()),
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RecoveryIncomplete { .. }
+        ))
+    ));
+    assert!(!trash.exists());
+
+    // Older builds retire completed records at the deletion journal filename.
+    let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
+    drop(fixture.store);
+    fs::remove_file(legacy_record).unwrap();
+    let campaign = restore_campaign(&reopened).unwrap().unwrap();
+    assert!(campaign.deletion_recovery.is_empty());
+    assert!(campaign.deletion_recovery_warning.is_none());
+    assert_eq!(fs::read(trash).unwrap(), TARGET_BYTES);
+    let records = fs::read_dir(journal).unwrap();
+    assert_eq!(records.count(), 0);
+}
+
 impl Fixture {
     fn new() -> Self {
+        Self::with_target(TARGET)
+    }
+
+    fn with_target(path: &str) -> Self {
         let directory = TempDir::new().unwrap();
         let root = directory.path().join("Campaign");
-        fs::create_dir(&root).unwrap();
-        fs::write(root.join(TARGET), TARGET_BYTES).unwrap();
+        let target_path = root.join(path);
+        fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+        fs::write(target_path, TARGET_BYTES).unwrap();
         fs::write(root.join(SOURCE), SOURCE_BYTES).unwrap();
         let store = WorkspaceStore::new(directory.path().join("private").join("last.json"));
         let workspace = open_campaign(&store, root.clone()).unwrap().workspace;
@@ -33,6 +316,7 @@ impl Fixture {
             root,
             store,
             workspace,
+            target: NotePath(path.into()),
         }
     }
 
@@ -40,14 +324,17 @@ impl Fixture {
         DeleteNoteRequest {
             workspace: self.workspace.clone(),
             operation_id,
-            target: NotePath(TARGET.into()),
-            observed: [(TARGET, TARGET_BYTES), (SOURCE, SOURCE_BYTES)]
-                .into_iter()
-                .map(|(path, bytes)| NoteVersion {
-                    path: NotePath(path.into()),
-                    revision: Revision::of(bytes),
-                })
-                .collect(),
+            target: self.target.clone(),
+            observed: [
+                (self.target.0.as_str(), TARGET_BYTES),
+                (SOURCE, SOURCE_BYTES),
+            ]
+            .into_iter()
+            .map(|(path, bytes)| NoteVersion {
+                path: NotePath(path.into()),
+                revision: Revision::of(bytes),
+            })
+            .collect(),
             rewrites: vec![],
         }
     }
@@ -58,10 +345,59 @@ impl Fixture {
         Ok(item)
     }
 
+    #[cfg(target_os = "macos")]
+    fn delete_target(&self, operation: Uuid) -> DeleteReceipt {
+        delete_with(
+            &self.store,
+            self.request(operation),
+            |target| self.trash(target),
+            |_| Ok(()),
+        )
+        .unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn restore_request(&self, deletion_id: Uuid) -> RestoreNoteRequest {
+        RestoreNoteRequest {
+            workspace: self.workspace.clone(),
+            operation_id: Uuid::new_v4(),
+            deletion_id,
+            rewrites: vec![],
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn staged_item(&self, deletion_id: Uuid) -> PathBuf {
+        self.directory
+            .path()
+            .join(format!(".prep-vibe-restore-{deletion_id}/item"))
+    }
+
     fn assert_target_intact(&self) {
         assert_eq!(fs::read(self.root.join(TARGET)).unwrap(), TARGET_BYTES);
         assert!(!self.directory.path().join("Trash.md").exists());
     }
+}
+
+#[test]
+fn opening_a_campaign_prunes_an_abandoned_session_marker_without_a_deletion() {
+    let fixture = Fixture::new();
+    let key = fixture
+        .store
+        .active()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .recovery_key
+        .clone();
+    let journal = fixture.directory.path().join("private/delete-intents");
+    fs::create_dir(&journal).unwrap();
+    let marker = journal.join(format!("{key}-{}.lock", fixture.workspace.0));
+    fs::File::create_new(&marker).unwrap();
+
+    let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+    assert!(reopened.deletion_recovery_warning.is_none());
+    assert!(!marker.exists());
 }
 
 #[test]
@@ -367,7 +703,7 @@ fn refuses_target_bytes_changed_at_the_trash_boundary() {
         fixture.request(Uuid::new_v4()),
         |target| {
             fs::write(target.path, edited)?;
-            target.verify_path()?;
+            target.verified_bytes()?;
             panic!("Trash should not proceed with the late edit");
         },
         |_| Ok(()),

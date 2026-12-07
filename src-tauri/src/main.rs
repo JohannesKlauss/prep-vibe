@@ -22,6 +22,8 @@ const NEW_NOTE: &str = "new-note";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
 const TOGGLE_READING: &str = "toggle-reading";
 const CHECK_CLOSE: &str = "check-close";
+#[cfg(target_os = "macos")]
+const UNDO: &str = "undo";
 #[cfg(all(
     feature = "release-updater",
     target_os = "macos",
@@ -262,6 +264,18 @@ async fn delete_note(
 }
 
 #[tauri::command]
+async fn restore_note(
+    app: AppHandle,
+    request: workspace::RestoreNoteRequest,
+) -> workspace::NoteMutationOutcome<workspace::RestoreReceipt> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    spawn_blocking(move || workspace::restore_note(&store, request))
+        .await
+        .unwrap_or_else(|_| Err(WorkspaceError::recovery_needed().into()))
+        .into()
+}
+
+#[tauri::command]
 async fn open_draft(
     app: AppHandle,
     workspace: WorkspaceHandle,
@@ -489,6 +503,30 @@ fn reserve_close_tab_shortcut(app: &AppHandle, submenu: &Submenu<tauri::Wry>) ->
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn install_edit_commands(app: &AppHandle, submenu: &Submenu<tauri::Wry>) -> tauri::Result<()> {
+    for (index, item) in submenu.items()?.into_iter().enumerate() {
+        if let Some(predefined) = item.as_predefined_menuitem()
+            && predefined.text()? == "Undo"
+        {
+            submenu.remove(&item)?;
+            submenu.insert(
+                &MenuItem::with_id(app, UNDO, "Undo", true, Some("CmdOrCtrl+Z"))?,
+                index,
+            )?;
+            break;
+        }
+    }
+
+    submenu.append(&MenuItem::with_id(
+        app,
+        PASTE_PLAIN,
+        "Paste as Plain Text",
+        true,
+        Some("CmdOrCtrl+Shift+V"),
+    )?)
+}
+
 fn go_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
@@ -559,13 +597,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
                     submenu.prepend(&toggle)?;
                 }
                 #[cfg(target_os = "macos")]
-                "Edit" => submenu.append(&MenuItem::with_id(
-                    app,
-                    PASTE_PLAIN,
-                    "Paste as Plain Text",
-                    true,
-                    Some("CmdOrCtrl+Shift+V"),
-                )?)?,
+                "Edit" => install_edit_commands(app, submenu)?,
                 _ => {}
             }
         }
@@ -593,6 +625,8 @@ fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
         GO_FOLLOW => emit_go_command(app, GoCommand::Follow),
         GO_RETURN => emit_go_command(app, GoCommand::Return),
         GO_SEARCH => emit_go_command(app, GoCommand::SearchNotes),
+        #[cfg(target_os = "macos")]
+        UNDO => app.emit_to(tauri::EventTarget::webview_window("main"), UNDO, ()),
         #[cfg(target_os = "macos")]
         PASTE_PLAIN => paste_plain(app),
         _ => {
@@ -680,6 +714,7 @@ fn main() {
             read_note,
             deletion_catalog,
             delete_note,
+            restore_note,
             open_draft,
             save_draft,
             create_note,

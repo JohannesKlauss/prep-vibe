@@ -58,6 +58,7 @@ import { editorTransactions, type CreatedLink } from "./editor-transactions";
 import { convertClipboardHtml } from "./pfm-clipboard";
 import type { NoteContext } from "./pfm";
 import { observeHeadlines, type WatchHeadlines } from "./note-headlines";
+import { isolateWritingGroup, nextWritingUndo, orderedWritingHistory } from "./writing-undo";
 
 export type { CreatedLink } from "./editor-transactions";
 
@@ -67,6 +68,7 @@ type EditorCallbacks = {
   mountRoomParent?: MountRoomParent;
   onPropertiesChange?: (properties: NoteProperties) => void;
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
+  nextActionOrder: () => number;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onAnchorMessage: (message: string) => void;
@@ -353,6 +355,7 @@ export function mountNoteEditor(
     extensions: [
       editorLineEndings(snapshot.lineEndings),
       history(),
+      orderedWritingHistory(callbacks.nextActionOrder),
       keymap.of([
         { key: "Enter", run: movePastLinkForEnter },
         { key: "Delete", run: (view) => deleteEscapedLinkCharacter(view, true) },
@@ -517,6 +520,8 @@ export function mountNoteEditor(
     },
     toggleTask,
     runHistory: (redoing: boolean) => (redoing ? redo : undo)(view),
+    nextWritingUndo: () => nextWritingUndo(view.state),
+    isolateWritingGroup: () => isolateWritingGroup(view),
     readDocument: () => readPfmDocument(view.state),
     isComposing: transactions.isComposing,
     isCreating: transactions.isCreating,

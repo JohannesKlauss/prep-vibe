@@ -114,22 +114,27 @@ export function writingReading<Session extends ReadingSession>(host: ReadingHost
     }
   }
 
-  function handleHistory(event: KeyboardEvent) {
-    if (!isHistoryShortcut(event, host.isMac)) return;
-
+  function runHistory(redoing: boolean) {
     const active = editablePreview(host.session());
     const preview = focusedPreview();
 
-    if (!active || !preview) return;
+    if (!active) return false;
 
     const { editor, session } = active;
 
-    if (!editor.runHistory(event.shiftKey)) return;
+    if (!editor.runHistory(redoing)) return false;
 
-    event.preventDefault();
     session.view.reading = editor.readDocument();
 
-    void refocus(session, () => preview);
+    if (preview) void refocus(session, () => preview);
+
+    return true;
+  }
+
+  function handleHistory(event: KeyboardEvent) {
+    if (!event.shiftKey || !isHistoryShortcut(event, host.isMac)) return;
+
+    if (focusedPreview() && runHistory(true)) event.preventDefault();
   }
 
   function position() {
@@ -151,5 +156,5 @@ export function writingReading<Session extends ReadingSession>(host: ReadingHost
     await host.focusNote();
   }
 
-  return { focus, toggle, updateTask, handleHistory, position, restore };
+  return { focus, toggle, updateTask, handleHistory, runHistory, position, restore };
 }
