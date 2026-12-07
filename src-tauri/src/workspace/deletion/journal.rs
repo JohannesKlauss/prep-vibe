@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, fs, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -10,9 +6,9 @@ use uuid::Uuid;
 use super::{
     ActiveWorkspace, DeleteCheckpoint, DeleteEffects, DeleteNoteRequest, DeleteReceipt,
     DeleteRestoreError, NotePath, Revision, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    incomplete,
-    trash::{self, FileIdentity},
-    unavailable,
+    incomplete, stale,
+    trash::{self, FileIdentity, TrashError, TrashTarget},
+    unavailable, verify_catalog,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -70,26 +66,103 @@ impl Intent {
     }
 }
 
+pub(super) struct CampaignJournal {
+    directory: PathBuf,
+    key: String,
+    _lock: fs::File,
+}
+
+impl CampaignJournal {
+    pub(super) fn try_open(
+        store: &WorkspaceStore,
+        active: &ActiveWorkspace,
+    ) -> Result<Option<Self>, WorkspaceError> {
+        let failed = WorkspaceError::recovery_needed;
+        let profile = store.last_file.parent().ok_or_else(failed)?;
+        let locks = profile.join("delete-locks");
+        fs::create_dir_all(&locks).map_err(|_| failed())?;
+        let key = active.recovery_key.clone();
+        let lock = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(locks.join(format!("{key}.lock")))
+            .map_err(|_| failed())?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Some(Self {
+                directory: profile.join("delete-intents"),
+                key,
+                _lock: lock,
+            })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(_)) => Err(failed()),
+        }
+    }
+
+    pub(super) fn for_deletion(
+        store: &WorkspaceStore,
+        active: &ActiveWorkspace,
+    ) -> Result<Self, WorkspaceError> {
+        Self::try_open(store, active)?.ok_or(WorkspaceError::RecoveryNeeded {
+            message: "Prep Vibe is finishing another deletion for this campaign. Try again.",
+        })
+    }
+
+    pub(super) fn record(&self, operation: Uuid) -> DeleteJournal {
+        let filename = format!("{}-{operation}.json", self.key);
+        DeleteJournal(self.directory.join(filename), operation)
+    }
+
+    pub(super) fn records(&self) -> Result<Vec<(DeleteJournal, Intent)>, WorkspaceError> {
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(_) => return Err(WorkspaceError::recovery_needed()),
+        };
+        let prefix = format!("{}-", self.key);
+        let mut intents = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|_| WorkspaceError::recovery_needed())?;
+            let name = entry.file_name();
+            let id = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix))
+                .and_then(|name| name.strip_suffix(".json"))
+                .and_then(|id| Uuid::parse_str(id).ok());
+            if let Some(id) = id {
+                let journal = DeleteJournal(entry.path(), id);
+                if let Some(intent) = journal.read()? {
+                    intents.push((journal, intent));
+                }
+            }
+        }
+        Ok(intents)
+    }
+
+    pub(super) fn clear_unmoved_target(
+        &self,
+        active: &ActiveWorkspace,
+        target: &NotePath,
+        operation: Uuid,
+    ) -> Result<bool, WorkspaceError> {
+        for (journal, intent) in self.records()? {
+            if intent.operation_id == operation || !intent.pending_target(target) {
+                continue;
+            }
+
+            if !trash::original_at_origin(active, &intent) {
+                return Ok(false);
+            }
+            journal.retire()?;
+        }
+        Ok(true)
+    }
+}
+
 pub(super) struct DeleteJournal(PathBuf, Uuid);
 
 impl DeleteJournal {
-    fn directory(store: &WorkspaceStore) -> Result<PathBuf, WorkspaceError> {
-        store
-            .last_file
-            .parent()
-            .map(|path| path.join("delete-intents"))
-            .ok_or_else(WorkspaceError::recovery_needed)
-    }
-
-    pub(super) fn new(
-        store: &WorkspaceStore,
-        active: &ActiveWorkspace,
-        operation: Uuid,
-    ) -> Result<Self, WorkspaceError> {
-        let filename = format!("{}-{operation}.json", active.recovery_key);
-        Ok(Self(Self::directory(store)?.join(filename), operation))
-    }
-
     pub(super) fn read(&self) -> Result<Option<Intent>, WorkspaceError> {
         let bytes = match fs::read(&self.0) {
             Ok(bytes) => bytes,
@@ -107,54 +180,6 @@ impl DeleteJournal {
         Ok(Some(intent))
     }
 
-    pub(super) fn read_campaign(
-        store: &WorkspaceStore,
-        active: &ActiveWorkspace,
-    ) -> Result<Vec<(Self, Intent)>, WorkspaceError> {
-        let entries = match fs::read_dir(Self::directory(store)?) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-            Err(_) => return Err(WorkspaceError::recovery_needed()),
-        };
-        let prefix = format!("{}-", active.recovery_key);
-        let mut intents = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|_| WorkspaceError::recovery_needed())?;
-            let name = entry.file_name();
-            let id = name
-                .to_str()
-                .and_then(|name| name.strip_prefix(&prefix))
-                .and_then(|name| name.strip_suffix(".json"))
-                .and_then(|id| Uuid::parse_str(id).ok());
-            if let Some(id) = id {
-                let journal = Self(entry.path(), id);
-                if let Some(intent) = journal.read()? {
-                    intents.push((journal, intent));
-                }
-            }
-        }
-        Ok(intents)
-    }
-
-    pub(super) fn clear_unmoved_target(
-        store: &WorkspaceStore,
-        active: &ActiveWorkspace,
-        target: &NotePath,
-        operation: Uuid,
-    ) -> Result<bool, WorkspaceError> {
-        for (journal, intent) in Self::read_campaign(store, active)? {
-            if intent.operation_id == operation || !intent.pending_target(target) {
-                continue;
-            }
-
-            if !trash::at_origin(active, &intent) {
-                return Ok(false);
-            }
-            journal.retire()?;
-        }
-        Ok(true)
-    }
-
     pub(super) fn persist(&self, intent: &Intent) -> Result<(), WorkspaceError> {
         let failed = WorkspaceError::recovery_needed;
         let directory = self.0.parent().ok_or_else(failed)?;
@@ -167,6 +192,12 @@ impl DeleteJournal {
         } else {
             file.persist_noclobber(&self.0).map_err(|_| failed())?;
         }
+        self.sync_publication()
+    }
+
+    pub(super) fn sync_publication(&self) -> Result<(), WorkspaceError> {
+        let failed = WorkspaceError::recovery_needed;
+        let directory = self.0.parent().ok_or_else(failed)?;
         fs::File::open(directory)
             .and_then(|dir| dir.sync_all())
             .map_err(|_| failed())?;
@@ -181,7 +212,7 @@ impl DeleteJournal {
         active: &ActiveWorkspace,
         mut intent: Intent,
         effects: DeleteEffects<
-            impl FnOnce(&Path, FileIdentity) -> io::Result<PathBuf>,
+            impl FnOnce(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
             impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
         >,
     ) -> Result<DeleteReceipt, DeleteRestoreError> {
@@ -191,12 +222,29 @@ impl DeleteJournal {
         } = effects;
         let target = &intent.target;
         checkpoint(DeleteCheckpoint::BeforeTrash)?;
-        if !trash::at_origin(active, &intent) {
-            return Err(incomplete(target));
+        // Recheck the approved corpus after the intent has been synced.
+        if let Err(error) = verify_catalog(active, &intent.observed) {
+            self.retire()?;
+            return Err(error);
         }
-        let item = match move_to_trash(&active.root_path.join(&target.0), intent.identity) {
+        if !trash::original_at_origin(active, &intent) {
+            self.retire()?;
+            return Err(stale(vec![target.clone()]));
+        }
+
+        let path = active.root_path.join(&target.0);
+        let approval = TrashTarget {
+            path: &path,
+            identity: intent.identity,
+            revision: &intent.observed[target],
+        };
+        let item = match move_to_trash(approval) {
             Ok(item) => item,
-            Err(_) if trash::at_origin(active, &intent) => {
+            Err(TrashError::TargetChanged) => {
+                self.retire()?;
+                return Err(stale(vec![target.clone()]));
+            }
+            Err(_) if trash::original_at_origin(active, &intent) => {
                 self.retire()?;
                 return Err(unavailable(target));
             }

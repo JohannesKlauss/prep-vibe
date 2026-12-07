@@ -1,14 +1,14 @@
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{ActiveWorkspace, Intent, NotePath, Revision};
-use crate::workspace::open_markdown;
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct FileIdentity {
@@ -36,29 +36,72 @@ pub(super) struct Origin {
     pub(super) identity: FileIdentity,
 }
 
+fn open_origin(active: &ActiveWorkspace, target: &NotePath) -> Option<(fs::File, FileIdentity)> {
+    let absolute = active.root_path.join(&target.0);
+    if absolute.canonicalize().ok()? != absolute {
+        return None;
+    }
+    let visible = fs::symlink_metadata(&absolute).ok()?;
+    if !visible.is_file() {
+        return None;
+    }
+    let file = active.root.open(&target.0).ok()?.into_std();
+    let identity = FileIdentity::of(&file.metadata().ok()?)?;
+    (FileIdentity::of(&visible)? == identity).then_some((file, identity))
+}
+
 pub(super) fn origin(
     active: &ActiveWorkspace,
     target: &NotePath,
     revision: &Revision,
 ) -> Option<Origin> {
-    let absolute = active.root_path.join(&target.0);
-    let canonical = absolute.canonicalize().ok()?;
-    if canonical != absolute {
-        return None;
-    }
-    let (contained, bytes) = open_markdown(&active.root, Path::new(&target.0)).ok()?;
-    let contained = contained.into_std();
-    let identity = FileIdentity::of(&contained.metadata().ok()?)?;
-    let visible = fs::symlink_metadata(&absolute).ok()?;
-    (visible.is_file()
-        && FileIdentity::of(&visible)? == identity
-        && Revision::of(&bytes) == *revision)
-        .then_some(Origin { bytes, identity })
+    let (mut file, identity) = open_origin(active, target)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    (Revision::of(&bytes) == *revision).then_some(Origin { bytes, identity })
 }
 
-pub(super) fn at_origin(active: &ActiveWorkspace, intent: &Intent) -> bool {
-    origin(active, &intent.target, &intent.observed[&intent.target])
-        .is_some_and(|source| source.identity == intent.identity)
+pub(super) fn original_at_origin(active: &ActiveWorkspace, intent: &Intent) -> bool {
+    open_origin(active, &intent.target).is_some_and(|(_, identity)| identity == intent.identity)
+}
+
+pub(super) struct TrashTarget<'a> {
+    pub(super) path: &'a Path,
+    pub(super) identity: FileIdentity,
+    pub(super) revision: &'a Revision,
+}
+
+#[derive(Debug)]
+pub(super) enum TrashError {
+    TargetChanged,
+    Unconfirmed,
+}
+
+impl From<io::Error> for TrashError {
+    fn from(_: io::Error) -> Self {
+        Self::Unconfirmed
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl TrashTarget<'_> {
+    pub(super) fn verify_path(&self) -> Result<(), TrashError> {
+        let visible = fs::symlink_metadata(self.path).map_err(|_| TrashError::TargetChanged)?;
+        if !visible.is_file() || FileIdentity::of(&visible) != Some(self.identity) {
+            return Err(TrashError::TargetChanged);
+        }
+
+        let mut file = fs::File::open(self.path)?;
+        if FileIdentity::of(&file.metadata()?) != Some(self.identity) {
+            return Err(TrashError::TargetChanged);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        if Revision::of(&bytes) != *self.revision {
+            return Err(TrashError::TargetChanged);
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn verifies_move(active: &ActiveWorkspace, intent: &Intent, item: &Path) -> bool {
@@ -87,11 +130,13 @@ fn url_path(url: &objc2_foundation::NSURL) -> PathBuf {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn move_to_trash(path: &Path, expected: FileIdentity) -> io::Result<PathBuf> {
+pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashError> {
     use objc2_foundation::{NSFileManager, NSURL};
     use std::{ffi::CString, os::unix::ffi::OsStrExt, ptr::NonNull};
 
-    let mut bytes = CString::new(path.as_os_str().as_bytes())?.into_bytes_with_nul();
+    let mut bytes = CString::new(target.path.as_os_str().as_bytes())
+        .map_err(|_| TrashError::Unconfirmed)?
+        .into_bytes_with_nul();
     let pointer = NonNull::new(bytes.as_mut_ptr().cast()).expect("non-empty C string");
     // The NUL-terminated path stays live for the duration of this call.
     let path_url = unsafe {
@@ -103,36 +148,29 @@ pub(super) fn move_to_trash(path: &Path, expected: FileIdentity) -> io::Result<P
     let encoded = path_url
         .fileReferenceURL()
         .and_then(|url| url.absoluteString())
-        .ok_or_else(|| io::Error::other("macOS could not identify the note by file ID"))?;
+        .ok_or(TrashError::Unconfirmed)?;
     let candidate = NSURL::URLWithString(&encoded)
         .filter(|url| url.isFileReferenceURL())
-        .ok_or_else(|| io::Error::other("macOS could not resolve the note’s file ID"))?;
+        .ok_or(TrashError::Unconfirmed)?;
     let resolved = candidate
         .filePathURL()
         .map(|url| url_path(&url))
-        .ok_or_else(|| io::Error::other("macOS could not locate the referenced note"))?;
-    let metadata = fs::symlink_metadata(&resolved)?;
-    if resolved != path || FileIdentity::of(&metadata) != Some(expected) {
-        return Err(io::Error::other(
-            "The note was replaced before the Trash move",
-        ));
+        .ok_or(TrashError::TargetChanged)?;
+    if resolved != target.path {
+        return Err(TrashError::TargetChanged);
     }
+    let reference = NSURL::URLWithString(&encoded).ok_or(TrashError::Unconfirmed)?;
+    target.verify_path()?;
 
-    let reference = NSURL::URLWithString(&encoded)
-        .ok_or_else(|| io::Error::other("macOS could not open the note’s verified file ID"))?;
     let mut resulting_url = None;
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&reference, Some(&mut resulting_url))
-        .map_err(|_| io::Error::other("macOS Trash move failed"))?;
-    let item =
-        resulting_url.ok_or_else(|| io::Error::other("macOS Trash did not return an item"))?;
+        .map_err(|_| TrashError::Unconfirmed)?;
+    let item = resulting_url.ok_or(TrashError::Unconfirmed)?;
     Ok(url_path(&item))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn move_to_trash(_path: &Path, _expected: FileIdentity) -> io::Result<PathBuf> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "macOS Trash is unavailable",
-    ))
+pub(super) fn move_to_trash(_target: TrashTarget<'_>) -> Result<PathBuf, TrashError> {
+    Err(TrashError::Unconfirmed)
 }

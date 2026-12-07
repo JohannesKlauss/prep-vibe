@@ -97,6 +97,7 @@ export type Campaign = {
   notes: readonly TypedNoteEntry[];
   createDirectories: CreateDirectories;
   deletionRecovery?: readonly NotePath[];
+  deletionRecoveryWarning?: string;
 };
 
 export type Snapshot = {

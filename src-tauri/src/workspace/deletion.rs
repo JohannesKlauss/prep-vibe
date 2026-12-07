@@ -8,13 +8,14 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    draft::RangeEdit, read_markdown, recovery, visit_notes,
+    draft::RangeEdit, is_markdown, read_markdown, recovery, visit_notes,
 };
 
 mod journal;
 mod trash;
 
-use journal::{DeleteJournal, Intent};
+use journal::{CampaignJournal, DeleteJournal, Intent};
+use trash::{TrashError, TrashTarget};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -168,11 +169,18 @@ impl DeleteNoteRequest {
 fn catalog_paths(active: &ActiveWorkspace) -> std::io::Result<HashSet<NotePath>> {
     let mut paths = HashSet::new();
     visit_notes(&active.root, Path::new("."), true, &mut |path| {
-        if let Some(path) = path.to_str().map(|path| NotePath(path.to_owned()))
-            && path.is_valid()
-        {
-            paths.insert(path);
+        if !is_markdown(path) {
+            return Ok(());
         }
+        let note = path
+            .to_str()
+            .map(|name| NotePath(name.to_owned()))
+            .filter(NotePath::is_valid)
+            .ok_or_else(|| {
+                std::io::Error::other(format!("{path:?}: the Markdown path cannot be represented"))
+            })?;
+        paths.insert(note);
+        Ok(())
     })?;
     Ok(paths)
 }
@@ -199,6 +207,7 @@ pub fn deletion_catalog(
         .as_ref()
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
+    CampaignJournal::for_deletion(store, active)?.records()?;
     let mut paths: Vec<_> = strict_catalog(active)?.into_iter().collect();
     paths.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(paths)
@@ -258,18 +267,13 @@ pub fn delete_with_trash_failure(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
-    delete_with(
-        store,
-        request,
-        |_, _| Err(std::io::Error::other("Fixture Trash failure")),
-        |_| Ok(()),
-    )
+    delete_with(store, request, |_| Err(TrashError::Unconfirmed), |_| Ok(()))
 }
 
 fn delete_with(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
-    move_to_trash: impl FnOnce(&Path, trash::FileIdentity) -> std::io::Result<PathBuf>,
+    move_to_trash: impl FnOnce(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
     checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let versions = request.versions()?;
@@ -280,20 +284,19 @@ fn delete_with(
         .ok_or_else(WorkspaceError::invalid_request)?;
     let target = &request.target;
     let revision = &versions[target];
-    let journal = DeleteJournal::new(store, active, request.operation_id)?;
+    let campaign_journal = CampaignJournal::for_deletion(store, active)?;
+    let journal = campaign_journal.record(request.operation_id);
 
     let existing = journal.read()?;
     if let Some(intent) = &existing
-        && let Some(receipt) = retry_intent(active, intent, &request, &versions)?
+        && let Some(receipt) = retry_intent(active, &journal, &request, (intent, &versions))?
     {
         return Ok(receipt);
     }
 
-    if !DeleteJournal::clear_unmoved_target(store, active, target, request.operation_id)? {
+    if !campaign_journal.clear_unmoved_target(active, target, request.operation_id)? {
         return Err(incomplete(target));
     }
-    verify_catalog(active, &versions)?;
-
     let source =
         trash::origin(active, target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
     if recovery::review_recovery(store, active, target, Some(&source.bytes))?.is_some() {
@@ -303,7 +306,10 @@ fn delete_with(
         .into());
     }
     let intent = match existing {
-        Some(intent) => intent,
+        Some(intent) => {
+            journal.sync_publication()?;
+            intent
+        }
         None => {
             let intent = Intent::new(&request, versions, source.identity);
             journal.persist(&intent)?;
@@ -323,10 +329,11 @@ fn delete_with(
 
 fn retry_intent(
     active: &ActiveWorkspace,
-    intent: &Intent,
+    journal: &DeleteJournal,
     request: &DeleteNoteRequest,
-    versions: &HashMap<NotePath, Revision>,
+    approval: (&Intent, &HashMap<NotePath, Revision>),
 ) -> Result<Option<DeleteReceipt>, DeleteRestoreError> {
+    let (intent, versions) = approval;
     if !intent.matches(request, versions) {
         return Err(WorkspaceError::invalid_request().into());
     }
@@ -338,33 +345,63 @@ fn retry_intent(
             .symlink_metadata(&target.0)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
         return if absent {
+            journal.sync_publication().map_err(|_| incomplete(target))?;
             Ok(Some(intent.receipt()))
         } else {
             Err(stale(vec![target.clone()]))
         };
     }
 
-    if !trash::at_origin(active, intent) {
+    if !trash::original_at_origin(active, intent) {
         return Err(incomplete(target));
     }
     Ok(None)
 }
 
-pub(super) fn recover_on_open(
-    store: &WorkspaceStore,
-    active: &ActiveWorkspace,
-) -> Result<Vec<NotePath>, WorkspaceError> {
-    let mut unresolved = Vec::new();
-    for (journal, intent) in DeleteJournal::read_campaign(store, active)? {
-        if intent.completed() || trash::at_origin(active, &intent) {
-            journal.retire()?;
-        } else {
-            unresolved.push(intent.target);
+#[derive(Default)]
+pub(super) struct RecoveryReport {
+    pub(super) paths: Vec<NotePath>,
+    pub(super) warning: Option<&'static str>,
+}
+
+impl RecoveryReport {
+    fn unavailable() -> Self {
+        Self {
+            paths: Vec::new(),
+            warning: Some(
+                "Prep Vibe couldn’t read or update its deletion journal. Delete is unavailable until it can access the journal.",
+            ),
         }
     }
-    unresolved.sort_by(|left, right| left.0.cmp(&right.0));
-    unresolved.dedup();
-    Ok(unresolved)
+}
+
+pub(super) fn recover_on_open(store: &WorkspaceStore, active: &ActiveWorkspace) -> RecoveryReport {
+    match CampaignJournal::try_open(store, active) {
+        Ok(Some(journal)) => {
+            recover_records(journal, active).unwrap_or_else(|_| RecoveryReport::unavailable())
+        }
+        Ok(None) => RecoveryReport::default(),
+        Err(_) => RecoveryReport::unavailable(),
+    }
+}
+
+fn recover_records(
+    journal: CampaignJournal,
+    active: &ActiveWorkspace,
+) -> Result<RecoveryReport, WorkspaceError> {
+    let mut report = RecoveryReport::default();
+    for (record, intent) in journal.records()? {
+        if intent.completed() || trash::original_at_origin(active, &intent) {
+            if record.retire().is_err() {
+                report.warning = RecoveryReport::unavailable().warning;
+            }
+        } else {
+            report.paths.push(intent.target);
+        }
+    }
+    report.paths.sort_by(|left, right| left.0.cmp(&right.0));
+    report.paths.dedup();
+    Ok(report)
 }
 
 #[cfg(test)]

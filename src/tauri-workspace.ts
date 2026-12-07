@@ -63,6 +63,7 @@ const catalog = v.nullable(
     notes: v.array(v.pipe(catalogEntryWire, v.transform(decodeNoteEntry))),
     createDirectories,
     deletionRecovery: v.optional(v.array(notePath)),
+    deletionRecoveryWarning: v.optional(v.pipe(v.string(), v.nonEmpty())),
   }),
 );
 

@@ -30,6 +30,10 @@ type LocatedReference = { span: SourceRange; kind: ReferenceOccurrence["kind"] }
 
 type LocatedLink = { span: SourceRange; destination: string };
 
+type LocatedDefinition = ReturnType<typeof markdownBlocks>["definitions"][number] & {
+  rawHref?: string;
+};
+
 function reaches(context: NoteContext, destination: string, target: NotePath) {
   const link = resolveNoteLink(context, destination);
 
@@ -50,7 +54,7 @@ function embedReaches(cursor: Cursor, context: NoteContext, target: NotePath) {
 }
 
 function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
-  const definitions = new Map<number, ReturnType<typeof markdownBlocks>["definitions"][number]>();
+  const definitions = new Map<number, LocatedDefinition>();
   const containers: SourceRange[] = [];
   const literals: SourceRange[] = [];
   const embeds: LocatedReference[] = [];
@@ -71,6 +75,7 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
         definitions.set(cursor.start, {
           key: referenceKey(label),
           value: { href: markdownHref(href), title: "" },
+          rawHref: href,
           span,
         });
 
@@ -80,7 +85,10 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
       case "link": {
         const parsed = v.safeParse(destinationMeta, cursor.meta());
 
-        if (parsed.success) links.push({ span, destination: markdownHref(parsed.output.href) });
+        if (parsed.success) {
+          const { href } = parsed.output;
+          links.push({ span, destination: href }, { span, destination: markdownHref(href) });
+        }
 
         return false;
       }
@@ -127,7 +135,8 @@ function mergeDefinitions(
 ) {
   for (const definition of definitions) {
     if (!raw.literals.some((literal) => intersects(literal, definition.span))) {
-      raw.definitions.set(definition.span.fromUtf16, definition);
+      const start = definition.span.fromUtf16;
+      raw.definitions.set(start, { ...raw.definitions.get(start), ...definition });
     }
   }
 
@@ -175,9 +184,10 @@ export function sourceReferences(source: string, context: NoteContext, target: N
   const readable = maskConcealedSource(syntax.source, ignored);
   const occurrences = [...raw.embeds];
 
-  for (const { span, value } of definitions) {
-    if (reaches(context, value.href, target))
+  for (const { span, value, rawHref = value.href } of definitions) {
+    if ([value.href, rawHref].some((href) => reaches(context, href, target))) {
       occurrences.push({ span, kind: "reference-definition" });
+    }
   }
 
   const inlineByStart = new Map<number, LocatedReference>();

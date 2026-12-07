@@ -145,3 +145,17 @@ test("preserves live references after protected inline comments", () => {
     "embed",
   ]);
 });
+
+test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations for %s", (path) => {
+  const { campaign, sources } = fixture({
+    "A&amp;.md": "Literal entity",
+    "A&.md": "Decoded entity",
+    "Source.md": "[Inline](A&amp;.md) [Reference][label]\n\n[label]: A&amp;.md",
+  });
+
+  const result = planNoteDeletion(campaign, v.parse(notePath, path), sources);
+
+  expect(
+    Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
+  ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
+});

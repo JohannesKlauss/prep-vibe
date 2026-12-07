@@ -52,10 +52,13 @@ impl NotePath {
                 .0
                 .split('/')
                 .all(|part| !matches!(part, "" | "." | ".."))
-            && Path::new(&self.0)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            && is_markdown(Path::new(&self.0))
     }
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -135,6 +138,8 @@ pub struct Campaign {
     create_directories: create::CreateDirectories,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     deletion_recovery: Vec<NotePath>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deletion_recovery_warning: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -351,13 +356,14 @@ fn load_campaign(
     recovery::include_unavailable_create_drafts(store, &active, &mut notes)?;
     notes.sort_by(|left, right| left.path.0.cmp(&right.path.0));
 
-    let deletion_recovery = deletion::recover_on_open(store, &active)?;
+    let deletion_recovery = deletion::recover_on_open(store, &active);
     let campaign = Campaign {
         workspace: handle.clone(),
         key: active.recovery_key.clone(),
         notes,
         create_directories: active.create_directories.clone(),
-        deletion_recovery,
+        deletion_recovery: deletion_recovery.paths,
+        deletion_recovery_warning: deletion_recovery.warning,
     };
 
     Ok((active, campaign))
@@ -366,11 +372,12 @@ fn load_campaign(
 fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
     visit_notes(root, directory, false, &mut |path| {
         notes.extend(catalog_entry(root, path));
+        Ok(())
     })
 }
 
 fn catalog_scan_error(path: &Path, error: io::Error) -> io::Error {
-    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    io::Error::new(error.kind(), format!("{path:?}: {error}"))
 }
 
 fn note_directory(
@@ -378,6 +385,13 @@ fn note_directory(
     directory: &Path,
     strict: bool,
 ) -> io::Result<Option<cap_std::fs::ReadDir>> {
+    if directory.to_str().is_none() {
+        return Err(catalog_scan_error(
+            directory,
+            io::Error::other("Unreadable folder name"),
+        ));
+    }
+
     let entries = root.read_dir(directory);
     if strict || directory == Path::new(".") {
         return entries
@@ -399,11 +413,15 @@ fn note_directory(
     }
 }
 
+fn visible_catalog_entry(name: &std::ffi::OsStr, strict: bool) -> bool {
+    !name.as_encoded_bytes().starts_with(b".") && (strict || name.to_str().is_some())
+}
+
 fn visit_notes(
     root: &Dir,
     directory: &Path,
     strict: bool,
-    visit: &mut impl FnMut(&Path),
+    visit: &mut impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let Some(entries) = note_directory(root, directory, strict)? else {
         return Ok(());
@@ -412,9 +430,9 @@ fn visit_notes(
     for entry in entries {
         let entry = entry.map_err(|error| catalog_scan_error(directory, error))?;
         let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
+        if !visible_catalog_entry(&name, strict) {
             continue;
-        };
+        }
         let path = if directory == Path::new(".") {
             PathBuf::from(name)
         } else {
@@ -426,7 +444,7 @@ fn visit_notes(
         if file_type.is_dir() {
             visit_notes(root, &path, strict, visit)?;
         } else if file_type.is_file() {
-            visit(&path);
+            visit(&path)?;
         }
     }
 

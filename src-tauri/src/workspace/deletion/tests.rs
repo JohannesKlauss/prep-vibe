@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{cell::Cell, fs, io};
+use std::{cell::Cell, fs, path::PathBuf};
 
 use tempfile::TempDir;
 
@@ -52,9 +52,9 @@ impl Fixture {
         }
     }
 
-    fn trash(&self, path: &Path) -> io::Result<PathBuf> {
+    fn trash(&self, target: TrashTarget<'_>) -> Result<PathBuf, TrashError> {
         let item = self.directory.path().join("Trash.md");
-        fs::rename(path, &item)?;
+        fs::rename(target.path, &item)?;
         Ok(item)
     }
 
@@ -73,7 +73,7 @@ fn rejects_stale_catalog_and_names_unreadable_notes_before_trash() {
     let error = delete_with(
         &fixture.store,
         request(),
-        |_, _| panic!("Trash called"),
+        |_| panic!("Trash called"),
         |_| Ok(()),
     )
     .unwrap_err();
@@ -87,7 +87,7 @@ fn rejects_stale_catalog_and_names_unreadable_notes_before_trash() {
     let error = delete_with(
         &fixture.store,
         request(),
-        |_, _| panic!("Trash called"),
+        |_| panic!("Trash called"),
         |_| Ok(()),
     )
     .unwrap_err();
@@ -106,7 +106,7 @@ fn fails_closed_on_new_notes_outside_the_preview_and_invalid_observations() {
     request.observed.pop();
 
     assert!(matches!(
-        delete_with(&fixture.store, request, |_, _| panic!("Trash called"), |_| Ok(())),
+        delete_with(&fixture.store, request, |_| panic!("Trash called"), |_| Ok(())),
         Err(DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. })) if paths == [NotePath(SOURCE.into())]
     ));
 
@@ -119,7 +119,7 @@ fn fails_closed_on_new_notes_outside_the_preview_and_invalid_observations() {
         delete_with(
             &fixture.store,
             request,
-            |_, _| panic!("Trash called"),
+            |_| panic!("Trash called"),
             |_| Ok(())
         ),
         Err(DeleteRestoreError::Workspace(
@@ -139,7 +139,7 @@ fn failed_trash_can_be_retried_and_successful_retry_returns_the_same_receipt() {
     let error = delete_with(
         &fixture.store,
         request(),
-        |_, _| Err(io::Error::other("Trash unavailable")),
+        |_| Err(TrashError::Unconfirmed),
         |_| Ok(()),
     )
     .unwrap_err();
@@ -152,9 +152,9 @@ fn failed_trash_can_be_retried_and_successful_retry_returns_the_same_receipt() {
     let receipt = delete_with(
         &fixture.store,
         request(),
-        |path, _| {
+        |target| {
             moves.set(moves.get() + 1);
-            fixture.trash(path)
+            fixture.trash(target)
         },
         |_| Ok(()),
     )
@@ -162,7 +162,7 @@ fn failed_trash_can_be_retried_and_successful_retry_returns_the_same_receipt() {
     let repeated = delete_with(
         &fixture.store,
         request(),
-        |_, _| panic!("duplicate Trash move"),
+        |_| panic!("duplicate Trash move"),
         |_| Ok(()),
     )
     .unwrap();
@@ -183,7 +183,7 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
     let error = delete_with(
         &fixture.store,
         request(),
-        |path, _| fixture.trash(path),
+        |target| fixture.trash(target),
         |checkpoint| match checkpoint {
             DeleteCheckpoint::BeforeTrash => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
@@ -198,7 +198,7 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
         delete_with(
             &fixture.store,
             request(),
-            |_, _| panic!("duplicate Trash move"),
+            |_| panic!("duplicate Trash move"),
             |_| Ok(())
         ),
         Err(DeleteRestoreError::Operation(
@@ -221,7 +221,7 @@ fn a_new_confirmation_after_interruption_before_trash_leaves_no_spurious_recover
     let result = delete_with(
         &fixture.store,
         fixture.request(Uuid::new_v4()),
-        |_, _| panic!("Trash called before the interruption"),
+        |_| panic!("Trash called before the interruption"),
         |_| Err(WorkspaceError::recovery_needed()),
     );
     assert!(result.is_err());
@@ -230,7 +230,7 @@ fn a_new_confirmation_after_interruption_before_trash_leaves_no_spurious_recover
     delete_with(
         &fixture.store,
         fixture.request(Uuid::new_v4()),
-        |path, _| fixture.trash(path),
+        |target| fixture.trash(target),
         |_| Ok(()),
     )
     .unwrap();
@@ -259,4 +259,198 @@ fn names_the_folder_where_catalog_coverage_cannot_be_verified() {
             if message.contains("Private Notes")
     ));
     fixture.assert_target_intact();
+}
+
+#[test]
+fn rejects_markdown_paths_that_the_deletion_preview_cannot_represent() {
+    let fixture = Fixture::new();
+    let target = NotePath(TARGET.into());
+    let odd_name = fixture.root.join("Old\nLog.md");
+    fs::write(fixture.root.join("Old\nLog.txt"), b"[Target](Target.md)").unwrap();
+    assert!(deletion_catalog(&fixture.store, fixture.workspace.clone(), target.clone()).is_ok());
+
+    fs::write(&odd_name, b"[Target](Target.md)").unwrap();
+    let result = deletion_catalog(&fixture.store, fixture.workspace.clone(), target);
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Workspace(WorkspaceError::FolderUnavailable { message }))
+            if message.contains("Old\\nLog.md")
+    ));
+}
+
+#[test]
+fn refuses_a_source_that_changes_after_the_intent_is_written() {
+    let fixture = Fixture::new();
+    let result = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |_| panic!("Trash should not run after the source changed"),
+        |checkpoint| {
+            if let DeleteCheckpoint::BeforeTrash = checkpoint {
+                fs::write(fixture.root.join(SOURCE), b"[New link](Target.md)").unwrap();
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. }))
+            if paths == [NotePath(SOURCE.into())]
+    ));
+    fixture.assert_target_intact();
+}
+
+#[test]
+fn an_in_place_edit_after_an_interrupted_intent_allows_a_fresh_preview() {
+    let fixture = Fixture::new();
+    let operation = Uuid::new_v4();
+    let _ = delete_with(
+        &fixture.store,
+        fixture.request(operation),
+        |_| panic!("Trash called before the interruption"),
+        |_| Err(WorkspaceError::recovery_needed()),
+    );
+
+    let edited = b"# Target\n\nI edited this note after the interruption.";
+    fs::write(fixture.root.join(TARGET), edited).unwrap();
+    let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+    assert!(reopened.deletion_recovery.is_empty());
+
+    let mut request = fixture.request(Uuid::new_v4());
+    request.workspace = reopened.workspace;
+    request.observed[0].revision = Revision::of(edited);
+    delete_with(
+        &fixture.store,
+        request,
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(fixture.directory.path().join("Trash.md")).unwrap(),
+        edited
+    );
+}
+
+#[test]
+fn an_unreadable_deletion_record_preserves_campaign_access_and_blocks_delete() {
+    let fixture = Fixture::new();
+    let key = restore_campaign(&fixture.store).unwrap().unwrap().key;
+    let directory = fixture.directory.path().join("private/delete-intents");
+    fs::create_dir_all(&directory).unwrap();
+    let journal = directory.join(format!("{key}-{}.json", Uuid::new_v4()));
+    fs::write(&journal, "unreadable deletion record").unwrap();
+
+    let opened = restore_campaign(&fixture.store).unwrap().unwrap();
+    assert_eq!(opened.notes.len(), 2);
+    assert!(opened.deletion_recovery_warning.is_some());
+    let target = NotePath(TARGET.into());
+    assert!(
+        super::super::read_note(&fixture.store, opened.workspace.clone(), target.clone()).is_ok()
+    );
+    assert!(deletion_catalog(&fixture.store, opened.workspace, target).is_err());
+    assert!(journal.exists());
+    fixture.assert_target_intact();
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn refuses_target_bytes_changed_at_the_trash_boundary() {
+    let fixture = Fixture::new();
+    let edited = b"# Target\n\nLate edit.";
+    let result = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |target| {
+            fs::write(target.path, edited)?;
+            target.verify_path()?;
+            panic!("Trash should not proceed with the late edit");
+        },
+        |_| Ok(()),
+    );
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. }))
+            if paths == [NotePath(TARGET.into())]
+    ));
+    assert_eq!(fs::read(fixture.root.join(TARGET)).unwrap(), edited);
+    assert!(!fixture.directory.path().join("Trash.md").exists());
+}
+
+#[test]
+fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
+    let fixture = Fixture::new();
+    let other = WorkspaceStore::new(fixture.store.last_file.clone());
+    let operation = Uuid::new_v4();
+    let result = delete_with(
+        &fixture.store,
+        fixture.request(operation),
+        |target| fixture.trash(target),
+        |checkpoint| match checkpoint {
+            DeleteCheckpoint::BeforeTrash => {
+                let campaign = restore_campaign(&other).unwrap().unwrap();
+                assert_eq!(campaign.notes.len(), 2);
+
+                let mut delete = fixture.request(Uuid::new_v4());
+                delete.workspace = campaign.workspace;
+                assert!(matches!(
+                    delete_with(&other, delete, |_| panic!("concurrent Trash"), |_| Ok(())),
+                    Err(DeleteRestoreError::Workspace(
+                        WorkspaceError::RecoveryNeeded { .. }
+                    ))
+                ));
+                Ok(())
+            }
+            DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RecoveryIncomplete { .. }
+        ))
+    ));
+
+    let reopened = restore_campaign(&other).unwrap().unwrap();
+    assert_eq!(reopened.deletion_recovery, [NotePath(TARGET.into())]);
+}
+
+#[test]
+fn a_completed_retry_requires_the_journal_directory_sync() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let operation = Uuid::new_v4();
+    let directory = fixture.directory.path().join("private/delete-intents");
+    let completed = delete_with(
+        &fixture.store,
+        fixture.request(operation),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+
+    // Searching by exact filename still works, while opening the directory
+    // itself to sync its publication is denied.
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o300)).unwrap();
+    let retry = || {
+        delete_with(
+            &fixture.store,
+            fixture.request(operation),
+            |_| panic!("duplicate Trash"),
+            |_| Ok(()),
+        )
+    };
+    let blocked = retry();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(matches!(
+        blocked,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RecoveryIncomplete { .. }
+        ))
+    ));
+    assert_eq!(retry().unwrap().deletion_id, completed.deletion_id);
 }
