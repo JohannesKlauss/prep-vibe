@@ -65,6 +65,7 @@ pub(super) fn original_at_origin(active: &ActiveWorkspace, intent: &Intent) -> b
     open_origin(active, &intent.target).is_some_and(|(_, identity)| identity == intent.identity)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct TrashTarget<'a> {
     pub(super) path: &'a Path,
     pub(super) identity: FileIdentity,
@@ -84,6 +85,13 @@ impl From<io::Error> for TrashError {
 }
 
 impl TrashTarget<'_> {
+    pub(super) fn item_is_elsewhere(&self) -> bool {
+        match fs::symlink_metadata(self.path) {
+            Ok(metadata) => FileIdentity::of(&metadata) != Some(self.identity),
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        }
+    }
+
     pub(super) fn verified_bytes(&self) -> Result<Vec<u8>, TrashError> {
         let visible = fs::symlink_metadata(self.path).map_err(|_| TrashError::TargetChanged)?;
         if !visible.is_file() || FileIdentity::of(&visible) != Some(self.identity) {

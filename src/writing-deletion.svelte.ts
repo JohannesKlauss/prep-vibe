@@ -38,7 +38,7 @@ type DeletionHost = {
   pendingSource(path: NotePath): PendingSource | undefined;
   draftsToSettle(): Iterable<DraftTarget>;
   canSettle(path: NotePath): boolean;
-  onDelete(receipt: DeleteReceipt): void;
+  onDelete(receipt: DeleteReceipt, note: TypedNoteEntry): void;
   onDismiss(): void;
 };
 
@@ -243,7 +243,7 @@ export function writingDeletion(host: DeletionHost) {
 
     row = undefined;
     confirmation = undefined;
-    host.onDelete(result.value);
+    host.onDelete(result.value, dialog.note);
   }
 
   function dismiss() {

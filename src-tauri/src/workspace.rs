@@ -236,6 +236,7 @@ struct ActiveWorkspace {
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     conflicts: HashMap<NotePath, PendingConflict>,
     last_resolution: Option<(ConflictId, ConflictResolution)>,
+    deletion_session: Option<deletion::DeletionSession>,
 }
 
 impl ActiveWorkspace {
@@ -368,6 +369,7 @@ fn load_campaign(
         sources: HashMap::new(),
         conflicts: HashMap::new(),
         last_resolution: None,
+        deletion_session: None,
     };
     create::resume_on_open(store, &active)?;
     active.create_directories = create::create_directories(&active.root);

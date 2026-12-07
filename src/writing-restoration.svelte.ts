@@ -10,7 +10,7 @@ import {
 } from "./note-deletion-contract";
 import { chooseUndo, type DeletionHistoryEntry } from "./writing-undo";
 
-type Entry = DeletionHistoryEntry & { operationId: DeleteOperationId };
+type Entry = DeletionHistoryEntry & { operationId: DeleteOperationId; title: string };
 
 type Confirmation = {
   path: DeleteReceipt["target"];
@@ -21,7 +21,7 @@ type RestorationHost = {
   workspace(): CampaignWorkspace;
   writingOrder(): Option.Option<number>;
   undoWriting(): void;
-  onRestore(target: Snapshot): void;
+  onRestore(target: Snapshot, title: string): void;
   onDismiss(): void;
 };
 
@@ -37,8 +37,8 @@ export function writingRestoration(host: RestorationHost) {
     return order;
   }
 
-  function record(receipt: DeleteReceipt) {
-    history.push({ receipt, order: nextActionOrder(), operationId: newDeleteOperationId() });
+  function record(receipt: DeleteReceipt, title: string) {
+    history.push({ receipt, title, order: nextActionOrder(), operationId: newDeleteOperationId() });
   }
 
   function showRestore(deletionId: DeletionId) {
@@ -67,10 +67,12 @@ export function writingRestoration(host: RestorationHost) {
   }
 
   async function confirm() {
+    if (confirmation?.kind !== "confirm") return;
+
     const entry = history.at(-1);
     const campaign = host.campaign();
 
-    if (confirmation?.kind !== "confirm" || !entry || !campaign) return;
+    if (!entry || !campaign) return;
 
     const { target: path, deletionId } = entry.receipt;
     confirmation = { path, kind: "restoring" };
@@ -98,7 +100,7 @@ export function writingRestoration(host: RestorationHost) {
     } else {
       history.pop();
       confirmation = undefined;
-      host.onRestore(result.value.target);
+      host.onRestore(result.value.target, entry.title);
       host.onDismiss();
     }
   }

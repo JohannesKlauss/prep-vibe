@@ -1,7 +1,6 @@
 import { writingNewNote } from "./writing-new-note.svelte";
 import { writingDeletion } from "./writing-deletion.svelte";
 import { writingRestoration } from "./writing-restoration.svelte";
-import { leadingTitle } from "./note-document";
 import { writingReading } from "./writing-reading";
 import { writingRoomParent } from "./writing-room-parent.svelte";
 import {
@@ -48,10 +47,11 @@ import {
   type NewNoteRequest,
   type NotePath,
   type Snapshot,
+  type TypedNoteEntry,
 } from "./campaign-workspace";
 
 import { writingRail } from "./writing-rail.svelte";
-import { commandOnly, handleWritingShortcut } from "./writing-shortcuts";
+import { commandOnly, handleWritingShortcut, undoShortcut } from "./writing-shortcuts";
 import { appUpdateControls } from "./app-update-controls.svelte";
 import { subscribeToWritingMenu, type WritingMenuSubscriptions } from "./writing-menu";
 import type { mountNoteEditor } from "./note-editor";
@@ -765,9 +765,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     if (removal) tabSessions.commit(removal);
   }
 
-  function applyDeletedNote(receipt: DeleteReceipt) {
+  function applyDeletedNote(receipt: DeleteReceipt, note: TypedNoteEntry) {
     const path = receipt.target;
-    restoration.record(receipt);
+    restoration.record(receipt, note.title);
 
     for (const mounted of editors.values()) mounted.isolateWritingGroup();
 
@@ -781,11 +781,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     void focusActiveTab();
   }
 
-  function applyRestoredNote(target: Snapshot) {
+  function applyRestoredNote(target: Snapshot, title: string) {
     if (!campaign) return;
 
-    const { path, markdownLf } = target;
-    const title = leadingTitle(markdownLf) ?? path.slice(path.lastIndexOf("/") + 1, -3);
+    const { path } = target;
     campaign = {
       ...campaign,
       notes: [...campaign.notes, { path, title, properties: notePropertiesFromSnapshot(target) }],
@@ -1636,30 +1635,17 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   function requestUndo() {
-    if (
-      !canNavigate() ||
-      search.open ||
-      formatChoice ||
-      editor?.isComposing() ||
-      editor?.isCreating()
-    )
-      return;
+    if (!canNavigate() || search.open || formatChoice) return;
+
+    if (editor?.isComposing() || editor?.isCreating()) return;
+
     restoration.requestUndo();
   }
 
   function handleUndoKey(event: KeyboardEvent) {
-    const modifier = isMac
-      ? commandOnly(event)
-      : event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if (!campaign || !undoShortcut(event, isMac)) return;
 
-    if (
-      !campaign ||
-      !modifier ||
-      event.key.toLowerCase() !== "z" ||
-      event.isComposing ||
-      textControlOwnsUndo()
-    )
-      return;
+    if (event.isComposing || textControlOwnsUndo()) return;
 
     event.preventDefault();
     event.stopPropagation();

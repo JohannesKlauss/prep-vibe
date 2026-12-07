@@ -15,6 +15,7 @@ mod journal;
 mod restoration;
 mod trash;
 
+pub(super) use journal::DeletionSession;
 use journal::{CampaignJournal, DeleteJournal, Intent};
 pub use restoration::{RestoreNoteRequest, RestoreReceipt, restore_note};
 use trash::{TrashError, TrashTarget};
@@ -291,6 +292,9 @@ fn delete_with(
     let target = &request.target;
     let revision = &versions[target];
     let campaign_journal = CampaignJournal::for_deletion(store, active)?;
+    if active.deletion_session.is_none() {
+        active.deletion_session = Some(campaign_journal.hold_session(&active.handle)?);
+    }
     let journal = campaign_journal.record(request.operation_id);
 
     let existing = journal.read()?;
@@ -395,12 +399,10 @@ fn recover_records(
 ) -> Result<RecoveryReport, WorkspaceError> {
     let mut report = RecoveryReport::default();
     for (record, intent) in journal.records()? {
-        let safe_to_retire = if intent.restore.is_some() {
-            restoration::resolved_on_open(active, &intent)
-        } else {
-            intent.completed() || trash::original_at_origin(active, &intent)
-        };
-        if safe_to_retire {
+        if intent.completed() && journal.session_is_live(&intent.workspace)? {
+            continue;
+        }
+        if intent.recovery_resolved(active) {
             if record.retire().is_err() {
                 report.warning = RecoveryReport::unavailable().warning;
             }

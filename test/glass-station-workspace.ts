@@ -107,10 +107,10 @@ export function glassStationWorkspace(
         rewrites: [],
       });
     },
-    async restoreNote({ deletionId, rewrites }) {
+    async restoreNote({ workspace, deletionId, rewrites }) {
       const item = trash.get(deletionId);
 
-      if (!item || rewrites.length) {
+      if (!item || rewrites.length || workspace !== campaign.workspace) {
         return Result.fail({ kind: "invalid-request", message: "The deletion is unavailable." });
       }
 
@@ -127,18 +127,11 @@ export function glassStationWorkspace(
       documents.set(path, item.markdownLf);
       trash.delete(deletionId);
 
-      return Result.succeed({
-        target: {
-          path,
-          revision: noteRevision(path),
-          markdownLf: item.markdownLf,
-          lineEndings: item.markdownLf
-            .split("\n")
-            .slice(1)
-            .map(() => "lf" as const),
-        },
-        sources: [],
-      });
+      const restored = await this.readNote(workspace, path);
+
+      return Result.isSuccess(restored)
+        ? Result.succeed({ target: restored.value, sources: [] })
+        : restored;
     },
     async createNote({ workspace, target, initialMarkdownLf }) {
       if (documents.has(target)) {

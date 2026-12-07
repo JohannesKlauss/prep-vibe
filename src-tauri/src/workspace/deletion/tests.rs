@@ -30,6 +30,9 @@ fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation()
         |_| Ok(()),
     )
     .unwrap();
+    let another_window = WorkspaceStore::new(fixture.store.last_file.clone());
+    restore_campaign(&another_window).unwrap().unwrap();
+
     let operation_id = Uuid::new_v4();
     let request = || RestoreNoteRequest {
         workspace: fixture.workspace.clone(),
@@ -76,6 +79,55 @@ fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation()
             .revision,
         restored.target.revision
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn reopening_returns_a_staged_restore_to_trash_and_expires_its_deletion() {
+    let fixture = Fixture::new();
+    let deleted = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
+    let operation_id = Uuid::new_v4();
+    let deletion_id = deleted.deletion_id;
+    let request = |workspace| RestoreNoteRequest {
+        workspace,
+        operation_id,
+        deletion_id,
+        rewrites: vec![],
+    };
+    let error =
+        restoration::restore_with(&fixture.store, request(fixture.workspace), |checkpoint| {
+            match checkpoint {
+                restoration::Checkpoint::AfterStaging => Err(WorkspaceError::recovery_needed()),
+                _ => Ok(()),
+            }
+        })
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+    ));
+    let item = fixture.directory.path().join("Trash.md");
+    assert!(!item.exists());
+    assert!(!fixture.root.join(TARGET).exists());
+
+    let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
+    drop(fixture.store);
+    let campaign = restore_campaign(&reopened).unwrap().unwrap();
+    assert!(campaign.deletion_recovery.is_empty());
+    assert_eq!(fs::read(item).unwrap(), TARGET_BYTES);
+    assert!(!fixture.root.join(TARGET).exists());
+    assert!(matches!(
+        restore_note(&reopened, request(campaign.workspace)),
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::InvalidRequest { .. }
+        ))
+    ));
 }
 
 impl Fixture {

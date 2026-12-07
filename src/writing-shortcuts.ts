@@ -43,6 +43,12 @@ function primaryModifierOnly(event: KeyboardEvent, isMac: boolean) {
   return isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
 
+export function undoShortcut(event: KeyboardEvent, isMac: boolean) {
+  if (event.shiftKey || event.altKey) return false;
+
+  return event.key.toLowerCase() === "z" && primaryModifierOnly(event, isMac);
+}
+
 function newNoteShortcut(event: KeyboardEvent, isMac: boolean) {
   return (
     event.key.toLowerCase() === "n" &&

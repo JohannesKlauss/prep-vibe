@@ -1,6 +1,5 @@
-use std::{fs, io, path::Path};
+use std::io;
 
-use cap_std::{ambient_authority, fs::Dir};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -11,6 +10,9 @@ use super::{
     trash::{self, TrashTarget},
 };
 use crate::workspace::draft::{Source, note_directory, sync_directory};
+
+mod transfer;
+use transfer::TrashTransfer;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -30,6 +32,7 @@ pub struct RestoreReceipt {
 
 pub(super) enum Checkpoint {
     BeforeMove,
+    AfterStaging,
     AfterMove,
 }
 
@@ -43,7 +46,7 @@ pub fn restore_note(
 pub(super) fn restore_with(
     store: &WorkspaceStore,
     request: RestoreNoteRequest,
-    mut checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
+    checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RestoreReceipt, DeleteRestoreError> {
     let invalid = WorkspaceError::invalid_request;
     if request.operation_id.is_nil() || request.deletion_id.is_nil() || !request.rewrites.is_empty()
@@ -60,20 +63,31 @@ pub(super) fn restore_with(
         CampaignJournal::try_open(store, active)?.ok_or(WorkspaceError::RecoveryNeeded {
             message: "Prep Vibe is updating this campaign. Try Restore again.",
         })?;
-    let (record, mut intent) = journal
+    let (record, intent) = journal
         .records()?
         .into_iter()
         .find(|(_, intent)| {
             intent.workspace == request.workspace && intent.deletion_id == request.deletion_id
         })
         .ok_or_else(invalid)?;
+    restore_intent(active, record, intent, request.operation_id, checkpoint)
+}
+
+fn restore_intent(
+    active: &ActiveWorkspace,
+    record: DeleteJournal,
+    mut intent: Intent,
+    operation_id: Uuid,
+    mut checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
+) -> Result<RestoreReceipt, DeleteRestoreError> {
     if intent
         .restore
-        .is_some_and(|restore| restore.operation_id != request.operation_id)
+        .is_some_and(|restore| restore.operation_id != operation_id)
     {
-        return Err(invalid().into());
+        return Err(WorkspaceError::invalid_request().into());
     }
-    let item = trash_target(&intent).ok_or_else(invalid)?;
+    let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
+    let transfer = TrashTransfer::new(item, intent.deletion_id);
 
     if intent.restore.is_some()
         && let Some(bytes) = moved_bytes(active, &intent, &item)
@@ -84,20 +98,22 @@ pub(super) fn restore_with(
         return Err(incomplete(&intent.target));
     }
 
-    let target = &intent.target;
-    destination_available(active, target)?;
-    item.verified_bytes().map_err(|_| unavailable(target))?;
+    destination_available(active, &intent.target)?;
+    transfer.verify_available(&intent.target)?;
     if intent.restore.is_none() {
         intent.restore = Some(Restoration {
-            operation_id: request.operation_id,
+            operation_id,
             finished: false,
         });
         record.persist(&intent)?;
     }
 
     checkpoint(Checkpoint::BeforeMove)?;
-    let item = trash_target(&intent).ok_or_else(invalid)?;
-    move_back(active, &intent.target, &item)?;
+    let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
+    let transfer = TrashTransfer::new(item, intent.deletion_id);
+    transfer.publish(active, &intent.target, || {
+        checkpoint(Checkpoint::AfterStaging)
+    })?;
     checkpoint(Checkpoint::AfterMove).map_err(|_| incomplete(&intent.target))?;
     let bytes = moved_bytes(active, &intent, &item).ok_or_else(|| incomplete(&intent.target))?;
     finish(active, &record, &mut intent, bytes)
@@ -118,17 +134,24 @@ fn moved_bytes(
     item: &TrashTarget<'_>,
 ) -> Option<Vec<u8>> {
     let origin = trash::origin(active, &intent.target, item.revision)?;
-    (origin.identity == item.identity
-        && fs::symlink_metadata(item.path)
-            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound))
-    .then_some(origin.bytes)
+    (origin.identity == item.identity && item.item_is_elsewhere()).then_some(origin.bytes)
 }
 
 pub(super) fn resolved_on_open(active: &ActiveWorkspace, intent: &Intent) -> bool {
-    intent.is_restored()
-        || trash_target(intent).is_some_and(|item| {
-            item.verified_bytes().is_ok() || moved_bytes(active, intent, &item).is_some()
-        })
+    if intent.is_restored() {
+        return true;
+    }
+    let Some(item) = trash_target(intent) else {
+        return false;
+    };
+    let transfer = TrashTransfer::new(item, intent.deletion_id);
+    if moved_bytes(active, intent, &item).is_some() {
+        return sync_destination(active, &intent.target).is_ok() && transfer.finish().is_ok();
+    }
+    if transfer.staged_item_exists().is_ok_and(|exists| exists) {
+        return transfer.roll_back().is_ok();
+    }
+    item.verified_bytes().is_ok() && transfer.finish().is_ok()
 }
 
 fn destination_available(
@@ -142,52 +165,9 @@ fn destination_available(
     }
 }
 
-fn trash_directory(path: &Path) -> io::Result<Dir> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    Dir::open_ambient_dir(parent, ambient_authority())
-}
-
-#[cfg(target_os = "macos")]
-fn move_back(
-    active: &ActiveWorkspace,
-    path: &NotePath,
-    item: &TrashTarget<'_>,
-) -> Result<(), DeleteRestoreError> {
-    use rustix::fs::{RenameFlags, renameat_with};
-
-    let original = active.root_path.join(&path.0);
-    let parent = original.parent().ok_or_else(|| folder_unavailable(path))?;
-    if fs::canonicalize(parent).as_deref().ok() != Some(parent) {
-        return Err(folder_unavailable(path));
-    }
-    let (destination, name) =
-        note_directory(&active.root, path).map_err(|_| folder_unavailable(path))?;
-    let source = trash_directory(item.path).map_err(|_| unavailable(path))?;
-    let trashed_name = item.path.file_name().ok_or_else(|| unavailable(path))?;
-    item.verified_bytes().map_err(|_| unavailable(path))?;
-    renameat_with(
-        &source,
-        trashed_name,
-        &destination,
-        &name,
-        RenameFlags::NOREPLACE,
-    )
-    .map_err(|error| match io::Error::from(error).kind() {
-        io::ErrorKind::AlreadyExists => occupied(path),
-        io::ErrorKind::NotFound => unavailable(path),
-        _ => blocked(path, "Prep Vibe couldn’t move this note back from Trash."),
-    })
-}
-
-#[cfg(not(target_os = "macos"))]
-fn move_back(
-    _active: &ActiveWorkspace,
-    path: &NotePath,
-    _item: &TrashTarget<'_>,
-) -> Result<(), DeleteRestoreError> {
-    Err(unavailable(path))
+fn sync_destination(active: &ActiveWorkspace, path: &NotePath) -> Result<(), WorkspaceError> {
+    let (directory, _) = note_directory(&active.root, path)?;
+    sync_directory(&directory)
 }
 
 fn finish(
@@ -201,18 +181,22 @@ fn finish(
     let source = Source::from_bytes(&bytes)?;
     let target = source.into_snapshot(path.clone(), revision.clone());
     let failure = || incomplete(path);
-    if let Some(restore) = intent.restore.as_mut().filter(|restore| !restore.finished) {
-        let (directory, _) = note_directory(&active.root, path).map_err(|_| failure())?;
-        sync_directory(&directory).map_err(|_| failure())?;
-        let item = intent.trash_item.as_deref().ok_or_else(failure)?;
-        let directory = trash_directory(item).map_err(|_| failure())?;
-        sync_directory(&directory).map_err(|_| failure())?;
-        restore.finished = true;
+    let restore = intent.restore.ok_or_else(failure)?;
+    if restore.finished {
+        record.sync_publication().map_err(|_| failure())?;
+    } else {
+        sync_destination(active, path).map_err(|_| failure())?;
+        let item = trash_target(intent).ok_or_else(failure)?;
+        TrashTransfer::new(item, intent.deletion_id)
+            .finish()
+            .map_err(|_| failure())?;
+        intent.restore = Some(Restoration {
+            finished: true,
+            ..restore
+        });
         record
             .persist(intent)
             .map_err(|_| incomplete(&target.path))?;
-    } else {
-        record.sync_publication().map_err(|_| failure())?;
     }
     Ok(RestoreReceipt {
         target,

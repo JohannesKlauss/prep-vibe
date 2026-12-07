@@ -70,6 +70,14 @@ impl Intent {
         self.restore.is_some_and(|restore| restore.finished)
     }
 
+    pub(super) fn recovery_resolved(&self, active: &ActiveWorkspace) -> bool {
+        if self.restore.is_some() {
+            super::restoration::resolved_on_open(active, self)
+        } else {
+            self.completed() || trash::original_at_origin(active, self)
+        }
+    }
+
     pub(super) fn receipt(&self) -> DeleteReceipt {
         DeleteReceipt {
             deletion_id: self.deletion_id,
@@ -83,6 +91,17 @@ pub(super) struct CampaignJournal {
     directory: PathBuf,
     key: String,
     _lock: fs::File,
+}
+
+pub(in crate::workspace) struct DeletionSession {
+    path: PathBuf,
+    _lock: fs::File,
+}
+
+impl Drop for DeletionSession {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 impl CampaignJournal {
@@ -116,6 +135,44 @@ impl CampaignJournal {
     pub(super) fn record(&self, operation: Uuid) -> DeleteJournal {
         let filename = format!("{}-{operation}.json", self.key);
         DeleteJournal(self.directory.join(filename), operation)
+    }
+
+    fn session_path(&self, workspace: &WorkspaceHandle) -> Result<PathBuf, WorkspaceError> {
+        let id = Uuid::parse_str(&workspace.0).map_err(|_| WorkspaceError::recovery_needed())?;
+        Ok(self.directory.join(format!("{}-{id}.lock", self.key)))
+    }
+
+    pub(super) fn hold_session(
+        &self,
+        workspace: &WorkspaceHandle,
+    ) -> Result<DeletionSession, WorkspaceError> {
+        let failed = WorkspaceError::recovery_needed;
+        let path = self.session_path(workspace)?;
+        fs::create_dir_all(&self.directory).map_err(|_| failed())?;
+        let file = fs::File::create_new(&path).map_err(|_| failed())?;
+        file.try_lock().map_err(|_| failed())?;
+        Ok(DeletionSession { path, _lock: file })
+    }
+
+    pub(super) fn session_is_live(
+        &self,
+        workspace: &WorkspaceHandle,
+    ) -> Result<bool, WorkspaceError> {
+        let failed = WorkspaceError::recovery_needed;
+        let path = self.session_path(workspace)?;
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(_) => return Err(failed()),
+        };
+        match file.try_lock() {
+            Ok(()) => {
+                let _ = fs::remove_file(&path);
+                Ok(false)
+            }
+            Err(fs::TryLockError::WouldBlock) => Ok(true),
+            Err(fs::TryLockError::Error(_)) => Err(failed()),
+        }
     }
 
     pub(super) fn records(&self) -> Result<Vec<(DeleteJournal, Intent)>, WorkspaceError> {

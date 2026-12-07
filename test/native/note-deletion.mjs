@@ -3,14 +3,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
@@ -196,11 +196,8 @@ export function registerNoteDeletionSuite() {
           expect.stringContaining("Keep"),
         );
         await expect(client.$(activeEditor)).toBeFocused();
-        const journal = join(fixture, "isolated-state", "delete-intents");
-        const [record] = readdirSync(journal);
-        trashed = JSON.parse(readFileSync(join(journal, record), "utf8")).trash_item;
-        expect(basename(dirname(trashed))).toBe(".Trash");
-        expect(basename(trashed)).toBe(filename);
+        trashed = join(homedir(), ".Trash", filename);
+        const trashedInode = statSync(trashed).ino;
         expect(readFileSync(trashed, "utf8")).toBe(source + "X");
 
         await client.keys([Key.Command, "z"]);
@@ -225,6 +222,7 @@ export function registerNoteDeletionSuite() {
           expect.stringContaining("Keep"),
         );
         expect(readFileSync(target, "utf8")).toBe(source + "X");
+        expect(statSync(target).ino).toBe(trashedInode);
         expect(existsSync(trashed)).toBe(false);
       } finally {
         app?.child.kill();
@@ -236,51 +234,47 @@ export function registerNoteDeletionSuite() {
     });
 
     it("chooses Undo per tab, restores newest first without a tab, and drops history on reopen", async () => {
+      const id = randomUUID();
+      const older = `Older ${id}.md`;
+      const newer = `Newer ${id}.md`;
+
       const { fixture, root } = fixtureWithNotes({
         "Active.md": pfmHeader + "# Active\n\n[Second](Second.md)\n\nOpening",
         "Second.md": pfmHeader + "# Second\n\nDraft",
-        "Older.md": "# Older\r\n\rOlder text",
-        "Newer.md": "# Newer\r\n\rNewer text",
+        [older]: "# Older\r\n\rOlder text",
+        [newer]: "# Newer\r\n\rNewer text",
       });
 
-      const sheetSelector = dialog;
       const chosenTab = '[role="tab"][aria-selected="true"]';
       const row = (path) => `button[data-rail-note="${path}"]`;
+      const trashPath = (path) => join(homedir(), ".Trash", path);
       let app;
-      const trashed = new Set();
+
       const undo = (client) => client.keys([Key.Command, "z"]);
 
       async function deleteFromRail(client, path) {
         await backspaceOnRow(client, path);
-        await client.$(sheetSelector).$("button=Move to Trash").click();
+        await client.$(dialog).$("button=Move to Trash").click();
         await expect(client.$(row(path))).not.toExist();
-        const journal = join(fixture, "isolated-state", "delete-intents");
-
-        const record = readdirSync(journal)
-          .map((file) => JSON.parse(readFileSync(join(journal, file), "utf8")))
-          .find(({ target, trash_item }) => target === path && existsSync(trash_item));
-
-        trashed.add(record.trash_item);
-
-        return record.trash_item;
       }
 
       try {
         app = await launchFixture(fixture);
         const { client } = app;
-        const sheet = client.$(sheetSelector);
+        const sheet = client.$(dialog);
         await openCampaign(client);
         await client.$(row("Active.md")).click();
         await selectLines("Opening", 7, { client });
         await client.keys("A");
         await commandClick(client, `${activeEditor} [data-note-path]`);
         await expect(client.$(chosenTab)).toHaveText(expect.stringContaining("Second"));
-        await deleteFromRail(client, "Older.md");
+        await deleteFromRail(client, older);
         await undo(client);
-        await expect(sheet).toHaveText(expect.stringContaining("Restore Older.md?"));
+        await expect(sheet).toHaveText(expect.stringContaining(`Restore ${older}?`));
         await client.keys(Key.Escape);
 
-        const newestTrashItem = await deleteFromRail(client, "Newer.md");
+        await deleteFromRail(client, newer);
+        const newestTrashItem = trashPath(newer);
         await selectLines("Draft", 5, { client });
         await client.keys("B");
         await undo(client);
@@ -293,46 +287,46 @@ export function registerNoteDeletionSuite() {
         await client.keys([Key.Command, "1"]);
         await expect(client.$(".cm-line=OpeningA")).toBeDisplayed();
         await undo(client);
-        await expect(sheet).toHaveText(expect.stringContaining("Restore Newer.md?"));
+        await expect(sheet).toHaveText(expect.stringContaining(`Restore ${newer}?`));
         await expect(client.$(".cm-line=OpeningA")).toBeDisplayed();
         renameSync(newestTrashItem, join(fixture, "unavailable.md"));
         await sheet.$("button=Restore").click();
         await expect(sheet).toHaveText(
           expect.stringContaining("couldn’t find the original note in Trash"),
         );
-        await expect(sheet).toHaveText(expect.stringContaining("Newer.md"));
+        await expect(sheet).toHaveText(expect.stringContaining(newer));
         await sheet.$("button=OK").click();
         renameSync(join(fixture, "unavailable.md"), newestTrashItem);
         await undo(client);
         await sheet.$("button=Restore").click();
-        await expect(client.$(row("Newer.md"))).toBeDisplayed();
+        await expect(client.$(row(newer))).toBeDisplayed();
         await expect(client.$(chosenTab)).toHaveText(expect.stringContaining("Active"));
-        expect(readFileSync(join(root, "Newer.md"), "utf8")).toBe("# Newer\r\n\rNewer text");
+        expect(readFileSync(join(root, newer), "utf8")).toBe("# Newer\r\n\rNewer text");
 
         await client.keys([Key.Command, "w"]);
         await expect(client.$(chosenTab)).toHaveText(expect.stringContaining("Second"));
         await client.keys([Key.Command, "w"]);
         await expect(client.$(chosenTab)).not.toExist();
         await undo(client);
-        await expect(sheet).toHaveText(expect.stringContaining("Restore Older.md?"));
+        await expect(sheet).toHaveText(expect.stringContaining(`Restore ${older}?`));
         await sheet.$("button=Restore").click();
-        await expect(client.$(row("Older.md"))).toBeDisplayed();
+        await expect(client.$(row(older))).toBeDisplayed();
         await expect(client.$(chosenTab)).not.toExist();
-        expect(readFileSync(join(root, "Older.md"), "utf8")).toBe("# Older\r\n\rOlder text");
+        expect(readFileSync(join(root, older), "utf8")).toBe("# Older\r\n\rOlder text");
 
-        await deleteFromRail(client, "Older.md");
+        await deleteFromRail(client, older);
         app.child.kill();
         await app.exited;
         app = await launchFixture(fixture);
         await expect(app.client.$(row("Active.md"))).toBeDisplayed();
         await undo(app.client);
-        await expect(app.client.$(sheetSelector)).not.toBeDisplayed();
-        expect(existsSync(join(root, "Older.md"))).toBe(false);
+        await expect(app.client.$(dialog)).not.toBeDisplayed();
+        expect(existsSync(join(root, older))).toBe(false);
       } finally {
         app?.child.kill();
         await app?.exited;
 
-        for (const item of trashed) rmSync(item, { force: true });
+        for (const path of [older, newer]) rmSync(trashPath(path), { force: true });
         rmSync(fixture, { recursive: true, force: true });
       }
     });

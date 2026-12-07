@@ -132,14 +132,9 @@ export function writingReading<Session extends ReadingSession>(host: ReadingHost
   }
 
   function handleHistory(event: KeyboardEvent) {
-    if (
-      event.shiftKey &&
-      isHistoryShortcut(event, host.isMac) &&
-      focusedPreview() &&
-      runHistory(true)
-    ) {
-      event.preventDefault();
-    }
+    if (!event.shiftKey || !isHistoryShortcut(event, host.isMac)) return;
+
+    if (focusedPreview() && runHistory(true)) event.preventDefault();
   }
 
   function position() {

@@ -1,15 +1,11 @@
 <script lang="ts">
   import { AlertDialog } from "bits-ui";
+  import "./note-mutation.css";
   import type { writingRestoration } from "./writing-restoration.svelte";
 
   const { restoration }: { restoration: ReturnType<typeof writingRestoration> } = $props();
   const confirmation = $derived(restoration.confirmation);
   const busy = $derived(confirmation?.kind === "restoring");
-  let cancel = $state<HTMLButtonElement>();
-
-  $effect(() => {
-    if (confirmation?.kind === "error") cancel?.focus({ preventScroll: true });
-  });
 </script>
 
 <AlertDialog.Root
@@ -19,13 +15,9 @@
   }}
 >
   <AlertDialog.Portal>
-    <AlertDialog.Overlay class="restore-note-overlay" />
+    <AlertDialog.Overlay class="note-mutation-overlay" />
     <AlertDialog.Content
-      class="restore-note-dialog"
-      onOpenAutoFocus={(event) => {
-        event.preventDefault();
-        cancel?.focus({ preventScroll: true });
-      }}
+      class="note-mutation-dialog restore-note-dialog"
       onEscapeKeydown={(event) => {
         if (busy) event.preventDefault();
       }}
@@ -53,7 +45,7 @@
           </AlertDialog.Description>
         </div>
         <div class="actions">
-          <AlertDialog.Cancel class="restore-note-cancel" bind:ref={cancel} disabled={busy}>
+          <AlertDialog.Cancel class="note-mutation-cancel" disabled={busy}>
             {confirmation.kind === "error" ? "OK" : "Cancel"}
           </AlertDialog.Cancel>
           {#if confirmation.kind !== "error"}
@@ -68,28 +60,9 @@
 </AlertDialog.Root>
 
 <style>
-  :global(.restore-note-overlay) {
-    position: fixed;
-    inset: 0;
-    background: rgb(0 0 0 / 48%);
-    z-index: 30;
-  }
-
   :global(.restore-note-dialog) {
-    position: fixed;
-    inset: 50% auto auto 50%;
-    transform: translate(-50%, -50%);
     width: min(460px, calc(100% - 32px));
-    max-height: calc(100dvh - 32px);
-    overflow: auto;
-    z-index: 31;
-    background: var(--elevated);
-    color: var(--ink);
-    border: 1px solid var(--divider);
-    border-radius: 8px;
-    box-shadow: 0 16px 48px rgb(0 0 0 / 40%);
     font: 13px/1.4 var(--chrome-family);
-    overflow-wrap: anywhere;
   }
 
   .detail {
@@ -120,7 +93,7 @@
   }
 
   button,
-  :global(.restore-note-cancel) {
+  :global(.restore-note-dialog .note-mutation-cancel) {
     min-height: 32px;
     padding: 5px 11px;
     border: 1px solid var(--divider);
@@ -141,12 +114,7 @@
     filter: brightness(1.08);
   }
 
-  :global(.restore-note-cancel:enabled:hover) {
-    background: var(--hover);
-  }
-
-  button:disabled,
-  :global(.restore-note-cancel:disabled) {
+  button:disabled {
     opacity: 0.6;
   }
 
