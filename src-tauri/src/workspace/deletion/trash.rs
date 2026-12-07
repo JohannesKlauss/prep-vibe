@@ -74,34 +74,63 @@ pub(super) fn verifies_move(active: &ActiveWorkspace, intent: &Intent, item: &Pa
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn move_to_trash(path: &Path) -> io::Result<PathBuf> {
-    use objc2_foundation::{NSFileManager, NSURL};
+fn url_path(url: &objc2_foundation::NSURL) -> PathBuf {
     use std::{
-        ffi::{CStr, CString, OsStr},
+        ffi::{CStr, OsStr},
         os::unix::ffi::OsStrExt,
-        ptr::NonNull,
     };
+
+    let path = url.fileSystemRepresentation();
+    // Foundation owns this NUL-terminated representation while the URL is live.
+    let bytes = unsafe { CStr::from_ptr(path.as_ptr()) };
+    PathBuf::from(OsStr::from_bytes(bytes.to_bytes()))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn move_to_trash(path: &Path, expected: FileIdentity) -> io::Result<PathBuf> {
+    use objc2_foundation::{NSFileManager, NSURL};
+    use std::{ffi::CString, os::unix::ffi::OsStrExt, ptr::NonNull};
 
     let mut bytes = CString::new(path.as_os_str().as_bytes())?.into_bytes_with_nul();
     let pointer = NonNull::new(bytes.as_mut_ptr().cast()).expect("non-empty C string");
     // The NUL-terminated path stays live for the duration of this call.
-    let url = unsafe {
+    let path_url = unsafe {
         NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(pointer, false, None)
     };
+
+    // Reconstruct the native file reference so Foundation resolves the file ID
+    // without reusing the original pathname cached on the path-derived URL.
+    let encoded = path_url
+        .fileReferenceURL()
+        .and_then(|url| url.absoluteString())
+        .ok_or_else(|| io::Error::other("macOS could not identify the note by file ID"))?;
+    let candidate = NSURL::URLWithString(&encoded)
+        .filter(|url| url.isFileReferenceURL())
+        .ok_or_else(|| io::Error::other("macOS could not resolve the note’s file ID"))?;
+    let resolved = candidate
+        .filePathURL()
+        .map(|url| url_path(&url))
+        .ok_or_else(|| io::Error::other("macOS could not locate the referenced note"))?;
+    let metadata = fs::symlink_metadata(&resolved)?;
+    if resolved != path || FileIdentity::of(&metadata) != Some(expected) {
+        return Err(io::Error::other(
+            "The note was replaced before the Trash move",
+        ));
+    }
+
+    let reference = NSURL::URLWithString(&encoded)
+        .ok_or_else(|| io::Error::other("macOS could not open the note’s verified file ID"))?;
     let mut resulting_url = None;
     NSFileManager::defaultManager()
-        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut resulting_url))
+        .trashItemAtURL_resultingItemURL_error(&reference, Some(&mut resulting_url))
         .map_err(|_| io::Error::other("macOS Trash move failed"))?;
     let item =
         resulting_url.ok_or_else(|| io::Error::other("macOS Trash did not return an item"))?;
-    let path = item.fileSystemRepresentation();
-    // Foundation owns this NUL-terminated representation while the URL is live.
-    let location = unsafe { CStr::from_ptr(path.as_ptr()) };
-    Ok(PathBuf::from(OsStr::from_bytes(location.to_bytes())))
+    Ok(url_path(&item))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn move_to_trash(_path: &Path) -> io::Result<PathBuf> {
+pub(super) fn move_to_trash(_path: &Path, _expected: FileIdentity) -> io::Result<PathBuf> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "macOS Trash is unavailable",

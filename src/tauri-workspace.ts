@@ -160,7 +160,7 @@ const deleteRequest = v.pipe(
     operationId: deleteOperationId,
     target: notePath,
     observed: v.pipe(v.array(noteVersion), v.nonEmpty()),
-    rewrites: v.tuple([]),
+    rewrites: v.strictTuple([]),
   }),
   v.check(
     ({ observed, target }) =>
@@ -172,7 +172,7 @@ const deleteRequest = v.pipe(
 const deleteReceipt = v.strictObject({
   deletionId,
   target: notePath,
-  rewrites: v.tuple([]),
+  rewrites: v.strictTuple([]),
 });
 
 const draftOpen = v.variant("kind", [

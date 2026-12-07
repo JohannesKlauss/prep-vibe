@@ -73,7 +73,7 @@ fn rejects_stale_catalog_and_names_unreadable_notes_before_trash() {
     let error = delete_with(
         &fixture.store,
         request(),
-        |_| panic!("Trash called"),
+        |_, _| panic!("Trash called"),
         |_| Ok(()),
     )
     .unwrap_err();
@@ -87,7 +87,7 @@ fn rejects_stale_catalog_and_names_unreadable_notes_before_trash() {
     let error = delete_with(
         &fixture.store,
         request(),
-        |_| panic!("Trash called"),
+        |_, _| panic!("Trash called"),
         |_| Ok(()),
     )
     .unwrap_err();
@@ -106,7 +106,7 @@ fn fails_closed_on_new_notes_outside_the_preview_and_invalid_observations() {
     request.observed.pop();
 
     assert!(matches!(
-        delete_with(&fixture.store, request, |_| panic!("Trash called"), |_| Ok(())),
+        delete_with(&fixture.store, request, |_, _| panic!("Trash called"), |_| Ok(())),
         Err(DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. })) if paths == [NotePath(SOURCE.into())]
     ));
 
@@ -119,7 +119,7 @@ fn fails_closed_on_new_notes_outside_the_preview_and_invalid_observations() {
         delete_with(
             &fixture.store,
             request,
-            |_| panic!("Trash called"),
+            |_, _| panic!("Trash called"),
             |_| Ok(())
         ),
         Err(DeleteRestoreError::Workspace(
@@ -139,7 +139,7 @@ fn failed_trash_can_be_retried_and_successful_retry_returns_the_same_receipt() {
     let error = delete_with(
         &fixture.store,
         request(),
-        |_| Err(io::Error::other("Trash unavailable")),
+        |_, _| Err(io::Error::other("Trash unavailable")),
         |_| Ok(()),
     )
     .unwrap_err();
@@ -152,7 +152,7 @@ fn failed_trash_can_be_retried_and_successful_retry_returns_the_same_receipt() {
     let receipt = delete_with(
         &fixture.store,
         request(),
-        |path| {
+        |path, _| {
             moves.set(moves.get() + 1);
             fixture.trash(path)
         },
@@ -162,7 +162,7 @@ fn failed_trash_can_be_retried_and_successful_retry_returns_the_same_receipt() {
     let repeated = delete_with(
         &fixture.store,
         request(),
-        |_| panic!("duplicate Trash move"),
+        |_, _| panic!("duplicate Trash move"),
         |_| Ok(()),
     )
     .unwrap();
@@ -183,7 +183,7 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
     let error = delete_with(
         &fixture.store,
         request(),
-        |path| fixture.trash(path),
+        |path, _| fixture.trash(path),
         |checkpoint| match checkpoint {
             DeleteCheckpoint::BeforeTrash => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
@@ -198,7 +198,7 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
         delete_with(
             &fixture.store,
             request(),
-            |_| panic!("duplicate Trash move"),
+            |_, _| panic!("duplicate Trash move"),
             |_| Ok(())
         ),
         Err(DeleteRestoreError::Operation(
@@ -221,7 +221,7 @@ fn a_new_confirmation_after_interruption_before_trash_leaves_no_spurious_recover
     let result = delete_with(
         &fixture.store,
         fixture.request(Uuid::new_v4()),
-        |_| panic!("Trash called before the interruption"),
+        |_, _| panic!("Trash called before the interruption"),
         |_| Err(WorkspaceError::recovery_needed()),
     );
     assert!(result.is_err());
@@ -230,10 +230,33 @@ fn a_new_confirmation_after_interruption_before_trash_leaves_no_spurious_recover
     delete_with(
         &fixture.store,
         fixture.request(Uuid::new_v4()),
-        |path| fixture.trash(path),
+        |path, _| fixture.trash(path),
         |_| Ok(()),
     )
     .unwrap();
     let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
     assert!(reopened.deletion_recovery.is_empty());
+}
+
+#[test]
+fn names_the_folder_where_catalog_coverage_cannot_be_verified() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let folder = fixture.root.join("Private Notes");
+    fs::create_dir(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = deletion_catalog(
+        &fixture.store,
+        fixture.workspace.clone(),
+        NotePath(TARGET.into()),
+    );
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Workspace(WorkspaceError::FolderUnavailable { message }))
+            if message.contains("Private Notes")
+    ));
+    fixture.assert_target_intact();
 }

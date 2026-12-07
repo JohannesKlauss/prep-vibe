@@ -180,7 +180,7 @@ impl<T> From<Result<T, WorkspaceError>> for Outcome<T> {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum WorkspaceError {
-    FolderUnavailable { message: &'static str },
+    FolderUnavailable { message: String },
     NoteUnavailable { message: &'static str },
     InvalidRequest { message: &'static str },
     RecoveryNeeded { message: &'static str },
@@ -192,7 +192,9 @@ pub enum WorkspaceError {
 impl WorkspaceError {
     pub fn folder_unavailable() -> Self {
         Self::FolderUnavailable {
-            message: "Prep Vibe couldn’t open that campaign folder. Choose a folder you can access.",
+            message:
+                "Prep Vibe couldn’t open that campaign folder. Choose a folder you can access."
+                    .into(),
         }
     }
 
@@ -367,28 +369,43 @@ fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::R
     })
 }
 
+fn catalog_scan_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+fn note_directory(
+    root: &Dir,
+    directory: &Path,
+    strict: bool,
+) -> io::Result<Option<cap_std::fs::ReadDir>> {
+    match root.read_dir(directory) {
+        Ok(entries) => Ok(Some(entries)),
+        Err(error) => {
+            let nested = directory != Path::new(".");
+            let unavailable = matches!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+            );
+            if !strict && nested && unavailable {
+                return Ok(None);
+            }
+            Err(catalog_scan_error(directory, error))
+        }
+    }
+}
+
 fn visit_notes(
     root: &Dir,
     directory: &Path,
     strict: bool,
     visit: &mut impl FnMut(&Path),
 ) -> io::Result<()> {
-    let entries = match root.read_dir(directory) {
-        Err(error)
-            if !strict
-                && directory != Path::new(".")
-                && matches!(
-                    error.kind(),
-                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-                ) =>
-        {
-            return Ok(());
-        }
-        entries => entries?,
+    let Some(entries) = note_directory(root, directory, strict)? else {
+        return Ok(());
     };
 
     for entry in entries {
-        let entry = entry?;
+        let entry = entry.map_err(|error| catalog_scan_error(directory, error))?;
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
             continue;
@@ -398,7 +415,9 @@ fn visit_notes(
         } else {
             directory.join(name)
         };
-        let file_type = entry.file_type()?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| catalog_scan_error(&path, error))?;
         if file_type.is_dir() {
             visit_notes(root, &path, strict, visit)?;
         } else if file_type.is_file() {

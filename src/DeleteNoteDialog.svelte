@@ -19,7 +19,7 @@
 
     if (confirmation?.kind !== "preview") return groups;
 
-    for (const occurrence of confirmation.approval.preview.occurrences) {
+    for (const occurrence of confirmation.occurrences) {
       const group = groups.get(occurrence.source);
 
       if (group) group.push(occurrence);

@@ -171,15 +171,12 @@ fn catalog_paths(active: &ActiveWorkspace) -> std::io::Result<HashSet<NotePath>>
     Ok(paths)
 }
 
-fn strict_catalog(
-    active: &ActiveWorkspace,
-    target: &NotePath,
-) -> Result<HashSet<NotePath>, DeleteRestoreError> {
-    catalog_paths(active).map_err(|_| {
-        DeleteRestoreError::Operation(DeleteFailure::UnreadableNotes {
-            paths: vec![target.clone()],
-            message: "Prep Vibe couldn’t verify the full campaign catalog for this deletion.",
-        })
+fn strict_catalog(active: &ActiveWorkspace) -> Result<HashSet<NotePath>, DeleteRestoreError> {
+    catalog_paths(active).map_err(|error| {
+        WorkspaceError::FolderUnavailable {
+            message: format!("Prep Vibe couldn’t verify the campaign catalog at {error}"),
+        }
+        .into()
     })
 }
 
@@ -196,17 +193,16 @@ pub fn deletion_catalog(
         .as_ref()
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    let mut paths: Vec<_> = strict_catalog(active, &target)?.into_iter().collect();
+    let mut paths: Vec<_> = strict_catalog(active)?.into_iter().collect();
     paths.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(paths)
 }
 
 fn verify_catalog(
     active: &ActiveWorkspace,
-    target: &NotePath,
     observed: &HashMap<NotePath, Revision>,
 ) -> Result<(), DeleteRestoreError> {
-    let paths = strict_catalog(active, target)?;
+    let paths = strict_catalog(active)?;
     let mut unreadable_paths = Vec::new();
     let mut changed_paths = Vec::new();
     let observed_paths = observed.keys().cloned().collect::<HashSet<_>>();
@@ -254,7 +250,7 @@ pub fn delete_with_trash_failure(
     delete_with(
         store,
         request,
-        |_| Err(std::io::Error::other("Fixture Trash failure")),
+        |_, _| Err(std::io::Error::other("Fixture Trash failure")),
         |_| Ok(()),
     )
 }
@@ -262,7 +258,7 @@ pub fn delete_with_trash_failure(
 fn delete_with(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
-    move_to_trash: impl FnOnce(&Path) -> std::io::Result<PathBuf>,
+    move_to_trash: impl FnOnce(&Path, trash::FileIdentity) -> std::io::Result<PathBuf>,
     mut checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let versions = request.versions()?;
@@ -285,7 +281,7 @@ fn delete_with(
     if !DeleteJournal::clear_unmoved_target(store, active, target, request.operation_id)? {
         return Err(incomplete(target));
     }
-    verify_catalog(active, target, &versions)?;
+    verify_catalog(active, &versions)?;
 
     let source =
         trash::origin(active, target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
@@ -343,7 +339,7 @@ fn move_with_journal(
     active: &ActiveWorkspace,
     journal: &DeleteJournal,
     mut intent: Intent,
-    move_to_trash: impl FnOnce(&Path) -> std::io::Result<PathBuf>,
+    move_to_trash: impl FnOnce(&Path, trash::FileIdentity) -> std::io::Result<PathBuf>,
     checkpoint: &mut impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let target = &intent.target;
@@ -351,7 +347,7 @@ fn move_with_journal(
     if !trash::at_origin(active, &intent) {
         return Err(incomplete(target));
     }
-    let item = match move_to_trash(&active.root_path.join(&target.0)) {
+    let item = match move_to_trash(&active.root_path.join(&target.0), intent.identity) {
         Ok(item) => item,
         Err(_) if trash::at_origin(active, &intent) => {
             journal.retire()?;

@@ -3,6 +3,7 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { createCampaignWorkspace } from "./tauri-workspace";
+import { deleteOperationId } from "./note-deletion-contract";
 import { notePropertiesFromSnapshot } from "./note-properties";
 import {
   chooseCampaign,
@@ -233,4 +234,35 @@ it("validates range edits before IPC and accepts only a valid revision receipt",
     expect(receipt).toEqual({ revision: "b".repeat(64) });
   });
   expect(calls).toEqual(["save_draft"]);
+});
+
+it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slice", async () => {
+  const operation = "b9e40505-7eff-4d35-a71f-cc4ca9079aea";
+  const path = v.parse(notePath, sessionPath);
+  const noted = { path, revision: v.parse(revision, snapshot.revision) };
+  const request = {
+    workspace: v.parse(workspaceHandle, workspaceId),
+    operationId: v.parse(deleteOperationId, operation),
+    target: path,
+    observed: [noted],
+    rewrites: [],
+  };
+  const calls: string[] = [];
+  const workspace = createCampaignWorkspace(async (command) => {
+    calls.push(command);
+    return {
+      status: "ok",
+      value: { deletionId: operation, target: path, rewrites: [{ snapshot, inverse: [] }] },
+    };
+  });
+
+  expect(
+    await workspace.deleteNote({ ...request, rewrites: [{ base: noted, changes: [] }] }),
+  ).toBeFailure((error) => expect(error.kind).toBe("invalid-request"));
+  expect(calls).toEqual([]);
+
+  expect(await workspace.deleteNote(request)).toBeFailure((error) =>
+    expect(error.kind).toBe("recovery-incomplete"),
+  );
+  expect(calls).toEqual(["delete_note"]);
 });

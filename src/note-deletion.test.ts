@@ -105,3 +105,43 @@ test("refuses a preview when a catalog source is missing", () => {
     paths: ["Unreadable.md"],
   });
 });
+
+test("uses standard Markdown destinations for nested definitions and tolerates unresolved labels", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": [
+      "[Missing][undefined] [Reference][ref] [Shortcut]",
+      "",
+      "> [ref]:",
+      "> ./Target&#46;md",
+      "",
+      "[Shortcut]: Target.md",
+      "",
+      "[ref]: Another.md",
+    ].join("\n"),
+  });
+
+  const result = planNoteDeletion(campaign, target, sources);
+  expect(
+    Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
+  ).toEqual([
+    "[Reference][ref]",
+    "[Shortcut]",
+    "[ref]:\n> ./Target&#46;md",
+    "[Shortcut]: Target.md",
+  ]);
+});
+
+test("preserves live references after protected inline comments", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md":
+      '<!-- private --> [Target](Target.md)\n\n%% private %% ::NoteEmbed[Summary](destination="Target.md")',
+  });
+
+  const result = planNoteDeletion(campaign, target, sources);
+  expect(Result.isSuccess(result) && result.value.occurrences.map(({ kind }) => kind)).toEqual([
+    "link",
+    "embed",
+  ]);
+});

@@ -24,14 +24,10 @@ type Approval = {
   campaign: Campaign;
 };
 
-type Confirmation = {
-  note: TypedNoteEntry;
-  origin: HTMLButtonElement;
-} & (
-  | { kind: "checking" | "deleting" }
-  | { kind: "preview"; approval: Approval }
-  | { kind: "error"; error: DeleteRestoreError }
-);
+type Confirmation =
+  | { kind: "checking" | "deleting"; note: TypedNoteEntry }
+  | { kind: "preview"; note: TypedNoteEntry; occurrences: DeletionPreview["occurrences"] }
+  | { kind: "error"; note: TypedNoteEntry; error: DeleteRestoreError };
 
 type DeletionHost = {
   campaign(): Campaign | undefined;
@@ -117,6 +113,26 @@ function approveSources(
   });
 }
 
+async function prepareDeletion(
+  host: DeletionHost,
+  campaign: Campaign,
+  target: NotePath,
+): Result.ResultAsync<Approval, DeleteRestoreError> {
+  const read = await readDeletionSources(host.workspace(), campaign, target);
+
+  if (Result.isFailure(read)) return read;
+
+  const sources = approveSources(read.value, (path) => host.pendingSource(path));
+
+  const plan = planNoteDeletion(
+    campaign,
+    target,
+    sources.map(({ snapshot }) => snapshot),
+  );
+
+  return Result.isSuccess(plan) ? Result.succeed({ preview: plan.value, sources, campaign }) : plan;
+}
+
 function changedSinceApproval(current: readonly Snapshot[], approved: readonly ApprovedSource[]) {
   const byPath = new Map(current.map((snapshot) => [snapshot.path, snapshot]));
 
@@ -170,76 +186,76 @@ async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
 
 export function writingDeletion(host: DeletionHost) {
   let confirmation = $state.raw<Confirmation>();
-  let dismissedOrigin: HTMLButtonElement | undefined;
+  let approval: Approval | undefined;
+  let row: HTMLButtonElement | undefined;
 
-  function reportError(dialog: Confirmation, error: DeleteRestoreError) {
-    confirmation = { note: dialog.note, origin: dialog.origin, kind: "error", error };
+  function reportError(note: TypedNoteEntry, error: DeleteRestoreError) {
+    approval = undefined;
+    confirmation = { note, kind: "error", error };
   }
 
   async function requestDelete(path: NotePath, origin: HTMLButtonElement) {
+    if (confirmation || !host.canStart()) return;
+
     const campaign = host.campaign();
     const note = campaign?.notes.find((note) => note.path === path);
 
-    if (!campaign || !note || confirmation || !host.canStart()) return;
+    if (!campaign || !note) return;
 
     host.onStart();
-    const dialog = { note, origin, kind: "checking" } satisfies Confirmation;
+    row = origin;
+    const dialog = { note, kind: "checking" } satisfies Confirmation;
     confirmation = dialog;
-    const read = await readDeletionSources(host.workspace(), campaign, path);
+    const planned = await prepareDeletion(host, campaign, path);
 
     if (confirmation !== dialog) return;
 
-    if (Result.isFailure(read)) {
-      reportError(dialog, read.error);
+    if (Result.isFailure(planned)) {
+      reportError(note, planned.error);
 
       return;
     }
 
-    const sources = approveSources(read.value, (path) => host.pendingSource(path));
-
-    const plan = planNoteDeletion(
-      campaign,
-      path,
-      sources.map(({ snapshot }) => snapshot),
-    );
-
-    if (Result.isFailure(plan)) reportError(dialog, plan.error);
-    else
-      confirmation = {
-        note,
-        origin,
-        kind: "preview",
-        approval: { preview: plan.value, sources, campaign },
-      };
+    approval = planned.value;
+    confirmation = { note, kind: "preview", occurrences: approval.preview.occurrences };
   }
 
   async function confirm() {
     const dialog = confirmation;
 
-    if (dialog?.kind !== "preview" || dialog.approval.preview.occurrences.length) return;
+    if (dialog?.kind !== "preview" || dialog.occurrences.length) return;
 
-    confirmation = { note: dialog.note, origin: dialog.origin, kind: "deleting" };
-    const result = await commitNoteDeletion(host, dialog.approval);
+    if (!approval) return;
 
-    if (Result.isFailure(result)) reportError(dialog, result.error);
-    else {
-      dismissedOrigin = undefined;
-      confirmation = undefined;
-      host.onDelete(result.value.target);
+    const approved = approval;
+    approval = undefined;
+    confirmation = { note: dialog.note, kind: "deleting" };
+    const result = await commitNoteDeletion(host, approved);
+
+    if (Result.isFailure(result)) {
+      reportError(dialog.note, result.error);
+
+      return;
     }
+
+    row = undefined;
+    confirmation = undefined;
+    host.onDelete(result.value.target);
   }
 
   function dismiss() {
     if (!confirmation || confirmation.kind === "deleting") return;
 
-    dismissedOrigin = confirmation.origin;
+    approval = undefined;
     confirmation = undefined;
     host.onDismiss();
   }
 
   function restoreRowFocus() {
-    dismissedOrigin?.focus({ preventScroll: true });
-    dismissedOrigin = undefined;
+    if (confirmation) return;
+
+    row?.focus({ preventScroll: true });
+    row = undefined;
   }
 
   return {

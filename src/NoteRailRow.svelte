@@ -51,6 +51,7 @@
 
   function deleteFromKeyboard(event: KeyboardEvent) {
     if (!onDelete) return;
+
     if (event.key !== "Backspace") return;
 
     if (["Alt", "Control", "Meta", "Shift"].some((key) => event.getModifierState(key))) return;
@@ -63,7 +64,9 @@
 
   function openMenuOnSecondaryClick(event: PointerEvent & { currentTarget: HTMLButtonElement }) {
     if (!onDelete) return;
+
     if (event.button !== 2) return;
+
     if (menuOpen) return;
 
     // WKWebView can deliver secondary pointer events without a contextmenu event.
