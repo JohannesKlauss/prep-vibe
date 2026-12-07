@@ -13,13 +13,18 @@ if [ "${macos_version%%.*}" != 26 ] || [ "${sdk_version%%.*}" -lt 26 ]; then
   exit 1
 fi
 
-sw_vers
-xcrun --show-sdk-version
-pnpm check:native
-cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets
-cargo test --manifest-path src-tauri/Cargo.toml --locked
-cargo test --manifest-path src-tauri/Cargo.toml --locked --features release-updater updater::
-APPLE_SIGNING_IDENTITY=- pnpm exec tauri build --target aarch64-apple-darwin --bundles app -- --locked
+if [ "${1:-}" = --test-only ]; then
+  shift
+else
+  sw_vers
+  xcrun --show-sdk-version
+  pnpm check:native
+  cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+  cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets
+  cargo test --manifest-path src-tauri/Cargo.toml --locked
+  cargo test --manifest-path src-tauri/Cargo.toml --locked --features release-updater updater::
+  APPLE_SIGNING_IDENTITY=- pnpm exec tauri build --target aarch64-apple-darwin --bundles app -- --locked
+fi
+
 APPLE_SIGNING_IDENTITY=- pnpm exec tauri build --target aarch64-apple-darwin --bundles app --config src-tauri/tauri.native-test.conf.json --features native-test -- --locked
-pnpm test:native
+pnpm exec wdio run test/native/wdio.conf.mjs "$@"
