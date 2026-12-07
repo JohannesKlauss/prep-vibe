@@ -39,6 +39,7 @@ pub fn save_draft(
         .as_mut()
         .filter(|active| active.handle == draft.workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
+    let _lock = store.lock_note_writes(active)?;
     let location = note_directory(&active.root, &draft.path)?;
     let expected = current_note(&location.0, &location.1)?;
     let disk = &expected.1;

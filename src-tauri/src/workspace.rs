@@ -286,6 +286,27 @@ impl WorkspaceStore {
             .lock()
             .map_err(|_| WorkspaceError::recovery_needed())
     }
+
+    fn campaign_lock(&self, active: &ActiveWorkspace) -> Result<fs::File, WorkspaceError> {
+        let failed = WorkspaceError::recovery_needed;
+        let profile = self.last_file.parent().ok_or_else(failed)?;
+        let locks = profile.join("delete-locks");
+        fs::create_dir_all(&locks).map_err(|_| failed())?;
+        fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(locks.join(format!("{}.lock", active.recovery_key)))
+            .map_err(|_| failed())
+    }
+
+    fn lock_note_writes(&self, active: &ActiveWorkspace) -> Result<fs::File, WorkspaceError> {
+        let lock = self.campaign_lock(active)?;
+        lock.lock_shared()
+            .map_err(|_| WorkspaceError::recovery_needed())?;
+        Ok(lock)
+    }
 }
 
 pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, WorkspaceError> {
@@ -380,39 +401,6 @@ fn catalog_scan_error(path: &Path, error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{path:?}: {error}"))
 }
 
-fn note_directory(
-    root: &Dir,
-    directory: &Path,
-    strict: bool,
-) -> io::Result<Option<cap_std::fs::ReadDir>> {
-    if directory.to_str().is_none() {
-        return Err(catalog_scan_error(
-            directory,
-            io::Error::other("Unreadable folder name"),
-        ));
-    }
-
-    let entries = root.read_dir(directory);
-    if strict || directory == Path::new(".") {
-        return entries
-            .map(Some)
-            .map_err(|error| catalog_scan_error(directory, error));
-    }
-
-    match entries {
-        Ok(entries) => Ok(Some(entries)),
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-            ) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(catalog_scan_error(directory, error)),
-    }
-}
-
 fn visible_catalog_entry(name: &std::ffi::OsStr, strict: bool) -> bool {
     !name.as_encoded_bytes().starts_with(b".") && (strict || name.to_str().is_some())
 }
@@ -423,9 +411,15 @@ fn visit_notes(
     strict: bool,
     visit: &mut impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let Some(entries) = note_directory(root, directory, strict)? else {
-        return Ok(());
-    };
+    if directory.to_str().is_none() {
+        return Err(catalog_scan_error(
+            directory,
+            io::Error::other("Unreadable folder name"),
+        ));
+    }
+    let entries = root
+        .read_dir(directory)
+        .map_err(|error| catalog_scan_error(directory, error))?;
 
     for entry in entries {
         let entry = entry.map_err(|error| catalog_scan_error(directory, error))?;
@@ -442,13 +436,33 @@ fn visit_notes(
             .file_type()
             .map_err(|error| catalog_scan_error(&path, error))?;
         if file_type.is_dir() {
-            visit_notes(root, &path, strict, visit)?;
+            visit_note_subdirectory(root, &path, strict, visit)?;
         } else if file_type.is_file() {
             visit(&path)?;
         }
     }
 
     Ok(())
+}
+
+fn visit_note_subdirectory(
+    root: &Dir,
+    path: &Path,
+    strict: bool,
+    visit: &mut impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    match visit_notes(root, path, strict, visit) {
+        Err(error)
+            if !strict
+                && matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+                ) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
 }
 
 fn catalog_entry(root: &Dir, relative: &Path) -> Option<NoteEntry> {

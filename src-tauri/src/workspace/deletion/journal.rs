@@ -79,20 +79,11 @@ impl CampaignJournal {
     ) -> Result<Option<Self>, WorkspaceError> {
         let failed = WorkspaceError::recovery_needed;
         let profile = store.last_file.parent().ok_or_else(failed)?;
-        let locks = profile.join("delete-locks");
-        fs::create_dir_all(&locks).map_err(|_| failed())?;
-        let key = active.recovery_key.clone();
-        let lock = fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(locks.join(format!("{key}.lock")))
-            .map_err(|_| failed())?;
+        let lock = store.campaign_lock(active)?;
         match lock.try_lock() {
             Ok(()) => Ok(Some(Self {
                 directory: profile.join("delete-intents"),
-                key,
+                key: active.recovery_key.clone(),
                 _lock: lock,
             })),
             Err(fs::TryLockError::WouldBlock) => Ok(None),
@@ -105,7 +96,7 @@ impl CampaignJournal {
         active: &ActiveWorkspace,
     ) -> Result<Self, WorkspaceError> {
         Self::try_open(store, active)?.ok_or(WorkspaceError::RecoveryNeeded {
-            message: "Prep Vibe is finishing another deletion for this campaign. Try again.",
+            message: "Prep Vibe is updating this campaign. Try Delete again.",
         })
     }
 
@@ -222,7 +213,8 @@ impl DeleteJournal {
         } = effects;
         let target = &intent.target;
         checkpoint(DeleteCheckpoint::BeforeTrash)?;
-        // Recheck the approved corpus after the intent has been synced.
+        // The campaign lock excludes Prep Vibe writers that share this profile.
+        // Recheck after syncing the intent because external editors don't take that lock.
         if let Err(error) = verify_catalog(active, &intent.observed) {
             self.retire()?;
             return Err(error);

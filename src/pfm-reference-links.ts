@@ -16,6 +16,8 @@ type BlockScan = { definitions: LocatedDefinition[]; references: Record<string, 
 
 type InlineScan = { links: ResolvedLink[]; references: LinkDefinitions };
 
+type InlineLine = { indent: string; from: number; length: number };
+
 const markdown = new MarkdownIt({ html: true });
 
 markdown.inline.ruler.before("link", "legacy_wikilink", (state, silent) => {
@@ -77,11 +79,7 @@ markdown.block.ruler.at("reference", (state, start, end, silent) => {
   return recognized;
 });
 
-function codeBlockRanges(source: string, tokens: readonly Token[]) {
-  const offsets = [0];
-
-  for (const { index } of source.matchAll(/\n/g)) offsets.push(index + 1);
-
+function codeBlockRanges(source: string, tokens: readonly Token[], offsets: readonly number[]) {
   const literals: SourceRange[] = [];
 
   for (const { type, map } of tokens) {
@@ -95,12 +93,78 @@ function codeBlockRanges(source: string, tokens: readonly Token[]) {
   return literals;
 }
 
+function locateInlineLines(
+  source: string,
+  offsets: readonly number[],
+  startLine: number,
+  content: string,
+): InlineLine[] {
+  return content.split("\n").map((line, index) => {
+    // The block parser removes quote and list markers, and may expand an indent tab.
+    // The remaining text is copied verbatim from the corresponding source line.
+    const text = line.replace(/^[\t ]+/, "");
+    const start = offsets[startLine + index];
+    const end = (offsets[startLine + index + 1] ?? source.length + 1) - 1;
+    const position = source.slice(start, end).lastIndexOf(text);
+
+    if (position === -1) throw new Error("Could not locate Markdown inline content");
+
+    return {
+      indent: line.slice(0, line.length - text.length),
+      from: start + position,
+      length: text.length,
+    };
+  });
+}
+
+export function multilineMarkdownLinks(
+  lines: readonly InlineLine[],
+  readableSource: string,
+  references: LinkDefinitions,
+): ResolvedLink[] {
+  let offset = 0;
+
+  const locations = lines.map(({ indent, from, length }) => {
+    const start = offset + indent.length;
+    const text = indent + readableSource.slice(from, from + length);
+    offset += text.length + 1;
+
+    return { start, text, from };
+  });
+
+  const sourceOffset = (position: number) => {
+    const line = locations.findLast(({ start }) => start <= position)!;
+
+    return line.from + position - line.start;
+  };
+
+  return inlineMarkdownLinks(locations.map(({ text }) => text).join("\n"), references).map(
+    ({ span, destination }) => ({
+      span: range(sourceOffset(span.fromUtf16), sourceOffset(span.toUtf16 - 1) + 1),
+      destination,
+    }),
+  );
+}
+
 export function markdownBlocks(source: string) {
   const scan: BlockScan = { definitions: [], references: {} };
   const tokens: Token[] = [];
   markdown.block.parse(source, markdown, scan, tokens);
+  const offsets = [0];
 
-  return { definitions: scan.definitions, code: codeBlockRanges(source, tokens) };
+  for (const { index } of source.matchAll(/\n/g)) offsets.push(index + 1);
+
+  const multiline = tokens.flatMap(({ type, content, map }) =>
+    type === "inline" && map && content.includes("\n")
+      ? [locateInlineLines(source, offsets, map[0], content)]
+      : [],
+  );
+
+  return {
+    definitions: scan.definitions,
+    code: codeBlockRanges(source, tokens, offsets),
+    multiline,
+  };
 }
 
 export function referenceKey(label: string) {

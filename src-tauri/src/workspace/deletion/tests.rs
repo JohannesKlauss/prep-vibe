@@ -246,6 +246,9 @@ fn names_the_folder_where_catalog_coverage_cannot_be_verified() {
     let folder = fixture.root.join("Private Notes");
     fs::create_dir(&folder).unwrap();
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let other = WorkspaceStore::new(fixture.store.last_file.clone());
+    assert_eq!(restore_campaign(&other).unwrap().unwrap().notes.len(), 2);
+
     let result = deletion_catalog(
         &fixture.store,
         fixture.workspace.clone(),
@@ -392,6 +395,13 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
             DeleteCheckpoint::BeforeTrash => {
                 let campaign = restore_campaign(&other).unwrap().unwrap();
                 assert_eq!(campaign.notes.len(), 2);
+                let active = other.active().unwrap();
+                let lock = other.campaign_lock(active.as_ref().unwrap()).unwrap();
+                assert!(matches!(
+                    lock.try_lock_shared(),
+                    Err(fs::TryLockError::WouldBlock)
+                ));
+                drop(active);
 
                 let mut delete = fixture.request(Uuid::new_v4());
                 delete.workspace = campaign.workspace;
@@ -415,6 +425,30 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
 
     let reopened = restore_campaign(&other).unwrap().unwrap();
     assert_eq!(reopened.deletion_recovery, [NotePath(TARGET.into())]);
+}
+
+#[test]
+fn deletion_cannot_start_during_a_note_write() {
+    let fixture = Fixture::new();
+    let other = WorkspaceStore::new(fixture.store.last_file.clone());
+    restore_campaign(&other).unwrap().unwrap();
+    let active = other.active().unwrap();
+    let _writer = other.lock_note_writes(active.as_ref().unwrap()).unwrap();
+
+    let result = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |_| panic!("Trash called during a note write"),
+        |_| Ok(()),
+    );
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::RecoveryNeeded { .. }
+        ))
+    ));
+    fixture.assert_target_intact();
 }
 
 #[test]

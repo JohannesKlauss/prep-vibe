@@ -10,6 +10,7 @@ import {
   inlineMarkdownLinks,
   markdownBlocks,
   markdownHref,
+  multilineMarkdownLinks,
   referenceKey,
 } from "./pfm-reference-links";
 import {
@@ -191,12 +192,14 @@ export function sourceReferences(source: string, context: NoteContext, target: N
   }
 
   const inlineByStart = new Map<number, LocatedReference>();
+  const references = definitionTable(definitions);
+  const links = collectInlineLinks(raw, readable, references);
 
-  for (const { span, destination } of collectInlineLinks(
-    raw,
-    readable,
-    definitionTable(definitions),
-  )) {
+  for (const lines of blocks.multiline) {
+    links.push(...multilineMarkdownLinks(lines, readable, references));
+  }
+
+  for (const { span, destination } of links) {
     if (!reaches(context, destination, target)) continue;
 
     if (definitionRanges.some((definition) => intersects(definition, span))) continue;

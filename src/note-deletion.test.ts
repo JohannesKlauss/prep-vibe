@@ -146,6 +146,32 @@ test("preserves live references after protected inline comments", () => {
   ]);
 });
 
+test("maps multiline links in quotes and lists back to authored excerpts", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": [
+      "> See [first]( ",
+      "> Target.md).",
+      "",
+      "> > - See [🗺️ nested](",
+      "> >   Target.md) and [second](Target.md).",
+      "",
+      "> `[literal](",
+      "> Target.md)`",
+      "",
+      "> ```md",
+      "> [fenced](",
+      "> Target.md)",
+      "> ```",
+    ].join("\n"),
+  });
+
+  const result = planNoteDeletion(campaign, target, sources);
+  expect(
+    Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
+  ).toEqual(["[first]( \n> Target.md)", "[🗺️ nested](\n> >   Target.md)", "[second](Target.md)"]);
+});
+
 test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations for %s", (path) => {
   const { campaign, sources } = fixture({
     "A&amp;.md": "Literal entity",

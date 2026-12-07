@@ -496,6 +496,10 @@ pub fn apply_conflict_choice(
         .iter()
         .find(|(_, pending)| pending.review.id == id)
         .ok_or_else(WorkspaceError::invalid_request)?;
+    let _lock = match choice {
+        ConflictChoice::External => None,
+        ConflictChoice::PrepVibe => Some(store.lock_note_writes(active)?),
+    };
     let external = ConflictDisk::read(active, path);
     if !external.matches(pending) {
         let draft = pending.draft.clone();
