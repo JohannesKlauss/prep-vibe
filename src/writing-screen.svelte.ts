@@ -1635,7 +1635,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   function requestUndo() {
-    if (!canNavigate() || search.open || formatChoice) return;
+    if (!canNavigate()) return;
+
+    if (search.open || formatChoice) return;
 
     if (editor?.isComposing() || editor?.isCreating()) return;
 

@@ -196,15 +196,15 @@ export const SearchUnsavedForegroundAndBackground: Story = {
     const mod = primaryModifier();
     await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
     await userEvent.keyboard("fluorescent");
-    await expect(
-      await canvas.findByRole("option", { name: /The Relay Gallery.*fluorescent/i }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(canvas.getByRole("option", { name: /The Relay Gallery.*fluorescent/i })).toBeVisible(),
+    );
 
     await userEvent.clear(canvas.getByRole("combobox", { name: "Search Notes" }));
     await userEvent.keyboard("xylophonic");
-    await expect(
-      await canvas.findByRole("option", { name: /Signal Under Glass.*xylophonic/i }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(canvas.getByRole("option", { name: /Signal Under Glass.*xylophonic/i })).toBeVisible(),
+    );
     await userEvent.keyboard("{Escape}");
     await expect(
       canvas.getByRole("tab", { name: "The Relay Gallery", selected: true }),

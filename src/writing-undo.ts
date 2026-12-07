@@ -12,14 +12,17 @@ export function chooseUndo(
   writingOrder: Option.Option<number>,
   deletion: Option.Option<{ id: DeletionId; order: number }>,
 ): Option.Option<UndoAction> {
-  if (
-    Option.isSome(deletion) &&
-    (Option.isNone(writingOrder) || deletion.value.order > writingOrder.value)
-  ) {
-    return Option.some({ kind: "restore", deletionId: deletion.value.id });
-  }
+  const writing: Option.Option<UndoAction> = Option.isSome(writingOrder)
+    ? Option.some({ kind: "writing" })
+    : Option.none();
 
-  return Option.isSome(writingOrder) ? Option.some({ kind: "writing" }) : Option.none();
+  if (Option.isNone(deletion)) return writing;
+
+  const restore = Option.some({ kind: "restore" as const, deletionId: deletion.value.id });
+
+  if (Option.isNone(writingOrder)) return restore;
+
+  return deletion.value.order > writingOrder.value ? restore : writing;
 }
 
 const writingOrder = StateEffect.define<number>();

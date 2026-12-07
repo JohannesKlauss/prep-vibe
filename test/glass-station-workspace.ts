@@ -108,9 +108,13 @@ export function glassStationWorkspace(
       });
     },
     async restoreNote({ workspace, deletionId, rewrites }) {
+      if (workspace !== campaign.workspace || rewrites.length) {
+        return Result.fail({ kind: "invalid-request", message: "Invalid restore request." });
+      }
+
       const item = trash.get(deletionId);
 
-      if (!item || rewrites.length || workspace !== campaign.workspace) {
+      if (!item) {
         return Result.fail({ kind: "invalid-request", message: "The deletion is unavailable." });
       }
 

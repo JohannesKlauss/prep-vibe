@@ -402,12 +402,12 @@ fn recover_records(
         if intent.completed() && journal.session_is_live(&intent.workspace)? {
             continue;
         }
-        if intent.recovery_resolved(active) {
-            if record.retire().is_err() {
-                report.warning = RecoveryReport::unavailable().warning;
-            }
-        } else {
+        if !intent.recovery_resolved(active) {
             report.paths.push(intent.target);
+            continue;
+        }
+        if record.retire().is_err() {
+            report.warning = RecoveryReport::unavailable().warning;
         }
     }
     report.paths.sort_by(|left, right| left.0.cmp(&right.0));

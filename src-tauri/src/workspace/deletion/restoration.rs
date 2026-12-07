@@ -49,8 +49,13 @@ pub(super) fn restore_with(
     checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RestoreReceipt, DeleteRestoreError> {
     let invalid = WorkspaceError::invalid_request;
-    if request.operation_id.is_nil() || request.deletion_id.is_nil() || !request.rewrites.is_empty()
+    if [request.operation_id, request.deletion_id]
+        .iter()
+        .any(Uuid::is_nil)
     {
+        return Err(invalid().into());
+    }
+    if !request.rewrites.is_empty() {
         return Err(invalid().into());
     }
 
@@ -63,20 +68,19 @@ pub(super) fn restore_with(
         CampaignJournal::try_open(store, active)?.ok_or(WorkspaceError::RecoveryNeeded {
             message: "Prep Vibe is updating this campaign. Try Restore again.",
         })?;
-    let (record, intent) = journal
+    let deletion = journal
         .records()?
         .into_iter()
         .find(|(_, intent)| {
             intent.workspace == request.workspace && intent.deletion_id == request.deletion_id
         })
         .ok_or_else(invalid)?;
-    restore_intent(active, record, intent, request.operation_id, checkpoint)
+    restore_intent(active, deletion, request.operation_id, checkpoint)
 }
 
 fn restore_intent(
     active: &ActiveWorkspace,
-    record: DeleteJournal,
-    mut intent: Intent,
+    (record, mut intent): (DeleteJournal, Intent),
     operation_id: Uuid,
     mut checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RestoreReceipt, DeleteRestoreError> {
