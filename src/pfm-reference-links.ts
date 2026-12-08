@@ -1,6 +1,7 @@
 import MarkdownIt from "markdown-it";
 import reference from "markdown-it/lib/rules_block/reference.mjs";
 import type Token from "markdown-it/lib/token.mjs";
+import image from "markdown-it/lib/rules_inline/image.mjs";
 import link from "markdown-it/lib/rules_inline/link.mjs";
 import { range, type SourceRange } from "./pfm-tree";
 
@@ -14,11 +15,35 @@ type LocatedDefinition = { key: string; value: LinkDefinition; span: SourceRange
 
 type BlockScan = { definitions: LocatedDefinition[]; references: Record<string, LinkDefinition> };
 
-type InlineScan = { links: ResolvedLink[]; references: LinkDefinitions };
+type MarkdownLinks = { links: ResolvedLink[]; images: SourceRange[] };
+
+type InlineScan = MarkdownLinks & { references: LinkDefinitions };
+
+type InlineInput = { text: string; references: LinkDefinitions };
+
+type InlineFragment = InlineInput & { fromUtf16: number };
 
 type InlineLine = { indent: string; from: number; length: number };
 
 const markdown = new MarkdownIt({ html: true });
+
+markdown.inline.ruler.at("image", (state, silent) => {
+  if (silent) return image(state, true);
+
+  const scan: InlineScan = state.env;
+  const start = state.pos;
+  const linkCount = scan.links.length;
+  const imageCount = scan.images.length;
+  const recognized = image(state, false);
+
+  // The alt text is parsed separately. Its offsets belong to that substring.
+  scan.links.length = linkCount;
+  scan.images.length = imageCount;
+
+  if (recognized) scan.images.push(range(start, state.pos));
+
+  return recognized;
+});
 
 markdown.inline.ruler.before("link", "legacy_wikilink", (state, silent) => {
   if (!state.src.startsWith("[[", state.pos) && !state.src.startsWith("![[", state.pos))
@@ -59,12 +84,32 @@ markdown.inline.ruler.at("link", (state, silent) => {
   return true;
 });
 
-export function inlineMarkdownLinks(source: string, references: LinkDefinitions) {
-  const links: ResolvedLink[] = [];
-  const scan: InlineScan = { references, links };
-  markdown.parseInline(source, scan);
+function scanInline({ text, references }: InlineInput) {
+  const scan: InlineScan = { references, links: [], images: [] };
+  markdown.parseInline(text, scan);
 
-  return links;
+  return scan;
+}
+
+function sourceLocations(
+  { links, images }: MarkdownLinks,
+  sourceOffset: (offset: number) => number,
+) {
+  const mappedSpan = ({ fromUtf16, toUtf16 }: SourceRange) =>
+    range(sourceOffset(fromUtf16), sourceOffset(toUtf16 - 1) + 1);
+
+  return {
+    links: links.map(({ span, destination, label }) => ({
+      span: mappedSpan(span),
+      destination,
+      label: label && range(sourceOffset(label.fromUtf16), sourceOffset(label.toUtf16)),
+    })),
+    images: images.map(mappedSpan),
+  };
+}
+
+export function inlineMarkdownLinks(fragment: InlineFragment) {
+  return sourceLocations(scanInline(fragment), (position) => fragment.fromUtf16 + position);
 }
 
 markdown.block.ruler.at("reference", (state, start, end, silent) => {
@@ -129,7 +174,7 @@ export function multilineMarkdownLinks(
   lines: readonly InlineLine[],
   readableSource: string,
   references: LinkDefinitions,
-): ResolvedLink[] {
+) {
   let offset = 0;
 
   const locations = lines.map(({ indent, from, length }) => {
@@ -146,13 +191,9 @@ export function multilineMarkdownLinks(
     return line.from + position - line.start;
   };
 
-  return inlineMarkdownLinks(locations.map(({ text }) => text).join("\n"), references).map(
-    ({ span, destination, label }) => ({
-      span: range(sourceOffset(span.fromUtf16), sourceOffset(span.toUtf16 - 1) + 1),
-      destination,
-      label: label && range(sourceOffset(label.fromUtf16), sourceOffset(label.toUtf16)),
-    }),
-  );
+  const text = locations.map(({ text }) => text).join("\n");
+
+  return sourceLocations(scanInline({ text, references }), sourceOffset);
 }
 
 export function markdownBlocks(source: string) {

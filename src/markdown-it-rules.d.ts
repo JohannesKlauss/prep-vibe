@@ -5,6 +5,10 @@ declare module "markdown-it/lib/rules_inline/link.mjs" {
   ): boolean;
 }
 
+declare module "markdown-it/lib/rules_inline/image.mjs" {
+  export { default } from "markdown-it/lib/rules_inline/link.mjs";
+}
+
 declare module "markdown-it/lib/rules_block/reference.mjs" {
   export default function reference(
     state: import("markdown-it/lib/rules_block/state_block.mjs").default,

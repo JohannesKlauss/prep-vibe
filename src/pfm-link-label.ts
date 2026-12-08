@@ -7,7 +7,7 @@ export type LabelPlacement = { text: string; span: SourceRange };
 const containerPrefix = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*/;
 
 const blockMarker =
-  /^[ \t]*(?:([-+]|#{1,6})(?=[ \t]|$)|\d{1,9}[.)](?=[ \t]|$)|[-=](?=[-=]*[ \t]*$)|:(?=:)|>)/;
+  /^[ \t]*(?:([-+*]|#{1,6})(?=[ \t]|$)|\d{1,9}[.)](?=[ \t]|$)|[-=](?=[-=]*[ \t]*$)|:(?=:)|>)/;
 
 function markerOffset(text: string, from: number) {
   const end = text.indexOf("\n", from);
@@ -44,12 +44,26 @@ export function linkBlockEscapes({ text, span }: LabelPlacement) {
 export function exposesBlockMarker({ text, span }: LabelPlacement) {
   const at = span.fromUtf16;
 
-  if (at !== span.toUtf16) return false;
+  if (text.slice(at, span.toUtf16).trim()) return;
 
   const before = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
   const marker = before.replace(containerPrefix, "");
+  const from = at - marker.length;
+  const line = text.slice(from).split("\n", 1)[0].trimEnd();
 
-  return /^(?:#{1,6}|[-=]+)$/.test(marker) && markerOffset(text, at - marker.length) !== undefined;
+  if (/^(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(line)) {
+    // Escaping the last delimiter also keeps PFM from consuming it as emphasis.
+    const last = from + line.length - 1;
+
+    return last >= span.toUtf16 ? { escapeAt: last } : { separateAt: at };
+  }
+
+  if (
+    /^(?:#{1,6}|\d{1,9}[.)]|:{2,}|[-+=*]+)$/.test(marker) &&
+    markerOffset(text, from) !== undefined
+  ) {
+    return { separateAt: at };
+  }
 }
 
 export type InlineMarkup = { span: SourceRange; ranges: SourceRange[]; delimiter: boolean };
@@ -155,6 +169,7 @@ type JoiningEdge = {
   closes: boolean;
   opens: boolean;
   escapeFollowingPipe: boolean;
+  preservePrecedingPipe: boolean;
 };
 
 type InlineNeighbor = { character: string; formatted: boolean };
@@ -169,21 +184,30 @@ function separateCode(left: InlineNeighbor, right: InlineNeighbor) {
   return adjacentTicks && (left.formatted || right.formatted) ? "\u2060" : "";
 }
 
-function joinFormatting(left: InlineNeighbor, right: InlineNeighbor, escapeFollowingPipe: boolean) {
+function joinFormatting(left: InlineNeighbor, right: InlineNeighbor, pipe: string) {
   if (!isAuthoredMarker(left)) return "";
 
-  if (right.character === "|" && escapeFollowingPipe) return "\\";
+  if (right.character === "|" && pipe) return pipe;
 
-  return left.character === right.character || needsIntrawordMarker(right.character) ? "|" : "";
+  const sameMarker = left.character === right.character && right.formatted;
+
+  return sameMarker || needsIntrawordMarker(right.character) ? "|" : "";
 }
 
-export function joinInline({ text, at, closes, opens, escapeFollowingPipe }: JoiningEdge) {
+export function joinInline({
+  text,
+  at,
+  closes,
+  opens,
+  escapeFollowingPipe,
+  preservePrecedingPipe,
+}: JoiningEdge) {
   const left = { character: text.slice(0, at).match(/.$/su)?.[0] ?? "", formatted: closes };
   const right = { character: text.slice(at).match(/^./su)?.[0] ?? "", formatted: opens };
 
   return (
     separateCode(left, right) ||
-    joinFormatting(left, right, escapeFollowingPipe) ||
-    joinFormatting(right, left, false)
+    joinFormatting(left, right, escapeFollowingPipe ? "\\" : "") ||
+    joinFormatting(right, left, preservePrecedingPipe ? "|" : "")
   );
 }

@@ -77,18 +77,16 @@ function labelMarkup(scan: Scan, label: SourceRange) {
   return readInlineMarkup(parsePfmSyntax("x " + text, []), label.fromUtf16 - 2);
 }
 
-function labelJoins(scan: Scan, composition: Composition) {
+function labelJoins(scan: Scan, composition: Composition, blockSeams: ReadonlySet<number>) {
   const labels = composition.composed.map(({ label }) => labelMarkup(scan, label));
   const delimiters = [...scan.markup, ...labels.flat()].filter(({ delimiter }) => delimiter);
   const opens = new Set(delimiters.map(({ span }) => span.fromUtf16));
   const closes = new Set(delimiters.map(({ span }) => span.toUtf16));
-  const labelStarts = new Set(composition.composed.map(({ label }) => label.fromUtf16));
 
-  const blockSeams = new Set(
-    composition.composed.flatMap(({ position }) =>
-      exposesBlockMarker({ text: composition.masked, span: position }) ? [position.fromUtf16] : [],
-    ),
-  );
+  const protectedPipes = new Set([
+    ...scan.tablePipes,
+    ...composition.composed.map(({ label }) => label.fromUtf16),
+  ]);
 
   const processed = new Set<number>();
 
@@ -100,18 +98,39 @@ function labelJoins(scan: Scan, composition: Composition) {
     if (blockSeams.has(offset)) return "\u2060";
 
     const following = composition.starts.get(offset) ?? -1;
+    const preceding = composition.ends.get(offset) ?? -1;
     const opening = opens.has(following);
+    const closing = closes.has(preceding);
 
     return joinInline({
       text: composition.text,
       at: offset,
-      closes: closes.has(composition.ends.get(offset) ?? -1),
+      closes: closing,
       opens: opening,
-      escapeFollowingPipe: !opening && !labelStarts.has(following),
+      escapeFollowingPipe: !opening && !protectedPipes.has(following),
+      preservePrecedingPipe: !closing && !scan.tablePipes.has(preceding - 1),
     });
   }
 
   return { labels, at };
+}
+
+function blockProtection({ masked, composed }: Composition) {
+  const escapes = new Set<number>();
+  const separators = new Set<number>();
+
+  for (const { position: span } of composed) {
+    const placement = { text: masked, span };
+    const exposed = exposesBlockMarker(placement);
+
+    if (exposed?.escapeAt !== undefined) escapes.add(exposed.escapeAt);
+
+    if (exposed?.separateAt !== undefined) separators.add(exposed.separateAt);
+
+    for (const at of linkBlockEscapes(placement)) escapes.add(at);
+  }
+
+  return { separators, escapes: [...escapes].sort((a, b) => a - b) };
 }
 
 function replacement(
@@ -136,14 +155,9 @@ function unwrapLinks(source: Snapshot, links: readonly InlineLink[], scan: Scan)
   if (!links.length) return [];
 
   const composition = composeLinks(source.markdownLf, scan.body, links);
-  const { text, masked, composed, starts } = composition;
-  const joins = labelJoins(scan, composition);
-
-  const escapes = [
-    ...new Set(
-      composed.flatMap(({ position }) => linkBlockEscapes({ text: masked, span: position })),
-    ),
-  ].sort((a, b) => a - b);
+  const { text, composed, starts } = composition;
+  const { escapes, separators } = blockProtection(composition);
+  const joins = labelJoins(scan, composition, separators);
 
   let cursor = 0;
 

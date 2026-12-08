@@ -26,7 +26,7 @@ import {
 const destinationMeta = v.object({ href: v.string() });
 const definitionMeta = v.object({ href: v.string(), label: v.string() });
 const inlineContainers = new Set(["paragraph", "heading", "table_cell"]);
-const literalNodes = new Set([...literalKinds, "code_fence", "directive_label"]);
+const literalNodes = new Set([...literalKinds, "code_fence", "directive_label", "image"]);
 
 type LocatedReference = {
   span: SourceRange;
@@ -82,7 +82,7 @@ function rawLink(cursor: Cursor, span: SourceRange): LocatedLink | undefined {
 
 function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
   const definitions = new Map<number, LocatedDefinition>();
-  const containers: SourceRange[] = [];
+  const containers: (SourceRange & { tableCell: boolean })[] = [];
   const literals: SourceRange[] = [];
   const embeds: LocatedReference[] = [];
   const links: LocatedLink[] = [];
@@ -127,7 +127,8 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
       }
 
       default:
-        if (inlineContainers.has(kind)) containers.push(span);
+        if (inlineContainers.has(kind))
+          containers.push({ ...span, tableCell: kind === "table_cell" });
 
         return true;
     }
@@ -179,28 +180,31 @@ function collectInlineLinks(
   raw: RawReferences,
   source: string,
   definitions: ReturnType<typeof definitionTable>,
+  multiline: ReturnType<typeof markdownBlocks>["multiline"],
 ) {
   // CommonMark recognizes forms PFM leaves unprojected, including shortcuts and
   // definitions nested in quotes or lists. Keep PFM locations for authored PFM syntax.
-  const links = raw.links.flatMap((link) => [
-    link,
-    { ...link, destination: markdownHref(link.destination) },
-  ]);
+  const scans = [
+    ...raw.containers.map(({ fromUtf16, toUtf16 }) =>
+      inlineMarkdownLinks({
+        text: source.slice(fromUtf16, toUtf16),
+        references: definitions,
+        fromUtf16,
+      }),
+    ),
+    ...multiline.map((lines) => multilineMarkdownLinks(lines, source, definitions)),
+  ];
 
-  for (const { fromUtf16, toUtf16 } of raw.containers) {
-    for (const { span, destination, label } of inlineMarkdownLinks(
-      source.slice(fromUtf16, toUtf16),
-      definitions,
-    )) {
-      links.push({
-        span: range(fromUtf16 + span.fromUtf16, fromUtf16 + span.toUtf16),
-        destination,
-        label: label && range(fromUtf16 + label.fromUtf16, fromUtf16 + label.toUtf16),
-      });
-    }
-  }
-
-  return links;
+  return {
+    links: [
+      ...raw.links.flatMap((link) => [
+        link,
+        { ...link, destination: markdownHref(link.destination) },
+      ]),
+      ...scans.flatMap(({ links }) => links),
+    ],
+    images: scans.flatMap(({ images }) => images),
+  };
 }
 
 function coveredStart(span: SourceRange, ranges: readonly SourceRange[]) {
@@ -243,8 +247,6 @@ function matchingLinks(raw: RawReferences, links: readonly LocatedLink[], scan: 
 
     if (byStart.has(start) || !reaches(scan.context, destination, scan.target)) continue;
 
-    if (linkIsLiteral(span, scan)) continue;
-
     byStart.set(start, {
       span,
       kind: "link",
@@ -273,17 +275,19 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     }
   }
 
-  const references = definitionTable(definitions);
-  const links = collectInlineLinks(raw, readable, references);
+  const { links, images } = collectInlineLinks(
+    raw,
+    readable,
+    definitionTable(definitions),
+    blocks.multiline,
+  );
 
-  for (const lines of blocks.multiline) {
-    links.push(...multilineMarkdownLinks(lines, readable, references));
-  }
+  const scan = { ignored: [...ignored, ...images], source, context, target };
+  const navigable = links.filter(({ span }) => !linkIsLiteral(span, scan));
 
-  const referencesFound = [
-    ...occurrences,
-    ...matchingLinks(raw, links, { ignored, source, context, target }),
-  ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+  const referencesFound = [...occurrences, ...matchingLinks(raw, navigable, scan)].sort(
+    (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
+  );
 
   return {
     references: referencesFound,
@@ -295,6 +299,11 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     ),
     concealed: protectedRanges,
     body,
-    linkStarts: new Set(links.map(({ span }) => span.fromUtf16)),
+    linkStarts: new Set(navigable.map(({ span }) => span.fromUtf16)),
+    tablePipes: new Set(
+      raw.containers.flatMap(({ fromUtf16, toUtf16, tableCell }) =>
+        tableCell ? [fromUtf16 - 1, toUtf16] : [],
+      ),
+    ),
   };
 }
