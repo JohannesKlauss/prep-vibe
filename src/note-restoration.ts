@@ -72,8 +72,11 @@ function includesEdit(
 
   if (from !== to) return true;
 
-  // An insertion at a changed boundary has two possible sides.
-  return (from > before || before === 0) && (to < end || end === sourceLength);
+  // Only document edges and the interior of unchanged text have an unambiguous side.
+  const firstInsertion = before + Number(before > 0);
+  const lastInsertion = end - Number(end < sourceLength);
+
+  return from >= firstInsertion && to <= lastInsertion;
 }
 
 function mapInverse(change: RangeEdit, base: Snapshot, current: Snapshot, unchanged: Unchanged[]) {
