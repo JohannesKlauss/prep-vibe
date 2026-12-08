@@ -2,7 +2,12 @@ import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { glassStationWorkspace } from "../../../test/glass-station-workspace";
-import { editorScroller, readingShortcut, setViewport } from "../../../test/writing-screen";
+import {
+  editorScroller,
+  readingShortcut,
+  selectNodeText,
+  setViewport,
+} from "../../../test/writing-screen";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
 import WritingScreen from "../WritingScreen.svelte";
 
@@ -159,6 +164,39 @@ function noteWithMarkdown(markdownLf: string) {
     },
   };
 }
+
+export const EmptyHeadingPlaceholder: Story = {
+  args: { workspace: noteWithMarkdown(`${pfmMarker}\n\n# Arrival\n\nRelay notes`) },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const content = within(editor);
+    const prose = await content.findByText("Relay notes");
+    editor.focus();
+    selectNodeText(prose.firstChild, "Relay notes".length, "Relay notes".length);
+
+    await userEvent.keyboard("{Enter}{Enter}#");
+    await expect(content.getByText("#", { exact: true })).toBeVisible();
+    await expect(content.queryByText("Heading 1")).toBeNull();
+
+    await userEvent.keyboard(" ");
+    await expect(content.getByText("Heading 1")).toBeVisible();
+
+    await userEvent.keyboard("{Backspace}# ");
+    await expect(content.getByText("Heading 2")).toBeVisible();
+
+    await userEvent.keyboard("X");
+    await expect(content.getByRole("heading", { name: "X", level: 2 })).toBeVisible();
+    await expect(content.queryByText("Heading 2")).toBeNull();
+
+    await userEvent.keyboard("{Backspace}");
+    await expect(content.getByText("Heading 2")).toBeVisible();
+
+    await userEvent.keyboard("{Backspace}");
+    await expect(content.getByText("##", { exact: true })).toBeVisible();
+    await expect(content.queryByText("Heading 2")).toBeNull();
+  },
+};
 
 export const ProtectedComments: Story = {
   args: {

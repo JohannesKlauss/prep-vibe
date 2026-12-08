@@ -92,6 +92,39 @@ it("keeps heading and task offsets aligned when the reader hides metadata", asyn
   );
 });
 
+it("projects ATX headings only after an authored separator and keeps empty content at the caret", async () => {
+  const headingLevel = fc.integer({ min: 1, max: 6 });
+  const separator = fc.string({ unit: fc.constantFrom(" ", "\t"), minLength: 1 });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(headingLevel, separator, word, (level, whitespace, title) => {
+        const before = `${pfmMarker}\n\nSome prose.\n\n`;
+        const marker = `${before}${"#".repeat(level)}`;
+        const completed = marker + whitespace;
+        const project = (source: string) => projectPfm(source, context).projection.blocks;
+
+        expect(project(marker)).toEqual([]);
+        expect(project(`${marker}%%concealed%%`)).toEqual([]);
+        expect(project(completed)).toMatchObject([
+          {
+            kind: "heading",
+            level,
+            content: { fromUtf16: completed.length, toUtf16: completed.length },
+          },
+        ]);
+        expect(project(completed + title)).toMatchObject([
+          {
+            kind: "heading",
+            level,
+            content: { fromUtf16: completed.length, toUtf16: completed.length + title.length },
+          },
+        ]);
+      }),
+    ),
+  );
+});
+
 it("projects authored field labels and values within the directive body", async () => {
   await Promise.resolve(
     fc.assert(

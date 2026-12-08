@@ -135,6 +135,11 @@ const editorTheme = EditorView.theme(
       fontWeight: "600",
       lineHeight: "1.35",
     },
+    ".note-heading-placeholder": {
+      color: "color-mix(in srgb, currentColor 28%, transparent)",
+      pointerEvents: "none",
+      userSelect: "none",
+    },
     ".note-h1, .note-title": {
       font: "500 var(--title-size)/1.17 var(--title-family)",
       letterSpacing: "-0.032em",
