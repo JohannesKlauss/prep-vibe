@@ -1,5 +1,6 @@
 import { EditorState } from "@codemirror/state";
 import { Option } from "byenull";
+import fc from "fast-check";
 import * as v from "valibot";
 import { expect, it } from "vitest";
 import {
@@ -196,4 +197,46 @@ it.each([
   ).toBeSuccess(({ changes }) => {
     expect(changes.apply(state.doc).toString()).toBe(expected);
   });
+});
+
+it("keeps the original source after assigning and then detaching a Room", async () => {
+  const text = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301") });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(text, text, (description, place) => {
+        const doc = `---\ntype: room\n# Keep ${description}\nlocked: true\n---\n\n# Pressure Lock\n`;
+        const state = EditorState.create({ doc });
+        const parent = v.parse(notePath, `Deck Plans/🚪 ${place}.md`);
+        const campaign = campaignFor(doc);
+
+        campaign.notes = [
+          ...campaign.notes,
+          { path: parent, title: "Door", properties: { type: "location" } },
+        ];
+
+        const attached = planRoomParentChange(state, campaign, {
+          room,
+          parent: Option.some(parent),
+        });
+
+        expect(attached).toBeSuccess(({ changes }) => {
+          const next = state.update({ changes }).state;
+          const updated = campaignFor(next.sliceDoc());
+          updated.notes = [updated.notes[0], ...campaign.notes.slice(1)];
+
+          expect(resolveRoomParent(updated.notes[0], updated)).toEqual({
+            kind: "location",
+            path: parent,
+          });
+
+          const detached = planRoomParentChange(next, updated, { room, parent: Option.none() });
+
+          expect(detached).toBeSuccess(({ changes }) => {
+            expect(changes.apply(next.doc).toString()).toBe(doc);
+          });
+        });
+      }),
+    ),
+  );
 });

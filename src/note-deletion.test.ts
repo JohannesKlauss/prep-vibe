@@ -1,4 +1,5 @@
 import { Result } from "@praha/byethrow";
+import fc from "fast-check";
 import { expect, test } from "vite-plus/test";
 import * as v from "valibot";
 import {
@@ -184,4 +185,28 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
   expect(
     Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
   ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
+});
+
+test("counts live references to a note without counting identical commented references", async () => {
+  const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(fc.array(label, { minLength: 1 }), fc.array(label), (visible, hidden) => {
+        const live = visible.map((text) => `[${text}](Target.md)`);
+        const comments = [...visible, ...hidden].map((text) => `<!-- [${text}](Target.md) -->`);
+
+        const { campaign, sources, target } = fixture({
+          "Target.md": "Target",
+          "Source.md": [...comments, ...live].join("\n\n"),
+        });
+
+        const plan = planNoteDeletion(campaign, target, sources);
+
+        expect(plan).toBeSuccess(({ occurrences }) => {
+          expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(live);
+        });
+      }),
+    ),
+  );
 });

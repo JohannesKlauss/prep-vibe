@@ -1,15 +1,23 @@
 import { Result } from "@praha/byethrow";
+import fc from "fast-check";
 import * as v from "valibot";
-import { expect, it, vi } from "vitest";
-import { notePath, revision, workspaceHandle } from "./campaign-workspace";
-import { NoteDraft } from "./draft";
-import { draftRecovery } from "./draft-recovery";
+import { expect, it } from "vitest";
+import {
+  notePath,
+  revision,
+  workspaceHandle,
+  type DraftChanges,
+  type SaveOutcome,
+} from "./campaign-workspace";
+import { NoteDraft, type DraftStatus } from "./draft";
+import { draftRecovery, type AcceptedResolution, type ConflictReview } from "./draft-recovery";
 import { createCampaignWorkspace } from "./tauri-workspace";
 
 const handle = v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e");
 const livePath = v.parse(notePath, "Notes/Session.md");
 const recoveredPath = v.parse(notePath, "Notes/Recovered.md");
 const liveRevision = v.parse(revision, "a".repeat(64));
+const savedRevision = v.parse(revision, "c".repeat(64));
 
 const recovered = {
   path: recoveredPath,
@@ -25,99 +33,166 @@ const conflict = {
   externalMarkdown: "# On disk",
 };
 
-type InvokeWorkspace = NonNullable<Parameters<typeof createCampaignWorkspace>[0]>;
+const workspaceWithConflictReceipt = () => ({
+  ...createCampaignWorkspace(async () => {
+    throw new Error("Unexpected native workspace request");
+  }),
+  async applyConflictChoice() {
+    return Result.succeed({ choice: "prep-vibe" as const, snapshot: recovered });
+  },
+});
 
-function workspaceWithReceipts() {
-  const calls = vi.fn<InvokeWorkspace>(async (command, args) => {
-    switch (command) {
-      case "apply_conflict_choice":
-        return { status: "ok", value: { choice: "prep-vibe", snapshot: recovered } };
-      case "save_draft":
-        expect(args).toMatchObject({ draft: { base: liveRevision, path: livePath } });
-
-        return { status: "ok", value: { revision: "c".repeat(64) } };
-      default:
-        throw new Error(`Unexpected workspace command ${command}`);
-    }
-  });
-
-  return { workspace: createCampaignWorkspace(calls), calls };
-}
-
-it("opens a recovered note without advancing or clearing the displayed draft", async () => {
-  const { workspace, calls } = workspaceWithReceipts();
+it("opens the recovered note and leaves the displayed edit ready to save", async () => {
+  const workspace = workspaceWithConflictReceipt();
   const draft = new NoteDraft(workspace, handle, livePath, liveRevision, () => {});
-  const onAccepted = vi.fn();
   const recovery = draftRecovery(() => {});
+  const accepted: AcceptedResolution[] = [];
   recovery.openRecovered(conflict);
+  draft.append(insertText("Live edit"));
 
-  draft.append({ changes: [{ fromUtf16: 0, toUtf16: 0, insertLf: "Live edit", lineEndings: [] }] });
-
-  expect(
+  try {
     await recovery.choose(
       "prep-vibe",
       { workspace, handle, active: { draft, path: livePath } },
-      onAccepted,
-    ),
-  ).toBe(true);
-  expect(onAccepted).toHaveBeenCalledWith({ kind: "open", snapshot: recovered, warning: "" });
-  expect(await draft.flush()).toBe(true);
-  expect(calls).toHaveBeenCalledTimes(2);
+      (resolution) => accepted.push(resolution),
+    );
+
+    expect({ accepted, pending: draft.hasPendingEdits, revision: draft.savedRevision }).toEqual({
+      accepted: [{ kind: "open", snapshot: recovered, warning: "" }],
+      pending: true,
+      revision: liveRevision,
+    });
+  } finally {
+    // Clear the autosave timer without writing the unrelated edit.
+    draft.accept(liveRevision);
+    await draft.flush();
+  }
 });
 
 it("leaves a review open when the receipt belongs to a different note", async () => {
-  const { workspace } = workspaceWithReceipts();
-  const publish = vi.fn();
-  const accept = vi.fn();
-  const recovery = draftRecovery(publish);
+  const workspace = workspaceWithConflictReceipt();
+  let current: ConflictReview | undefined;
+  const accepted: AcceptedResolution[] = [];
+  const recovery = draftRecovery((review) => (current = review));
   const review = { ...conflict, path: livePath };
   recovery.openRecovered(review);
 
-  expect(await recovery.choose("prep-vibe", { workspace, handle }, accept)).toBe(false);
-  expect(accept).not.toHaveBeenCalled();
-  expect(publish).toHaveBeenLastCalledWith({
-    kind: "ready",
-    origin: "recovered",
-    conflict: review,
-    error: "Prep Vibe couldn’t confirm the selected version.",
+  await recovery.choose("prep-vibe", { workspace, handle }, (resolution) =>
+    accepted.push(resolution),
+  );
+
+  expect({ accepted, current }).toEqual({
+    accepted: [],
+    current: {
+      kind: "ready",
+      origin: "recovered",
+      conflict: review,
+      error: "Prep Vibe couldn’t confirm the selected version.",
+    },
   });
 });
 
-it("reports that a batch acknowledgement leaves a later change pending", async () => {
-  let finishFirst = () => {};
-  const waitForFirst = new Promise<void>((resolve) => (finishFirst = resolve));
-  const onStatus = vi.fn();
-
-  const { workspace: base } = workspaceWithReceipts();
+it("keeps edits made during a save pending if the following save fails", async () => {
+  const started = deferred<void>();
+  const finish = deferred<SaveOutcome>();
+  const statuses: DraftStatus[] = [];
+  const failure = { kind: "write-failed", message: "Disk unavailable." } as const;
 
   const workspace = {
-    ...base,
-    saveDraft: vi
-      .fn<typeof base.saveDraft>()
-      .mockImplementationOnce(async () => {
-        await waitForFirst;
+    ...createCampaignWorkspace(async () => {
+      throw new Error("Unexpected native workspace request");
+    }),
+    async saveDraft(request: DraftChanges): Promise<SaveOutcome> {
+      if (request.base === liveRevision) {
+        started.resolve();
 
-        return Result.succeed({ revision: v.parse(revision, "c".repeat(64)) });
-      })
-      .mockResolvedValueOnce(Result.fail({ kind: "write-failed", message: "Disk unavailable." })),
+        return finish.promise;
+      }
+
+      return Result.fail(failure);
+    },
+    async recoverDraft() {
+      return Result.succeed(undefined);
+    },
   };
 
-  const draft = new NoteDraft(workspace, handle, livePath, liveRevision, onStatus);
-
-  draft.append({ changes: [{ fromUtf16: 0, toUtf16: 0, insertLf: "First", lineEndings: [] }] });
-  const flush = draft.flush();
-
-  await vi.waitFor(() => expect(workspace.saveDraft).toHaveBeenCalledTimes(1));
-  draft.append({ changes: [{ fromUtf16: 5, toUtf16: 5, insertLf: " later", lineEndings: [] }] });
-  finishFirst();
-
-  expect(await flush).toBe(false);
-  expect(onStatus).toHaveBeenNthCalledWith(
-    1,
-    expect.objectContaining({ kind: "saved", settled: false }),
+  const draft = new NoteDraft(workspace, handle, livePath, liveRevision, (status) =>
+    statuses.push(status),
   );
-  expect(onStatus).toHaveBeenLastCalledWith({
-    kind: "failed",
-    error: { kind: "write-failed", message: "Disk unavailable." },
+
+  draft.append(insertText("First"));
+
+  const flushed = draft.flush();
+  await started.promise;
+  draft.append(insertText(" later", 5));
+  finish.resolve(Result.succeed({ revision: savedRevision }));
+
+  expect({ flushed: await flushed, pending: draft.hasPendingEdits, statuses }).toEqual({
+    flushed: false,
+    pending: true,
+    statuses: [
+      { kind: "saved", settled: false },
+      { kind: "failed", error: failure },
+    ],
   });
 });
+
+it("keeps the newest local recovery copy when writes can complete out of order", async () => {
+  const edit = fc.string({ unit: "grapheme", minLength: 1 });
+
+  await fc.assert(
+    fc.asyncProperty(fc.scheduler(), fc.array(edit, { minLength: 2 }), async (scheduler, edits) => {
+      const persisted: string[] = [];
+      const write = scheduler.scheduleFunction(async (request: DraftChanges) => request.steps);
+
+      const workspace = {
+        ...createCampaignWorkspace(async () => {
+          throw new Error("Unexpected native workspace request");
+        }),
+        async recoverDraft(request: DraftChanges) {
+          const steps = await write(request);
+          persisted.splice(
+            0,
+            persisted.length,
+            ...steps.flatMap(({ changes }) => changes.map(({ insertLf }) => insertLf)),
+          );
+
+          return Result.succeed(undefined);
+        },
+      };
+
+      const draft = new NoteDraft(workspace, handle, livePath, liveRevision, () => {});
+      let offset = 0;
+
+      try {
+        const writes = edits.map((text) => {
+          draft.append(insertText(text, offset));
+          offset += text.length;
+
+          return draft.recover();
+        });
+
+        await scheduler.waitFor(Promise.all(writes));
+
+        expect(persisted).toEqual(edits);
+      } finally {
+        draft.accept(liveRevision);
+        await draft.flush();
+      }
+    }),
+  );
+});
+
+function insertText(text: string, fromUtf16 = 0) {
+  return { changes: [{ fromUtf16, toUtf16: fromUtf16, insertLf: text, lineEndings: [] }] };
+}
+
+function deferred<Value>() {
+  let resolve!: (value: Value) => void;
+
+  const promise = new Promise<Value>((finish) => {
+    resolve = finish;
+  });
+
+  return { promise, resolve };
+}

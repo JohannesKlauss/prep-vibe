@@ -1,4 +1,5 @@
 import { Result } from "@praha/byethrow";
+import fc from "fast-check";
 import { expect, it } from "vitest";
 import * as v from "valibot";
 import { defaultCreateDirectories, notePath, workspaceHandle } from "./campaign-workspace";
@@ -63,16 +64,6 @@ it("falls back to the first prose or an empty-summary message", async () => {
   await expect(resolve("# The Custodian\n\n## At a glance\n\n- A list")).resolves.toMatchObject({
     card: { noteType: "general", text: "This note has no summary text yet." },
   });
-});
-
-it("shortens the excerpt without breaking Unicode characters", async () => {
-  const result = await resolve("🛰".repeat(280));
-
-  expect(result.kind).toBe("summary");
-
-  if (result.kind === "summary") {
-    expect(result.card.text).toBe("🛰".repeat(220) + "…");
-  }
 });
 
 it("resolves current blocks and reports detached and duplicate anchors", async () => {
@@ -153,4 +144,22 @@ it("stops a repeated target or a deeply nested chain before reading", async () =
     kind: "unavailable",
     reason: "depth",
   });
+});
+
+it("keeps the first 220 Unicode code points when shortening a single long word", async () => {
+  const unit = fc.constantFrom("a", "🛰", "🧭", "船", "Ω");
+
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(unit, { minLength: 220, maxLength: 220 }),
+      unit,
+      async (prefix, tail) => {
+        const visible = prefix.join("");
+
+        const summary = await resolve(visible + tail);
+
+        expect(summary).toMatchObject({ kind: "summary", card: { text: `${visible}…` } });
+      },
+    ),
+  );
 });

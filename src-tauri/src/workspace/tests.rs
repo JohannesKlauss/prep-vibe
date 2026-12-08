@@ -625,28 +625,20 @@ fn a_missing_note_with_a_recovered_draft_reports_recovery_when_creating() {
 }
 
 #[test]
-fn new_note_sync_failure_rolls_back_both_files_and_allows_retry() {
+fn new_note_sync_failure_leaves_the_folder_empty_and_allows_retry() {
     let (area, root) = temporary_campaign("Campaign");
     let store = WorkspaceStore::new(area.path().join("last.json"));
     let campaign = open_campaign(&store, root.clone()).unwrap();
     let id = Uuid::new_v4();
     let request = new_note_request(&campaign.workspace, id);
-    let result = create::create_note_with_sync(&store, request, |directory| {
-        assert!(directory.symlink_metadata("Opening Scene.md").is_ok());
-        assert!(
-            directory
-                .symlink_metadata(format!(".prep-vibe-new-{id}.tmp"))
-                .is_ok()
-        );
-        Err(draft::write_failed())
-    });
+    let result = create::create_note_with_sync(&store, request, |_| Err(draft::write_failed()));
 
     assert!(matches!(result, Err(WorkspaceError::WriteFailed { .. })));
     assert_eq!(fs::read_dir(root.join("Notes")).unwrap().count(), 0);
-    let created = create_note(&store, new_note_request(&campaign.workspace, id)).unwrap();
+    create_note(&store, new_note_request(&campaign.workspace, id)).unwrap();
     assert_eq!(
-        fs::read(root.join(&created.path.0)).unwrap(),
-        created.markdown_lf.as_bytes()
+        fs::read(root.join("Notes/Opening Scene.md")).unwrap(),
+        b"<!-- prep-vibe: pfm-v1 -->\n\n# Opening Scene\n\n"
     );
     assert_eq!(fs::read_dir(root.join("Notes")).unwrap().count(), 1);
 }

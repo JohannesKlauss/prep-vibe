@@ -238,9 +238,33 @@ it("projects template fields and preserves the exact linked value span and follo
   ).toMatchObject({ reference: { kind: "markdown" } });
 });
 
-it("serializes the Stat Sheet and Wants and Requests templates to PFM", () => {
-  expect(project(serializeBuiltInBlock("stat-sheet")).projection.directives[0]?.value.kind).toBe(
-    "stat-sheet",
+it("creates an unchecked request in the Wants and Requests starter", () => {
+  const source = serializeBuiltInBlock("wants-and-requests");
+
+  const { blocks } = project(source).projection;
+
+  const tasks = blocks.flatMap((block) =>
+    block.kind === "list-item" && block.task ? [block.task] : [],
   );
-  expect(project(serializeBuiltInBlock("wants-and-requests")).projection.blocks).toHaveLength(3);
+
+  expect(
+    tasks.map(({ checked, range }) => [checked, source.slice(range.fromUtf16, range.toUtf16)]),
+  ).toEqual([
+    [false, "[ ]"],
+    [false, "[ ]"],
+  ]);
+});
+
+it("opens the Stat Sheet starter with its first editable field populated", () => {
+  const source = serializeBuiltInBlock("stat-sheet");
+
+  const [directive] = project(source).projection.directives;
+  const value = directive?.value;
+
+  expect.assert(value?.kind === "stat-sheet" && value.reference.kind === "fields");
+  const [first] = value.reference.rows;
+  expect({
+    label: source.slice(first.key.fromUtf16, first.key.toUtf16),
+    value: source.slice(first.value.fromUtf16, first.value.toUtf16),
+  }).toEqual({ label: "Hits", value: "2" });
 });

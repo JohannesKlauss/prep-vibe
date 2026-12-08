@@ -2,11 +2,12 @@ import { defaultCreateDirectories } from "./campaign-workspace";
 import { EditorState } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
+import fc from "fast-check";
 import * as v from "valibot";
 import { expect, it } from "vitest";
-import { notePath, workspaceHandle } from "./campaign-workspace";
+import { notePath, workspaceHandle, type LineEnding } from "./campaign-workspace";
 import { planFormatting, planPaste } from "./editor-commands";
-import { editorLineEndings, suppliedEndings } from "./editor-line-endings";
+import { editorLineEndings, endingState, suppliedEndings } from "./editor-line-endings";
 import { formattedNote } from "./editor-projection";
 import { noteContext, readPfmDocument } from "./editor-pfm-state";
 import { pfmMarker } from "./note-protection";
@@ -118,4 +119,69 @@ it("keeps the reader and protection paired with the projected source revision", 
   const next = initial.update({ changes: { from: end, insert: "\n# Scene" } }).state;
   expect(readPfmDocument(next).read()).toEqual({ kind: "pfm", safeSource: "# Scene" });
   expect(markerOnly.read()).toEqual({ kind: "pfm", safeSource: "" });
+});
+
+it("keeps a double backtick inside pasted inline code", () => {
+  const before = "Lead 🧭 ";
+  const text = "a``z";
+  const state = editorState(before + "end.", before.length);
+
+  const next = applyPlan(
+    state,
+    planPaste(state, {
+      kind: "clipboard",
+      plain: text,
+      rich: { kind: "inline", content: [{ kind: "code", text }] },
+    }),
+  );
+
+  const [code] = readPfmDocument(next).projection.inline;
+  expect(code?.kind).toBe("code");
+  expect(next.sliceDoc(code.content.fromUtf16, code.content.toUtf16)).toBe(text);
+});
+
+it("keeps each pasted line ending and the surrounding source when replacing a backward selection", async () => {
+  const ending = fc.constantFrom<{ bytes: string; kind: LineEnding }>(
+    { bytes: "\n", kind: "lf" },
+    { bytes: "\r\n", kind: "crlf" },
+    { bytes: "\r", kind: "cr" },
+  );
+
+  const line = fc.string({ unit: fc.constantFrom("a", "🧭", "船", "e\u0301", " ") });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(fc.array(fc.tuple(line, ending), { minLength: 1 }), line, (lines, last) => {
+        const before = "Opening\n🛰 ";
+        const selection = "Replace\nthis";
+        const after = " tail\nFinish";
+        const doc = before + selection + after;
+
+        const state = EditorState.create({
+          doc,
+          selection: { anchor: before.length + selection.length, head: before.length },
+          extensions: [
+            noteContext.of(context),
+            formattedNote(undefined),
+            editorLineEndings(["crlf", "lf", "cr"]),
+          ],
+        });
+
+        const plain = lines.map(([text, ending]) => `a${text}${ending.bytes}`).join("") + last;
+        const normalized = lines.map(([text]) => `a${text}\n`).join("") + last;
+
+        const next = applyPlan(state, planPaste(state, { kind: "plain", text: plain }));
+
+        expect({
+          source: next.sliceDoc(),
+          endings: next.field(endingState).endings,
+          caret: next.selection.main.head,
+        }).toEqual({
+          source: before + normalized + after,
+          endings: ["crlf", ...lines.map(([, ending]) => ending.kind), "cr"],
+          caret: before.length + normalized.length,
+        });
+      }),
+    ),
+  );
 });

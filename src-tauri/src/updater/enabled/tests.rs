@@ -16,7 +16,7 @@ fn fixture_manifest(version: &str) -> Value {
         "version": version,
         "platforms": {
             PLATFORM: {
-                "url": format!("{RELEASES}/download/v{version}/Prep-Vibe-v{version}-arm64.app.tar.gz"),
+                "url": format!("https://github.com/JohannesKlauss/prep-vibe/releases/download/v{version}/Prep-Vibe-v{version}-arm64.app.tar.gz"),
                 "signature": "test-signature",
             }
         }
@@ -117,20 +117,34 @@ fn static_feed_reports_network_and_manifest_failures() {
 }
 
 #[test]
-fn manifest_binds_repository_tag_and_archive_to_stable_version() {
-    let valid = fixture_manifest("0.1.1");
-    assert_eq!(canonical_version(&valid), Ok(Version::new(0, 1, 1)));
-    assert_eq!(
-        canonical_version(&fixture_manifest("0.1.1-rc.1")),
-        Err(UpdateError::CheckFailed)
-    );
-    let mut changed = valid.clone();
-    changed["platforms"][PLATFORM]["url"] =
+fn refuses_to_offer_an_update_with_an_inconsistent_release_manifest() {
+    let mut wrong_host = fixture_manifest("0.1.1");
+    wrong_host["platforms"][PLATFORM]["url"] =
         json!("https://example.com/Prep-Vibe-v0.1.1-arm64.app.tar.gz");
-    assert_eq!(canonical_version(&changed), Err(UpdateError::CheckFailed));
-    changed["version"] = json!("0.1.2");
-    changed["platforms"] = valid["platforms"].clone();
-    assert_eq!(canonical_version(&changed), Err(UpdateError::CheckFailed));
+    let mut wrong_version = fixture_manifest("0.1.1");
+    wrong_version["version"] = json!("0.1.2");
+    let mut unsigned = fixture_manifest("0.1.1");
+    unsigned["platforms"][PLATFORM]["signature"] = json!(" ");
+
+    for (problem, manifest) in [
+        ("pre-release", fixture_manifest("0.1.1-rc.1")),
+        ("unrecognized host", wrong_host),
+        ("archive for a different version", wrong_version),
+        ("missing signature", unsigned),
+    ] {
+        assert!(
+            matches!(
+                with_feed(
+                    "200 OK",
+                    &manifest.to_string(),
+                    Duration::ZERO,
+                    Duration::from_secs(2),
+                ),
+                Err(UpdateError::CheckFailed)
+            ),
+            "accepted a release with {problem}"
+        );
+    }
 }
 
 #[test]

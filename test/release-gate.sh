@@ -2,6 +2,12 @@
 set -eu
 
 gate="$(cd "$(dirname "$0")/.." && pwd)/tools/check-release-tag.sh"
+
+# A Git hook can export the calling worktree's Git directory and index.
+for variable in $(git rev-parse --local-env-vars); do
+  unset "$variable"
+done
+
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 

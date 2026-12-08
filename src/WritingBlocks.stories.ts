@@ -29,6 +29,25 @@ function textEdge(element: HTMLElement, end = false) {
   return { clientX: end ? right - 1 : left + 1, clientY: (top + bottom) / 2 };
 }
 
+function revealEditorText(view: EditorView, text: string, find: () => HTMLElement) {
+  const offset = view.state.sliceDoc().indexOf(text);
+
+  if (offset < 0) throw new Error(`Missing editor text: ${text}`);
+
+  view.dispatch({ effects: EditorView.scrollIntoView(offset, { y: "center" }) });
+
+  return waitFor(async () => {
+    const element = find();
+    const bounds = element.getBoundingClientRect();
+    const viewport = view.scrollDOM.getBoundingClientRect();
+
+    await expect(bounds.top).toBeGreaterThanOrEqual(viewport.top);
+    await expect(bounds.bottom).toBeLessThanOrEqual(viewport.bottom);
+
+    return element;
+  });
+}
+
 export const BlockCatalog: Story = {
   args: { workspace: glassStationWorkspace() },
   beforeEach: () => setViewport(1080),
@@ -281,12 +300,12 @@ export const EditReferenceText: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const scroller = editorScroller(editor);
-    scroller.scrollTop = scroller.scrollHeight;
+    const view = EditorView.findFromDOM(editor)!;
+    const weaponText = "Arc probe (1d10 damage)";
 
-    const weapon = await canvas.findByText("Arc probe (1d10 damage)", {
-      selector: ".note-field-value",
-    });
+    const weapon = await revealEditorText(view, weaponText, () =>
+      canvas.getByText(weaponText, { selector: ".note-field-value" }),
+    );
 
     await userEvent.pointer({ keys: "[MouseLeft]", target: weapon, coords: textEdge(weapon) });
     const wordModifier = navigator.platform.includes("Mac") ? "Alt" : "Control";
@@ -296,7 +315,6 @@ export const EditReferenceText: Story = {
     await userEvent.keyboard(`{${wordModifier}>}{Shift>}{ArrowLeft}{/Shift}{/${wordModifier}}`);
     await expect(getSelection()?.toString()).toBe("Arc");
 
-    const view = EditorView.findFromDOM(editor)!;
     const source = view.state.sliceDoc();
     const field = canvas.getByText("Weapon:", { selector: ".note-field-label" });
     selectNodeText(weapon.firstChild, 0, 0);
@@ -321,13 +339,13 @@ export const EditReferenceText: Story = {
     await userEvent.keyboard("X");
     await expect(canvas.getByText("XWeapon:", { selector: ".note-field-label" })).toBeVisible();
 
-    const value = canvas.getByText("Arc probe (1d10 damage)", { selector: ".note-field-value" });
+    const value = canvas.getByText(weaponText, { selector: ".note-field-value" });
     await userEvent.pointer({
       keys: "[MouseLeft][MouseLeft][MouseLeft]",
       target: value,
       coords: textEdge(value),
     });
-    await expect(getSelection()?.toString()).toBe("Arc probe (1d10 damage)");
+    await expect(getSelection()?.toString()).toBe(weaponText);
     await waitFor(async () => {
       const { left, right } = value.getBoundingClientRect();
 
@@ -346,9 +364,11 @@ export const EditReferenceText: Story = {
       await expect(await selectionIsPainted(value)).toBe(true);
     }
 
-    const link = canvas.getByText("Service corridor beyond the observation wing", {
-      selector: ".note-field-value .note-link",
-    });
+    const linkText = "Service corridor beyond the observation wing";
+
+    const link = await revealEditorText(view, linkText, () =>
+      canvas.getByText(linkText, { selector: ".note-field-value .note-link" }),
+    );
 
     const renamed = view.state.sliceDoc();
     selectNodeText(link.firstChild, 0, 0);
