@@ -9,6 +9,8 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
+Follow the implementation and PR readiness instructions in `AGENTS.md` before pushing or marking a PR ready.
+
 Use this template for writing the PR body:
 
 ```markdown
