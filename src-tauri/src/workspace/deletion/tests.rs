@@ -523,7 +523,9 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
         request(),
         |target| fixture.trash(target),
         |checkpoint| match checkpoint {
-            DeleteCheckpoint::BeforeSource
+            DeleteCheckpoint::StageWritten
+            | DeleteCheckpoint::BeforeSourceCleanup
+            | DeleteCheckpoint::BeforeSource
             | DeleteCheckpoint::BeforeSourceExchange
             | DeleteCheckpoint::AfterSource
             | DeleteCheckpoint::BeforeTrash => Ok(()),
@@ -754,7 +756,9 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
                 ));
                 Ok(())
             }
-            DeleteCheckpoint::BeforeSource
+            DeleteCheckpoint::StageWritten
+            | DeleteCheckpoint::BeforeSourceCleanup
+            | DeleteCheckpoint::BeforeSource
             | DeleteCheckpoint::BeforeSourceExchange
             | DeleteCheckpoint::AfterSource => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
@@ -1136,4 +1140,86 @@ fn rejects_a_rewrite_that_would_turn_literal_text_into_a_bom() {
     ));
     assert_eq!(fs::read_to_string(source).unwrap(), note);
     fixture.assert_target_intact();
+}
+
+#[test]
+fn retry_and_reopen_can_both_finish_a_recorded_trash_move_for_its_live_owner() {
+    for reopen in [false, true] {
+        let fixture = Fixture::new();
+        let request = backlink_request(&fixture);
+        let interrupted = delete_with(
+            &fixture.store,
+            request.clone(),
+            |target| fixture.trash(target),
+            |checkpoint| match checkpoint {
+                DeleteCheckpoint::BeforeSourceCleanup => Err(WorkspaceError::recovery_needed()),
+                _ => Ok(()),
+            },
+        );
+        assert!(matches!(
+            interrupted,
+            Err(DeleteRestoreError::Operation(
+                DeleteFailure::RecoveryIncomplete { .. }
+            ))
+        ));
+
+        let other_window = WorkspaceStore::new(fixture.store.last_file.clone());
+        if reopen {
+            let opened = restore_campaign(&other_window).unwrap().unwrap();
+            assert!(opened.deletion_recovery.is_empty());
+        }
+
+        let receipt = delete_with(
+            &fixture.store,
+            request,
+            |_| panic!("The note already moved to Trash"),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(receipt.rewrites.len(), 2);
+        assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
+        assert_eq!(
+            fs::read(fixture.directory.path().join("Trash.md")).unwrap(),
+            TARGET_BYTES
+        );
+    }
+}
+
+#[test]
+fn reopening_discards_a_partially_written_unpublished_stage() {
+    let fixture = Fixture::new();
+    let request = backlink_request(&fixture);
+    let interrupted = delete_with(
+        &fixture.store,
+        request,
+        |_| panic!("Trash should not run during staging"),
+        |checkpoint| {
+            if matches!(checkpoint, DeleteCheckpoint::StageWritten) {
+                let stage = fs::read_dir(&fixture.root)
+                    .unwrap()
+                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                    .find(|path| fs::read(path).is_ok_and(|bytes| bytes == LABEL_BYTES))
+                    .expect("staged source");
+                fs::write(stage, &LABEL_BYTES[..5]).unwrap();
+                return Err(WorkspaceError::recovery_needed());
+            }
+            Ok(())
+        },
+    );
+    assert!(interrupted.is_err());
+    let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+    assert!(reopened.deletion_recovery.is_empty());
+    assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LINK_BYTES);
+    assert_eq!(fs::read_dir(&fixture.root).unwrap().count(), 3);
+    fixture.assert_target_intact();
+
+    let mut fresh = backlink_request(&fixture);
+    fresh.workspace = reopened.workspace;
+    delete_with(
+        &fixture.store,
+        fresh,
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    )
+    .unwrap();
 }

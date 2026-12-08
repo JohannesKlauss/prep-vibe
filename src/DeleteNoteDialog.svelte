@@ -121,7 +121,10 @@
           <AlertDialog.Cancel class="note-mutation-cancel" disabled={busy}>
             {confirmation.kind === "error" || blocked ? "Close" : "Cancel"}
           </AlertDialog.Cancel>
-          {#if ready || busy}
+          {#if confirmation.kind === "error" && confirmation.retryable}
+            <button type="button" onclick={deletion.checkUnconfirmedDeletion}>Retry deletion</button
+            >
+          {:else if ready || busy}
             <button type="button" disabled={busy} onclick={deletion.confirm}>Move to Trash</button>
           {/if}
         </div>

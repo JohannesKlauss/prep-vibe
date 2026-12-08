@@ -57,10 +57,28 @@ async function sendRestore(
     });
   }
 
-  entry.unconfirmed =
-    Result.isFailure(result) && result.error.kind === "recovery-incomplete" ? request : undefined;
+  if (Result.isSuccess(result)) {
+    entry.unconfirmed = undefined;
+  } else {
+    rememberRestoreRequest(entry, request, result.error);
+  }
 
   return result;
+}
+
+function rememberRestoreRequest(
+  entry: Entry,
+  request: RestoreNoteRequest,
+  error: DeleteRestoreError,
+) {
+  switch (error.kind) {
+    case "recovery-incomplete":
+      entry.unconfirmed = request;
+      break;
+    case "restore-blocked":
+      entry.unconfirmed = undefined;
+      break;
+  }
 }
 
 async function commitRestoration(host: RestorationHost, campaign: Campaign, entry: Entry) {

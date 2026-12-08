@@ -509,6 +509,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     search.close();
     noteRequest += 1;
     campaign = opened;
+    deletion.reset();
     restoration.reset();
     const startingTabs = initialTabLayout ?? (opened.key ? readTabLayout(opened.key) : undefined);
     tabSessions.reset(startingTabs, opened.notes);
@@ -791,11 +792,15 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     if (opened.view.reading) opened.view.reading = mounted?.readDocument();
   }
 
-  function applyDeletedNote(receipt: DeleteReceipt, note: TypedNoteEntry) {
+  function applyDeletedNote(
+    receipt: DeleteReceipt,
+    note: TypedNoteEntry,
+    sources: readonly Snapshot[],
+  ) {
     const path = receipt.target;
     restoration.record(receipt, note.title);
 
-    for (const rewrite of receipt.rewrites) applyRewrittenSource(rewrite.snapshot);
+    for (const source of sources) applyRewrittenSource(source);
 
     for (const mounted of editors.values()) mounted.isolateWritingGroup();
 

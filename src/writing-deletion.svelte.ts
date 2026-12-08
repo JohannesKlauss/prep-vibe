@@ -9,6 +9,7 @@ import type {
 import type { DraftTarget, NoteDraft } from "./draft";
 import {
   readMutationSnapshot,
+  readMutationSources,
   refreshMutationSources,
   settleMutationDrafts,
 } from "./note-mutation-sources";
@@ -16,6 +17,7 @@ import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion
 import {
   newDeleteOperationId,
   type DeleteRestoreError,
+  type DeleteNoteRequest,
   type DeleteReceipt,
   type DeletionPreview,
 } from "./note-deletion-contract";
@@ -38,7 +40,9 @@ type Confirmation =
       occurrences: DeletionPreview["occurrences"];
       blocked: boolean;
     }
-  | { kind: "error"; note: TypedNoteEntry; error: DeleteRestoreError };
+  | { kind: "error"; note: TypedNoteEntry; error: DeleteRestoreError; retryable: boolean };
+
+type PendingDeletion = { request: DeleteNoteRequest; error: DeleteRestoreError };
 
 type DeletionHost = {
   campaign(): Campaign | undefined;
@@ -49,7 +53,7 @@ type DeletionHost = {
   draftsToSettle(): Iterable<DraftTarget>;
   canSettle: (path: NotePath) => boolean;
   onSource(snapshot: Snapshot): void;
-  onDelete(receipt: DeleteReceipt, note: TypedNoteEntry): void;
+  onDelete(receipt: DeleteReceipt, note: TypedNoteEntry, sources: readonly Snapshot[]): void;
   onDismiss(): void;
 };
 
@@ -165,7 +169,7 @@ async function deletionPlanAfterSaving(host: DeletionHost, approval: Approval) {
   return planNoteDeletion(campaign, target, read.value);
 }
 
-async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
+async function settleDeletionDrafts(host: DeletionHost) {
   const blocked = await settleMutationDrafts([...host.draftsToSettle()], host.canSettle);
 
   if (blocked) {
@@ -174,6 +178,17 @@ async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
       message: `Prep Vibe couldn’t finish saving “${blocked.path}”. Review its draft and try again.`,
     });
   }
+
+  return Result.succeed(undefined);
+}
+
+async function deletionRequest(
+  host: DeletionHost,
+  approval: Approval,
+): Result.ResultAsync<DeleteNoteRequest, DeleteRestoreError> {
+  const settled = await settleDeletionDrafts(host);
+
+  if (Result.isFailure(settled)) return settled;
 
   const plan = await deletionPlanAfterSaving(host, approval);
 
@@ -189,7 +204,7 @@ async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
     });
   }
 
-  return host.workspace().deleteNote({
+  return Result.succeed({
     workspace: approval.campaign.workspace,
     operationId: newDeleteOperationId(),
     target,
@@ -202,10 +217,11 @@ export function writingDeletion(host: DeletionHost) {
   let confirmation = $state.raw<Confirmation>();
   let approval: Approval | undefined;
   let row: HTMLButtonElement | undefined;
+  const pending = new Map<NotePath, PendingDeletion>();
 
   function reportError(note: TypedNoteEntry, error: DeleteRestoreError) {
     approval = undefined;
-    confirmation = { note, kind: "error", error };
+    confirmation = { note, kind: "error", error, retryable: pending.has(note.path) };
   }
 
   async function requestDelete(path: NotePath, origin: HTMLButtonElement) {
@@ -218,6 +234,14 @@ export function writingDeletion(host: DeletionHost) {
 
     host.onStart();
     row = origin;
+    const unconfirmed = pending.get(path);
+
+    if (unconfirmed) {
+      reportError(note, unconfirmed.error);
+
+      return;
+    }
+
     const dialog = { note, kind: "checking" } satisfies Confirmation;
     confirmation = dialog;
     const planned = await prepareDeletion(host, campaign, path);
@@ -249,26 +273,66 @@ export function writingDeletion(host: DeletionHost) {
     const approved = approval;
     approval = undefined;
     confirmation = { note: dialog.note, kind: "deleting" };
-    const result = await commitNoteDeletion(host, approved);
+    const request = await deletionRequest(host, approved);
 
-    if (Result.isFailure(result)) {
-      if (result.error.kind === "recovery-incomplete") {
-        await refreshMutationSources(
-          host.workspace(),
-          approved.campaign.workspace,
-          approved.preview.rewrites.map(({ base }) => base.path),
-          (source) => host.onSource(source),
-        );
-      }
-
-      reportError(dialog.note, result.error);
+    if (Result.isFailure(request)) {
+      reportError(dialog.note, request.error);
 
       return;
     }
 
+    await sendDeletion(dialog.note, request.value);
+  }
+
+  async function checkUnconfirmedDeletion() {
+    const dialog = confirmation;
+
+    if (dialog?.kind !== "error") return;
+
+    const outstanding = pending.get(dialog.note.path);
+
+    if (!outstanding) return;
+
+    confirmation = { note: dialog.note, kind: "deleting" };
+    const settled = await settleDeletionDrafts(host);
+
+    if (Result.isFailure(settled)) {
+      reportError(dialog.note, settled.error);
+
+      return;
+    }
+
+    await sendDeletion(dialog.note, outstanding.request, true);
+  }
+
+  async function sendDeletion(note: TypedNoteEntry, request: DeleteNoteRequest, checking = false) {
+    const workspace = host.workspace();
+    const result = await workspace.deleteNote(request);
+    const paths = request.rewrites.map(({ base }) => base.path);
+
+    if (Result.isFailure(result)) {
+      if (result.error.kind === "recovery-incomplete") {
+        pending.set(note.path, { request, error: result.error });
+        await refreshMutationSources(workspace, request.workspace, paths, (source) =>
+          host.onSource(source),
+        );
+      } else if (result.error.kind !== "recovery-needed") {
+        pending.delete(note.path);
+      }
+
+      reportError(note, result.error);
+
+      return;
+    }
+
+    const sources = checking
+      ? await readMutationSources(workspace, request.workspace, paths)
+      : result.value.rewrites.map(({ snapshot }) => snapshot);
+
+    pending.delete(note.path);
     row = undefined;
     confirmation = undefined;
-    host.onDelete(result.value, dialog.note);
+    host.onDelete(result.value, note, sources);
   }
 
   function dismiss() {
@@ -293,7 +357,9 @@ export function writingDeletion(host: DeletionHost) {
     get active() {
       return !!confirmation;
     },
+    reset: () => pending.clear(),
     requestDelete,
+    checkUnconfirmedDeletion,
     confirm,
     dismiss,
     restoreRowFocus,

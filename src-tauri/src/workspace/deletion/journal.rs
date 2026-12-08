@@ -77,7 +77,11 @@ impl Intent {
     }
 
     fn pending_target(&self, target: &NotePath) -> bool {
-        self.target == *target && !self.completed()
+        self.target == *target && self.trash_item.is_none()
+    }
+
+    pub(super) fn needs_source_recovery(&self) -> bool {
+        self.source_recovery_required
     }
 
     pub(super) fn completed(&self) -> bool {
@@ -127,11 +131,6 @@ impl Intent {
         }
         if self.completed() {
             return vec![];
-        }
-        if let Some(item) = &self.trash_item
-            && trash::verifies_move(active, self, item)
-        {
-            return rewrites::finish(active, &self.rewrites);
         }
         if self.trash_item.is_none() && trash::original_at_origin(active, self) {
             return rewrites::rollback(active, &self.rewrites);
@@ -363,6 +362,7 @@ impl DeleteJournal {
         &self,
         active: &ActiveWorkspace,
         intent: &mut Intent,
+        mut staged: impl FnMut() -> Result<(), WorkspaceError>,
     ) -> Result<(), DeleteRestoreError> {
         self.publish(intent, false)?;
         self.sync_publication()?;
@@ -371,6 +371,12 @@ impl DeleteJournal {
         }
         for rewrite in intent.operation_rewrites_mut() {
             rewrite.reserve(active)?;
+        }
+        self.persist(intent)?;
+        for rewrite in intent.operation_rewrites_mut() {
+            rewrite.stage(active)?;
+            staged()?;
+            rewrite.allow_exchange();
         }
 
         Ok(self.persist(intent)?)
@@ -437,7 +443,7 @@ impl DeleteJournal {
         }
 
         intent.trash_item = Some(item);
-        self.finish_deletion(active, intent)
+        self.finish_deletion(active, intent, &mut checkpoint)
     }
 
     fn publish_sources(
@@ -517,20 +523,55 @@ impl DeleteJournal {
         &self,
         active: &ActiveWorkspace,
         mut intent: Intent,
+        checkpoint: &mut impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
     ) -> Result<DeleteReceipt, DeleteRestoreError> {
-        let has_rewrites = !intent.rewrites.is_empty();
-        intent.source_recovery_required = has_rewrites;
+        intent.source_recovery_required = !intent.rewrites.is_empty();
         self.persist(&intent).map_err(|_| intent.unresolved())?;
-        if has_rewrites {
-            let paths = rewrites::finish(active, &intent.rewrites);
-            if !paths.is_empty() {
-                return Err(rewrites::incomplete(paths));
-            }
-            intent.source_recovery_required = false;
-            self.persist(&intent).map_err(|_| intent.unresolved())?;
+        if intent.needs_source_recovery() {
+            checkpoint(DeleteCheckpoint::BeforeSourceCleanup).map_err(|_| intent.unresolved())?;
+            self.resume_deletion(active, &mut intent)?;
         }
 
         Ok(intent.receipt())
+    }
+
+    pub(super) fn resume_deletion(
+        &self,
+        active: &ActiveWorkspace,
+        intent: &mut Intent,
+    ) -> Result<(), DeleteRestoreError> {
+        let item = intent
+            .trash_item
+            .as_ref()
+            .ok_or_else(|| intent.unresolved())?;
+        if !trash::verifies_move(active, intent, item) {
+            return Err(intent.unresolved());
+        }
+        let paths = rewrites::finish(active, &intent.rewrites);
+        if !paths.is_empty() {
+            return Err(rewrites::incomplete(paths));
+        }
+
+        intent.source_recovery_required = false;
+        self.persist(intent).map_err(|_| intent.unresolved())
+    }
+
+    pub(super) fn recover_on_open(
+        &self,
+        active: &ActiveWorkspace,
+        intent: &mut Intent,
+    ) -> Vec<NotePath> {
+        if !intent.needs_source_recovery() {
+            return intent.recovery_paths(active);
+        }
+        match self.resume_deletion(active, intent) {
+            Ok(()) => vec![],
+            Err(DeleteRestoreError::Operation(super::DeleteFailure::RecoveryIncomplete {
+                paths,
+                ..
+            })) => paths,
+            Err(_) => intent.unresolved_paths(),
+        }
     }
 
     fn abort(

@@ -235,6 +235,11 @@ export function registerNoteDeletionSuite() {
 
     it("cleans up inline backlinks and restores them around later writing", restoreInlineBacklinks);
 
+    it(
+      "retries unconfirmed Delete and Restore using their journaled requests",
+      retryUnconfirmedMutations,
+    );
+
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
 
     it("names unreadable and changed notes and keeps the target tab open when Trash fails", async () => {
@@ -509,6 +514,75 @@ async function restoreInlineBacklinks() {
     app?.child.kill();
     await app?.exited;
     rmSync(trash, { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+async function retryRestoreAfterUnavailableJournal(client, fixture, target) {
+  const sheet = client.$(dialog);
+
+  writeFileSync(join(fixture, "unconfirmed-restore"), "");
+  await client.keys([Key.Command, "z"]);
+  await sheet.$("button=Restore").click();
+  await expect(sheet).toHaveText(expect.stringContaining("Couldn’t restore note"));
+  expect(existsSync(target)).toBe(true);
+  await sheet.$("button=OK").click();
+
+  writeFileSync(join(fixture, "unavailable-restore-journal"), "");
+  await client.keys([Key.Command, "z"]);
+  await sheet.$("button=Restore").click();
+  await expect(sheet).toHaveText(expect.stringContaining("saved campaign state"));
+  await sheet.$("button=OK").click();
+
+  await client.keys([Key.Command, "z"]);
+  await sheet.$("button=Restore").click();
+  await expect(sheet).not.toBeDisplayed();
+}
+
+async function retryUnconfirmedMutations() {
+  const name = `Harbor ${randomUUID()}.md`;
+  const linked = pfmHeader + `# Source\r\n\r[Harbor](<${name}>)\n`;
+  const cleaned = pfmHeader + "# Source\r\n\rHarbor\n";
+
+  const { fixture, root } = fixtureWithNotes({
+    [name]: pfmHeader + "# Harbor\r\n",
+    "Source.md": linked,
+  });
+
+  const target = join(root, name);
+  const source = join(root, "Source.md");
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    const sheet = client.$(dialog);
+    await openCampaign(client);
+    await client.$('button[data-rail-note="Source.md"]').click();
+    await client.$(activeEditor).waitForDisplayed();
+
+    writeFileSync(join(fixture, "unconfirmed-delete"), "");
+    await backspaceOnRow(client, name);
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet.$("button=Retry deletion")).toBeDisplayed();
+    expect(existsSync(target)).toBe(false);
+    expect(readFileSync(source, "utf8")).toBe(cleaned);
+
+    await sheet.$("button=Close").click();
+    await backspaceOnRow(client, name);
+    await sheet.$("button=Retry deletion").click();
+    await expect(sheet).not.toBeDisplayed();
+    await expect(client.$(activeEditor)).toBeFocused();
+    await expect(client.$("button=Harbor")).not.toExist();
+
+    await retryRestoreAfterUnavailableJournal(client, fixture, target);
+    await expect(client.$("button=Harbor")).toBeDisplayed();
+    await expect(client.$(`${activeEditor} [data-note-path]`)).toBeDisplayed();
+    expect(readFileSync(source, "utf8")).toBe(linked);
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    rmSync(join(homedir(), ".Trash", name), { force: true });
     rmSync(fixture, { recursive: true, force: true });
   }
 }

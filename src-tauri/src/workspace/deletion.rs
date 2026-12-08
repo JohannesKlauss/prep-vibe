@@ -19,6 +19,8 @@ mod trash;
 
 pub(super) use journal::DeletionSession;
 use journal::{CampaignJournal, DeleteJournal, Intent};
+#[cfg(feature = "native-test")]
+pub use restoration::restore_with_unconfirmed_move;
 pub use restoration::{RestoreNoteRequest, RestoreReceipt, restore_note};
 use trash::{TrashError, TrashTarget};
 
@@ -36,7 +38,7 @@ struct NoteRewrite {
     changes: Vec<RangeEdit>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteNoteRequest {
     workspace: WorkspaceHandle,
@@ -264,6 +266,8 @@ fn verify_catalog(
 
 #[derive(Clone, Copy)]
 pub enum DeleteCheckpoint {
+    StageWritten,
+    BeforeSourceCleanup,
     BeforeSource,
     BeforeSourceExchange,
     AfterSource,
@@ -291,11 +295,27 @@ pub fn delete_with_trash_failure(
     delete_with(store, request, |_| Err(TrashError::Unconfirmed), |_| Ok(()))
 }
 
+#[cfg(feature = "native-test")]
+pub fn delete_with_unconfirmed_move(
+    store: &WorkspaceStore,
+    request: DeleteNoteRequest,
+) -> Result<DeleteReceipt, DeleteRestoreError> {
+    delete_with(
+        store,
+        request,
+        trash::move_to_trash,
+        |checkpoint| match checkpoint {
+            DeleteCheckpoint::BeforeSourceCleanup => Err(WorkspaceError::recovery_needed()),
+            _ => Ok(()),
+        },
+    )
+}
+
 fn delete_with(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
     move_to_trash: impl FnOnce(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
-    checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
+    mut checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let versions = request.versions()?;
     let mut active = store.active()?;
@@ -310,8 +330,9 @@ fn delete_with(
     }
     let journal = campaign_journal.record(request.operation_id);
 
-    if let Some(intent) = journal.read()? {
-        if let Some(receipt) = retry_intent(active, &journal, &request, (&intent, &versions))? {
+    if let Some(mut intent) = journal.read()? {
+        if let Some(receipt) = retry_intent(active, &journal, &request, &versions, &mut intent)? {
+            acknowledge_deletion(active, &receipt);
             return Ok(receipt);
         }
 
@@ -337,31 +358,42 @@ fn delete_with(
     let mut intent = Intent::new(&request, versions, source.identity);
     campaign_journal.check_pending_sources(target, &request.rewrites, &intent)?;
     intent.rewrites = rewrites::prepare(active, request.rewrites)?;
-    journal.begin(active, &mut intent)?;
+    journal.begin(active, &mut intent, || {
+        checkpoint(DeleteCheckpoint::StageWritten)
+    })?;
     let effects = DeleteEffects {
         trash: move_to_trash,
         checkpoint,
     };
     let receipt = journal.move_to_trash(active, intent, effects)?;
 
+    acknowledge_deletion(active, &receipt);
+    Ok(receipt)
+}
+
+fn acknowledge_deletion(active: &mut ActiveWorkspace, receipt: &DeleteReceipt) {
     rewrites::remember_sources(
         active,
         receipt.rewrites.iter().map(|rewrite| &rewrite.snapshot),
     );
-    active.sources.remove(target);
-    active.conflicts.remove(target);
-    Ok(receipt)
+    active.sources.remove(&receipt.target);
+    active.conflicts.remove(&receipt.target);
 }
 
 fn retry_intent(
     active: &ActiveWorkspace,
     journal: &DeleteJournal,
     request: &DeleteNoteRequest,
-    approval: (&Intent, &HashMap<NotePath, Revision>),
+    versions: &HashMap<NotePath, Revision>,
+    intent: &mut Intent,
 ) -> Result<Option<DeleteReceipt>, DeleteRestoreError> {
-    let (intent, versions) = approval;
     if !intent.matches(request, versions) || intent.is_restored() {
         return Err(WorkspaceError::invalid_request().into());
+    }
+
+    if intent.needs_source_recovery() {
+        journal.resume_deletion(active, intent)?;
+        return Ok(Some(intent.receipt()));
     }
 
     let target = &request.target;
@@ -415,23 +447,40 @@ fn recover_records(
 ) -> Result<RecoveryReport, WorkspaceError> {
     journal.prune_stale_sessions()?;
     let mut report = RecoveryReport::default();
-    for (record, intent) in journal.records()? {
-        // A live owner can retry with the exact request and receive the verified receipt.
-        if intent.completed() && journal.session_is_live(&intent.workspace)? {
-            continue;
-        }
-        let unresolved = intent.recovery_paths(active);
-        if !unresolved.is_empty() {
-            report.paths.extend(unresolved);
-            continue;
-        }
-        if record.retire().is_err() {
-            report.warning = RecoveryReport::unavailable().warning;
-        }
+    for (record, mut intent) in journal.records()? {
+        let unresolved = recover_record(&journal, &record, active, &mut intent, &mut report)?;
+        report.paths.extend(unresolved);
     }
     report.paths.sort_by(|left, right| left.0.cmp(&right.0));
     report.paths.dedup();
     Ok(report)
+}
+
+fn recover_record(
+    journal: &CampaignJournal,
+    record: &DeleteJournal,
+    active: &ActiveWorkspace,
+    intent: &mut Intent,
+    report: &mut RecoveryReport,
+) -> Result<Vec<NotePath>, WorkspaceError> {
+    let owner_is_live = journal.session_is_live(&intent.workspace)?;
+    if intent.completed() && owner_is_live {
+        return Ok(vec![]);
+    }
+
+    let unresolved = record.recover_on_open(active, intent);
+    if !unresolved.is_empty() {
+        return Ok(unresolved);
+    }
+    if intent.completed() && owner_is_live {
+        return Ok(vec![]);
+    }
+
+    if record.retire().is_err() {
+        report.warning = RecoveryReport::unavailable().warning;
+    }
+
+    Ok(vec![])
 }
 
 #[cfg(test)]

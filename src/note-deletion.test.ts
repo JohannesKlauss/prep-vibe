@@ -334,3 +334,29 @@ test("restores a repeated label at its original offset after a separate ending c
 
   expect(Result.isSuccess(result) && result.value[0].changes).toEqual(inverse);
 });
+
+test.each([
+  ["[1](Target.md). item", "1\\. item"],
+  ["[12](Target.md)3. item", "123\\. item"],
+  ["[foo\n===](Target.md)", "foo\n\\==="],
+  ["> See [quoted\n> ===](Target.md)", "> See quoted\n> \\==="],
+])(
+  "preserves prose when an unwrapped label would expose a block marker in %s",
+  (source, expected) => {
+    const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+    const result = planNoteDeletion(campaign, target, sources);
+
+    expect(result).toBeSuccess();
+
+    if (Result.isFailure(result)) throw new Error("Deletion was not planned");
+
+    const rewrite = result.value.rewrites[0];
+    expect(
+      rewrite.changes.reduceRight(
+        (text, { fromUtf16, toUtf16, insertLf }) =>
+          text.slice(0, fromUtf16) + insertLf + text.slice(toUtf16),
+        source,
+      ),
+    ).toBe(expected);
+  },
+);

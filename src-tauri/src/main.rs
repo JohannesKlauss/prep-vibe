@@ -256,6 +256,10 @@ async fn delete_note(
         if native_test_directory().is_some_and(|directory| directory.join("fail-trash").is_file()) {
             return workspace::delete_with_trash_failure(&store, request);
         }
+        #[cfg(feature = "native-test")]
+        if take_native_test_marker("unconfirmed-delete") {
+            return workspace::delete_with_unconfirmed_move(&store, request);
+        }
         workspace::delete_note(&store, request)
     })
     .await
@@ -269,10 +273,20 @@ async fn restore_note(
     request: workspace::RestoreNoteRequest,
 ) -> workspace::NoteMutationOutcome<workspace::RestoreReceipt> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
-    spawn_blocking(move || workspace::restore_note(&store, request))
-        .await
-        .unwrap_or_else(|_| Err(WorkspaceError::recovery_needed().into()))
-        .into()
+    spawn_blocking(move || {
+        #[cfg(feature = "native-test")]
+        if take_native_test_marker("unconfirmed-restore") {
+            return workspace::restore_with_unconfirmed_move(&store, request);
+        }
+        #[cfg(feature = "native-test")]
+        if take_native_test_marker("unavailable-restore-journal") {
+            return Err(WorkspaceError::recovery_needed().into());
+        }
+        workspace::restore_note(&store, request)
+    })
+    .await
+    .unwrap_or_else(|_| Err(WorkspaceError::recovery_needed().into()))
+    .into()
 }
 
 #[tauri::command]
@@ -416,6 +430,12 @@ fn workspace_store(app: &AppHandle) -> tauri::Result<WorkspaceStore> {
     Ok(WorkspaceStore::new(
         app.path().app_local_data_dir()?.join("last-campaign.json"),
     ))
+}
+
+#[cfg(feature = "native-test")]
+fn take_native_test_marker(name: &str) -> bool {
+    native_test_directory()
+        .is_some_and(|directory| std::fs::remove_file(directory.join(name)).is_ok())
 }
 
 #[cfg(feature = "native-test")]

@@ -1,11 +1,14 @@
 import { Result } from "@praha/byethrow";
 import type { Campaign, NotePath, RangeEdit, Snapshot } from "./campaign-workspace";
 import type { DeleteRestoreError, ReferenceOccurrence } from "./note-deletion-contract";
+import { linkBlockEscapes, type LabelPlacement } from "./pfm-link-block-context";
 import { serializeUnwrappedLabel } from "./pfm-link-label";
 import { sourceReferences } from "./pfm-references";
 import { range, replaceRanges, type SourceRange } from "./pfm-tree";
 
 type InlineLink = { span: SourceRange; label: SourceRange };
+
+type ComposedLink = InlineLink & { placement: LabelPlacement };
 
 function disjointLinks(references: ReturnType<typeof sourceReferences>) {
   const links: InlineLink[] = [];
@@ -19,8 +22,8 @@ function disjointLinks(references: ReturnType<typeof sourceReferences>) {
   return links;
 }
 
-function unwrapLinks(source: Snapshot, links: readonly InlineLink[]) {
-  const { markdownLf, lineEndings } = source;
+function composeLinks(source: Snapshot, links: readonly InlineLink[]) {
+  const { markdownLf } = source;
 
   const composed = replaceRanges(
     markdownLf,
@@ -34,23 +37,50 @@ function unwrapLinks(source: Snapshot, links: readonly InlineLink[]) {
 
   let shift = 0;
 
-  return links.map(({ span, label }): RangeEdit => {
+  return links.map(({ span, label }): ComposedLink => {
     const length = label.toUtf16 - label.fromUtf16;
     const start = span.fromUtf16 + shift;
-
-    const insertLf = serializeUnwrappedLabel({
-      text: composed,
-      span: range(start, start + length),
-    });
-
-    const first = markdownLf.slice(0, label.fromUtf16).split("\n").length - 1;
     shift += length - (span.toUtf16 - span.fromUtf16);
 
-    return {
-      ...span,
-      insertLf,
-      lineEndings: lineEndings.slice(first, first + insertLf.split("\n").length - 1),
-    };
+    return { span, label, placement: { text: composed, span: range(start, start + length) } };
+  });
+}
+
+function replacement(source: Snapshot, link: ComposedLink, escapes: readonly number[]): RangeEdit {
+  const { placement, span, label } = link;
+  const labelEnd = placement.span.toUtf16;
+  const lastMarker = escapes.at(-1) ?? labelEnd;
+  const following = lastMarker > labelEnd ? placement.text.slice(labelEnd, lastMarker) + "\\" : "";
+  const insertLf =
+    serializeUnwrappedLabel(
+      placement,
+      escapes.filter((offset) => offset <= labelEnd),
+    ) + following;
+  const first = source.markdownLf.slice(0, label.fromUtf16).split("\n").length - 1;
+  const lineEndings = source.lineEndings.slice(first, first + insertLf.split("\n").length - 1);
+
+  return {
+    ...span,
+    toUtf16: span.toUtf16 + Math.max(0, lastMarker - labelEnd),
+    insertLf,
+    lineEndings,
+  };
+}
+
+function unwrapLinks(source: Snapshot, links: readonly InlineLink[]) {
+  const composed = composeLinks(source, links);
+  const escapes = [
+    ...new Set(composed.flatMap(({ placement }) => linkBlockEscapes(placement))),
+  ].sort((a, b) => a - b);
+  let cursor = 0;
+
+  return composed.map((link, index) => {
+    const next = composed[index + 1]?.placement.span.fromUtf16 ?? Infinity;
+    const start = cursor;
+
+    while ((escapes[cursor] ?? Infinity) < next) cursor += 1;
+
+    return replacement(source, link, escapes.slice(start, cursor));
   });
 }
 

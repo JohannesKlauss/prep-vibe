@@ -46,6 +46,17 @@ pub fn restore_note(
     restore_with(store, request, |_| Ok(()))
 }
 
+#[cfg(feature = "native-test")]
+pub fn restore_with_unconfirmed_move(
+    store: &WorkspaceStore,
+    request: RestoreNoteRequest,
+) -> Result<RestoreReceipt, DeleteRestoreError> {
+    restore_with(store, request, |checkpoint| match checkpoint {
+        Checkpoint::AfterMove => Err(WorkspaceError::recovery_needed()),
+        _ => Ok(()),
+    })
+}
+
 pub(super) fn restore_with(
     store: &WorkspaceStore,
     request: RestoreNoteRequest,
@@ -107,7 +118,7 @@ fn restore_intent(
         finished: false,
         rewrites: staged,
     });
-    record.begin(active, &mut intent)?;
+    record.begin(active, &mut intent, || Ok(()))?;
 
     publish_restore(active, &intent, &mut checkpoint)
         .map_err(|error| abort_restore(active, &record, &intent, error))?;

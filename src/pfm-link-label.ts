@@ -1,11 +1,10 @@
+import type { LabelPlacement } from "./pfm-link-block-context";
 import { parsePfmSyntax } from "./pfm";
 import { protectPfm } from "./pfm-protection";
 import { needsIntrawordMarker } from "./pfm-serialization";
 import { range, replaceRanges, walk, type SourceRange } from "./pfm-tree";
 
 type Label = { text: string; markup: readonly SourceRange[] };
-
-type Placement = { text: string; span: SourceRange };
 
 const inlineFormatting = new Set([
   "emphasis",
@@ -15,7 +14,7 @@ const inlineFormatting = new Set([
   "superscript",
 ]);
 
-function readLabel({ text, span }: Placement): Label {
+function readLabel({ text, span }: LabelPlacement): Label {
   // A prose prefix keeps block syntax in the label from changing the inline parse.
   const label = text.slice(span.fromUtf16, span.toUtf16);
   const prose = "x " + label;
@@ -40,23 +39,6 @@ function readLabel({ text, span }: Placement): Label {
   });
 
   return { text: label, markup };
-}
-
-function blockEscape({ text, span }: Placement) {
-  const start = span.fromUtf16;
-  const before = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
-  const containerPrefix = /^[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?$/;
-
-  if (!containerPrefix.test(before)) return;
-
-  const label = text.slice(start, span.toUtf16);
-
-  const marker =
-    /^[ \t]*(?:([-+]|#{1,6})(?=[ \t]|$)|\d{1,9}[.)](?=[ \t]|$)|[-=](?=[-=]*[ \t]*(?:\n|$))|:(?=:))/.exec(
-      label,
-    );
-
-  return marker ? marker[0].length - 1 : undefined;
 }
 
 function isQuoteContinuation(label: Label, index: number) {
@@ -97,7 +79,7 @@ function marker(neighbor: string | undefined, atEmphasis: boolean) {
   return atEmphasis && needsIntrawordMarker(neighbor) ? "|" : "";
 }
 
-function surroundEmphasis(placement: Placement, label: Label, escaped: string) {
+function surroundEmphasis(placement: LabelPlacement, label: Label, escaped: string) {
   const { text, span } = placement;
   const preceding = text.slice(0, span.fromUtf16).match(/.$/su)?.[0];
   const following = text.slice(span.toUtf16).match(/^./su)?.[0];
@@ -106,12 +88,20 @@ function surroundEmphasis(placement: Placement, label: Label, escaped: string) {
   return marker(preceding, opens) + escaped + marker(following, closes);
 }
 
-export function serializeUnwrappedLabel(placement: Placement) {
+export function serializeUnwrappedLabel(
+  placement: LabelPlacement,
+  blockEscapes: readonly number[],
+) {
   const label = readLabel(placement);
   const escapes = escapesInLabel(label);
-  const block = blockEscape(placement);
 
-  if (block !== undefined) escapes.add(block);
+  for (const offset of blockEscapes) {
+    const index = offset - placement.span.fromUtf16;
+
+    if (!label.markup.some(({ fromUtf16, toUtf16 }) => fromUtf16 <= index && index < toUtf16)) {
+      escapes.add(index);
+    }
+  }
 
   const escaped = replaceRanges(
     label.text,

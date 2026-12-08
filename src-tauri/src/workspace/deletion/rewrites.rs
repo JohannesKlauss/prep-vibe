@@ -31,6 +31,13 @@ pub(super) struct Rewrite {
     plan: RewritePlan,
     staged: Option<FileIdentity>,
     temporary: Uuid,
+    #[serde(default = "previous_exchange_policy")]
+    exchange_allowed: bool,
+}
+
+fn previous_exchange_policy() -> bool {
+    // Older intents populated and published a stage in one step.
+    true
 }
 
 impl RewritePlan {
@@ -88,6 +95,7 @@ pub(super) fn prepare(
                 plan,
                 staged: None,
                 temporary: Uuid::new_v4(),
+                exchange_allowed: false,
             })
         })
         .collect()
@@ -135,11 +143,7 @@ impl Rewrite {
             && bytes_at(directory, path).is_some_and(|bytes| bytes == self.plan.before)
     }
 
-    pub(super) fn publish(
-        &self,
-        active: &ActiveWorkspace,
-        before_exchange: impl FnOnce() -> Result<(), WorkspaceError>,
-    ) -> Result<(), DeleteRestoreError> {
+    pub(super) fn stage(&self, active: &ActiveWorkspace) -> Result<(), DeleteRestoreError> {
         let path = self.path();
         let (directory, name) =
             note_directory(&active.root, path).map_err(|_| write_error(path))?;
@@ -148,9 +152,30 @@ impl Rewrite {
             return Err(stale(vec![path.clone()]));
         }
 
+        self.write_stage(&directory, &self.temporary_path(), permissions)
+            .map_err(|_| write_error(path))
+    }
+
+    pub(super) fn allow_exchange(&mut self) {
+        self.exchange_allowed = true;
+    }
+
+    pub(super) fn publish(
+        &self,
+        active: &ActiveWorkspace,
+        before_exchange: impl FnOnce() -> Result<(), WorkspaceError>,
+    ) -> Result<(), DeleteRestoreError> {
+        let path = self.path();
+        let (directory, name) =
+            note_directory(&active.root, path).map_err(|_| write_error(path))?;
         let temp = self.temporary_path();
-        self.write_stage(&directory, &temp, permissions)
-            .map_err(|_| write_error(path))?;
+        if !self.exchange_allowed || !self.published_at(&directory, &temp) {
+            return Err(write_error(path));
+        }
+        if !self.original_at(&directory, &name) {
+            return Err(stale(vec![path.clone()]));
+        }
+
         before_exchange()?;
         self.publish_stage(&directory, &temp, &name)
     }
@@ -217,6 +242,9 @@ impl Rewrite {
         let (directory, name) = note_directory(&active.root, self.path())?;
         let temp = self.temporary_path();
 
+        if !self.exchange_allowed {
+            return self.discard_unpublished(&directory, &name, &temp);
+        }
         if self.published_at(&directory, &name) && self.original_at(&directory, &temp) {
             exchange(&directory, &temp, &name).map_err(|_| WorkspaceError::recovery_needed())?;
             if !self.published_at(&directory, &temp) {
@@ -234,12 +262,17 @@ impl Rewrite {
         temp: &Path,
     ) -> Result<(), WorkspaceError> {
         if stage_missing(directory, temp)? {
-            if self.staged.is_none() || self.original_at(directory, name) {
+            if !self.exchange_allowed || self.original_at(directory, name) {
                 return sync_directory(directory);
             }
 
             return Err(WorkspaceError::recovery_needed());
         }
+        // The journal permits exchange only after the stage has been fully saved.
+        if !self.exchange_allowed && self.staged_at(directory, temp) {
+            return discard_file(directory, temp);
+        }
+
         let empty = bytes_at(directory, temp).is_some_and(|bytes| bytes.is_empty());
         let owns_empty = empty && (self.staged.is_none() || self.staged_at(directory, temp));
         if owns_empty || self.published_at(directory, temp) {
