@@ -189,25 +189,31 @@ function joinFormatting(left: InlineNeighbor, right: InlineNeighbor, pipe: strin
 
   if (right.character === "|" && pipe) return pipe;
 
-  const sameMarker = left.character === right.character && right.formatted;
+  const canMerge = right.formatted || left.character === "~";
+  const sameMarker = left.character === right.character && canMerge;
 
   return sameMarker || needsIntrawordMarker(right.character) ? "|" : "";
 }
 
-export function joinInline({
-  text,
-  at,
-  closes,
-  opens,
-  escapeFollowingPipe,
-  preservePrecedingPipe,
-}: JoiningEdge) {
+function precedingPipeMarker({ text, at, preservePrecedingPipe }: JoiningEdge) {
+  if (!preservePrecedingPipe) return "";
+
+  const pipe = at - 1;
+  let start = pipe;
+
+  while (text[start - 1] === "\\") start -= 1;
+
+  return (pipe - start) % 2 === 0 ? "|" : "";
+}
+
+export function joinInline(edge: JoiningEdge) {
+  const { text, at, closes, opens, escapeFollowingPipe } = edge;
   const left = { character: text.slice(0, at).match(/.$/su)?.[0] ?? "", formatted: closes };
   const right = { character: text.slice(at).match(/^./su)?.[0] ?? "", formatted: opens };
 
   return (
     separateCode(left, right) ||
     joinFormatting(left, right, escapeFollowingPipe ? "\\" : "") ||
-    joinFormatting(right, left, preservePrecedingPipe ? "|" : "")
+    joinFormatting(right, left, precedingPipeMarker(edge))
   );
 }
