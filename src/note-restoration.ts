@@ -36,11 +36,15 @@ function unchangedRanges(before: string, after: string) {
   for (const chunk of chunks) {
     const length = chunk.value.length;
 
-    if (!chunk.added && !chunk.removed) ranges.push({ before: from, after: to, length });
-
-    if (!chunk.added) from += length;
-
-    if (!chunk.removed) to += length;
+    if (chunk.added) {
+      to += length;
+    } else if (chunk.removed) {
+      from += length;
+    } else {
+      ranges.push({ before: from, after: to, length });
+      from += length;
+      to += length;
+    }
   }
 
   return ranges;
@@ -99,8 +103,19 @@ function mapInverse(change: RangeEdit, base: Snapshot, current: Snapshot, unchan
   return { ...change, fromUtf16, toUtf16 };
 }
 
+function sameEndings(change: RangeEdit, base: Snapshot, current: Snapshot) {
+  const { fromUtf16: from, toUtf16: to } = change;
+
+  return lineEndingsIn(base, from, to) === lineEndingsIn(current, from, to);
+}
+
 function rebase({ snapshot, inverse }: CommittedRewrite, current: Snapshot) {
   if (current.revision === snapshot.revision) return inverse;
+
+  if (snapshot.markdownLf === current.markdownLf) {
+    return inverse.every((change) => sameEndings(change, snapshot, current)) ? inverse : undefined;
+  }
+
   const unchanged = unchangedRanges(snapshot.markdownLf, current.markdownLf);
   const changes: RangeEdit[] = [];
 

@@ -187,6 +187,9 @@ fn canonicalize_rewrite(
     rewritten: Source,
     mut inverse: Vec<RangeEdit>,
 ) -> Result<(Source, Vec<RangeEdit>), WorkspaceError> {
+    if !rewritten.bom && rewritten.markdown_lf.starts_with('\u{feff}') {
+        return Err(WorkspaceError::invalid_request());
+    }
     let joins = joined_newlines(&rewritten);
     if joins.is_empty() {
         return Ok((rewritten, inverse));
@@ -222,10 +225,8 @@ fn joined_newlines(source: &Source) -> Vec<u32> {
     let mut joins = Vec::new();
 
     for (line, &ending) in source.markdown_lf.split('\n').zip(&source.line_endings) {
-        if line.is_empty()
-            && previous == Some(LineEnding::Cr)
-            && ending == LineEnding::Lf
-            && let Ok(position) = u32::try_from(offset)
+        if let ("", Some(LineEnding::Cr), LineEnding::Lf, Ok(position)) =
+            (line, previous, ending, u32::try_from(offset))
         {
             joins.push(position);
         }
@@ -322,7 +323,7 @@ pub(super) fn write_replacement(
     file.sync_all().map_err(|_| write_failed())
 }
 
-pub(super) fn publish_replacement(
+fn publish_replacement(
     directory: &Dir,
     temporary: &Path,
     name: &Path,

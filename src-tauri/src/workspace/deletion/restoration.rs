@@ -7,7 +7,7 @@ use super::{
     ActiveWorkspace, CampaignJournal, DeleteFailure, DeleteJournal, DeleteRestoreError, Intent,
     NotePath, NoteRewrite, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
     journal::Restoration,
-    rewrites::{self, Rewrite, StagedRewrites},
+    rewrites::{self, Rewrite},
     trash::{self, TrashTarget},
 };
 use crate::workspace::draft::{Source, note_directory, sync_directory};
@@ -101,21 +101,13 @@ fn restore_intent(
     let transfer = TrashTransfer::new(item, intent.deletion_id);
     destination_available(active, &intent.target)?;
     transfer.verify_available(&intent.target)?;
-    let staged = StagedRewrites::prepare(active, request.rewrites)
-        .map_err(|error| match error {
-            DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. }) =>
-                DeleteRestoreError::Operation(DeleteFailure::RestoreBlocked {
-                    paths,
-                    message: "The notes changed while Prep Vibe was preparing to restore their links.",
-                }),
-            other => other,
-        })?;
+    let staged = rewrites::prepare(active, request.rewrites).map_err(restore_source_error)?;
     intent.restore = Some(Restoration {
         operation_id: request.operation_id,
         finished: false,
-        rewrites: staged.into_journal(),
+        rewrites: staged,
     });
-    record.begin(active, &intent)?;
+    record.begin(active, &mut intent)?;
 
     publish_restore(active, &intent, &mut checkpoint)
         .map_err(|error| abort_restore(active, &record, &intent, error))?;
@@ -203,9 +195,29 @@ fn abort_restore(
         return rewrites::incomplete(paths);
     }
 
-    record
-        .abandon_restore()
-        .map_or_else(DeleteRestoreError::from, |()| error)
+    if record.abandon_restore().is_ok() {
+        return error;
+    }
+
+    DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete {
+        paths: intent.unresolved_paths(),
+        message: format!(
+            "{} Prep Vibe couldn’t clear the Restore journal.",
+            restore_failure_message(&error),
+        )
+        .into(),
+    })
+}
+
+fn restore_failure_message(error: &DeleteRestoreError) -> &str {
+    match error {
+        DeleteRestoreError::Operation(
+            DeleteFailure::RestoreBlocked { message, .. }
+            | DeleteFailure::TrashUnavailable { message, .. }
+            | DeleteFailure::RewriteFailed { message, .. },
+        ) => message,
+        _ => "Prep Vibe couldn’t finish the restoration.",
+    }
 }
 
 fn publish_restore(
@@ -220,7 +232,9 @@ fn publish_restore(
         .expect("restore intent was recorded");
     for rewrite in &restore.rewrites {
         checkpoint(Checkpoint::BeforeSource)?;
-        rewrite.publish(active)?;
+        rewrite
+            .publish(active, || Ok(()))
+            .map_err(restore_source_error)?;
         checkpoint(Checkpoint::AfterSource).map_err(|_| intent.unresolved())?;
     }
 
@@ -281,7 +295,7 @@ pub(super) fn resolve_on_open(active: &ActiveWorkspace, intent: &Intent) -> Vec<
     };
     let transfer = TrashTransfer::new(item, intent.deletion_id);
     if moved_bytes(active, intent, &item).is_some() {
-        let mut paths = rewrites::unverified(active, &restore.rewrites);
+        let mut paths = rewrites::finish(active, &restore.rewrites);
         if sync_destination(active, &intent.target).is_err() || transfer.finish().is_err() {
             paths.push(intent.target.clone());
         }
@@ -349,7 +363,7 @@ fn finish(
     let failure = || incomplete(path);
     let restore = intent.restore.as_mut().ok_or_else(failure)?;
     let sources = rewrites::snapshots(&restore.rewrites);
-    let unresolved = rewrites::unverified(active, &restore.rewrites);
+    let unresolved = rewrites::finish(active, &restore.rewrites);
     if !unresolved.is_empty() {
         return Err(rewrites::incomplete(unresolved));
     }
@@ -371,6 +385,18 @@ fn finish(
             .map_err(|_| incomplete(&target.path))?;
     }
     Ok(RestoreReceipt { target, sources })
+}
+
+fn restore_source_error(error: DeleteRestoreError) -> DeleteRestoreError {
+    match error {
+        DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. }) => {
+            DeleteRestoreError::Operation(DeleteFailure::RestoreBlocked {
+                paths,
+                message: "The notes changed while Prep Vibe was restoring their links. Try Restore again.",
+            })
+        }
+        other => other,
+    }
 }
 
 fn blocked(path: &NotePath, message: &'static str) -> DeleteRestoreError {
@@ -404,6 +430,7 @@ fn unavailable(path: &NotePath) -> DeleteRestoreError {
 fn incomplete(path: &NotePath) -> DeleteRestoreError {
     DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete {
         paths: vec![path.clone()],
-        message: "Prep Vibe couldn’t verify the restoration. Check this note in Finder or Trash.",
+        message: "Prep Vibe couldn’t verify the restoration. Check this note in Finder or Trash."
+            .into(),
     })
 }

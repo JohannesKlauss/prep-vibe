@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
@@ -114,7 +115,7 @@ pub enum DeleteFailure {
     },
     RecoveryIncomplete {
         paths: Vec<NotePath>,
-        message: &'static str,
+        message: Cow<'static, str>,
     },
 }
 
@@ -136,7 +137,8 @@ fn stale(mut paths: Vec<NotePath>) -> DeleteRestoreError {
 fn incomplete(path: &NotePath) -> DeleteRestoreError {
     DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete {
         paths: vec![path.clone()],
-        message: "Prep Vibe couldn’t verify the Trash move. Check this note in Finder or Trash.",
+        message: "Prep Vibe couldn’t verify the Trash move. Check this note in Finder or Trash."
+            .into(),
     })
 }
 
@@ -168,13 +170,13 @@ impl DeleteNoteRequest {
             .map(|version| (version.path.clone(), version.revision.clone()))
             .collect();
 
-        if versions.len() != self.observed.len()
-            || !versions.contains_key(&self.target)
-            || self.rewrites.iter().any(|rewrite| {
-                rewrite.base.path == self.target
-                    || versions.get(&rewrite.base.path) != Some(&rewrite.base.revision)
-            })
-        {
+        if versions.len() != self.observed.len() || !versions.contains_key(&self.target) {
+            return Err(WorkspaceError::invalid_request());
+        }
+        if self.rewrites.iter().any(|rewrite| {
+            rewrite.base.path == self.target
+                || versions.get(&rewrite.base.path) != Some(&rewrite.base.revision)
+        }) {
             return Err(WorkspaceError::invalid_request());
         }
 
@@ -263,6 +265,7 @@ fn verify_catalog(
 #[derive(Clone, Copy)]
 pub enum DeleteCheckpoint {
     BeforeSource,
+    BeforeSourceExchange,
     AfterSource,
     BeforeTrash,
     AfterTrash,
@@ -333,8 +336,8 @@ fn delete_with(
     }
     let mut intent = Intent::new(&request, versions, source.identity);
     campaign_journal.check_pending_sources(target, &request.rewrites, &intent)?;
-    intent.rewrites = rewrites::StagedRewrites::prepare(active, request.rewrites)?.into_journal();
-    journal.begin(active, &intent)?;
+    intent.rewrites = rewrites::prepare(active, request.rewrites)?;
+    journal.begin(active, &mut intent)?;
     let effects = DeleteEffects {
         trash: move_to_trash,
         checkpoint,
@@ -413,13 +416,8 @@ fn recover_records(
     journal.prune_stale_sessions()?;
     let mut report = RecoveryReport::default();
     for (record, intent) in journal.records()? {
-        if intent.completed()
-            && intent
-                .restore
-                .as_ref()
-                .is_none_or(|restore| restore.finished)
-            && journal.session_is_live(&intent.workspace)?
-        {
+        // A live owner can retry with the exact request and receive the verified receipt.
+        if intent.completed() && journal.session_is_live(&intent.workspace)? {
             continue;
         }
         let unresolved = intent.recovery_paths(active);

@@ -94,6 +94,23 @@ function catalogAtPreview(
   return Result.succeed({ ...campaign, notes });
 }
 
+function sourceDeletion(campaign: Campaign, target: NotePath, source: Snapshot) {
+  const plan = planInlineBacklinks(campaign, target, source);
+
+  if (Result.isFailure(plan)) return plan;
+
+  const { occurrences, changes } = plan.value;
+  const room = roomReference(source, campaign, target);
+
+  return Result.succeed({
+    occurrences: room ? [room, ...occurrences] : occurrences,
+    blocked: !!room || occurrences.length !== changes.length,
+    rewrite: changes.length
+      ? { base: { path: source.path, revision: source.revision }, changes }
+      : undefined,
+  });
+}
+
 export function planNoteDeletion(
   campaign: Campaign,
   target: NotePath,
@@ -106,28 +123,23 @@ export function planNoteDeletion(
   const unreadable: NotePath[] = [];
   const occurrences: ReferenceOccurrence[] = [];
   const rewrites: NoteRewrite[] = [];
-  let blocked = false;
+  const blockedSources: NotePath[] = [];
 
   for (const source of sources) {
     if (source.path === target) continue;
 
-    const plan = planInlineBacklinks(catalog.value, target, source);
+    const plan = sourceDeletion(catalog.value, target, source);
 
     if (Result.isFailure(plan)) {
       unreadable.push(source.path);
       continue;
     }
 
-    const { occurrences: references, changes } = plan.value;
-    const room = roomReference(source, catalog.value, target);
+    occurrences.push(...plan.value.occurrences);
 
-    if (room) occurrences.push(room);
-    occurrences.push(...references);
-    blocked ||= !!room || references.length !== changes.length;
+    if (plan.value.blocked) blockedSources.push(source.path);
 
-    if (changes.length) {
-      rewrites.push({ base: { path: source.path, revision: source.revision }, changes });
-    }
+    if (plan.value.rewrite) rewrites.push(plan.value.rewrite);
   }
 
   if (unreadable.length) return Result.fail(unreadableNotes(unreadable));
@@ -137,6 +149,6 @@ export function planNoteDeletion(
     occurrences,
     observed: sources.map(({ path, revision }) => ({ path, revision })),
     rewrites,
-    blocked,
+    blockedSources,
   });
 }

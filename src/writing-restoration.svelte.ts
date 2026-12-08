@@ -7,6 +7,7 @@ import {
   type DeleteReceipt,
   type DeleteRestoreError,
   type DeletionId,
+  type RestoreNoteRequest,
 } from "./note-deletion-contract";
 import type { DraftTarget } from "./draft";
 import {
@@ -17,7 +18,11 @@ import {
 import { planNoteRestoration, restoreBlocked } from "./note-restoration";
 import { chooseUndo, type DeletionHistoryEntry } from "./writing-undo";
 
-type Entry = DeletionHistoryEntry & { operationId: DeleteOperationId; title: string };
+type Entry = DeletionHistoryEntry & {
+  operationId: DeleteOperationId;
+  title: string;
+  unconfirmed?: RestoreNoteRequest;
+};
 
 type Confirmation = {
   path: DeleteReceipt["target"];
@@ -35,6 +40,29 @@ type RestorationHost = {
   onDismiss(): void;
 };
 
+async function sendRestore(
+  workspace: CampaignWorkspace,
+  entry: Entry,
+  request: RestoreNoteRequest,
+) {
+  const result = await workspace.restoreNote(request);
+
+  if (Result.isSuccess(result) && result.value.target.path !== entry.receipt.target) {
+    entry.unconfirmed = request;
+
+    return Result.fail<DeleteRestoreError>({
+      kind: "recovery-incomplete",
+      paths: [entry.receipt.target],
+      message: "Prep Vibe couldn’t confirm the restoration. Try Restore again to check the result.",
+    });
+  }
+
+  entry.unconfirmed =
+    Result.isFailure(result) && result.error.kind === "recovery-incomplete" ? request : undefined;
+
+  return result;
+}
+
 async function commitRestoration(host: RestorationHost, campaign: Campaign, entry: Entry) {
   const paths = new Set(entry.receipt.rewrites.map(({ snapshot }) => snapshot.path));
   const drafts = [...host.draftsToSettle()].filter(({ path }) => paths.has(path));
@@ -44,12 +72,18 @@ async function commitRestoration(host: RestorationHost, campaign: Campaign, entr
 
   const workspace = host.workspace();
 
+  if (entry.unconfirmed) {
+    const resumed = await sendRestore(workspace, entry, entry.unconfirmed);
+
+    if (Result.isSuccess(resumed) || resumed.error.kind !== "restore-blocked") return resumed;
+  }
+
   const sources = await readMutationSources(workspace, campaign.workspace, [...paths]);
   const plan = planNoteRestoration(entry.receipt, sources);
 
   if (Result.isFailure(plan)) return plan;
 
-  return workspace.restoreNote({
+  return sendRestore(workspace, entry, {
     workspace: campaign.workspace,
     operationId: entry.operationId,
     deletionId: entry.receipt.deletionId,
@@ -122,17 +156,6 @@ export function writingRestoration(host: RestorationHost) {
       }
 
       confirmation = { path, kind: "error", error: result.error };
-    } else if (result.value.target.path !== path) {
-      confirmation = {
-        path,
-        kind: "error",
-        error: {
-          kind: "recovery-incomplete",
-          paths: [path],
-          message:
-            "Prep Vibe couldn’t confirm the restoration. Check this note in Finder or Trash.",
-        },
-      };
     } else {
       history.pop();
       confirmation = undefined;

@@ -394,6 +394,30 @@ async function restoreAcrossTabs() {
   }
 }
 
+async function expectBacklinkPreview(sheet, excerpts) {
+  await expect(sheet.$$("code")).toBeElementsArrayOfSize(excerpts.length);
+
+  for (const excerpt of excerpts) {
+    await expect(sheet).toHaveText(expect.stringContaining(excerpt));
+  }
+}
+
+async function editAndUndoAfterCleanup(client, name) {
+  const sheet = client.$(dialog);
+  await client.keys([Key.Command, "z"]);
+  await expect(sheet).toHaveText(expect.stringContaining(`Restore ${name}?`));
+  await sheet.$("button=Cancel").click();
+  await selectLines("Draft textX", 11, { client });
+  await client.keys("Y");
+  await client.keys([Key.Command, "z"]);
+  await expect(client.$(".cm-line=Draft textX")).toBeDisplayed();
+  await expect(client.$(`${activeEditor} [data-note-path]`)).not.toExist();
+  await client.keys([Key.Command, Key.Shift, "Z"]);
+  await expect(client.$(".cm-line=Draft textXY")).toBeDisplayed();
+  await client.$('button[data-rail-note="Keep.md"]').click();
+  await expect(client.$(".cm-line=Unrelated")).toBeDisplayed();
+}
+
 async function restoreInlineBacklinks() {
   const name = `Target ${randomUUID()}.md`;
   const target = `Locations/${name}`;
@@ -438,10 +462,7 @@ async function restoreInlineBacklinks() {
     await client.keys("X");
     await client.waitUntil(() => existsSync(join(fixture, "save-paused")));
     await backspaceOnRow(client, target);
-    await expect(sheet.$$("code")).toBeElementsArrayOfSize(3);
-    await expect(sheet).toHaveText(expect.stringContaining(first));
-    await expect(sheet).toHaveText(expect.stringContaining(second));
-    await expect(sheet).toHaveText(expect.stringContaining(edge));
+    await expectBacklinkPreview(sheet, [first, second, edge]);
     await sheet.$("button=Move to Trash").click();
     await expect(sheet).toHaveText(expect.stringContaining("Saving changes"));
     expect(readFileSync(source, "utf8")).toBe(original);
@@ -455,18 +476,7 @@ async function restoreInlineBacklinks() {
     await expect(client.$(".cm-line=Draft textX")).toBeDisplayed();
     await expect(client.$(`${activeEditor} [data-note-path]`)).not.toExist();
 
-    await undo(client);
-    await expect(sheet).toHaveText(expect.stringContaining(`Restore ${name}?`));
-    await sheet.$("button=Cancel").click();
-    await selectLines("Draft textX", 11, { client });
-    await client.keys("Y");
-    await undo(client);
-    await expect(client.$(".cm-line=Draft textX")).toBeDisplayed();
-    await expect(client.$(`${activeEditor} [data-note-path]`)).not.toExist();
-    await client.keys([Key.Command, Key.Shift, "Z"]);
-    await expect(client.$(".cm-line=Draft textXY")).toBeDisplayed();
-    await client.$('button[data-rail-note="Keep.md"]').click();
-    await expect(client.$(".cm-line=Unrelated")).toBeDisplayed();
+    await editAndUndoAfterCleanup(client, name);
 
     // Two copies give the same inverse patch two possible locations.
     const ambiguous = otherCleaned + "\n" + otherCleaned;

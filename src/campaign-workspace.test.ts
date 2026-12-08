@@ -3,7 +3,7 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { createCampaignWorkspace } from "./tauri-workspace";
-import { deleteOperationId } from "./note-deletion-contract";
+import { deleteOperationId, deletionId } from "./note-deletion-contract";
 import { notePropertiesFromSnapshot } from "./note-properties";
 import {
   chooseCampaign,
@@ -236,7 +236,7 @@ it("validates range edits before IPC and accepts only a valid revision receipt",
   expect(calls).toEqual(["save_draft"]);
 });
 
-it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slice", async () => {
+it("rejects invalid deletion rewrites and an invalid mutation receipt", async () => {
   const operation = "b9e40505-7eff-4d35-a71f-cc4ca9079aea";
   const path = v.parse(notePath, sessionPath);
   const noted = { path, revision: v.parse(revision, snapshot.revision) };
@@ -269,4 +269,29 @@ it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slic
     expect(error.kind).toBe("recovery-incomplete"),
   );
   expect(calls).toEqual(["delete_note"]);
+});
+
+it("reports an unconfirmed Restore with the affected paths", async () => {
+  const operation = "b9e40505-7eff-4d35-a71f-cc4ca9079aea";
+  const path = v.parse(notePath, sessionPath);
+
+  const workspace = createCampaignWorkspace(async () => {
+    throw new Error("Response lost after the native command");
+  });
+
+  expect(
+    await workspace.restoreNote({
+      workspace: v.parse(workspaceHandle, workspaceId),
+      operationId: v.parse(deleteOperationId, operation),
+      deletionId: v.parse(deletionId, operation),
+      rewrites: [
+        {
+          base: { path, revision: v.parse(revision, snapshot.revision) },
+          changes: [{ fromUtf16: 0, toUtf16: 0, insertLf: "Link", lineEndings: [] }],
+        },
+      ],
+    }),
+  ).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "recovery-incomplete", paths: [path] }),
+  );
 });

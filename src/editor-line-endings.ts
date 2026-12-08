@@ -10,9 +10,20 @@ import {
 } from "@codemirror/state";
 import type { EditStep, LineEnding, RangeEdit, Snapshot } from "./campaign-workspace";
 
-const restoreEndings = StateEffect.define<readonly LineEnding[]>({
-  // A mapped history event inherits endings for the lines it actually changes.
-  map: (endings, changes) => (changes.empty ? endings : undefined),
+type HistoryEndings = {
+  from: number;
+  to: number;
+  endings: readonly LineEnding[];
+};
+
+const restoreEndings = StateEffect.define<HistoryEndings>({
+  map(value, changes) {
+    const { from, to } = value;
+    const start = changes.mapPos(from, 1);
+    const end = changes.mapPos(to, from === to ? 1 : -1);
+
+    return start <= end ? { ...value, from: start, to: end } : undefined;
+  },
 });
 
 export const committedEndings = Annotation.define<readonly LineEnding[]>();
@@ -124,6 +135,16 @@ function suppliedEndingReader(endings: readonly LineEnding[]) {
   };
 }
 
+function historicEndingReader(tr: Transaction) {
+  const effects = tr.effects.filter((effect) => effect.is(restoreEndings));
+  const recovered = effects.map(({ value }) => value);
+
+  return (range: ChangeRange, count: number) =>
+    recovered.find(
+      ({ from, to, endings }) => from === range.from && to === range.to && endings.length === count,
+    )?.endings;
+}
+
 function editEndingReader(
   tr: Transaction,
   inherited: () => (range: ChangeRange) => LineEnding,
@@ -144,15 +165,14 @@ function editEndingReader(
   }
 
   const nearest = inherited();
+  const historical = historicEndingReader(tr);
 
   return (count: number, range: ChangeRange) => {
     if (!count) {
       return [];
     }
 
-    const ending = nearest(range);
-
-    return Array.from({ length: count }, () => ending);
+    return historical(range, count) ?? Array.from({ length: count }, () => nearest(range));
   };
 }
 
@@ -212,16 +232,31 @@ export const endingState = StateField.define<EndingState>({
       return value;
     }
 
-    const restored = committed ?? tr.effects.find((effect) => effect.is(restoreEndings))?.value;
-    const step = toEditStep(tr, value.endings, restored);
+    const step = toEditStep(tr, value.endings, committed);
 
     const endings =
-      restored ??
+      committed ??
       (changesEndings(tr) ? applyEndings(value.endings, tr.startState.doc, step) : value.endings);
 
     return { endings, step };
   },
 });
+
+function invertLineEndings(tr: Transaction) {
+  if (!changesEndings(tr)) return [];
+
+  const { doc } = tr.startState;
+  const { endings } = tr.startState.field(endingState);
+
+  return sourceChanges(tr).flatMap(({ from, to, fromAfter, toAfter }) => {
+    const first = doc.lineAt(from).number - 1;
+    const last = doc.lineAt(to).number - 1;
+
+    return last === first
+      ? []
+      : [restoreEndings.of({ from: fromAfter, to: toAfter, endings: endings.slice(first, last) })];
+  });
+}
 
 export function editorLineEndings(initial: readonly LineEnding[]) {
   return [
@@ -230,9 +265,7 @@ export function editorLineEndings(initial: readonly LineEnding[]) {
     EditorState.transactionExtender.of((tr) =>
       changesEndings(tr) ? { annotations: isolateHistory.of("full") } : null,
     ),
-    invertedEffects.of((tr) =>
-      changesEndings(tr) ? [restoreEndings.of(tr.startState.field(endingState).endings)] : [],
-    ),
+    invertedEffects.of(invertLineEndings),
   ];
 }
 

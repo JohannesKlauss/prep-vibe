@@ -289,6 +289,16 @@ function hasMismatchedConflict(error: WorkspaceError, path: NotePath) {
   return error.kind === "conflict" && error.conflict.path !== path;
 }
 
+function validateMutationReceipt<T, E>(
+  result: Result.Result<T, E>,
+  matches: (receipt: T) => boolean,
+  unconfirmed: E,
+) {
+  if (Result.isFailure(result)) return result;
+
+  return matches(result.value) ? result : Result.fail(unconfirmed);
+}
+
 export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): CampaignWorkspace {
   async function invokeReply<T extends v.GenericSchema, E extends v.GenericSchema, F>(
     command: string,
@@ -389,42 +399,50 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
         unconfirmed,
       );
 
-      if (
-        Result.isSuccess(result) &&
-        (result.value.target !== input.target ||
-          !matchesRewritePaths(
-            input.rewrites.map(({ base }) => base.path),
-            result.value.rewrites.map(({ snapshot }) => snapshot.path),
-          ))
-      ) {
-        return Result.fail(unconfirmed);
-      }
+      const paths = input.rewrites.map(({ base }) => base.path);
 
-      return result;
+      return validateMutationReceipt(
+        result,
+        (receipt) =>
+          receipt.target === input.target &&
+          matchesRewritePaths(
+            paths,
+            receipt.rewrites.map(({ snapshot }) => snapshot.path),
+          ),
+        unconfirmed,
+      );
     },
     async restoreNote(input) {
       const request = v.safeParse(restoreRequest, input);
 
       if (!request.success) return Result.fail(invalidReply);
 
+      const paths = input.rewrites.map(({ base }) => base.path);
+
+      const unconfirmed = {
+        kind: "recovery-incomplete" as const,
+        paths,
+        message:
+          "Prep Vibe couldn’t confirm the restoration. Try Restore again to check the result.",
+      };
+
       const result = await invokeReply(
         "restore_note",
         restoreReceipt,
         deleteError,
         { request: request.output },
-        invalidReply,
+        unconfirmed,
       );
 
-      if (
-        Result.isSuccess(result) &&
-        !matchesRewritePaths(
-          input.rewrites.map(({ base }) => base.path),
-          result.value.sources.map(({ path }) => path),
-        )
-      )
-        return Result.fail(invalidReply);
-
-      return result;
+      return validateMutationReceipt(
+        result,
+        (receipt) =>
+          matchesRewritePaths(
+            paths,
+            receipt.sources.map(({ path }) => path),
+          ),
+        unconfirmed,
+      );
     },
     async createNote(input) {
       const parsed = v.safeParse(newNoteRequest, input);

@@ -142,16 +142,7 @@ function changedSinceApproval(current: readonly Snapshot[], approved: readonly A
   });
 }
 
-async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
-  const blocked = await settleMutationDrafts([...host.draftsToSettle()], host.canSettle);
-
-  if (blocked) {
-    return Result.fail<DeleteRestoreError>({
-      kind: "write-failed",
-      message: `Prep Vibe couldn’t finish saving “${blocked.path}”. Review its draft and try again.`,
-    });
-  }
-
+async function deletionPlanAfterSaving(host: DeletionHost, approval: Approval) {
   const campaign = host.campaign();
   const { target } = approval.preview;
 
@@ -171,18 +162,39 @@ async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
 
   if (changed.length) return Result.fail(stalePreview(changed));
 
-  const plan = planNoteDeletion(campaign, target, read.value);
+  return planNoteDeletion(campaign, target, read.value);
+}
+
+async function commitNoteDeletion(host: DeletionHost, approval: Approval) {
+  const blocked = await settleMutationDrafts([...host.draftsToSettle()], host.canSettle);
+
+  if (blocked) {
+    return Result.fail<DeleteRestoreError>({
+      kind: "write-failed",
+      message: `Prep Vibe couldn’t finish saving “${blocked.path}”. Review its draft and try again.`,
+    });
+  }
+
+  const plan = await deletionPlanAfterSaving(host, approval);
 
   if (Result.isFailure(plan)) return plan;
 
-  if (plan.value.blocked) return Result.fail(stalePreview([target]));
+  const { blockedSources, target, observed, rewrites } = plan.value;
 
-  return workspace.deleteNote({
-    workspace: campaign.workspace,
+  if (blockedSources.length) {
+    return Result.fail<DeleteRestoreError>({
+      kind: "delete-blocked",
+      paths: blockedSources,
+      message: "Remove the references in these notes before moving this note to Trash.",
+    });
+  }
+
+  return host.workspace().deleteNote({
+    workspace: approval.campaign.workspace,
     operationId: newDeleteOperationId(),
     target,
-    observed: plan.value.observed,
-    rewrites: plan.value.rewrites,
+    observed,
+    rewrites,
   });
 }
 
@@ -223,7 +235,7 @@ export function writingDeletion(host: DeletionHost) {
       note,
       kind: "preview",
       occurrences: approval.preview.occurrences,
-      blocked: approval.preview.blocked,
+      blocked: approval.preview.blockedSources.length > 0,
     };
   }
 

@@ -30,7 +30,7 @@ export type ReferenceOccurrence = {
 };
 
 export type DeletionPreview = {
-  blocked: boolean;
+  blockedSources: readonly NotePath[];
   target: NotePath;
   occurrences: readonly ReferenceOccurrence[];
   observed: readonly NoteVersion[];
@@ -69,6 +69,7 @@ export type DeleteRestoreError =
         | "unreadable-notes"
         | "stale-preview"
         | "restore-blocked"
+        | "delete-blocked"
         | "recovery-incomplete"
         | "rewrite-failed";
       paths: readonly NotePath[];

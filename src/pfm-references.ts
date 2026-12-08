@@ -195,30 +195,47 @@ function coveredStart(span: SourceRange, ranges: readonly SourceRange[]) {
   );
 }
 
-function matchingLinks(
-  raw: RawReferences,
-  links: readonly LocatedLink[],
-  ignored: readonly SourceRange[],
-  source: string,
-  context: NoteContext,
-  target: NotePath,
-) {
+type LinkScan = {
+  source: string;
+  context: NoteContext;
+  target: NotePath;
+  ignored: readonly SourceRange[];
+};
+
+function linkIsLiteral(span: SourceRange, scan: LinkScan) {
+  const text = scan.source.slice(span.fromUtf16, span.toUtf16);
+
+  return coveredStart(span, scan.ignored) || /^\[\[[^\]\n]+\]\]/.test(text);
+}
+
+function labelForTarget(link: LocatedLink, authored: LocatedLink | undefined, scan: LinkScan) {
+  if (!authored) return link.label;
+
+  // Keep an ambiguous destination visible in preflight. PFM owns the destination when it resolves.
+  const resolved = resolveNoteLink(scan.context, authored.destination);
+
+  return resolved.kind === "campaign-note" && resolved.path !== scan.target
+    ? undefined
+    : link.label;
+}
+
+function matchingLinks(raw: RawReferences, links: readonly LocatedLink[], scan: LinkScan) {
   const byStart = new Map<number, LocatedReference>();
   const authored = new Map(raw.links.map((link) => [link.span.fromUtf16, link]));
 
-  for (const { span, destination, label } of links) {
+  for (const link of links) {
+    const { span, destination } = link;
     const start = span.fromUtf16;
 
-    if (byStart.has(start) || !reaches(context, destination, target)) continue;
+    if (byStart.has(start) || !reaches(scan.context, destination, scan.target)) continue;
 
-    if (coveredStart(span, ignored) || /^\[\[[^\]\n]+\]\]/.test(source.slice(start, span.toUtf16)))
-      continue;
+    if (linkIsLiteral(span, scan)) continue;
 
-    const rawLink = authored.get(start);
-    const resolved = rawLink && resolveNoteLink(context, rawLink.destination);
-    // Keep an ambiguous destination visible in preflight. PFM owns the destination when it resolves.
-    const conflicts = resolved?.kind === "campaign-note" && resolved.path !== target;
-    byStart.set(start, { span, kind: "link", label: conflicts ? undefined : label });
+    byStart.set(start, {
+      span,
+      kind: "link",
+      label: labelForTarget(link, authored.get(start), scan),
+    });
   }
 
   return byStart.values();
@@ -249,7 +266,7 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     links.push(...multilineMarkdownLinks(lines, readable, references));
   }
 
-  return [...occurrences, ...matchingLinks(raw, links, ignored, source, context, target)].sort(
+  return [...occurrences, ...matchingLinks(raw, links, { ignored, source, context, target })].sort(
     (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
   );
 }

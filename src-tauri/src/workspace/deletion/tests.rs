@@ -522,6 +522,7 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
         |target| fixture.trash(target),
         |checkpoint| match checkpoint {
             DeleteCheckpoint::BeforeSource
+            | DeleteCheckpoint::BeforeSourceExchange
             | DeleteCheckpoint::AfterSource
             | DeleteCheckpoint::BeforeTrash => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
@@ -751,7 +752,9 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
                 ));
                 Ok(())
             }
-            DeleteCheckpoint::BeforeSource | DeleteCheckpoint::AfterSource => Ok(()),
+            DeleteCheckpoint::BeforeSource
+            | DeleteCheckpoint::BeforeSourceExchange
+            | DeleteCheckpoint::AfterSource => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
         },
     );
@@ -876,10 +879,10 @@ fn delete_rolls_back_published_sources_if_the_next_write_or_trash_fails() {
                     assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
                     writes.set(writes.get() + 1);
                 }
-                if fail_write
-                    && writes.get() == 1
-                    && matches!(checkpoint, DeleteCheckpoint::BeforeSource)
-                {
+                if matches!(
+                    (fail_write, writes.get(), checkpoint),
+                    (true, 1, DeleteCheckpoint::BeforeSource)
+                ) {
                     return Err(WorkspaceError::recovery_needed());
                 }
 
@@ -919,25 +922,28 @@ fn reopening_rolls_back_an_interrupted_rewrite_and_preserves_a_newer_source() {
                 DeleteFailure::RecoveryIncomplete { .. }
             ))
         ));
-        if newer {
-            fs::write(fixture.root.join(SOURCE), b"A with newer writing").unwrap();
-        }
+        let (expected, paths) = recovery_expectation(&fixture, newer);
+        verify_recovery(&fixture, expected, &paths);
+    }
+}
 
-        for _ in 0..2 {
-            let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
-            assert_eq!(fs::read(fixture.root.join(SECOND)).unwrap(), LINK_BYTES);
-            if newer {
-                assert_eq!(reopened.deletion_recovery, [NotePath(SOURCE.into())]);
-                assert_eq!(
-                    fs::read(fixture.root.join(SOURCE)).unwrap(),
-                    b"A with newer writing"
-                );
-            } else {
-                assert!(reopened.deletion_recovery.is_empty());
-                assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LINK_BYTES);
-            }
-            fixture.assert_target_intact();
-        }
+fn recovery_expectation(fixture: &Fixture, newer: bool) -> (&'static [u8], Vec<NotePath>) {
+    if !newer {
+        return (LINK_BYTES, vec![]);
+    }
+
+    let edited = b"A with newer writing";
+    fs::write(fixture.root.join(SOURCE), edited).unwrap();
+    (edited, vec![NotePath(SOURCE.into())])
+}
+
+fn verify_recovery(fixture: &Fixture, expected: &[u8], paths: &[NotePath]) {
+    for _ in 0..2 {
+        let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+        assert_eq!(fs::read(fixture.root.join(SECOND)).unwrap(), LINK_BYTES);
+        assert_eq!(reopened.deletion_recovery, paths);
+        assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), expected);
+        fixture.assert_target_intact();
     }
 }
 
@@ -1064,4 +1070,34 @@ fn reports_a_newer_source_written_at_the_trash_boundary() {
         fs::read(fixture.directory.path().join("Trash.md")).unwrap(),
         TARGET_BYTES
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn preserves_an_external_write_at_the_source_exchange_boundary() {
+    let fixture = Fixture::new();
+    let request = backlink_request(&fixture);
+    let source = fixture.root.join(SOURCE);
+    let newer = b"A newer edit after the last source check";
+    let result = delete_with(
+        &fixture.store,
+        request,
+        |_| panic!("Trash should not run after an external source edit"),
+        |checkpoint| {
+            if matches!(checkpoint, DeleteCheckpoint::BeforeSourceExchange) {
+                fs::write(&source, newer).unwrap();
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. }))
+            if paths == [NotePath(SOURCE.into())]
+    ));
+    assert_eq!(fs::read(source).unwrap(), newer);
+    assert_eq!(fs::read(fixture.root.join(SECOND)).unwrap(), LINK_BYTES);
+    fixture.assert_target_intact();
+    let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
+    assert!(reopened.deletion_recovery.is_empty());
 }

@@ -216,7 +216,7 @@ test("unwraps inline labels and keeps later reference forms blocked", () => {
     Result.isSuccess(plan) &&
       plan.value.rewrites.flatMap(({ changes }) => changes.map(({ insertLf }) => insertLf)),
   ).toEqual(["_Quiet_ and *bold*", "see \\[map\\] and `code`", "1\\. item", "quoted\n> label"]);
-  expect(Result.isSuccess(plan) && plan.value.blocked).toBe(true);
+  expect(Result.isSuccess(plan) && plan.value.blockedSources).toEqual(["Source.md"]);
 });
 
 test("blocks restoration when a deleted paragraph and a surviving paragraph match", () => {
@@ -294,4 +294,43 @@ test("restores a unique earlier label after a large unrelated paste", () => {
   const result = planNoteRestoration(receipt, [current]);
 
   expect(Result.isSuccess(result) && result.value[0].changes).toEqual(receipt.rewrites[0].inverse);
+});
+
+test("unwraps adjacent labels using their new neighbors and keeps concealed comments", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": "[a](Target.md)[_b_](Target.md)c [see <!-- private -->label](Target.md)",
+  });
+
+  const result = planNoteDeletion(campaign, target, sources);
+
+  expect(
+    Result.isSuccess(result) && result.value.rewrites[0].changes.map(({ insertLf }) => insertLf),
+  ).toEqual(["a", "|_b_|", "see <!-- private -->label"]);
+});
+
+test("restores a repeated label at its original offset after a separate ending changes", () => {
+  const { sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": "Harbor\n\nHarbor\n",
+  });
+
+  const snapshot = sources[1];
+  const inverse = [{ fromUtf16: 0, toUtf16: 6, insertLf: "[Harbor](Target.md)", lineEndings: [] }];
+
+  const receipt = {
+    deletionId: v.parse(deletionId, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
+    target,
+    rewrites: [{ snapshot, inverse }],
+  };
+
+  const current: Snapshot = {
+    ...snapshot,
+    lineEndings: ["lf", "lf", "crlf"],
+    revision: v.parse(revision, "b".repeat(64)),
+  };
+
+  const result = planNoteRestoration(receipt, [current]);
+
+  expect(Result.isSuccess(result) && result.value[0].changes).toEqual(inverse);
 });

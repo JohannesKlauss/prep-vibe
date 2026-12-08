@@ -247,6 +247,17 @@ impl ActiveWorkspace {
         }
     }
 
+    fn remember_rewritten_source(
+        &mut self,
+        path: &NotePath,
+        source: draft::Source,
+        revision: Revision,
+    ) {
+        let versions = self.sources.entry(path.clone()).or_default();
+        versions.retain(|(known, _)| *known != revision);
+        versions.push((revision, source));
+    }
+
     fn source_at(&self, path: &NotePath, revision: &Revision) -> Option<&draft::Source> {
         self.sources
             .get(path)?

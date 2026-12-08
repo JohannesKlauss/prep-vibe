@@ -96,6 +96,13 @@ impl Intent {
             .map_or(&self.rewrites, |restore| &restore.rewrites)
     }
 
+    fn operation_rewrites_mut(&mut self) -> &mut [Rewrite] {
+        match &mut self.restore {
+            Some(restore) => &mut restore.rewrites,
+            None => &mut self.rewrites,
+        }
+    }
+
     fn operation_paths(&self) -> impl Iterator<Item = &NotePath> {
         std::iter::once(&self.target).chain(self.operation_rewrites().iter().map(Rewrite::path))
     }
@@ -124,7 +131,7 @@ impl Intent {
         if let Some(item) = &self.trash_item
             && trash::verifies_move(active, self, item)
         {
-            return rewrites::unverified(active, &self.rewrites);
+            return rewrites::finish(active, &self.rewrites);
         }
         if self.trash_item.is_none() && trash::original_at_origin(active, self) {
             return rewrites::rollback(active, &self.rewrites);
@@ -355,26 +362,26 @@ impl DeleteJournal {
     pub(super) fn begin(
         &self,
         active: &ActiveWorkspace,
-        intent: &Intent,
+        intent: &mut Intent,
     ) -> Result<(), DeleteRestoreError> {
-        if let Err(error) = self.publish(intent) {
-            let paths = rewrites::rollback(active, intent.operation_rewrites());
-            return if paths.is_empty() {
-                Err(error.into())
-            } else {
-                Err(rewrites::incomplete(paths))
-            };
+        self.publish(intent, false)?;
+        self.sync_publication()?;
+        if intent.operation_rewrites().is_empty() {
+            return Ok(());
+        }
+        for rewrite in intent.operation_rewrites_mut() {
+            rewrite.reserve(active)?;
         }
 
-        Ok(self.sync_publication()?)
+        Ok(self.persist(intent)?)
     }
 
     pub(super) fn persist(&self, intent: &Intent) -> Result<(), WorkspaceError> {
-        self.publish(intent)?;
+        self.publish(intent, true)?;
         self.sync_publication()
     }
 
-    fn publish(&self, intent: &Intent) -> Result<(), WorkspaceError> {
+    fn publish(&self, intent: &Intent, replace: bool) -> Result<(), WorkspaceError> {
         let failed = WorkspaceError::recovery_needed;
         let directory = self.0.parent().ok_or_else(failed)?;
         let path = if intent.restore.is_some() {
@@ -386,7 +393,7 @@ impl DeleteJournal {
         let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|_| failed())?;
         serde_json::to_writer(&mut file, intent).map_err(|_| failed())?;
         file.as_file().sync_all().map_err(|_| failed())?;
-        if intent.trash_item.is_some() {
+        if replace {
             file.persist(path).map_err(|_| failed())?;
         } else {
             file.persist_noclobber(path).map_err(|_| failed())?;
@@ -419,64 +426,108 @@ impl DeleteJournal {
             trash: move_to_trash,
             mut checkpoint,
         } = effects;
-        let target = &intent.target;
-        let mut written_versions = intent.observed.clone();
+        let written_versions = self.publish_sources(active, &intent, &mut checkpoint)?;
+        Self::verify_move_ready(active, &intent, &written_versions, &mut checkpoint)
+            .map_err(|error| self.abort(active, &intent.rewrites, error))?;
+
+        let item = self.trash_original(active, &intent, move_to_trash)?;
+        checkpoint(DeleteCheckpoint::AfterTrash).map_err(|_| intent.unresolved())?;
+        if !trash::verifies_move(active, &intent, &item) {
+            return Err(intent.unresolved());
+        }
+
+        intent.trash_item = Some(item);
+        self.finish_deletion(active, intent)
+    }
+
+    fn publish_sources(
+        &self,
+        active: &ActiveWorkspace,
+        intent: &Intent,
+        checkpoint: &mut impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
+    ) -> Result<HashMap<NotePath, Revision>, DeleteRestoreError> {
+        let mut versions = intent.observed.clone();
 
         for rewrite in &intent.rewrites {
-            let publish = checkpoint(DeleteCheckpoint::BeforeSource)
+            checkpoint(DeleteCheckpoint::BeforeSource)
                 .map_err(DeleteRestoreError::from)
-                .and_then(|()| rewrite.publish(active));
-            if let Err(error) = publish {
-                return Err(self.abort(active, &intent.rewrites, error));
-            }
-            written_versions.insert(
+                .and_then(|()| {
+                    rewrite.publish(active, || {
+                        checkpoint(DeleteCheckpoint::BeforeSourceExchange)
+                    })
+                })
+                .map_err(|error| self.abort(active, &intent.rewrites, error))?;
+
+            versions.insert(
                 rewrite.path().clone(),
                 rewrite.committed().snapshot.revision.clone(),
             );
             checkpoint(DeleteCheckpoint::AfterSource).map_err(|_| intent.unresolved())?;
         }
 
+        Ok(versions)
+    }
+
+    fn verify_move_ready(
+        active: &ActiveWorkspace,
+        intent: &Intent,
+        versions: &HashMap<NotePath, Revision>,
+        checkpoint: &mut impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
+    ) -> Result<(), DeleteRestoreError> {
+        checkpoint(DeleteCheckpoint::BeforeTrash)?;
         // Other editors do not participate in the campaign lock.
-        let preflight = checkpoint(DeleteCheckpoint::BeforeTrash)
-            .map_err(DeleteRestoreError::from)
-            .and_then(|()| verify_catalog(active, &written_versions));
-        if let Err(error) = preflight {
-            return Err(self.abort(active, &intent.rewrites, error));
-        }
+        verify_catalog(active, versions)?;
         let changed = rewrites::unverified(active, &intent.rewrites);
         if !changed.is_empty() {
-            return Err(self.abort(active, &intent.rewrites, stale(changed)));
+            return Err(stale(changed));
         }
-        if !trash::original_at_origin(active, &intent) {
-            return Err(self.abort(active, &intent.rewrites, stale(vec![target.clone()])));
+        if !trash::original_at_origin(active, intent) {
+            return Err(stale(vec![intent.target.clone()]));
         }
 
+        Ok(())
+    }
+
+    fn trash_original(
+        &self,
+        active: &ActiveWorkspace,
+        intent: &Intent,
+        move_to_trash: impl FnOnce(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
+    ) -> Result<PathBuf, DeleteRestoreError> {
+        let target = &intent.target;
         let path = active.root_path.join(&target.0);
         let approval = TrashTarget {
             path: &path,
             identity: intent.identity,
             revision: &intent.observed[target],
         };
-        let item = match move_to_trash(approval) {
-            Ok(item) => item,
+        match move_to_trash(approval) {
+            Ok(item) => Ok(item),
             Err(TrashError::TargetChanged) => {
-                return Err(self.abort(active, &intent.rewrites, stale(vec![target.clone()])));
+                Err(self.abort(active, &intent.rewrites, stale(vec![target.clone()])))
             }
-            Err(_) if trash::original_at_origin(active, &intent) => {
-                return Err(self.abort(active, &intent.rewrites, unavailable(target)));
+            Err(_) if trash::original_at_origin(active, intent) => {
+                Err(self.abort(active, &intent.rewrites, unavailable(target)))
             }
-            Err(_) => return Err(intent.unresolved()),
-        };
-        checkpoint(DeleteCheckpoint::AfterTrash).map_err(|_| intent.unresolved())?;
-        if !trash::verifies_move(active, &intent, &item) {
-            return Err(intent.unresolved());
+            Err(_) => Err(intent.unresolved()),
         }
-        intent.trash_item = Some(item);
-        let unverified = rewrites::unverified(active, &intent.rewrites);
-        intent.source_recovery_required = !unverified.is_empty();
+    }
+
+    fn finish_deletion(
+        &self,
+        active: &ActiveWorkspace,
+        mut intent: Intent,
+    ) -> Result<DeleteReceipt, DeleteRestoreError> {
+        let has_rewrites = !intent.rewrites.is_empty();
+        intent.source_recovery_required = has_rewrites;
         self.persist(&intent).map_err(|_| intent.unresolved())?;
-        if intent.source_recovery_required {
-            return Err(rewrites::incomplete(unverified));
+        if has_rewrites {
+            let paths = rewrites::finish(active, &intent.rewrites);
+            if !paths.is_empty() {
+                return Err(rewrites::incomplete(paths));
+            }
+            intent.source_recovery_required = false;
+            self.persist(&intent).map_err(|_| intent.unresolved())?;
         }
 
         Ok(intent.receipt())

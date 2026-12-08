@@ -1,4 +1,8 @@
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    io,
+    path::{Path, PathBuf},
+};
 
 use cap_std::fs::{Dir, OpenOptions, OpenOptionsExt};
 use serde::{Deserialize, Serialize};
@@ -10,8 +14,7 @@ use super::{
     trash::{self, FileIdentity},
 };
 use crate::workspace::draft::{
-    ReplaceNote, Source, current_note, note_directory, publish_replacement, replace_note,
-    rewrite_source, sync_directory, write_replacement,
+    Source, current_note, note_directory, rewrite_source, sync_directory, write_replacement,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -26,7 +29,7 @@ struct RewritePlan {
 pub(super) struct Rewrite {
     #[serde(flatten)]
     plan: RewritePlan,
-    staged: FileIdentity,
+    staged: Option<FileIdentity>,
     temporary: Uuid,
 }
 
@@ -73,50 +76,21 @@ fn file_identity(directory: &Dir, name: &Path) -> Option<FileIdentity> {
     FileIdentity::of(&directory.open(name).ok()?.into_std().metadata().ok()?)
 }
 
-pub(super) struct StagedRewrites<'a> {
-    active: &'a ActiveWorkspace,
-    pub(super) records: Vec<Rewrite>,
-    journaled: bool,
-}
-
-impl<'a> StagedRewrites<'a> {
-    pub(super) fn prepare(
-        active: &'a ActiveWorkspace,
-        requests: Vec<NoteRewrite>,
-    ) -> Result<Self, DeleteRestoreError> {
-        let mut batch = Self {
-            active,
-            records: vec![],
-            journaled: false,
-        };
-
-        let plans = requests
-            .into_iter()
-            .map(|request| RewritePlan::new(active, request))
-            .collect::<Result<Vec<_>, _>>()?;
-        for plan in plans {
-            batch.records.push(Rewrite::reserve(active, plan)?);
-        }
-
-        Ok(batch)
-    }
-
-    pub(super) fn into_journal(mut self) -> Vec<Rewrite> {
-        self.journaled = true;
-        std::mem::take(&mut self.records)
-    }
-}
-
-impl Drop for StagedRewrites<'_> {
-    fn drop(&mut self) {
-        if self.journaled {
-            return;
-        }
-
-        for rewrite in &self.records {
-            let _ = rewrite.remove_stage(self.active);
-        }
-    }
+pub(super) fn prepare(
+    active: &ActiveWorkspace,
+    requests: Vec<NoteRewrite>,
+) -> Result<Vec<Rewrite>, DeleteRestoreError> {
+    requests
+        .into_iter()
+        .map(|request| {
+            let plan = RewritePlan::new(active, request)?;
+            Ok(Rewrite {
+                plan,
+                staged: None,
+                temporary: Uuid::new_v4(),
+            })
+        })
+        .collect()
 }
 
 impl Rewrite {
@@ -132,63 +106,78 @@ impl Rewrite {
         &self.plan.committed
     }
 
-    fn reserve(active: &ActiveWorkspace, plan: RewritePlan) -> Result<Self, DeleteRestoreError> {
-        let path = &plan.request.base.path;
-        let (directory, _) = note_directory(&active.root, path)?;
-        let temporary = Uuid::new_v4();
-        let staged =
-            reserve_stage(&directory, &temporary_name(temporary)).map_err(|_| write_error(path))?;
-
-        Ok(Self {
-            plan,
-            staged,
-            temporary,
-        })
-    }
-
-    fn owns_stage(&self, directory: &Dir) -> bool {
-        file_identity(directory, Path::new(&temporary_name(self.temporary))) == Some(self.staged)
-    }
-
-    fn remove_stage(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
+    pub(super) fn reserve(&mut self, active: &ActiveWorkspace) -> Result<(), DeleteRestoreError> {
         let (directory, _) = note_directory(&active.root, self.path())?;
-        self.discard_stage(&directory)
-    }
-
-    fn discard_stage(&self, directory: &Dir) -> Result<(), WorkspaceError> {
-        if self.owns_stage(directory) {
-            directory
-                .remove_file(temporary_name(self.temporary))
-                .map_err(|_| WorkspaceError::recovery_needed())?;
-            sync_directory(directory)?;
-        }
+        let temp = self.temporary_path();
+        let staged = reserve_stage(&directory, &temp).map_err(|_| write_error(self.path()))?;
+        self.staged = Some(staged);
 
         Ok(())
     }
 
-    pub(super) fn publish(&self, active: &ActiveWorkspace) -> Result<(), DeleteRestoreError> {
+    fn temporary_path(&self) -> PathBuf {
+        temporary_name(self.temporary).into()
+    }
+
+    fn staged_at(&self, directory: &Dir, path: &Path) -> bool {
+        self.staged
+            .is_some_and(|identity| file_identity(directory, path) == Some(identity))
+    }
+
+    fn published_at(&self, directory: &Dir, path: &Path) -> bool {
+        self.staged_at(directory, path)
+            && bytes_at(directory, path)
+                .is_some_and(|bytes| Revision::of(&bytes) == self.committed().snapshot.revision)
+    }
+
+    fn original_at(&self, directory: &Dir, path: &Path) -> bool {
+        file_identity(directory, path) == Some(self.plan.original)
+            && bytes_at(directory, path).is_some_and(|bytes| bytes == self.plan.before)
+    }
+
+    pub(super) fn publish(
+        &self,
+        active: &ActiveWorkspace,
+        before_exchange: impl FnOnce() -> Result<(), WorkspaceError>,
+    ) -> Result<(), DeleteRestoreError> {
         let path = self.path();
         let (directory, name) =
             note_directory(&active.root, path).map_err(|_| write_error(path))?;
-        let (permissions, current) =
-            current_note(&directory, &name).map_err(|_| write_error(path))?;
-        if current != self.plan.before
-            || file_identity(&directory, &name) != Some(self.plan.original)
-        {
+        let (permissions, _) = current_note(&directory, &name).map_err(|_| write_error(path))?;
+        if !self.original_at(&directory, &name) {
             return Err(stale(vec![path.clone()]));
         }
 
-        let temp = temporary_name(self.temporary);
-        self.write_stage(&directory, Path::new(&temp), permissions)
+        let temp = self.temporary_path();
+        self.write_stage(&directory, &temp, permissions)
             .map_err(|_| write_error(path))?;
-        if file_identity(&directory, &name) != Some(self.plan.original) {
-            return Err(stale(vec![path.clone()]));
+        before_exchange()?;
+        self.publish_stage(&directory, &temp, &name)
+    }
+
+    fn publish_stage(
+        &self,
+        directory: &Dir,
+        temp: &Path,
+        name: &Path,
+    ) -> Result<(), DeleteRestoreError> {
+        let path = self.path();
+        exchange(directory, temp, name).map_err(|_| write_error(path))?;
+        sync_directory(directory).map_err(|_| write_error(path))?;
+
+        // The atomic exchange preserves the exact file that occupied the note path.
+        if self.original_at(directory, temp) {
+            return Ok(());
         }
-        match publish_replacement(&directory, Path::new(&temp), &name, Some(&self.plan.before)) {
-            Ok(ReplaceNote::Written) => sync_directory(&directory).map_err(|_| write_error(path)),
-            Ok(ReplaceNote::Changed(_)) => Err(stale(vec![path.clone()])),
-            Err(_) => Err(write_error(path)),
+        if self.published_at(directory, name) {
+            exchange(directory, temp, name).map_err(|_| incomplete(vec![path.clone()]))?;
+            sync_directory(directory).map_err(|_| incomplete(vec![path.clone()]))?;
+            if self.published_at(directory, temp) {
+                return Err(stale(vec![path.clone()]));
+            }
         }
+
+        Err(incomplete(vec![path.clone()]))
     }
 
     fn write_stage(
@@ -198,14 +187,14 @@ impl Rewrite {
         permissions: cap_std::fs::Permissions,
     ) -> Result<(), WorkspaceError> {
         let failed = WorkspaceError::recovery_needed;
-        if !self.owns_stage(directory) {
+        if !self.staged_at(directory, name) {
             return Err(failed());
         }
         let mut options = OpenOptions::new();
         options.write(true);
         let file = directory.open_with(name, &options).map_err(|_| failed())?;
         let file = file.into_std();
-        if FileIdentity::of(&file.metadata().map_err(|_| failed())?) != Some(self.staged) {
+        if FileIdentity::of(&file.metadata().map_err(|_| failed())?) != self.staged {
             return Err(failed());
         }
         file.set_len(0).map_err(|_| failed())?;
@@ -216,7 +205,7 @@ impl Rewrite {
         )?;
         let (_, staged) = current_note(directory, name)?;
         if Revision::of(&staged) != self.committed().snapshot.revision
-            || !self.owns_stage(directory)
+            || !self.staged_at(directory, name)
         {
             return Err(failed());
         }
@@ -226,38 +215,101 @@ impl Rewrite {
 
     fn roll_back(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
         let (directory, name) = note_directory(&active.root, self.path())?;
-        if self.owns_stage(&directory) {
-            return self.discard_stage(&directory);
-        }
-        let (permissions, current) = current_note(&directory, &name)?;
+        let temp = self.temporary_path();
 
-        if current == self.plan.before {
+        if self.published_at(&directory, &name) && self.original_at(&directory, &temp) {
+            exchange(&directory, &temp, &name).map_err(|_| WorkspaceError::recovery_needed())?;
+            if !self.published_at(&directory, &temp) {
+                return Err(WorkspaceError::recovery_needed());
+            }
+        }
+
+        self.discard_unpublished(&directory, &name, &temp)
+    }
+
+    fn discard_unpublished(
+        &self,
+        directory: &Dir,
+        name: &Path,
+        temp: &Path,
+    ) -> Result<(), WorkspaceError> {
+        if stage_missing(directory, temp)? {
+            if self.staged.is_none() || self.original_at(directory, name) {
+                return sync_directory(directory);
+            }
+
+            return Err(WorkspaceError::recovery_needed());
+        }
+        let empty = bytes_at(directory, temp).is_some_and(|bytes| bytes.is_empty());
+        let owns_empty = empty && (self.staged.is_none() || self.staged_at(directory, temp));
+        if owns_empty || self.published_at(directory, temp) {
+            return discard_file(directory, temp);
+        }
+
+        Err(WorkspaceError::recovery_needed())
+    }
+
+    fn finish(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
+        let (directory, _) = note_directory(&active.root, self.path())?;
+        let temp = self.temporary_path();
+        if !self.is_published(active) {
+            return Err(WorkspaceError::recovery_needed());
+        }
+        if stage_missing(&directory, &temp)? {
             return sync_directory(&directory);
         }
-        if file_identity(&directory, &name) != Some(self.staged)
-            || Revision::of(&current) != self.plan.committed.snapshot.revision
-        {
+        if !self.original_at(&directory, &temp) {
             return Err(WorkspaceError::recovery_needed());
         }
 
-        match replace_note(
-            &directory,
-            &name,
-            Some((&current, permissions)),
-            &self.plan.before,
-        )? {
-            ReplaceNote::Written => sync_directory(&directory),
-            ReplaceNote::Changed(_) => Err(WorkspaceError::recovery_needed()),
-        }
+        discard_file(&directory, &temp)
     }
 
     pub(super) fn is_published(&self, active: &ActiveWorkspace) -> bool {
-        trash::origin(active, self.path(), &self.plan.committed.snapshot.revision)
-            .is_some_and(|origin| origin.identity == self.staged)
+        trash::origin(active, self.path(), &self.committed().snapshot.revision)
+            .is_some_and(|origin| Some(origin.identity) == self.staged)
     }
 }
 
-fn reserve_stage(directory: &Dir, name: &str) -> Result<FileIdentity, WorkspaceError> {
+fn bytes_at(directory: &Dir, path: &Path) -> Option<Vec<u8>> {
+    current_note(directory, path).ok().map(|(_, bytes)| bytes)
+}
+
+fn stage_missing(directory: &Dir, path: &Path) -> Result<bool, WorkspaceError> {
+    match directory.symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(_) => Err(WorkspaceError::recovery_needed()),
+    }
+}
+
+fn discard_file(directory: &Dir, path: &Path) -> Result<(), WorkspaceError> {
+    directory
+        .remove_file(path)
+        .map_err(|_| WorkspaceError::recovery_needed())?;
+    sync_directory(directory)
+}
+
+#[cfg(target_os = "macos")]
+fn exchange(directory: &Dir, left: &Path, right: &Path) -> io::Result<()> {
+    use rustix::fs::{RenameFlags, renameat_with};
+    const NOFOLLOW_ANY: RenameFlags = RenameFlags::from_bits_retain(0x10);
+    renameat_with(
+        directory,
+        left,
+        directory,
+        right,
+        RenameFlags::EXCHANGE | NOFOLLOW_ANY,
+    )
+    .map_err(io::Error::from)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn exchange(_directory: &Dir, _left: &Path, _right: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+fn reserve_stage(directory: &Dir, name: &Path) -> Result<FileIdentity, WorkspaceError> {
     let failed = WorkspaceError::recovery_needed;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
@@ -296,10 +348,18 @@ pub(super) fn unverified(active: &ActiveWorkspace, rewrites: &[Rewrite]) -> Vec<
         .collect()
 }
 
+pub(super) fn finish(active: &ActiveWorkspace, rewrites: &[Rewrite]) -> Vec<NotePath> {
+    rewrites
+        .iter()
+        .filter(|rewrite| rewrite.finish(active).is_err())
+        .map(|rewrite| rewrite.path().clone())
+        .collect()
+}
+
 pub(super) fn incomplete(paths: Vec<NotePath>) -> DeleteRestoreError {
     DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete {
         paths,
-        message: "Prep Vibe couldn’t verify the note changes. Check the listed files before trying again.",
+        message: "Prep Vibe couldn’t verify the note changes. Check the listed files before trying again.".into(),
     })
 }
 
@@ -325,7 +385,7 @@ pub(super) fn remember_sources<'a>(
         if let Some(origin) = trash::origin(active, &snapshot.path, &snapshot.revision)
             && let Ok(source) = Source::from_bytes(&origin.bytes)
         {
-            active.remember_source(&snapshot.path, source, snapshot.revision.clone());
+            active.remember_rewritten_source(&snapshot.path, source, snapshot.revision.clone());
         }
     }
 }
