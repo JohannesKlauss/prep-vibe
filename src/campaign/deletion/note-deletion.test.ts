@@ -1,4 +1,6 @@
 import { Result } from "@praha/byethrow";
+import MarkdownIt from "markdown-it";
+import { render_html } from "mdsvex/runtime";
 import fc from "fast-check";
 import { expect, test, vi } from "vite-plus/test";
 import * as v from "valibot";
@@ -15,6 +17,7 @@ import { planDeletionCommit, planNoteDeletion } from "./note-deletion";
 import { commitNoteDeletion, prepareDeletion, type DeletionHost } from "./delete-note";
 import { deletionId } from "./note-deletion-contract";
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
+import { pfmMarker } from "../../authoring/pfm/note-protection";
 
 function fixture(files: Record<string, string>) {
   const sources: Snapshot[] = Object.entries(files).map(([path, markdownLf]) => ({
@@ -201,6 +204,101 @@ test.each([
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
     expect(applyCleanup(source, rewrites[0].changes)).toBe(expected);
+  });
+});
+
+function unlinkMarkdown(source: string) {
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+  let rewritten = "";
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(rewrites.length).toBe(1);
+    rewritten = applyCleanup(source, rewrites[0].changes);
+  });
+
+  return rewritten;
+}
+
+test.each([
+  ["word[_italics_](Target.md)word", "<p>word<em>italics</em>word</p>"],
+  ["[[]](Target.md)(Else.md)", "<p>[](Else.md)</p>"],
+  ["[    content](Target.md)", "<p>    content</p>"],
+  ["[_one_](Target.md)[_two_](Target.md)", "<p><em>one</em><em>two</em></p>"],
+  ["[~sub~](Target.md)", "<p><sub>sub</sub></p>"],
+  ["[~one~](Target.md)[~two~](Target.md)", "<p><sub>one</sub><sub>two</sub></p>"],
+])("preserves the combined rendered context of %s", (source, expected) => {
+  const markdown = unlinkMarkdown(pfmMarker + "\n" + source);
+
+  expect(render_html(markdown).replace(pfmMarker, "").trim().replaceAll("&#32;", " ")).toBe(
+    expected,
+  );
+});
+
+test("preserves adjacent formatted labels between surrounding words", () => {
+  const word = fc.string({ unit: fc.constantFrom("a", "Ω", "船", "🚀"), minLength: 1 });
+  const delimiter = fc.constantFrom("_", "*", "~", "~~", "^");
+
+  fc.assert(
+    fc.property(
+      word,
+      word,
+      word,
+      word,
+      delimiter,
+      delimiter,
+      (before, left, right, after, a, b) => {
+        const source = `${pfmMarker}\n${before}[${a}${left}${a}](Target.md)[${b}${right}${b}](Target.md)${after}`;
+        const expected = render_html(source).replace(/<a href="Target\.md">|<\/a>/g, "");
+
+        expect(render_html(unlinkMarkdown(source))).toBe(expected);
+      },
+    ),
+  );
+});
+
+test("keeps ordinary Markdown labels portable where they touch other words or formatting", () => {
+  const markdown = new MarkdownIt();
+  const word = fc.string({ unit: fc.constantFrom("a", "Ω", "船"), minLength: 1 });
+  const delimiter = fc.constantFrom("_", "*", "__", "**", "~~");
+
+  fc.assert(
+    fc.property(
+      word,
+      word,
+      word,
+      word,
+      delimiter,
+      delimiter,
+      (before, left, right, after, a, b) => {
+        const source = `${before}[${a}${left}${a}](Target.md)[${b}${right}${b}](Target.md)${after}`;
+        const expected = markdown.render(source).replace(/<a href="Target\.md">|<\/a>/g, "");
+        const merged = /<\/(em|strong|s)><\1>/g;
+
+        expect(markdown.render(unlinkMarkdown(source)).replace(merged, "")).toBe(
+          expected.replace(merged, ""),
+        );
+      },
+    ),
+  );
+});
+
+test("keeps leading emphasis portable when only part of the link label is formatted", () => {
+  const source = "left[_styled_ label](Target.md)right";
+
+  expect(new MarkdownIt().render(unlinkMarkdown(source))).toBe(
+    "<p>left<em>styled</em> labelright</p>\n",
+  );
+});
+
+test("requires manual removal when unwrapping would join a linked code span with unrelated code", () => {
+  const source = pfmMarker + "\n`before`[`inside`](Target.md)";
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual([
+      { source: "Source.md", kind: "link", excerpt: "[`inside`](Target.md)" },
+    ]);
+    expect(rewrites).toEqual([]);
   });
 });
 

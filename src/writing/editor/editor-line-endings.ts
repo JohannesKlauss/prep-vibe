@@ -45,14 +45,22 @@ function restoreHistoryEndings(tr: Transaction, step: EditStep): EditStep {
 
   if (!insertions) return step;
 
+  const mappedEndings = new Map<number, LineEnding[]>();
+
+  for (const { at, lineEndings } of insertions) {
+    const mapped = mappedEndings.get(at);
+
+    if (mapped) mapped.push(...lineEndings);
+    else mappedEndings.set(at, [...lineEndings]);
+  }
+
   return {
     changes: step.changes.map((change) => {
-      const restored = insertions.find(
-        ({ at, lineEndings }) =>
-          change.fromUtf16 === at && change.lineEndings.length === lineEndings.length,
-      );
+      const restored = mappedEndings.get(change.fromUtf16);
 
-      return restored ? { ...change, lineEndings: restored.lineEndings } : change;
+      return restored?.length === change.lineEndings.length
+        ? { ...change, lineEndings: restored }
+        : change;
     }),
   };
 }

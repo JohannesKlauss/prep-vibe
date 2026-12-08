@@ -173,6 +173,12 @@ export function walk(
   cursor.goto_parent();
 }
 
+export function walkPfmSource(sourceText: string, visit: Parameters<typeof walk>[1]) {
+  const { nodes, source } = parse_markdown_svelte(sourceText);
+
+  walk(new Cursor(nodes, source), visit);
+}
+
 export function rawHtmlRanges(markdownLf: string, start: number) {
   const { nodes, source } = parse_markdown_svelte(markdownLf.slice(start));
   const html: SourceRange[] = [];

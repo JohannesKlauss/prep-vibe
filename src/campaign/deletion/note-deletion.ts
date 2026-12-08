@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import type { Campaign, NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
+import type { Campaign, NotePath, Snapshot } from "../../workspace/campaign-workspace";
 import type {
   DeletionPreview,
   DeleteRestoreError,
@@ -10,8 +10,7 @@ import { readFrontmatter } from "../notes/note-document";
 import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-properties";
 import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import { resolveRoomParent } from "../room-parents/room-parent";
-import type { SourceRange } from "../../authoring/pfm/pfm-tree";
-import { unlinkLabelEscapes } from "../../authoring/pfm/pfm-unlink-label";
+import { unlinkLabelEdits } from "../../authoring/pfm/pfm-unlink-label";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -47,29 +46,6 @@ function roomParentReference(
   };
 }
 
-function removeRange(fromUtf16: number, toUtf16: number): RangeEdit {
-  return { fromUtf16, toUtf16, insertLf: "", lineEndings: [] };
-}
-
-function stripLink(source: string, span: SourceRange, label: SourceRange): RangeEdit[] {
-  return [
-    removeRange(span.fromUtf16, label.fromUtf16),
-    removeRange(label.toUtf16, span.toUtf16),
-    ...unlinkLabelEscapes(source, span, label).map((position) => ({
-      fromUtf16: position,
-      toUtf16: position,
-      insertLf: "\\",
-      lineEndings: [],
-    })),
-  ];
-}
-
-function disjointEdits(changes: RangeEdit[]) {
-  changes.sort((left, right) => left.fromUtf16 - right.fromUtf16);
-
-  return changes.every((change, index) => !index || changes[index - 1].toUtf16 <= change.fromUtf16);
-}
-
 function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) {
   const { path, markdownLf } = source;
 
@@ -77,15 +53,12 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
     sourceReferences(markdownLf, { campaign, path }, target),
     Result.mapError(() => path),
     Result.map((references) => {
-      const changes = references.flatMap(({ span, label }) =>
-        label ? stripLink(markdownLf, span, label) : [],
-      );
-
-      const canRewrite = changes.length > 0 && disjointEdits(changes);
+      const links = references.flatMap(({ span, label }) => (label ? [{ span, label }] : []));
+      const changes = unlinkLabelEdits(markdownLf, links);
 
       const occurrences: ReferenceOccurrence[] = references.map(({ kind, span, label }) => ({
         source: path,
-        kind: label && canRewrite ? "inline-link" : kind,
+        kind: label && changes ? "inline-link" : kind,
         excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
       }));
 
@@ -93,9 +66,7 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
 
       if (parent) occurrences.unshift(parent);
 
-      const rewrite = canRewrite
-        ? { base: { path, revision: source.revision }, changes }
-        : undefined;
+      const rewrite = changes ? { base: { path, revision: source.revision }, changes } : undefined;
 
       return { occurrences, rewrite };
     }),

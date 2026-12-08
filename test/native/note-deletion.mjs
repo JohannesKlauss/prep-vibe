@@ -491,12 +491,29 @@ async function cleanUpAndRestoreBacklinks() {
 
     writeFileSync(west, "# West tower\n\nArchive copy\n\nNew writing");
     unlinkSync(join(root, "Supply room.md"));
+
+    const sourceMetadata = [north, west].map((path) => {
+      const { ino, mtimeNs } = statSync(path, { bigint: true });
+
+      return { ino, mtimeNs };
+    });
+
     await client.keys([Key.Command, "z"]);
     await expect(sheet).toHaveText(expect.stringContaining(`Restore ${target}?`));
     await sheet.$("button=Restore").click();
     await expect(sheet).not.toBeDisplayed();
     expect(readFileSync(targetPath, "utf8")).toBe(targetBytes);
     expect(existsSync(trashed)).toBe(false);
+    expect(readFileSync(north, "utf8")).toBe(cleaned + "X");
+    expect(readFileSync(west, "utf8")).toBe("# West tower\n\nArchive copy\n\nNew writing");
+    expect(existsSync(join(root, "Supply room.md"))).toBe(false);
+    expect(
+      [north, west].map((path) => {
+        const { ino, mtimeNs } = statSync(path, { bigint: true });
+
+        return { ino, mtimeNs };
+      }),
+    ).toEqual(sourceMetadata);
 
     await client.keys([Key.Command, "z"]);
     await expect(client.$(".cm-line=Follow-up")).toBeDisplayed();

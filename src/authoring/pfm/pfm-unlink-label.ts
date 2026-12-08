@@ -1,40 +1,20 @@
-import { Cursor } from "@mdsvex/parse/cursor";
-import { parse_markdown_svelte } from "@mdsvex/parse";
-import { type SourceRange, walk } from "./pfm-tree";
+import { ChangeSet, Text } from "@codemirror/state";
+import type { RangeEdit } from "../../workspace/campaign-workspace";
+import { detectNoteFormat } from "./note-protection";
+import {
+  authoredLabel,
+  labelEdit,
+  labelFormatting,
+  type AuthoredLabel,
+} from "./pfm-unlink-formatting";
+import { range, type SourceRange, walkPfmSource } from "./pfm-tree";
 
-const formatting = new Set(["emphasis", "strong_emphasis", "strikethrough"]);
-const verbatim = new Set(["code_span", "html", "image"]);
-const inlineDelimiter = /[*_`~]+/g;
+export type WrappedLabel = { span: SourceRange; label: SourceRange };
+
+const inlineDelimiter = /[*_\x60~^]/g;
 const blockPrefix = /^[\t ]*(?:>[\t ]*)*(?:(?:[-+*]|\d{1,9}[.)])[\t ]+)?$/;
-const blockMarker = /^(?:#{1,6}(?=[\t ]|$)|>|[-+*](?=[\t ]|$)|[-=]+[\t ]*$|:{3,}|~{3,}|`{3,})/;
+const blockMarker = /^(?:#{1,6}(?=[\t ]|$)|>|[-+*](?=[\t ]|$)|[-=]+[\t ]*$|:{3,}|~{3,}|\x60{3,})/;
 const thematicBreak = /^(?:-(?:[\t ]*-){2,}|\*(?:[\t ]*\*){2,}|_(?:[\t ]*_){2,})[\t ]*$/;
-
-function formattedDelimiters(label: string) {
-  const prefix = "x ";
-  const { nodes, source } = parse_markdown_svelte(prefix + label);
-  const marks = new Set<number>();
-
-  function mark(from: number, to: number) {
-    for (let at = from; at < to; at += 1) marks.add(at - prefix.length);
-  }
-
-  walk(new Cursor(nodes, source), (kind, cursor) => {
-    if (verbatim.has(kind)) {
-      mark(cursor.start, cursor.end);
-
-      return false;
-    }
-
-    if (formatting.has(kind)) {
-      mark(cursor.start, cursor.value_start);
-      mark(cursor.value_end, cursor.end);
-    }
-
-    return true;
-  });
-
-  return marks;
-}
 
 function escaped(label: string, index: number) {
   let start = index;
@@ -44,31 +24,40 @@ function escaped(label: string, index: number) {
   return (index - start) % 2 !== 0;
 }
 
-function inlineEscapes(label: string) {
-  if (!label.match(inlineDelimiter)) return [];
-
-  const marks = formattedDelimiters(label);
-  const escapes: number[] = [];
-
-  for (const { index, 0: delimiters } of label.matchAll(inlineDelimiter)) {
-    for (let at = index; at < index + delimiters.length; at += 1) {
-      if (!marks.has(at) && !escaped(label, at)) escapes.push(at);
-    }
-  }
-
-  return escapes;
+function escapeAt(at: number) {
+  return labelEdit(range(at, at), "\\");
 }
 
-function blockEscape(source: string, span: SourceRange, label: string) {
-  const start = source.lastIndexOf("\n", span.fromUtf16 - 1) + 1;
+function orderedEdits(changes: RangeEdit[]) {
+  changes.sort((left, right) => left.fromUtf16 - right.fromUtf16 || left.toUtf16 - right.toUtf16);
 
-  if (!blockPrefix.test(source.slice(start, span.fromUtf16))) return;
+  if (changes.every((change, index) => !index || changes[index - 1].toUtf16 <= change.fromUtf16))
+    return changes;
+}
 
-  const nextBreak = source.indexOf("\n", span.toUtf16);
-  const suffix = source.slice(span.toUtf16, nextBreak === -1 ? source.length : nextBreak);
-  const marker = lineMarker((label + suffix).split("\n", 1)[0]);
+function changeSource(source: Text, edits: readonly RangeEdit[]) {
+  const changes = ChangeSet.of(
+    edits.map(({ fromUtf16, toUtf16, insertLf }) => ({
+      from: fromUtf16,
+      to: toUtf16,
+      insert: insertLf,
+    })),
+    source.length,
+  );
 
-  if (marker !== undefined && marker < label.length) return marker;
+  return { text: changes.apply(source).toString(), changes };
+}
+
+type ChangedSource = ReturnType<typeof changeSource>;
+
+function lineEdges(source: string, at: number) {
+  const start = at > 0 ? source.lastIndexOf("\n", at - 1) + 1 : 0;
+  const next = source.indexOf("\n", at);
+
+  return {
+    prefix: source.slice(start, at),
+    rest: source.slice(at, next === -1 ? source.length : next),
+  };
 }
 
 function lineMarker(line: string) {
@@ -81,12 +70,115 @@ function lineMarker(line: string) {
   if (blockMarker.test(content) || thematicBreak.test(content)) return leading;
 }
 
-export function unlinkLabelEscapes(source: string, span: SourceRange, label: SourceRange) {
-  const text = source.slice(label.fromUtf16, label.toUtf16);
-  const escapedPositions = new Set(inlineEscapes(text));
-  const block = blockEscape(source, span, text);
+function needsIndentationProtection(prefix: string, line: string) {
+  if (!line.trim()) return true;
 
-  if (block !== undefined) escapedPositions.add(block);
+  const extraIndent = prefix.match(/^[\t ]*$/)?.[0] ?? "";
 
-  return [...escapedPositions].map((at) => at + label.fromUtf16);
+  return /^(?: {4}| *\t)/.test(extraIndent + line);
+}
+
+function blockEdit({ text, changes }: ChangedSource, label: SourceRange, value: string) {
+  const at = label.fromUtf16;
+  const { prefix, rest } = lineEdges(text, changes.mapPos(at));
+
+  if (!blockPrefix.test(prefix)) return;
+
+  if (/^[\t ]/.test(value) && needsIndentationProtection(prefix, rest))
+    return labelEdit(range(at, at + 1), value.startsWith("\t") ? "&#9;" : "&#32;");
+
+  const marker = lineMarker(rest);
+
+  if (marker !== undefined && marker < value.length) return escapeAt(at + marker);
+}
+
+function literalDelimiterEdits({ label, value, syntax }: AuthoredLabel) {
+  const edits: RangeEdit[] = [];
+
+  for (const { index } of value.matchAll(inlineDelimiter)) {
+    if (!syntax.formatting.has(index) && !escaped(value, index))
+      edits.push(escapeAt(label.fromUtf16 + index));
+  }
+
+  return edits;
+}
+
+function contextEdits(projected: ChangedSource, { label, value, syntax }: AuthoredLabel) {
+  const edits = literalDelimiterEdits({ label, value, syntax });
+  const block = blockEdit(projected, label, value);
+
+  if (block && !edits.some(({ fromUtf16 }) => fromUtf16 === block.fromUtf16)) edits.push(block);
+
+  return edits;
+}
+
+function mappedLiteralBrackets(candidate: ChangedSource, labels: readonly AuthoredLabel[]) {
+  const literalBrackets = new Map<number, number>();
+
+  for (const { label, value, syntax } of labels) {
+    for (const { index } of value.matchAll(/[[\]]/g)) {
+      if (syntax.formatting.has(index) || escaped(value, index)) continue;
+
+      const at = label.fromUtf16 + index;
+      literalBrackets.set(candidate.changes.mapPos(at, 1), at);
+    }
+  }
+
+  return literalBrackets;
+}
+
+function escapePromotedLinks(candidate: ChangedSource, labels: readonly AuthoredLabel[]) {
+  const literalBrackets = mappedLiteralBrackets(candidate, labels);
+
+  if (!literalBrackets.size) return [];
+
+  const escapes: RangeEdit[] = [];
+  walkPfmSource(candidate.text, (kind, cursor) => {
+    if (kind === "link" || kind === "image") {
+      const at =
+        literalBrackets.get(cursor.value_start - 1) ?? literalBrackets.get(cursor.value_end);
+
+      if (at !== undefined) escapes.push(escapeAt(at));
+    }
+
+    return true;
+  });
+
+  return escapes;
+}
+
+export function unlinkLabelEdits(
+  source: string,
+  links: readonly WrappedLabel[],
+): RangeEdit[] | undefined {
+  const removals = orderedEdits(
+    links.flatMap(({ span, label }) => [
+      labelEdit(range(span.fromUtf16, label.fromUtf16)),
+      labelEdit(range(label.toUtf16, span.toUtf16)),
+    ]),
+  );
+
+  if (!removals?.length) return;
+
+  const document = Text.of(source.split("\n"));
+  // Every label sees its actual neighbors after all approved link wrappers are removed.
+  const projected = changeSource(document, removals);
+  const labels = links.map(({ label }) => authoredLabel(source, label));
+
+  const seams = labelFormatting(projected, labels, detectNoteFormat(source) === "marked-pfm");
+
+  if (!seams) return;
+
+  const localized = orderedEdits([
+    ...removals,
+    ...seams,
+    ...labels.flatMap((label) => contextEdits(projected, label)),
+  ]);
+
+  if (!localized) return;
+
+  const candidate = changeSource(document, localized);
+
+  // Check literal brackets after contextual edits so they cannot acquire a destination.
+  return orderedEdits([...localized, ...escapePromotedLinks(candidate, labels)]);
 }
