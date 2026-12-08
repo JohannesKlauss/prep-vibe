@@ -133,7 +133,8 @@ function visitBlock(
   parentFrom: number | null = null,
 ) {
   if (kind === "heading") {
-    const content = range(cursor.value_start, cursor.value_end);
+    // The parser can trim an empty heading's content end back into its opening markup.
+    const content = range(cursor.value_start, Math.max(cursor.value_start, cursor.value_end));
     blocks.push({ kind: "heading", range: nodeRange(cursor), content, level: cursor.extra });
   }
 
@@ -234,9 +235,17 @@ function projectionFromSyntax(
 
   const hidden = [...literal, ...protectedWithAnchors];
 
+  // A separator must be present in the authored source. Masked comments also produce spaces.
+  const blocks = projection.blocks.filter(
+    (block) =>
+      block.kind === "list-item" ||
+      /[ \t]/.test(markdownLf.charAt(block.range.fromUtf16 + block.level)),
+  );
+
   return {
     ...projection,
     passages,
+    blocks,
     literal,
     inline: visibleRanges(projection.inline, hidden, (span) => span.range),
     escapes: visibleRanges(projection.escapes, projection.literal, (span) => span),

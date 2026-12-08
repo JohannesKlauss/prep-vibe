@@ -67,6 +67,24 @@ class NoteTitle extends WidgetType {
   }
 }
 
+class HeadingPlaceholder extends WidgetType {
+  constructor(private readonly level: number) {
+    super();
+  }
+
+  eq(other: HeadingPlaceholder) {
+    return this.level === other.level;
+  }
+
+  toDOM(view: EditorView) {
+    const label = view.dom.ownerDocument.createElement("span");
+    label.className = "note-heading-placeholder";
+    label.textContent = `Heading ${this.level}`;
+
+    return label;
+  }
+}
+
 function hide(state: EditorState, from: number, to: number) {
   return Decoration.replace({
     block: state.doc.lineAt(from).number !== state.doc.lineAt(to).number,
@@ -325,6 +343,14 @@ function blockDecorations(state: EditorState, toggleTask?: ToggleTask) {
 
     if (block.range.fromUtf16 < block.content.fromUtf16) {
       decorations.push(hide(state, block.range.fromUtf16, block.content.fromUtf16));
+    }
+
+    if (block.content.fromUtf16 === block.content.toUtf16) {
+      decorations.push(
+        Decoration.widget({ widget: new HeadingPlaceholder(block.level), side: 1 }).range(
+          block.content.fromUtf16,
+        ),
+      );
     }
   }
 
