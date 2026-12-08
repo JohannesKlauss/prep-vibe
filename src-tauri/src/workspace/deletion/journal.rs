@@ -547,6 +547,7 @@ impl DeleteJournal {
         if !trash::verifies_move(active, intent, item) {
             return Err(intent.unresolved());
         }
+        self.sync_publication().map_err(|_| intent.unresolved())?;
         let paths = rewrites::finish(active, &intent.rewrites);
         if !paths.is_empty() {
             return Err(rewrites::incomplete(paths));

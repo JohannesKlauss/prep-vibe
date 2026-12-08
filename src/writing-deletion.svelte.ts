@@ -242,9 +242,13 @@ export function writingDeletion(host: DeletionHost) {
       return;
     }
 
+    await showPreview(campaign, note);
+  }
+
+  async function showPreview(campaign: Campaign, note: TypedNoteEntry) {
     const dialog = { note, kind: "checking" } satisfies Confirmation;
     confirmation = dialog;
-    const planned = await prepareDeletion(host, campaign, path);
+    const planned = await prepareDeletion(host, campaign, note.path);
 
     if (confirmation !== dialog) return;
 

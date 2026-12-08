@@ -262,11 +262,7 @@ impl Rewrite {
         temp: &Path,
     ) -> Result<(), WorkspaceError> {
         if stage_missing(directory, temp)? {
-            if !self.exchange_allowed || self.original_at(directory, name) {
-                return sync_directory(directory);
-            }
-
-            return Err(WorkspaceError::recovery_needed());
+            return self.sync_after_stage_cleanup(directory, name);
         }
         // The journal permits exchange only after the stage has been fully saved.
         if !self.exchange_allowed && self.staged_at(directory, temp) {
@@ -280,6 +276,15 @@ impl Rewrite {
         }
 
         Err(WorkspaceError::recovery_needed())
+    }
+
+    fn sync_after_stage_cleanup(&self, directory: &Dir, name: &Path) -> Result<(), WorkspaceError> {
+        let might_have_published = self.exchange_allowed && self.staged.is_some();
+        if might_have_published && !self.original_at(directory, name) {
+            return Err(WorkspaceError::recovery_needed());
+        }
+
+        sync_directory(directory)
     }
 
     fn finish(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {

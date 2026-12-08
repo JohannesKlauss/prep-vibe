@@ -51,11 +51,13 @@ function replacement(source: Snapshot, link: ComposedLink, escapes: readonly num
   const labelEnd = placement.span.toUtf16;
   const lastMarker = escapes.at(-1) ?? labelEnd;
   const following = lastMarker > labelEnd ? placement.text.slice(labelEnd, lastMarker) + "\\" : "";
+
   const insertLf =
     serializeUnwrappedLabel(
       placement,
       escapes.filter((offset) => offset <= labelEnd),
     ) + following;
+
   const first = source.markdownLf.slice(0, label.fromUtf16).split("\n").length - 1;
   const lineEndings = source.lineEndings.slice(first, first + insertLf.split("\n").length - 1);
 
@@ -69,9 +71,11 @@ function replacement(source: Snapshot, link: ComposedLink, escapes: readonly num
 
 function unwrapLinks(source: Snapshot, links: readonly InlineLink[]) {
   const composed = composeLinks(source, links);
+
   const escapes = [
     ...new Set(composed.flatMap(({ placement }) => linkBlockEscapes(placement))),
   ].sort((a, b) => a - b);
+
   let cursor = 0;
 
   return composed.map((link, index) => {

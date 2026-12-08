@@ -331,7 +331,7 @@ fn delete_with(
     let journal = campaign_journal.record(request.operation_id);
 
     if let Some(mut intent) = journal.read()? {
-        if let Some(receipt) = retry_intent(active, &journal, &request, &versions, &mut intent)? {
+        if let Some(receipt) = retry_intent(active, &journal, (&request, &versions), &mut intent)? {
             acknowledge_deletion(active, &receipt);
             return Ok(receipt);
         }
@@ -383,10 +383,10 @@ fn acknowledge_deletion(active: &mut ActiveWorkspace, receipt: &DeleteReceipt) {
 fn retry_intent(
     active: &ActiveWorkspace,
     journal: &DeleteJournal,
-    request: &DeleteNoteRequest,
-    versions: &HashMap<NotePath, Revision>,
+    approval: (&DeleteNoteRequest, &HashMap<NotePath, Revision>),
     intent: &mut Intent,
 ) -> Result<Option<DeleteReceipt>, DeleteRestoreError> {
+    let (request, versions) = approval;
     if !intent.matches(request, versions) || intent.is_restored() {
         return Err(WorkspaceError::invalid_request().into());
     }
@@ -447,8 +447,8 @@ fn recover_records(
 ) -> Result<RecoveryReport, WorkspaceError> {
     journal.prune_stale_sessions()?;
     let mut report = RecoveryReport::default();
-    for (record, mut intent) in journal.records()? {
-        let unresolved = recover_record(&journal, &record, active, &mut intent, &mut report)?;
+    for record in journal.records()? {
+        let unresolved = recover_record(&journal, active, record, &mut report)?;
         report.paths.extend(unresolved);
     }
     report.paths.sort_by(|left, right| left.0.cmp(&right.0));
@@ -458,9 +458,8 @@ fn recover_records(
 
 fn recover_record(
     journal: &CampaignJournal,
-    record: &DeleteJournal,
     active: &ActiveWorkspace,
-    intent: &mut Intent,
+    (record, mut intent): (DeleteJournal, Intent),
     report: &mut RecoveryReport,
 ) -> Result<Vec<NotePath>, WorkspaceError> {
     let owner_is_live = journal.session_is_live(&intent.workspace)?;
@@ -468,7 +467,7 @@ fn recover_record(
         return Ok(vec![]);
     }
 
-    let unresolved = record.recover_on_open(active, intent);
+    let unresolved = record.recover_on_open(active, &mut intent);
     if !unresolved.is_empty() {
         return Ok(unresolved);
     }
