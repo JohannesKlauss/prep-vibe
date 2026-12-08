@@ -296,19 +296,6 @@ test("restores a unique earlier label after a large unrelated paste", () => {
   expect(Result.isSuccess(result) && result.value[0].changes).toEqual(receipt.rewrites[0].inverse);
 });
 
-test("unwraps adjacent labels using their new neighbors and keeps concealed comments", () => {
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": "[a](Target.md)[_b_](Target.md)c [see <!-- private -->label](Target.md)",
-  });
-
-  const result = planNoteDeletion(campaign, target, sources);
-
-  expect(
-    Result.isSuccess(result) && result.value.rewrites[0].changes.map(({ insertLf }) => insertLf),
-  ).toEqual(["a", "|_b_|", "see <!-- private -->label"]);
-});
-
 test("restores a repeated label at its original offset after a separate ending changes", () => {
   const { sources, target } = fixture({
     "Target.md": "Target",
@@ -336,6 +323,12 @@ test("restores a repeated label at its original offset after a separate ending c
 });
 
 test.each([
+  [
+    "[a](Target.md)[_b_](Target.md)c [see <!-- private -->label](Target.md)",
+    "a|_b_|c see <!-- private -->label",
+  ],
+  ["#[](Target.md) Heading", "#\u2060 Heading"],
+  ["----[](Target.md)", "----\u2060"],
   ["[1](Target.md). item", "1\\. item"],
   ["[12](Target.md)3. item", "123\\. item"],
   ["[foo\n===](Target.md)", "foo\n\\==="],
@@ -346,7 +339,17 @@ test.each([
   ["[`code`](Target.md)`x`", "`code`\u2060`x`"],
   ["`x`[`code`](Target.md)", "`x`\u2060`code`"],
   ["[`a`](Target.md)[`b`](Target.md)", "`a`\u2060`b`"],
+  ["`a`[](Target.md)`b`", "`a`\u2060`b`"],
   ["[a|_b_|c](Target.md)", "a|_b_|c"],
+  ["_a_[b](Target.md)", "_a_|b"],
+  ["_a_[|b](Target.md)", "_a_\\|b"],
+  ["[b](Target.md)_a_", "b|_a_"],
+  ["foo_[b](Target.md)", "foo_b"],
+  ["[~a~](Target.md)~~c~~", "~a~|~~c~~"],
+  ["[~a~](Target.md)[~b~](Target.md)", "~a~|~b~"],
+  ["[!](Target.md)[x](Later.md)", "\\![x](Later.md)"],
+  ["[_a_](Target.md)|[b](Later.md)", "_a_\\|[b](Later.md)"],
+  ["[a\\\nb](Target.md)", "a\\\nb"],
 ])("preserves authored formatting when unwrapping %s", (source, expected) => {
   const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
   const result = planNoteDeletion(campaign, target, sources);

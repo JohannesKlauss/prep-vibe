@@ -1,5 +1,4 @@
-import { parsePfmSyntax } from "./pfm";
-import { protectPfm } from "./pfm-protection";
+import type { Cursor } from "@mdsvex/parse/cursor";
 import { inlineDelimiterEnd, needsIntrawordMarker } from "./pfm-serialization";
 import { range, replaceRanges, walk, type SourceRange } from "./pfm-tree";
 
@@ -42,7 +41,18 @@ export function linkBlockEscapes({ text, span }: LabelPlacement) {
   return starts.map((from) => markerOffset(text, from)).filter((offset) => offset !== undefined);
 }
 
-type Label = { text: string; markup: readonly SourceRange[] };
+export function exposesBlockMarker({ text, span }: LabelPlacement) {
+  const at = span.fromUtf16;
+
+  if (at !== span.toUtf16) return false;
+
+  const before = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
+  const marker = before.replace(containerPrefix, "");
+
+  return /^(?:#{1,6}|[-=]+)$/.test(marker) && markerOffset(text, at - marker.length) !== undefined;
+}
+
+export type InlineMarkup = { span: SourceRange; ranges: SourceRange[]; delimiter: boolean };
 
 const inlineFormatting = new Set([
   "emphasis",
@@ -52,122 +62,128 @@ const inlineFormatting = new Set([
   "superscript",
 ]);
 
-function readLabel({ text, span }: LabelPlacement): Label {
-  // A prose prefix keeps block syntax in the label from changing the inline parse.
-  const label = text.slice(span.fromUtf16, span.toUtf16);
-  const prose = "x " + label;
-  const { ranges: concealed } = protectPfm(prose);
-  const markup = concealed.map(({ fromUtf16, toUtf16 }) => range(fromUtf16 - 2, toUtf16 - 2));
-  const syntax = parsePfmSyntax(prose, concealed);
+const wholeInlineMarkup = new Set(["code_span", "image", "hard_break"]);
+
+type InlineNode = { kind: string; cursor: Cursor; parentEnd: number; offset?: number };
+
+export function recordInlineMarkup(
+  markup: InlineMarkup[],
+  { kind, cursor, parentEnd, offset = 0 }: InlineNode,
+) {
+  const { start, value_start: from, value_end: to } = cursor;
+  const span = range(start + offset, inlineDelimiterEnd(kind, cursor, parentEnd) + offset);
+
+  if (inlineFormatting.has(kind)) {
+    markup.push({
+      span,
+      ranges: [range(span.fromUtf16, from + offset), range(to + offset, span.toUtf16)],
+      delimiter: true,
+    });
+  } else if (wholeInlineMarkup.has(kind)) {
+    markup.push({ span, ranges: [span], delimiter: kind === "code_span" });
+  }
+}
+
+export function readInlineMarkup(syntax: Cursor, offset = 0) {
+  const markup: InlineMarkup[] = [];
 
   walk(syntax, (kind, cursor, parent) => {
-    const { start, end, value_start: from, value_end: to } = cursor;
+    recordInlineMarkup(markup, { kind, cursor, parentEnd: parent.end, offset });
 
-    switch (kind) {
-      case "code_span":
-      case "image":
-        markup.push(range(start - 2, end - 2));
-
-        return false;
-    }
-
-    if (inlineFormatting.has(kind)) {
-      markup.push(
-        range(start - 2, from - 2),
-        range(to - 2, inlineDelimiterEnd(kind, cursor, parent.end) - 2),
-      );
-    }
-
-    return true;
+    return kind !== "code_span" && kind !== "image";
   });
 
-  return { text: label, markup };
+  return markup;
 }
 
-function isQuoteContinuation(label: Label, index: number) {
-  const line = label.text.lastIndexOf("\n", index - 1);
+function isQuoteContinuation(text: string, index: number) {
+  const line = text.lastIndexOf("\n", index - 1);
 
-  return line >= 0 && /^[ \t]*(?:>[ \t]*)*$/.test(label.text.slice(line + 1, index));
+  return line >= 0 && /^[ \t]*(?:>[ \t]*)*$/.test(text.slice(line + 1, index));
 }
 
-function escapesInLabel(label: Label) {
-  const escapes = new Set<number>();
+type Label = {
+  text: string;
+  markup: readonly SourceRange[];
+  span: SourceRange;
+  beforeLink: boolean;
+};
 
-  for (const { index, 0: character } of label.text.matchAll(
-    /\\[\p{P}\p{S}]|[\\_`*~$[\]{}<>^|]/gu,
-  )) {
+function literalEscapes({ text, span, beforeLink }: Label) {
+  const offsets = [];
+  const escapeBang = beforeLink ? text.length - 1 : -1;
+
+  for (const { index, 0: character } of text.matchAll(/\\[\p{P}\p{S}]|[!\\_`*~$[\]{}<>^|]/gu)) {
     if (character.length > 1) continue;
 
-    if (character === ">" && isQuoteContinuation(label, index)) continue;
+    if (character === ">" && isQuoteContinuation(text, index)) continue;
 
-    if (label.markup.some(({ fromUtf16, toUtf16 }) => fromUtf16 <= index && index < toUtf16))
-      continue;
+    if (character === "!" && index !== escapeBang) continue;
 
-    escapes.add(index);
+    offsets.push(span.fromUtf16 + index);
   }
 
-  return escapes;
+  return offsets;
 }
 
-function keepCodeSpansApart(at: number, separated: Set<number>) {
-  if (separated.has(at)) return "";
+export function serializeUnwrappedLabel(label: Label, blockEscapes: readonly number[]) {
+  const escapes = new Set([...literalEscapes(label), ...blockEscapes]);
 
-  separated.add(at);
-
-  return "\u2060";
-}
-
-function edgeDecoration(
-  neighbor: string | undefined,
-  delimiter: string | undefined,
-  at: number,
-  separated: Set<number>,
-) {
-  if (neighbor === "`" && delimiter === "`") return keepCodeSpansApart(at, separated);
-
-  return delimiter && /[_*~]/.test(delimiter) && needsIntrawordMarker(neighbor) ? "|" : "";
-}
-
-function surroundLabel(
-  { text, span }: LabelPlacement,
-  label: Label,
-  escaped: string,
-  separated: Set<number>,
-) {
-  const preceding = text.slice(0, span.fromUtf16).match(/.$/su)?.[0];
-  const following = text.slice(span.toUtf16).match(/^./su)?.[0];
-  const opens = label.markup.some(({ fromUtf16 }) => fromUtf16 === 0);
-  const closes = label.markup.some(({ toUtf16 }) => toUtf16 === label.text.length);
-
-  return (
-    edgeDecoration(preceding, opens ? label.text[0] : undefined, span.fromUtf16, separated) +
-    escaped +
-    edgeDecoration(following, closes ? label.text.at(-1) : undefined, span.toUtf16, separated)
+  const positions = [...escapes].filter(
+    (at) => !label.markup.some(({ fromUtf16, toUtf16 }) => fromUtf16 <= at && at < toUtf16),
   );
-}
-
-export function serializeUnwrappedLabel(
-  placement: LabelPlacement,
-  blockEscapes: readonly number[],
-  separated: Set<number>,
-) {
-  const label = readLabel(placement);
-  const escapes = escapesInLabel(label);
-
-  for (const offset of blockEscapes) {
-    const index = offset - placement.span.fromUtf16;
-
-    if (!label.markup.some(({ fromUtf16, toUtf16 }) => fromUtf16 <= index && index < toUtf16)) {
-      escapes.add(index);
-    }
-  }
 
   const escaped = replaceRanges(
     label.text,
-    [...escapes].sort((a, b) => a - b).map((at) => ({ span: range(at, at), replace: () => "\\" })),
+    positions
+      .sort((a, b) => a - b)
+      .map((at) => {
+        const index = at - label.span.fromUtf16;
+
+        return { span: range(index, index), replace: () => "\\" };
+      }),
   );
 
   if (escaped === undefined) throw new Error("Overlapping label escapes");
 
-  return surroundLabel(placement, label, escaped, separated);
+  return escaped;
+}
+
+type JoiningEdge = {
+  text: string;
+  at: number;
+  closes: boolean;
+  opens: boolean;
+  escapeFollowingPipe: boolean;
+};
+
+type InlineNeighbor = { character: string; formatted: boolean };
+
+function isAuthoredMarker({ character, formatted }: InlineNeighbor) {
+  return formatted && /[_*~]/.test(character);
+}
+
+function separateCode(left: InlineNeighbor, right: InlineNeighbor) {
+  const adjacentTicks = left.character + right.character === "``";
+
+  return adjacentTicks && (left.formatted || right.formatted) ? "\u2060" : "";
+}
+
+function joinFormatting(left: InlineNeighbor, right: InlineNeighbor, escapeFollowingPipe: boolean) {
+  if (!isAuthoredMarker(left)) return "";
+
+  if (right.character === "|" && escapeFollowingPipe) return "\\";
+
+  return left.character === right.character || needsIntrawordMarker(right.character) ? "|" : "";
+}
+
+export function joinInline({ text, at, closes, opens, escapeFollowingPipe }: JoiningEdge) {
+  const left = { character: text.slice(0, at).match(/.$/su)?.[0] ?? "", formatted: closes };
+  const right = { character: text.slice(at).match(/^./su)?.[0] ?? "", formatted: opens };
+
+  return (
+    separateCode(left, right) ||
+    joinFormatting(left, right, escapeFollowingPipe) ||
+    joinFormatting(right, left, false)
+  );
 }

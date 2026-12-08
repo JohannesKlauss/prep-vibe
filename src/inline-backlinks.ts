@@ -1,18 +1,21 @@
 import type { Campaign, NotePath, RangeEdit, Snapshot } from "./campaign-workspace";
 import type { ReferenceOccurrence } from "./note-deletion-contract";
-import { maskConcealedSource } from "./pfm";
-import { linkBlockEscapes, serializeUnwrappedLabel, type LabelPlacement } from "./pfm-link-label";
+import { parsePfmSyntax } from "./pfm";
+import {
+  exposesBlockMarker,
+  joinInline,
+  linkBlockEscapes,
+  readInlineMarkup,
+  serializeUnwrappedLabel,
+} from "./pfm-link-label";
 import { sourceReferences } from "./pfm-references";
-import { protectPfm } from "./pfm-protection";
 import { range, type SourceRange } from "./pfm-tree";
+
+type Scan = ReturnType<typeof sourceReferences>;
 
 type InlineLink = { span: SourceRange; label: SourceRange };
 
-type ComposedLink = InlineLink & { position: SourceRange };
-
-type LabelContext = { source: Snapshot; text: string; separated: Set<number> };
-
-function collectBacklinks(source: Snapshot, references: ReturnType<typeof sourceReferences>) {
+function collectBacklinks(source: Snapshot, references: Scan["references"]) {
   const links: InlineLink[] = [];
   const occurrences: ReferenceOccurrence[] = [];
   let blocked = false;
@@ -31,55 +34,110 @@ function collectBacklinks(source: Snapshot, references: ReturnType<typeof source
   return { links, occurrences, blocked };
 }
 
-function composeLinks(markdownLf: string, links: readonly InlineLink[]) {
+function composeLinks(markdownLf: string, maskedSource: string, links: readonly InlineLink[]) {
+  const starts = new Map<number, number>();
+  const ends = new Map<number, number>();
   let text = "";
+  let masked = "";
   let offset = 0;
 
-  const composed = links.map(({ span, label }): ComposedLink => {
-    text += markdownLf.slice(offset, span.fromUtf16);
+  function append(from: number, to: number) {
+    if (from === to) return;
+
+    starts.set(text.length, from);
+    text += markdownLf.slice(from, to);
+    masked += maskedSource.slice(from, to);
+    ends.set(text.length, to);
+  }
+
+  const composed = links.map(({ span, label }) => {
+    append(offset, span.fromUtf16);
     const start = text.length;
-    text += markdownLf.slice(label.fromUtf16, label.toUtf16);
+    append(label.fromUtf16, label.toUtf16);
     offset = span.toUtf16;
 
     return { span, label, position: range(start, text.length) };
   });
 
-  return { text: text + markdownLf.slice(offset), composed };
+  append(offset, markdownLf.length);
+
+  return { text, masked, composed, starts, ends };
+}
+
+type Composition = ReturnType<typeof composeLinks>;
+
+function labelMarkup(scan: Scan, label: SourceRange) {
+  const known = scan.labels.get(label.fromUtf16);
+
+  if (known) return known;
+
+  // CommonMark can recognize links with a destination on a separate container line.
+  const text = scan.body.slice(label.fromUtf16, label.toUtf16);
+
+  return readInlineMarkup(parsePfmSyntax("x " + text, []), label.fromUtf16 - 2);
+}
+
+function labelJoins(scan: Scan, composition: Composition) {
+  const labels = composition.composed.map(({ label }) => labelMarkup(scan, label));
+  const delimiters = [...scan.markup, ...labels.flat()].filter(({ delimiter }) => delimiter);
+  const opens = new Set(delimiters.map(({ span }) => span.fromUtf16));
+  const closes = new Set(delimiters.map(({ span }) => span.toUtf16));
+  const labelStarts = new Set(composition.composed.map(({ label }) => label.fromUtf16));
+
+  const blockSeams = new Set(
+    composition.composed.flatMap(({ position }) =>
+      exposesBlockMarker({ text: composition.masked, span: position }) ? [position.fromUtf16] : [],
+    ),
+  );
+
+  const processed = new Set<number>();
+
+  function at(offset: number) {
+    if (processed.has(offset)) return "";
+
+    processed.add(offset);
+
+    if (blockSeams.has(offset)) return "\u2060";
+
+    const following = composition.starts.get(offset) ?? -1;
+    const opening = opens.has(following);
+
+    return joinInline({
+      text: composition.text,
+      at: offset,
+      closes: closes.has(composition.ends.get(offset) ?? -1),
+      opens: opening,
+      escapeFollowingPipe: !opening && !labelStarts.has(following),
+    });
+  }
+
+  return { labels, at };
 }
 
 function replacement(
-  { source, text, separated }: LabelContext,
-  { span, label, position }: ComposedLink,
+  source: Snapshot,
+  { span, label, position }: Composition["composed"][number],
+  insertLf: string,
   escapes: readonly number[],
 ): RangeEdit {
-  const placement: LabelPlacement = { text, span: position };
-  const labelEnd = position.toUtf16;
-  const lastMarker = escapes.at(-1) ?? labelEnd;
-  const following = lastMarker > labelEnd ? text.slice(labelEnd, lastMarker) + "\\" : "";
-
-  const insertLf =
-    serializeUnwrappedLabel(
-      placement,
-      escapes.filter((offset) => offset <= labelEnd),
-      separated,
-    ) + following;
-
+  const end = position.toUtf16;
+  const extend = Math.max(0, (escapes.at(-1) ?? end) - end);
   const first = source.markdownLf.slice(0, label.fromUtf16).split("\n").length - 1;
-  const lineEndings = source.lineEndings.slice(first, first + insertLf.split("\n").length - 1);
 
   return {
     ...span,
-    toUtf16: span.toUtf16 + Math.max(0, lastMarker - labelEnd),
+    toUtf16: span.toUtf16 + extend,
     insertLf,
-    lineEndings,
+    lineEndings: source.lineEndings.slice(first, first + insertLf.split("\n").length - 1),
   };
 }
 
-function unwrapLinks(source: Snapshot, links: readonly InlineLink[]) {
+function unwrapLinks(source: Snapshot, links: readonly InlineLink[], scan: Scan) {
   if (!links.length) return [];
 
-  const { text, composed } = composeLinks(source.markdownLf, links);
-  const masked = maskConcealedSource(text, protectPfm(text).ranges);
+  const composition = composeLinks(source.markdownLf, scan.body, links);
+  const { text, masked, composed, starts } = composition;
+  const joins = labelJoins(scan, composition);
 
   const escapes = [
     ...new Set(
@@ -88,15 +146,37 @@ function unwrapLinks(source: Snapshot, links: readonly InlineLink[]) {
   ].sort((a, b) => a - b);
 
   let cursor = 0;
-  const context = { source, text, separated: new Set<number>() };
 
   return composed.map((link, index) => {
+    const { label, position } = link;
     const next = composed[index + 1]?.position.fromUtf16 ?? Infinity;
     const start = cursor;
+    const end = position.toUtf16;
+    const offset = label.fromUtf16 - position.fromUtf16;
 
     while ((escapes[cursor] ?? Infinity) < next) cursor += 1;
 
-    return replacement(context, link, escapes.slice(start, cursor));
+    const blockEscapes = escapes.slice(start, cursor);
+    const last = blockEscapes.at(-1) ?? end;
+
+    const formatted = serializeUnwrappedLabel(
+      {
+        text: text.slice(position.fromUtf16, end),
+        span: label,
+        markup: [...scan.concealed, ...joins.labels[index].flatMap(({ ranges }) => ranges)],
+        beforeLink: scan.linkStarts.has(starts.get(end) ?? -1),
+      },
+      blockEscapes.flatMap((at) => (at <= end ? [at + offset] : [])),
+    );
+
+    const following = last > end ? text.slice(end, last) + "\\" : "";
+
+    return replacement(
+      source,
+      link,
+      joins.at(position.fromUtf16) + formatted + joins.at(end) + following,
+      blockEscapes,
+    );
   });
 }
 
@@ -104,10 +184,10 @@ export function planInlineBacklinks(campaign: Campaign, target: NotePath, source
   const { path, markdownLf } = source;
 
   try {
-    const references = sourceReferences(markdownLf, { campaign, path }, target);
-    const { links, occurrences, blocked } = collectBacklinks(source, references);
+    const scan = sourceReferences(markdownLf, { campaign, path }, target);
+    const { links, occurrences, blocked } = collectBacklinks(source, scan.references);
 
-    return { occurrences, blocked, changes: unwrapLinks(source, links) };
+    return { occurrences, blocked, changes: unwrapLinks(source, links, scan) };
   } catch {
     return undefined;
   }

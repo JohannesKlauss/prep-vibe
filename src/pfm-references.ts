@@ -4,6 +4,7 @@ import type { NotePath } from "./campaign-workspace";
 import type { ReferenceOccurrence } from "./note-deletion-contract";
 import { literalKinds, maskConcealedSource, parsePfmSyntax } from "./pfm";
 import { readDirectiveSpan } from "./pfm-directives";
+import { readInlineMarkup, recordInlineMarkup, type InlineMarkup } from "./pfm-link-label";
 import { resolveNoteLink } from "./pfm-links";
 import { protectPfm } from "./pfm-protection";
 import {
@@ -33,7 +34,12 @@ type LocatedReference = {
   label?: SourceRange;
 };
 
-type LocatedLink = { span: SourceRange; destination: string; label?: SourceRange };
+type LocatedLink = {
+  span: SourceRange;
+  destination: string;
+  label?: SourceRange;
+  markup?: InlineMarkup[];
+};
 
 type LocatedDefinition = ReturnType<typeof markdownBlocks>["definitions"][number] & {
   rawHref?: string;
@@ -66,7 +72,12 @@ function rawLink(cursor: Cursor, span: SourceRange): LocatedLink | undefined {
   const { value_start: start, value_end: end, source } = cursor;
   const label = source[end + 1] === "(" ? range(start, end) : undefined;
 
-  return { span, destination: parsed.output.href, label };
+  return {
+    span,
+    destination: parsed.output.href,
+    label,
+    markup: label && readInlineMarkup(cursor),
+  };
 }
 
 function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
@@ -75,8 +86,9 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
   const literals: SourceRange[] = [];
   const embeds: LocatedReference[] = [];
   const links: LocatedLink[] = [];
+  const markup: InlineMarkup[] = [];
 
-  walk(syntax, (kind, cursor) => {
+  walk(syntax, (kind, cursor, parent) => {
     const span = range(cursor.start, cursor.end);
 
     if (literalNodes.has(kind)) {
@@ -84,6 +96,8 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
 
       return false;
     }
+
+    recordInlineMarkup(markup, { kind, cursor, parentEnd: parent.end });
 
     switch (kind) {
       case "definition": {
@@ -119,7 +133,7 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
     }
   });
 
-  return { embeds, links, definitions, containers, literals };
+  return { embeds, links, definitions, containers, literals, markup };
 }
 
 function markdownOutline(source: string, ranges: readonly SourceRange[]) {
@@ -266,7 +280,21 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     links.push(...multilineMarkdownLinks(lines, readable, references));
   }
 
-  return [...occurrences, ...matchingLinks(raw, links, { ignored, source, context, target })].sort(
-    (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
-  );
+  const referencesFound = [
+    ...occurrences,
+    ...matchingLinks(raw, links, { ignored, source, context, target }),
+  ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+
+  return {
+    references: referencesFound,
+    markup: raw.markup,
+    labels: new Map<number, InlineMarkup[]>(
+      raw.links.flatMap(({ label, markup }) =>
+        label && markup ? [[label.fromUtf16, markup]] : [],
+      ),
+    ),
+    concealed: protectedRanges,
+    body,
+    linkStarts: new Set(links.map(({ span }) => span.fromUtf16)),
+  };
 }
