@@ -71,3 +71,29 @@ test("undo restores both historical line endings when backlink cleanup coalesces
   expect(state.sliceDoc()).toBe("x trailing");
   expect(useHistory(state, undo).field(endingState).endings).toEqual(["crlf", "cr"]);
 });
+
+test("undo restores CRLF when cleanup replaces the character that originally replaced the line break", () => {
+  let state = EditorState.create({
+    doc: "left[\nabc_](Target.md)right",
+    extensions: [history(), editorLineEndings(["crlf"])],
+  });
+
+  state = state.update({ changes: { from: 5, to: 6, insert: "_" } }).state;
+  expect(state.sliceDoc()).toBe("left[_abc_](Target.md)right");
+
+  state = state.update({
+    changes: [
+      { from: 4, to: 5 },
+      { from: 5, to: 6, insert: "*" },
+      { from: 9, to: 10, insert: "*" },
+      { from: 10, to: 22 },
+    ],
+    effects: restoreEndings.of([]),
+    annotations: Transaction.addToHistory.of(false),
+  }).state;
+  expect(state.sliceDoc()).toBe("left*abc*right");
+
+  state = useHistory(state, undo);
+  expect(state.sliceDoc()).toBe("left*\nabc*right");
+  expect(state.field(endingState).endings).toEqual(["crlf"]);
+});

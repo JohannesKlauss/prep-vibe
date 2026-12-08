@@ -8,62 +8,12 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import type { EditStep, LineEnding } from "../../workspace/campaign-workspace";
+import { rememberHistoryEndings, restoreHistoryEndings } from "./editor-history-endings";
 
 export const restoreEndings = StateEffect.define<readonly LineEnding[]>();
 export const suppliedEndings = Annotation.define<readonly LineEnding[]>();
 
 type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
-
-type HistoryInsertion = { at: number; lineEndings: readonly LineEnding[] };
-
-const historyEndings = StateEffect.define<readonly HistoryInsertion[]>({
-  map(insertions, changes) {
-    return insertions.map(({ at, lineEndings }) => ({
-      at: changes.mapPos(at, 1),
-      lineEndings,
-    }));
-  },
-});
-
-function inverseEndings(tr: Transaction) {
-  const insertions: HistoryInsertion[] = [];
-  const { doc } = tr.startState;
-  const { endings } = tr.startState.field(endingState);
-
-  tr.changes.iterChanges((from, to, newFrom) => {
-    const first = doc.lineAt(from).number - 1;
-    const last = doc.lineAt(to).number - 1;
-
-    if (first < last) insertions.push({ at: newFrom, lineEndings: endings.slice(first, last) });
-  });
-
-  return insertions.length ? [historyEndings.of(insertions)] : [];
-}
-
-function restoreHistoryEndings(tr: Transaction, step: EditStep): EditStep {
-  const insertions = tr.effects.find((effect) => effect.is(historyEndings))?.value;
-
-  if (!insertions) return step;
-
-  const mappedEndings = new Map<number, LineEnding[]>();
-
-  for (const { at, lineEndings } of insertions) {
-    const mapped = mappedEndings.get(at);
-
-    if (mapped) mapped.push(...lineEndings);
-    else mappedEndings.set(at, [...lineEndings]);
-  }
-
-  return {
-    changes: step.changes.map((change) => {
-      const restored = mappedEndings.get(change.fromUtf16);
-
-      return restored?.length === change.lineEndings.length
-        ? { ...change, lineEndings: restored }
-        : change;
-    }),
-  };
-}
 
 function changesEndings(tr: Transaction) {
   let structural = false;
@@ -108,6 +58,12 @@ export function editorLineEndings(initial: readonly LineEnding[]) {
     EditorState.transactionExtender.of((tr) =>
       changesEndings(tr) ? { annotations: isolateHistory.of("full") } : null,
     ),
-    invertedEffects.of(inverseEndings),
+    invertedEffects.of((tr) =>
+      rememberHistoryEndings(
+        tr.changes,
+        tr.startState.doc,
+        tr.startState.field(endingState).endings,
+      ),
+    ),
   ];
 }

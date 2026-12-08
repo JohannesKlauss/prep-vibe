@@ -26,7 +26,13 @@ export type NoteRewrite = { base: NoteVersion; changes: readonly RangeEdit[] };
 export type ReferenceOccurrence = {
   source: NotePath;
   excerpt: string;
-  kind: "inline-link" | "link" | "embed" | "room-parent" | "reference-definition";
+  kind:
+    | "inline-link"
+    | "format-sensitive-link"
+    | "link"
+    | "embed"
+    | "room-parent"
+    | "reference-definition";
 };
 
 export type DeletionPreview = {

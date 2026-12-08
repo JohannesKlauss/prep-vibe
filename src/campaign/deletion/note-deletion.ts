@@ -58,7 +58,7 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
 
       const occurrences: ReferenceOccurrence[] = references.map(({ kind, span, label }) => ({
         source: path,
-        kind: label && changes ? "inline-link" : kind,
+        kind: label ? (changes ? "inline-link" : "format-sensitive-link") : kind,
         excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
       }));
 

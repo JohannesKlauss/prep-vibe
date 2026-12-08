@@ -33,8 +33,14 @@
   const busy = $derived(confirmation?.kind === "deleting");
   const ready = $derived(confirmation?.kind === "preview" && !!confirmation.approval);
 
+  const needsManualUnlink = $derived(
+    confirmation?.kind === "preview" &&
+      confirmation.occurrences.some(({ kind }) => kind === "format-sensitive-link"),
+  );
+
   const referenceLabels = {
     "inline-link": "Link",
+    "format-sensitive-link": "Link (remove manually)",
     link: "Link",
     embed: "Embed",
     "room-parent": "Room parent",
@@ -75,7 +81,11 @@
               ? confirmation.error.message
               : "This note changed outside Prep Vibe."}
           {:else if !ready}
-            Remove these references before moving this note to Trash.
+            {#if needsManualUnlink}
+              Remove these references manually to keep the notes’ text and formatting.
+            {:else}
+              Remove these references before moving this note to Trash.
+            {/if}
           {:else if references.size}
             This note will be moved to the Mac Trash. The links below will lose their destinations
             and keep their labels and formatting.

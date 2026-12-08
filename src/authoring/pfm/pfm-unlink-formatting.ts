@@ -108,27 +108,43 @@ function pfmSeparators(projected: ProjectedSource, { label, value, syntax }: Aut
   return edits;
 }
 
-export type AuthoredLabel = { label: SourceRange; value: string; syntax: LabelSyntax };
+export type AuthoredLabel = {
+  label: SourceRange;
+  value: string;
+  syntax: LabelSyntax;
+  touchesAsterisk: boolean;
+};
 
-export function authoredLabel(source: string, label: SourceRange): AuthoredLabel {
+export function authoredLabel(
+  source: string,
+  span: SourceRange,
+  label: SourceRange,
+): AuthoredLabel {
   const value = source.slice(label.fromUtf16, label.toUtf16);
+  const touchesAsterisk = [source[span.fromUtf16 - 1], source[span.toUtf16]].includes("*");
 
-  return { label, value, syntax: labelSyntax(value) };
+  return { label, value, syntax: labelSyntax(value), touchesAsterisk };
 }
 
 type MarkdownWrapper = {
   label: SourceRange;
   delimiter: string;
+  touchesAsterisk: boolean;
 };
 
-function markdownWrapper({ label, value, syntax }: AuthoredLabel): MarkdownWrapper | undefined {
-  const formatted = [syntax.left, syntax.right].every((edge) => edge?.separator === "word");
+function markdownWrapper(authored: AuthoredLabel): MarkdownWrapper | undefined {
+  const { label, value, syntax, touchesAsterisk } = authored;
+
+  const formatted = [syntax.left, syntax.right].every(
+    (edge) =>
+      edge?.separator === "word" && edge.span.toUtf16 - edge.span.fromUtf16 === value.length,
+  );
 
   if (!formatted) return;
 
-  const delimiters = /^(_{1,2}|\*{1,2}|~~)(?=\S).+?\1$/u.exec(value);
+  const delimiters = /^(_{1,3}|\*{1,3}|~~)(?=\S).+?\1$/u.exec(value);
 
-  if (delimiters) return { label, delimiter: delimiters[1] };
+  if (delimiters) return { label, delimiter: delimiters[1], touchesAsterisk };
 }
 
 function compatibleMarkdown(left: MarkdownWrapper, right: MarkdownWrapper) {
@@ -138,17 +154,28 @@ function compatibleMarkdown(left: MarkdownWrapper, right: MarkdownWrapper) {
   );
 }
 
-function markdownWrapperChanges(projected: ProjectedSource, wrappers: readonly MarkdownWrapper[]) {
-  const first = wrappers[0];
-  const last = wrappers.at(-1)!;
-
-  const { before: left, after: right } = neighbors(
+function markdownDelimiter(
+  projected: ProjectedSource,
+  first: MarkdownWrapper,
+  last: MarkdownWrapper,
+) {
+  const { before = "", after = "" } = neighbors(
     projected,
     range(first.label.fromUtf16, last.label.toUtf16),
   );
 
-  const useAsterisks = /[\p{L}\p{N}]/u.test((left ?? "") + (right ?? ""));
-  const delimiter = useAsterisks ? first.delimiter.replace(/_/g, "*") : first.delimiter;
+  if (/[\p{L}\p{N}_]/u.test(before + after)) return first.delimiter.replace(/_/g, "*");
+
+  if (first.touchesAsterisk || last.touchesAsterisk) return first.delimiter.replace(/\*/g, "_");
+
+  return first.delimiter;
+}
+
+function markdownWrapperChanges(projected: ProjectedSource, wrappers: readonly MarkdownWrapper[]) {
+  const first = wrappers[0];
+  const last = wrappers.at(-1)!;
+
+  const delimiter = markdownDelimiter(projected, first, last);
 
   return wrappers.flatMap(({ label, delimiter: before }, index) => {
     const opening = index === 0 ? delimiter : "";
@@ -171,7 +198,7 @@ function markdownWordMarkers(label: AuthoredLabel, edge: LabelEdge | undefined) 
 
   const { fromUtf16: from, toUtf16: to } = edge.span;
   const delimited = label.value.slice(from, to);
-  const run = /^_{1,2}(?=\S)/.exec(delimited)?.[0];
+  const run = /^_{1,3}(?=\S)/.exec(delimited)?.[0];
 
   if (!run || !delimited.endsWith(run)) return [];
 

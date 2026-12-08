@@ -290,13 +290,53 @@ test("keeps leading emphasis portable when only part of the link label is format
   );
 });
 
+test.each([
+  "[!](Target.md)[alt](Elsewhere.md)",
+  "[&](Target.md)amp;",
+  "one [x  ](Target.md)\nnext",
+  "*a*[*b*](Target.md)",
+  "x[_a_ _b_](Target.md)y",
+  "[***one***](Target.md)[***two***](Target.md)",
+  "[_one_](Target.md)[__two__](Target.md)",
+])("preserves ordinary Markdown and neighboring syntax in %s", (source) => {
+  const markdown = new MarkdownIt();
+
+  const visible = (text: string) =>
+    text.replace(/<a href="Target\.md">([\s\S]*?)<\/a>/g, "$1").replaceAll("&#32;", " ");
+
+  const normalize = (text: string) => {
+    let markup = visible(text);
+    const adjacent = /<\/(em|strong|s)><\1>/g;
+
+    while (adjacent.test(markup)) markup = markup.replace(adjacent, "");
+
+    return markup;
+  };
+
+  expect(normalize(markdown.render(unlinkMarkdown(source)))).toBe(
+    normalize(markdown.render(source)),
+  );
+});
+
 test("requires manual removal when unwrapping would join a linked code span with unrelated code", () => {
   const source = pfmMarker + "\n`before`[`inside`](Target.md)";
   const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
     expect(occurrences).toEqual([
-      { source: "Source.md", kind: "link", excerpt: "[`inside`](Target.md)" },
+      { source: "Source.md", kind: "format-sensitive-link", excerpt: "[`inside`](Target.md)" },
+    ]);
+    expect(rewrites).toEqual([]);
+  });
+});
+
+test("requires manual removal when a delimiter interaction changes the rendered label", () => {
+  const source = "*before*[*inside*](Target.md)after";
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual([
+      { source: "Source.md", kind: "format-sensitive-link", excerpt: "[*inside*](Target.md)" },
     ]);
     expect(rewrites).toEqual([]);
   });

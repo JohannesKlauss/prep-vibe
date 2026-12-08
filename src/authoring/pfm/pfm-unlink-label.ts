@@ -1,6 +1,7 @@
 import { ChangeSet, Text } from "@codemirror/state";
 import type { RangeEdit } from "../../workspace/campaign-workspace";
 import { detectNoteFormat } from "./note-protection";
+import { preservesUnlinkedContent } from "./pfm-unlink-equivalence";
 import {
   authoredLabel,
   labelEdit,
@@ -15,11 +16,17 @@ const inlineDelimiter = /[*_\x60~^]/g;
 const blockPrefix = /^[\t ]*(?:>[\t ]*)*(?:(?:[-+*]|\d{1,9}[.)])[\t ]+)?$/;
 const blockMarker = /^(?:#{1,6}(?=[\t ]|$)|>|[-+*](?=[\t ]|$)|[-=]+[\t ]*$|:{3,}|~{3,}|\x60{3,})/;
 const thematicBreak = /^(?:-(?:[\t ]*-){2,}|\*(?:[\t ]*\*){2,}|_(?:[\t ]*_){2,})[\t ]*$/;
+const entity = /^&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/i;
 
-function escaped(label: string, index: number) {
+const whitespaceEntities = new Map([
+  [" ", "&#32;"],
+  ["\t", "&#9;"],
+]);
+
+function escaped({ value }: AuthoredLabel, index: number) {
   let start = index;
 
-  while (label[start - 1] === "\\") start -= 1;
+  while (value[start - 1] === "\\") start -= 1;
 
   return (index - start) % 2 !== 0;
 }
@@ -78,7 +85,7 @@ function needsIndentationProtection(prefix: string, line: string) {
   return /^(?: {4}| *\t)/.test(extraIndent + line);
 }
 
-function blockEdit({ text, changes }: ChangedSource, label: SourceRange, value: string) {
+function blockEdit({ text, changes }: ChangedSource, { label, value }: AuthoredLabel) {
   const at = label.fromUtf16;
   const { prefix, rest } = lineEdges(text, changes.mapPos(at));
 
@@ -92,32 +99,66 @@ function blockEdit({ text, changes }: ChangedSource, label: SourceRange, value: 
   if (marker !== undefined && marker < value.length) return escapeAt(at + marker);
 }
 
-function literalDelimiterEdits({ label, value, syntax }: AuthoredLabel) {
+function literalDelimiterEdits(authored: AuthoredLabel) {
+  const { label, value, syntax } = authored;
   const edits: RangeEdit[] = [];
 
   for (const { index } of value.matchAll(inlineDelimiter)) {
-    if (!syntax.formatting.has(index) && !escaped(value, index))
+    if (!syntax.formatting.has(index) && !escaped(authored, index))
       edits.push(escapeAt(label.fromUtf16 + index));
   }
 
   return edits;
 }
 
-function contextEdits(projected: ChangedSource, { label, value, syntax }: AuthoredLabel) {
-  const edits = literalDelimiterEdits({ label, value, syntax });
-  const block = blockEdit(projected, label, value);
+function contextEdits(projected: ChangedSource, authored: AuthoredLabel) {
+  const edits = [...literalDelimiterEdits(authored), ...closingLabelEdits(projected, authored)];
+  const block = blockEdit(projected, authored);
 
   if (block && !edits.some(({ fromUtf16 }) => fromUtf16 === block.fromUtf16)) edits.push(block);
 
   return edits;
 }
 
+function preventJoinedEntity(authored: AuthoredLabel, suffix: string) {
+  const { label, value, syntax } = authored;
+  const ampersand = value.lastIndexOf("&");
+
+  if (ampersand < 0) return;
+
+  if (syntax.formatting.has(ampersand) || escaped(authored, ampersand)) return;
+
+  const remaining = value.slice(ampersand);
+
+  if (!entity.test(remaining) && entity.test(remaining + suffix))
+    return escapeAt(label.fromUtf16 + ampersand);
+}
+
+function preserveTrailingWhitespace({ label, value }: AuthoredLabel, suffix: string) {
+  const white = whitespaceEntities.get(value.at(-1) ?? "");
+
+  if (white && suffix.startsWith("\n"))
+    return labelEdit(range(label.toUtf16 - 1, label.toUtf16), white);
+}
+
+function closingLabelEdits(projected: ChangedSource, authored: AuthoredLabel) {
+  const after = projected.changes.mapPos(authored.label.toUtf16);
+  const suffix = projected.text.slice(after, after + 64);
+
+  const edit =
+    preserveTrailingWhitespace(authored, suffix) ?? preventJoinedEntity(authored, suffix);
+
+  return edit ? [edit] : [];
+}
+
 function mappedLiteralBrackets(candidate: ChangedSource, labels: readonly AuthoredLabel[]) {
   const literalBrackets = new Map<number, number>();
 
-  for (const { label, value, syntax } of labels) {
-    for (const { index } of value.matchAll(/[[\]]/g)) {
-      if (syntax.formatting.has(index) || escaped(value, index)) continue;
+  for (const authored of labels) {
+    const { label, value, syntax } = authored;
+
+    for (const { index } of value.matchAll(/[![\]]/g)) {
+      if (syntax.formatting.has(index) || escaped(authored, index)) continue;
 
       const at = label.fromUtf16 + index;
       literalBrackets.set(candidate.changes.mapPos(at, 1), at);
@@ -136,7 +177,9 @@ function escapePromotedLinks(candidate: ChangedSource, labels: readonly Authored
   walkPfmSource(candidate.text, (kind, cursor) => {
     if (kind === "link" || kind === "image") {
       const at =
-        literalBrackets.get(cursor.value_start - 1) ?? literalBrackets.get(cursor.value_end);
+        literalBrackets.get(cursor.start) ??
+        literalBrackets.get(cursor.value_start - 1) ??
+        literalBrackets.get(cursor.value_end);
 
       if (at !== undefined) escapes.push(escapeAt(at));
     }
@@ -163,9 +206,10 @@ export function unlinkLabelEdits(
   const document = Text.of(source.split("\n"));
   // Every label sees its actual neighbors after all approved link wrappers are removed.
   const projected = changeSource(document, removals);
-  const labels = links.map(({ label }) => authoredLabel(source, label));
+  const labels = links.map(({ span, label }) => authoredLabel(source, span, label));
 
-  const seams = labelFormatting(projected, labels, detectNoteFormat(source) === "marked-pfm");
+  const marked = detectNoteFormat(source) === "marked-pfm";
+  const seams = labelFormatting(projected, labels, marked);
 
   if (!seams) return;
 
@@ -180,5 +224,16 @@ export function unlinkLabelEdits(
   const candidate = changeSource(document, localized);
 
   // Check literal brackets after contextual edits so they cannot acquire a destination.
-  return orderedEdits([...localized, ...escapePromotedLinks(candidate, labels)]);
+  const edits = orderedEdits([...localized, ...escapePromotedLinks(candidate, labels)]);
+
+  if (!edits) return;
+
+  const proof = {
+    before: source,
+    after: changeSource(document, edits).text,
+    links: links.map(({ span }, index) => ({ span, authored: labels[index] })),
+    marked,
+  };
+
+  if (preservesUnlinkedContent(proof)) return edits;
 }
