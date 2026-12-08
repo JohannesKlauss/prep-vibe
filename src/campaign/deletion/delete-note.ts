@@ -6,6 +6,7 @@ import type {
   Snapshot,
 } from "../../workspace/campaign-workspace";
 import { firstBlockedDraft, type DraftTarget, type NoteDraft } from "../../drafts/draft";
+import { confirmDeletionReceipt } from "./deletion-commit-receipt";
 import {
   planDeletionCommit,
   planNoteDeletion,
@@ -178,15 +179,20 @@ export function commitNoteDeletion(host: DeletionHost, approval: Approval) {
           draft ? { ...snapshot, revision: draft.savedRevision } : snapshot,
         );
 
-        return planDeletionCommit(approval.preview, approved, current);
+        return Result.pipe(
+          planDeletionCommit(approval.preview, approved, current),
+          Result.andThen((plan) =>
+            Result.pipe(
+              workspace.deleteNote({
+                ...plan,
+                workspace: campaign.workspace,
+                operationId: newDeleteOperationId(),
+              }),
+              Result.andThrough((receipt) => confirmDeletionReceipt(plan, current, receipt)),
+            ),
+          ),
+        );
       }),
-      Result.andThen((plan) =>
-        workspace.deleteNote({
-          ...plan,
-          workspace: campaign.workspace,
-          operationId: newDeleteOperationId(),
-        }),
-      ),
     );
   }
 

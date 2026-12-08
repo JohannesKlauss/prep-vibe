@@ -204,6 +204,7 @@ pub(super) struct StagedNote<'a> {
     directory: &'a Dir,
     pub(super) name: String,
     pub(super) file: File,
+    retained: bool,
 }
 
 impl<'a> StagedNote<'a> {
@@ -222,9 +223,14 @@ impl<'a> StagedNote<'a> {
             directory,
             name,
             file,
+            retained: false,
         };
         write_replacement(&stage.file, bytes, permissions)?;
         Ok(stage)
+    }
+
+    pub(super) fn retain(mut self) {
+        self.retained = true;
     }
 
     pub(super) fn publish(
@@ -233,7 +239,7 @@ impl<'a> StagedNote<'a> {
         base: Option<&[u8]>,
     ) -> Result<ReplaceNote, WorkspaceError> {
         if let Some(base) = base {
-            return self.replace_if(name, base, |_| true);
+            return self.replace(name, base);
         }
         match self.directory.hard_link(&self.name, self.directory, name) {
             Ok(()) => Ok(ReplaceNote::Written),
@@ -244,15 +250,10 @@ impl<'a> StagedNote<'a> {
         }
     }
 
-    pub(super) fn replace_if(
-        self,
-        name: &Path,
-        base: &[u8],
-        owns: impl FnOnce(&File) -> bool,
-    ) -> Result<ReplaceNote, WorkspaceError> {
-        // Recheck the opened file and bytes after preparing the replacement.
-        let (file, current) = open_current_note(self.directory, name)?;
-        if current != base || !owns(&file) {
+    fn replace(self, name: &Path, base: &[u8]) -> Result<ReplaceNote, WorkspaceError> {
+        // Check again after preparing the replacement, before overwriting the note.
+        let (_, current) = current_note(self.directory, name)?;
+        if current != base {
             return Ok(ReplaceNote::Changed(current));
         }
         self.directory
@@ -264,7 +265,9 @@ impl<'a> StagedNote<'a> {
 
 impl Drop for StagedNote<'_> {
     fn drop(&mut self) {
-        let _ = self.directory.remove_file(&self.name);
+        if !self.retained {
+            let _ = self.directory.remove_file(&self.name);
+        }
     }
 }
 

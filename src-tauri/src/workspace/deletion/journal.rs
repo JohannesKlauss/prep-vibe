@@ -107,7 +107,7 @@ impl Intent {
                 vec![self.target.clone()]
             }
         } else if self.completed() {
-            Vec::new()
+            rewrite::finish(active, &self.cleanup)
         } else {
             let mut paths = rewrite::rollback(active, &self.cleanup);
             if !trash::original_at_origin(active, self) {
@@ -455,6 +455,10 @@ impl DeleteJournal {
         }
         intent.trash_item = Some(item);
         self.persist(&intent).map_err(|_| incomplete(target))?;
+        let paths = rewrite::finish(active, &intent.cleanup);
+        if !paths.is_empty() {
+            return Err(incomplete_cleanup(paths));
+        }
         Ok(intent.receipt(active, true)?)
     }
 

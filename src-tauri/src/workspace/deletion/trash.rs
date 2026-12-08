@@ -55,10 +55,15 @@ pub(super) fn origin(
     target: &NotePath,
     revision: &Revision,
 ) -> Option<Origin> {
+    let origin = read_origin(active, target)?;
+    (Revision::of(&origin.bytes) == *revision).then_some(origin)
+}
+
+pub(super) fn read_origin(active: &ActiveWorkspace, target: &NotePath) -> Option<Origin> {
     let (mut file, identity) = open_origin(active, target)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
-    (Revision::of(&bytes) == *revision).then_some(Origin { bytes, identity })
+    Some(Origin { bytes, identity })
 }
 
 pub(super) fn original_at_origin(active: &ActiveWorkspace, intent: &Intent) -> bool {

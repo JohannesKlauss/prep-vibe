@@ -5,13 +5,15 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, CommittedRewrite, DeleteRestoreError, NotePath, NoteRewrite, Revision,
-    WorkspaceError, WorkspaceStore, recovery, stale,
+    WorkspaceError, WorkspaceStore, incomplete_cleanup, recovery, stale,
     trash::{self, FileIdentity},
 };
 use crate::workspace::draft::{
-    ReplaceNote, Source, StagedNote, apply_range_edits, current_note, note_directory,
-    sync_directory,
+    Source, StagedNote, apply_range_edits, current_note, note_directory, sync_directory,
 };
+
+mod transfer;
+use transfer::Transfer;
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Rewrite {
@@ -112,6 +114,26 @@ impl Rewrite {
             changes: self.request.changes.clone(),
         })
     }
+
+    fn stage(&self, active: &ActiveWorkspace) -> Result<Stage, WorkspaceError> {
+        let (parent, name) = note_directory(&active.root, self.path())?;
+        let (permissions, _) = current_note(&parent, &name)?;
+        let staged = StagedNote::new(&parent, &self.after()?.to_bytes(), Some(permissions))?;
+        let record = Stage::from_note(&staged)?;
+        sync_directory(&parent)?;
+        staged.retain();
+        Ok(record)
+    }
+
+    fn transfer<'a>(
+        &'a self,
+        active: &'a ActiveWorkspace,
+    ) -> Result<Option<Transfer<'a>>, WorkspaceError> {
+        self.stage
+            .as_ref()
+            .map(|stage| Transfer::open(active, self, stage))
+            .transpose()
+    }
 }
 
 pub(super) fn publish_one(
@@ -120,84 +142,44 @@ pub(super) fn publish_one(
     intent: &mut super::Intent,
     record: &super::DeleteJournal,
 ) -> Result<(), DeleteRestoreError> {
-    let rewrite = &intent.cleanup[index];
-    let path = rewrite.path().clone();
-    let (parent, name) = note_directory(&active.root, &path)?;
-    let (permissions, _) = current_note(&parent, &name)?;
-    let staged = StagedNote::new(&parent, &rewrite.after()?.to_bytes(), Some(permissions))?;
-
-    intent.cleanup[index].stage = Some(Stage::from_note(&staged)?);
+    intent.cleanup[index].stage = Some(intent.cleanup[index].stage(active)?);
     record.persist_progress(intent)?;
 
-    // The stage inode was journaled before it could appear at the source path.
     let rewrite = &intent.cleanup[index];
-    let approved = trash::origin(active, &path, &rewrite.request.base.revision)
-        .filter(|origin| origin.identity == rewrite.original)
-        .ok_or_else(|| stale(vec![path.clone()]))?;
-    if matches!(
-        staged.replace_if(&name, &approved.bytes, |file| file_identity(file)
-            == Some(rewrite.original))?,
-        ReplaceNote::Changed(_)
-    ) {
-        return Err(stale(vec![path]));
+    let transfer = rewrite
+        .transfer(active)?
+        .ok_or_else(WorkspaceError::recovery_needed)?;
+    if !transfer.publish()? {
+        return Err(incomplete_cleanup(vec![rewrite.path().clone()]));
     }
-    sync_directory(&parent)?;
     Ok(())
 }
 
-pub(super) fn rollback(active: &ActiveWorkspace, cleanup: &[Rewrite]) -> Vec<NotePath> {
+fn resolve(
+    active: &ActiveWorkspace,
+    cleanup: &[Rewrite],
+    apply: impl Fn(&Transfer<'_>) -> Result<(), WorkspaceError>,
+) -> Vec<NotePath> {
     cleanup
         .iter()
         .rev()
-        .filter(|rewrite| rollback_one(active, rewrite).is_err())
+        .filter(|rewrite| {
+            rewrite
+                .transfer(active)
+                .and_then(|transfer| match transfer {
+                    Some(transfer) => apply(&transfer),
+                    None => Ok(()),
+                })
+                .is_err()
+        })
         .map(|rewrite| rewrite.path().clone())
         .collect()
 }
 
-fn rollback_one(active: &ActiveWorkspace, rewrite: &Rewrite) -> Result<(), WorkspaceError> {
-    let Some(stage) = &rewrite.stage else {
-        return Ok(());
-    };
-    let failed = WorkspaceError::recovery_needed;
-    let path = rewrite.path();
-    let (parent, name) = note_directory(&active.root, path)?;
-    if remove_unpublished_stage(&parent, stage)? {
-        return Ok(());
-    }
-    if trash::origin(active, path, &rewrite.request.base.revision).is_some() {
-        return Ok(());
-    }
-
-    let (permissions, _) = current_note(&parent, &name)?;
-    let original = StagedNote::new(&parent, rewrite.before.as_bytes(), Some(permissions))?;
-    let owned = trash::origin(active, path, &rewrite.updated_revision()?)
-        .filter(|origin| origin.identity == stage.identity)
-        .ok_or_else(failed)?;
-    match original.replace_if(&name, &owned.bytes, |file| {
-        file_identity(file) == Some(stage.identity)
-    })? {
-        ReplaceNote::Written => sync_directory(&parent),
-        ReplaceNote::Changed(_) => Err(failed()),
-    }
+pub(super) fn rollback(active: &ActiveWorkspace, cleanup: &[Rewrite]) -> Vec<NotePath> {
+    resolve(active, cleanup, |transfer| transfer.rollback())
 }
 
-fn remove_unpublished_stage(
-    parent: &cap_std::fs::Dir,
-    stage: &Stage,
-) -> Result<bool, WorkspaceError> {
-    let failed = WorkspaceError::recovery_needed;
-    if !stage.is_valid() {
-        return Err(failed());
-    }
-    let file = match parent.open(&stage.name) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(_) => return Err(failed()),
-    };
-    if file_identity(&file) != Some(stage.identity) {
-        return Err(failed());
-    }
-    parent.remove_file(&stage.name).map_err(|_| failed())?;
-    sync_directory(parent)?;
-    Ok(true)
+pub(super) fn finish(active: &ActiveWorkspace, cleanup: &[Rewrite]) -> Vec<NotePath> {
+    resolve(active, cleanup, |transfer| transfer.finish())
 }

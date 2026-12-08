@@ -148,7 +148,10 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
     opened.snapshot = snapshot;
     opened.draft.accept(snapshot.revision);
-    host.editors.get(opened)?.applyCommittedRewrite(rewrite);
+    const editor = host.editors.get(opened);
+    editor?.applyCommittedRewrite(rewrite);
+
+    if (opened.view.reading && editor) opened.view.reading = editor.readDocument();
   }
 
   function applyDeletedNote(receipt: DeleteReceipt, note: TypedNoteEntry) {

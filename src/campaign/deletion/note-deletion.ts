@@ -11,6 +11,7 @@ import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-pr
 import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import { resolveRoomParent } from "../room-parents/room-parent";
 import type { SourceRange } from "../../authoring/pfm/pfm-tree";
+import { unlinkLabelEscapes } from "../../authoring/pfm/pfm-unlink-label";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -50,8 +51,17 @@ function removeRange(fromUtf16: number, toUtf16: number): RangeEdit {
   return { fromUtf16, toUtf16, insertLf: "", lineEndings: [] };
 }
 
-function stripLink(span: SourceRange, label: SourceRange) {
-  return [removeRange(span.fromUtf16, label.fromUtf16), removeRange(label.toUtf16, span.toUtf16)];
+function stripLink(source: string, span: SourceRange, label: SourceRange): RangeEdit[] {
+  return [
+    removeRange(span.fromUtf16, label.fromUtf16),
+    removeRange(label.toUtf16, span.toUtf16),
+    ...unlinkLabelEscapes(source, span, label).map((position) => ({
+      fromUtf16: position,
+      toUtf16: position,
+      insertLf: "\\",
+      lineEndings: [],
+    })),
+  ];
 }
 
 function disjointEdits(changes: RangeEdit[]) {
@@ -68,7 +78,7 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
     Result.mapError(() => path),
     Result.map((references) => {
       const changes = references.flatMap(({ span, label }) =>
-        label ? stripLink(span, label) : [],
+        label ? stripLink(markdownLf, span, label) : [],
       );
 
       const canRewrite = changes.length > 0 && disjointEdits(changes);

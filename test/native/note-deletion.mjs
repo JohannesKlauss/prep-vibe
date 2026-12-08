@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { commandClick, launchFixture, selectLines } from "./webdriver-fixture.mjs";
+import { commandClick, launchFixture, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 import { captureTestArtifact } from "./wdio.conf.mjs";
 
 const activeEditor = ".editor-session:not([inert]) .cm-content";
@@ -40,11 +40,17 @@ async function openCampaign(client) {
 }
 
 async function backspaceOnRow(client, path) {
-  await client.execute((path) => {
-    Array.from(document.querySelectorAll("button[data-rail-note]"))
-      .find((button) => button.dataset.railNote === path)
-      .focus();
-  }, path);
+  await client.waitUntil(() =>
+    client.execute((path) => {
+      const row = Array.from(document.querySelectorAll("button[data-rail-note]")).find(
+        (button) => button.dataset.railNote === path,
+      );
+
+      row?.focus();
+
+      return !!row;
+    }, path),
+  );
   await client.keys(Key.Backspace);
 }
 
@@ -236,6 +242,10 @@ export function registerNoteDeletionSuite() {
 
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
     it("cleans up inline backlinks and restores only the file", cleanUpAndRestoreBacklinks);
+    it(
+      "keeps reading mode task controls aligned after inline backlink cleanup",
+      cleanUpWhileReading,
+    );
     it(
       "rolls back inline backlink cleanup after a failed or interrupted Delete",
       rollbackBacklinks,
@@ -571,6 +581,40 @@ async function rollbackBacklinks() {
   } finally {
     app?.child.kill();
     await app?.exited;
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+async function cleanUpWhileReading() {
+  const target = `Target ${randomUUID().slice(0, 8)}.md`;
+  const before = `${pfmHeader}# Journal\n\n[Map](${encodeURIComponent(target)})\n\n- [ ] Check the radio`;
+  const { fixture, root } = fixtureWithNotes({ [target]: "# Target", "Journal.md": before });
+  const journal = join(root, "Journal.md");
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+    await client.$('button[data-rail-note="Journal.md"]').click();
+    await client.$(activeEditor).waitForDisplayed();
+    await toggleReading(client);
+    const task = client.$('[aria-label="Note preview"] .note-task-checkbox');
+    await task.waitForDisplayed();
+
+    await backspaceOnRow(client, target);
+    const sheet = client.$(dialog);
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet).not.toBeDisplayed();
+    await task.click();
+
+    const expected = `${pfmHeader}# Journal\n\nMap\n\n- [x] Check the radio`;
+    await client.waitUntil(() => readFileSync(journal, "utf8") === expected);
+    await expect(task).toBeSelected();
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    rmSync(join(homedir(), ".Trash", target), { force: true });
     rmSync(fixture, { recursive: true, force: true });
   }
 }

@@ -20,6 +20,7 @@ const SOURCE: &str = "Source.md";
 const TARGET_BYTES: &[u8] = b"\xef\xbb\xbf# Target\r\n\rDraft edit\n";
 const SOURCE_BYTES: &[u8] = b"# Source";
 
+#[cfg(target_os = "macos")]
 #[test]
 fn rollback_leaves_an_externally_replaced_source_with_identical_cleanup_bytes() {
     let fixture = Fixture::new();

@@ -13,3 +13,10 @@ declare module "markdown-it/lib/rules_block/reference.mjs" {
     silent: boolean,
   ): boolean;
 }
+
+declare module "markdown-it/lib/rules_inline/image.mjs" {
+  export default function image(
+    state: import("markdown-it/lib/rules_inline/state_inline.mjs").default,
+    silent: boolean,
+  ): boolean;
+}

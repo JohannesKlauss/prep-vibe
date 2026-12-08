@@ -202,14 +202,16 @@ function protectAlternateDestinations(
   occurrences: readonly LocatedReference[],
   authored: readonly LocatedLink[],
   context: NoteContext,
-  target: NotePath,
 ) {
   const alternate = new Set<number>();
 
   for (const { span, destination } of authored) {
     const link = resolveNoteLink(context, destination);
+    const normalized = resolveNoteLink(context, markdownHref(destination));
 
-    if (link.kind === "campaign-note" && link.path !== target) alternate.add(span.fromUtf16);
+    if (link.kind !== "campaign-note" || normalized.kind !== "campaign-note") continue;
+
+    if (link.path !== normalized.path) alternate.add(span.fromUtf16);
   }
 
   return occurrences.map((occurrence) =>
@@ -283,7 +285,7 @@ export function sourceReferences(
           reaches(context, href, target),
         );
 
-        return protectAlternateDestinations(occurrences, raw.links, context, target);
+        return protectAlternateDestinations(occurrences, raw.links, context);
       }),
     );
   } catch (cause) {

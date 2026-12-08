@@ -13,6 +13,7 @@ import {
 } from "../../workspace/campaign-workspace";
 import { planDeletionCommit, planNoteDeletion } from "./note-deletion";
 import { commitNoteDeletion, prepareDeletion, type DeletionHost } from "./delete-note";
+import { deletionId } from "./note-deletion-contract";
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
 
 function fixture(files: Record<string, string>) {
@@ -172,6 +173,88 @@ function applyCleanup(markdownLf: string, changes: readonly RangeEdit[]) {
   return actual;
 }
 
+test("cleans up links inside image alt text at their authored positions", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": "Log entry: rain and high tide. ![Alt [Inner](Target.md)](photo.png)",
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Inner](Target.md)"]);
+    expect(applyCleanup(sources[1].markdownLf, rewrites[0].changes)).toBe(
+      "Log entry: rain and high tide. ![Alt Inner](photo.png)",
+    );
+  });
+});
+
+test.each([
+  ["[---](Target.md)", "\\---"],
+  ["[----](Target.md)", "\\----"],
+  ["A paragraph\n[==](Target.md)", "A paragraph\n\\=="],
+  ["[# **Heading-like label**](Target.md)", "\\# **Heading-like label**"],
+  ["prefix [*](Target.md)literal*", "prefix \\*literal*"],
+])("preserves literal punctuation in %s", (source, expected) => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": source,
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(expected);
+  });
+});
+
+test.each(["markdown", "line endings", "revision"])(
+  "rejects a correlated native deletion receipt with unexpected %s",
+  async (mismatch) => {
+    const { campaign, target, sources } = fixture({
+      "Target.md": "Target",
+      "Source.md": "Before\n\n[Target](Target.md)",
+    });
+
+    const [targetSource, source] = sources;
+
+    const host: DeletionHost = {
+      campaign: () => campaign,
+      workspace: () => ({
+        deletionCatalog: async () => Result.succeed([target, source.path]),
+        readNote: async (_handle, path) => Result.succeed(path === target ? targetSource : source),
+        deleteNote: async ({ rewrites }) =>
+          Result.succeed({
+            target,
+            deletionId: v.parse(deletionId, "f09d576e-ef81-4459-a824-28f148109ce4"),
+            rewrites: [
+              {
+                changes: rewrites[0].changes,
+                snapshot: {
+                  path: source.path,
+                  revision:
+                    mismatch === "revision" ? source.revision : v.parse(revision, "b".repeat(64)),
+                  markdownLf:
+                    mismatch === "markdown" ? "Unrelated\n\nContents" : "Before\n\nTarget",
+                  lineEndings: mismatch === "line endings" ? ["cr", "lf"] : ["lf", "lf"],
+                },
+              },
+            ],
+          }),
+      }),
+      draftsToSettle: () => [],
+      canSettle: () => true,
+      pendingSource: () => undefined,
+    };
+
+    const reviewed = await prepareDeletion(host, campaign, target);
+
+    if (Result.isFailure(reviewed) || !reviewed.value.approval) {
+      throw new Error("Expected inline backlinks to be approved for cleanup");
+    }
+
+    expect(await commitNoteDeletion(host, reviewed.value.approval)).toBeFailure((error) =>
+      expect(error).toMatchObject({ kind: "recovery-incomplete", paths: [target, source.path] }),
+    );
+  },
+);
+
 test("uses standard Markdown destinations for nested definitions and tolerates unresolved labels", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
@@ -250,18 +333,19 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
   expect(
     Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
   ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
+  expect(Result.isSuccess(result) && result.value.rewrites).toEqual([]);
 });
 
-test("cleans up Unicode labels without changing identical commented references", async () => {
+test("cleans up Unicode labels without losing their formatting or literal heading marker", async () => {
   const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
 
   await Promise.resolve(
     fc.assert(
       fc.property(fc.array(label, { minLength: 1 }), fc.array(label), (visible, hidden) => {
-        const live = visible.map((text) => `[**${text}**](Target.md#spot)`);
+        const live = visible.map((text) => `[# **${text}**](Target.md#spot)`);
 
         const comments = [...visible, ...hidden].map(
-          (text) => `<!-- [**${text}**](Target.md#spot) -->`,
+          (text) => `<!-- [# **${text}**](Target.md#spot) -->`,
         );
 
         const { campaign, sources, target } = fixture({
@@ -279,7 +363,7 @@ test("cleans up Unicode labels without changing identical commented references",
             changes.every((edit, index) => !index || changes[index - 1].toUtf16 <= edit.fromUtf16),
           ).toBe(true);
           expect(applyCleanup(sources[1].markdownLf, changes)).toEqual(
-            [...comments, ...visible.map((text) => `**${text}**`)].join("\n\n"),
+            [...comments, ...visible.map((text) => `\\# **${text}**`)].join("\n\n"),
           );
         });
       }),

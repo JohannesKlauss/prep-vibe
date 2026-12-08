@@ -14,6 +14,49 @@ export const suppliedEndings = Annotation.define<readonly LineEnding[]>();
 
 type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
 
+type HistoryInsertion = { at: number; lineEndings: readonly LineEnding[] };
+
+const historyEndings = StateEffect.define<readonly HistoryInsertion[]>({
+  map(insertions, changes) {
+    return insertions.map(({ at, lineEndings }) => ({
+      at: changes.mapPos(at, 1),
+      lineEndings,
+    }));
+  },
+});
+
+function inverseEndings(tr: Transaction) {
+  const insertions: HistoryInsertion[] = [];
+  const { doc } = tr.startState;
+  const { endings } = tr.startState.field(endingState);
+
+  tr.changes.iterChanges((from, to, newFrom) => {
+    const first = doc.lineAt(from).number - 1;
+    const last = doc.lineAt(to).number - 1;
+
+    if (first < last) insertions.push({ at: newFrom, lineEndings: endings.slice(first, last) });
+  });
+
+  return insertions.length ? [historyEndings.of(insertions)] : [];
+}
+
+function restoreHistoryEndings(tr: Transaction, step: EditStep): EditStep {
+  const insertions = tr.effects.find((effect) => effect.is(historyEndings))?.value;
+
+  if (!insertions) return step;
+
+  return {
+    changes: step.changes.map((change) => {
+      const restored = insertions.find(
+        ({ at, lineEndings }) =>
+          change.fromUtf16 === at && change.lineEndings.length === lineEndings.length,
+      );
+
+      return restored ? { ...change, lineEndings: restored.lineEndings } : change;
+    }),
+  };
+}
+
 function changesEndings(tr: Transaction) {
   let structural = false;
 
@@ -29,18 +72,18 @@ function changesEndings(tr: Transaction) {
 export const endingState = StateField.define<EndingState>({
   create: () => ({ endings: [] }),
   update(value, tr) {
-    const proposed = tr.effects.find((effect) => effect.is(restoreEndings))?.value;
-    // History can be mapped across a committed rewrite that removes a line.
-    const restored = proposed?.length === tr.newDoc.lines - 1 ? proposed : undefined;
+    const restored = tr.effects.find((effect) => effect.is(restoreEndings))?.value;
 
     if (!tr.docChanged) return restored ? { endings: restored } : value;
 
-    const step = toEditStep(
+    const inherited = toEditStep(
       { before: tr.startState.doc, after: tr.newDoc, changes: tr.changes },
       value.endings,
       restored,
       tr.annotation(suppliedEndings),
     );
+
+    const step = restoreHistoryEndings(tr, inherited);
 
     const endings =
       restored ??
@@ -57,8 +100,6 @@ export function editorLineEndings(initial: readonly LineEnding[]) {
     EditorState.transactionExtender.of((tr) =>
       changesEndings(tr) ? { annotations: isolateHistory.of("full") } : null,
     ),
-    invertedEffects.of((tr) =>
-      changesEndings(tr) ? [restoreEndings.of(tr.startState.field(endingState).endings)] : [],
-    ),
+    invertedEffects.of(inverseEndings),
   ];
 }
