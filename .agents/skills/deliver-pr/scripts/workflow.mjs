@@ -11,14 +11,9 @@ import {
   target,
   validate,
 } from "./worktree.mjs";
-import {
-  evidence,
-  inspect,
-  merge,
-  publish,
-  requestLens,
-  saveReports,
-} from "./github.mjs";
+import { evidence } from "./evidence.mjs";
+import { merge, publish } from "./publication.mjs";
+import { inspect, requestLens, saveReports } from "./reviews.mjs";
 
 const implemented = type({ head: "string", detail: "string" });
 const review = type({
@@ -284,13 +279,13 @@ export default skill({
       }
       if (target() !== store.steps["local-checks"].base)
         return { baseMoved: true, merged: false };
-      const result = merge(
-        store.steps["pr-copy"].number,
-        store.steps.capture.head,
-        store.steps["local-checks"].base,
-        store.steps.capture,
-        store.steps.adjudicate.signature,
-      );
+      const result = merge({
+        pr: store.steps["pr-copy"].number,
+        head: store.steps.capture.head,
+        base: store.steps["local-checks"].base,
+        asset: store.steps.capture,
+        signature: store.steps.adjudicate.signature,
+      });
       return { baseMoved: false, merged: Boolean(result), result };
     },
     next: [
