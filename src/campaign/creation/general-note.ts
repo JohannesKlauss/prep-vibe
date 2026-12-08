@@ -1,0 +1,110 @@
+import { Result } from "@praha/byethrow";
+import * as v from "valibot";
+import {
+  notePath,
+  noteTitle,
+  type CreatePlan,
+  type NoteEntry,
+  type NotePath,
+  type Snapshot,
+} from "../../workspace/campaign-workspace";
+import { relativeNoteDestination } from "../../authoring/pfm/pfm-links";
+import { pfmMarker } from "../../authoring/pfm/note-protection";
+import { escapePfmText, serializePfmLink } from "../../authoring/pfm/pfm-serialization";
+
+export type ActiveQuery = { fromUtf16: number; toUtf16: number; title: string };
+
+export type PlanError = "invalid-title" | "invalid-query-range" | "path-taken";
+
+export function generalNoteMarkdown(title: CreatePlan["title"]) {
+  const heading = escapePfmText(title).replaceAll("#", "\\#");
+
+  return `${pfmMarker}\n\n# ${heading}\n\n`;
+}
+
+export function titleFromQuery(
+  queryTitle: string,
+): Result.Result<CreatePlan["title"], "invalid-title"> {
+  const title = v.safeParse(noteTitle, queryTitle.trim());
+
+  if (!title.success || /\p{Cc}/u.test(queryTitle)) {
+    return Result.fail("invalid-title");
+  }
+
+  return Result.succeed(title.output);
+}
+
+export function targetForTitle(title: CreatePlan["title"], directory: string): NotePath {
+  return v.parse(notePath, `${directory}/${title}.md`);
+}
+
+export function invalidTitlePrompt(title: string): string {
+  return title.trim()
+    ? "Use a visible note title without slashes or control characters."
+    : "Type a note title";
+}
+
+export function occupiedNotePaths(
+  notes: readonly NoteEntry[],
+  sourcePath?: NotePath,
+): ReadonlySet<string> {
+  const paths = new Set(notes.map((note) => note.path.normalize()));
+
+  if (sourcePath) paths.add(sourcePath.normalize());
+
+  return paths;
+}
+
+function matchesQuery(source: Pick<Snapshot, "markdownLf">, query: ActiveQuery) {
+  const { fromUtf16, toUtf16, title } = query;
+
+  if (![fromUtf16, toUtf16].every(Number.isInteger)) {
+    return false;
+  }
+
+  if (fromUtf16 < 0 || toUtf16 > source.markdownLf.length) {
+    return false;
+  }
+
+  return source.markdownLf.slice(fromUtf16, toUtf16) === "@" + title;
+}
+
+export function planNoteLink(
+  source: Pick<Snapshot, "path" | "markdownLf">,
+  query: ActiveQuery,
+  notes: readonly NoteEntry[],
+  directory = "Notes",
+): Result.Result<CreatePlan, PlanError> {
+  const { fromUtf16, toUtf16 } = query;
+
+  if (!matchesQuery(source, query)) {
+    return Result.fail("invalid-query-range");
+  }
+
+  const parsedTitle = titleFromQuery(query.title);
+
+  if (Result.isFailure(parsedTitle)) {
+    return parsedTitle;
+  }
+
+  const title = parsedTitle.value;
+  const target = targetForTitle(title, directory);
+
+  if (occupiedNotePaths(notes, source.path).has(target.normalize())) {
+    return Result.fail("path-taken");
+  }
+
+  const destination = relativeNoteDestination(source.path, target);
+
+  return Result.succeed({
+    title,
+    target,
+    destination,
+    linkEdit: {
+      fromUtf16,
+      toUtf16,
+      insertLf: serializePfmLink(title, destination).source,
+      lineEndings: [],
+    },
+  });
+}

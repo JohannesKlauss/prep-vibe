@@ -1,0 +1,172 @@
+import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
+import * as v from "valibot";
+import {
+  compareNotes,
+  groupNotes,
+  markdownDestination,
+  type Campaign,
+  type NoteEntry,
+  type NotePath,
+  type TypedNoteEntry,
+} from "../../workspace/campaign-workspace";
+import { readFrontmatter } from "../notes/note-document";
+import {
+  notePropertiesFromSnapshot,
+  readProperties,
+  readYamlProperties,
+  sameNoteProperties,
+  type NoteProperties,
+  type YamlNoteProperties,
+} from "../notes/note-properties";
+import { relativeNoteDestination, resolveNoteLink } from "../../authoring/pfm/pfm-links";
+import { parentPropertyEdit } from "./room-parent-source";
+
+export type RoomParent =
+  | { kind: "unassigned" }
+  | { kind: "location"; path: NotePath }
+  | { kind: "unresolved"; destination: string };
+
+export type RoomParentChange = { room: NotePath; parent: Option.Option<NotePath> };
+
+export type RoomRailNode = { note: NoteEntry; rooms: readonly NoteEntry[] };
+
+export type RoomRailGroup = { label: string; notes: readonly RoomRailNode[] };
+
+export type ParentError = "not-room" | "not-location" | "metadata-unavailable" | "stale-source";
+
+function findLocation(notes: readonly TypedNoteEntry[], path: NotePath) {
+  return notes.find((note) => note.path === path && note.properties.type === "location");
+}
+
+type ParentCatalog = Pick<Campaign, "notes">;
+
+function linkedLocation(room: TypedNoteEntry, campaign: ParentCatalog, destination: string) {
+  if (!v.is(markdownDestination, destination)) return undefined;
+
+  const link = resolveNoteLink({ campaign, path: room.path }, destination);
+
+  return link.kind === "campaign-note" ? findLocation(campaign.notes, link.path) : undefined;
+}
+
+export function resolveRoomParent(room: TypedNoteEntry, campaign: ParentCatalog): RoomParent {
+  const { type, parent: destination } = room.properties;
+
+  if (type !== "room" || destination === undefined) return { kind: "unassigned" };
+
+  const location = linkedLocation(room, campaign, destination);
+
+  return location ? { kind: "location", path: location.path } : { kind: "unresolved", destination };
+}
+
+function notesByParent(notes: readonly TypedNoteEntry[]) {
+  const groups = new Map<NotePath | undefined, NoteEntry[]>();
+  const campaign = { notes };
+
+  for (const note of notes) {
+    const parent = resolveRoomParent(note, campaign);
+    const location = parent.kind === "location" ? parent.path : undefined;
+    const siblings = groups.get(location) ?? [];
+
+    siblings.push(note);
+    groups.set(location, siblings);
+  }
+
+  return groups;
+}
+
+export function groupNotesWithRooms(notes: readonly TypedNoteEntry[]): readonly RoomRailGroup[] {
+  const groups = notesByParent(notes);
+
+  return groupNotes(groups.get(undefined) ?? []).map(({ label, notes }) => ({
+    label,
+    notes: notes.map((note) => ({
+      note,
+      rooms: groups.get(note.path)?.sort(compareNotes) ?? [],
+    })),
+  }));
+}
+
+type RoomSource = { start: number; header: string; yaml: YamlNoteProperties };
+
+function roomSource(
+  markdownLf: string,
+  expected: NoteProperties,
+): Result.Result<RoomSource, ParentError> {
+  const metadata = readFrontmatter(markdownLf);
+
+  if (metadata?.format !== "yaml") return Result.fail("metadata-unavailable");
+
+  const yaml = readYamlProperties(metadata.header);
+
+  if (!yaml) return Result.fail("metadata-unavailable");
+
+  return sameNoteProperties(readProperties(yaml), expected)
+    ? Result.succeed({ start: metadata.start, header: metadata.header, yaml })
+    : Result.fail("stale-source");
+}
+
+export type RoomParentEdit = {
+  changes: readonly { from: number; to: number; insert: string }[];
+  properties: NoteProperties;
+};
+
+function planParentProperty(
+  markdownLf: string,
+  source: RoomSource,
+  destination?: ReturnType<typeof relativeNoteDestination>,
+): Result.Result<RoomParentEdit, ParentError> {
+  const edit = parentPropertyEdit(source, destination);
+
+  if (!edit) return Result.fail("metadata-unavailable");
+
+  const from = source.start + edit.from;
+  const to = source.start + (edit.to ?? edit.from);
+  const insert = edit.insert ?? "";
+
+  const updated = notePropertiesFromSnapshot({
+    markdownLf: markdownLf.slice(0, from) + insert + markdownLf.slice(to),
+  });
+
+  return sameNoteProperties(updated, { type: "room", parent: destination })
+    ? Result.succeed({ changes: [{ from, to, insert }], properties: updated })
+    : Result.fail("metadata-unavailable");
+}
+
+function sameParent(current: RoomParent, parent: NotePath | undefined) {
+  if (current.kind === "location") return current.path === parent;
+
+  return current.kind === "unassigned" && parent === undefined;
+}
+
+function isAvailableParent(parent: NotePath | undefined, campaign: Campaign) {
+  return parent === undefined || findLocation(campaign.notes, parent) !== undefined;
+}
+
+export function planRoomParentChange(
+  markdownLf: string,
+  campaign: Campaign,
+  change: RoomParentChange,
+): Result.Result<RoomParentEdit, ParentError> {
+  const room = campaign.notes.find((note) => note.path === change.room);
+
+  if (room?.properties.type !== "room") return Result.fail("not-room");
+
+  const parent = Option.unwrap(undefined)(change.parent);
+
+  if (!isAvailableParent(parent, campaign)) return Result.fail("not-location");
+
+  const source = roomSource(markdownLf, room.properties);
+
+  if (Result.isFailure(source)) return source;
+
+  if (sameParent(resolveRoomParent(room, campaign), parent)) {
+    return Result.succeed({ changes: [], properties: room.properties });
+  }
+
+  return planParentProperty(
+    markdownLf,
+    source.value,
+    parent && relativeNoteDestination(room.path, parent),
+  );
+}

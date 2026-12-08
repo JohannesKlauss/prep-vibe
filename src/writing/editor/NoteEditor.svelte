@@ -1,0 +1,181 @@
+<script lang="ts">
+  import { mount, onMount, unmount, untrack } from "svelte";
+  import type { NoteProperties } from "../../campaign/notes/note-properties";
+  import RoomParentByline from "../../campaign/room-parents/RoomParentByline.svelte";
+  import type { WritingScreenModel } from "../writing-screen.svelte";
+  import type { TypedCreatePlan, EditStep, Snapshot } from "../../workspace/campaign-workspace";
+  import { Result } from "@praha/byethrow";
+  import { Option } from "byenull";
+  import type { BlockTarget, NoteContext } from "../../authoring/pfm/pfm";
+  import type { EmbedSource } from "../../authoring/embeds/embed-content";
+  import type { EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
+  import type { EditorMenuAction } from "./editor-menu";
+  import type { ReturnPoint } from "../navigation/go-command";
+  import { mountNoteEditor, type CreatedLink, type EditorGoState } from "./note-editor";
+
+  type Props = {
+    roomParent?: WritingScreenModel;
+    onPropertiesChange?: (properties: NoteProperties) => void;
+    snapshot: Snapshot;
+    context: NoteContext;
+    title: string | undefined;
+    onEdit: (step: EditStep, status: "pending" | "saved") => void;
+    nextActionOrder: () => number;
+    onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
+    onBlockedEdit: () => void;
+    onAnchorMessage: (message: string) => void;
+    onCompositionSettled: () => void;
+    canEdit: () => boolean;
+    canAnchor: () => boolean;
+    embeds: EmbedWorkspace;
+    onGoState: (state: EditorGoState | undefined) => void;
+  };
+
+  let {
+    roomParent,
+    onPropertiesChange,
+    snapshot,
+    context,
+    title,
+    onEdit,
+    nextActionOrder,
+    onCreate,
+    onBlockedEdit,
+    onAnchorMessage,
+    onCompositionSettled,
+    canEdit,
+    canAnchor,
+    embeds,
+    onGoState,
+  }: Props = $props();
+
+  const id = $props.id();
+  let host: HTMLDivElement;
+  let editor = $state.raw<ReturnType<typeof mountNoteEditor>>();
+
+  export function headlineObserver() {
+    return editor?.watchHeadlines;
+  }
+
+  export function goState() {
+    return editor?.goState();
+  }
+
+  export function captureReturnPoint() {
+    return editor?.captureReturnPoint();
+  }
+
+  export function restoreReturnPoint(point: ReturnPoint) {
+    return editor?.restoreReturnPoint(point);
+  }
+
+  export function focusReturnPoint(point: ReturnPoint) {
+    return editor?.focusReturnPoint(point) ?? false;
+  }
+
+  export function scrollToPassage(from: number) {
+    editor?.scrollToPassage(from);
+  }
+
+  export function insertTypedText(text: string) {
+    return editor?.insertTypedText(text) ?? false;
+  }
+
+  export function hasFocus() {
+    return editor?.hasFocus() ?? false;
+  }
+
+  export function focus(at?: "end") {
+    editor?.focus(at);
+  }
+
+  export function runMenuAction(action: EditorMenuAction) {
+    editor?.runMenuAction(action);
+  }
+
+  export function toggleTask(from: number) {
+    return editor?.toggleTask(from) ?? false;
+  }
+
+  export function runHistory(redoing: boolean) {
+    return editor?.runHistory(redoing) ?? false;
+  }
+
+  export function nextWritingUndo() {
+    return editor?.nextWritingUndo() ?? Option.none();
+  }
+
+  export function isolateWritingGroup() {
+    editor?.isolateWritingGroup();
+  }
+
+  export function changeRoomParent(
+    ...args: Parameters<ReturnType<typeof mountNoteEditor>["changeRoomParent"]>
+  ) {
+    return editor?.changeRoomParent(...args) ?? Result.fail("stale-source" as const);
+  }
+
+  export function readDocument() {
+    return editor?.readDocument();
+  }
+
+  export function readDraftSource() {
+    return editor?.readDraftSource();
+  }
+
+  export function readEmbedSource(context: NoteContext) {
+    return editor?.readEmbedSource(context);
+  }
+
+  export function anchorEmbedTarget(source: EmbedSource, target: BlockTarget) {
+    return editor?.anchorEmbedTarget(source, target) ?? Result.fail("stale-source" as const);
+  }
+
+  export function isComposing() {
+    return editor?.isComposing() ?? false;
+  }
+
+  export function isCreating() {
+    return editor?.isCreating() ?? false;
+  }
+
+  $effect(() => {
+    const currentEditor = editor;
+    const currentContext = context;
+    untrack(() => currentEditor?.updateContext(currentContext));
+  });
+
+  function mountRoomParent(screen: WritingScreenModel, target: HTMLElement) {
+    const component = mount(RoomParentByline, { target, props: { screen, room: snapshot.path } });
+
+    return () => void unmount(component);
+  }
+
+  onMount(() => {
+    const screen = roomParent;
+    editor = mountNoteEditor(host, id, snapshot, context, title, {
+      mountRoomParent: screen ? (target) => mountRoomParent(screen, target) : undefined,
+      onPropertiesChange,
+      onEdit,
+      nextActionOrder,
+      onCreate,
+      onBlockedEdit,
+      onAnchorMessage,
+      onCompositionSettled,
+      canEdit,
+      canAnchor,
+      embeds,
+      onGoState,
+    });
+
+    return () => editor?.destroy();
+  });
+</script>
+
+<div class="note-editor" bind:this={host}></div>
+
+<style>
+  .note-editor {
+    height: 100%;
+  }
+</style>
