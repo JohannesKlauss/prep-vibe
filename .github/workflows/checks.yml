@@ -27,11 +27,5 @@ jobs:
           run-install: |
             cwd: .
             args: ["--frozen-lockfile"]
-      - run: pnpm exec vp check
-      - run: sh test/release-gate.sh
-      - run: pnpm check:lint-policy
-      - run: pnpm check:native
-      - run: pnpm exec svelte-check --tsconfig ./tsconfig.json
-      - run: pnpm exec vitest run --project unit
       - run: pnpm exec playwright install --with-deps --only-shell chromium
-      - run: pnpm exec vitest run --project storybook
+      - run: pnpm check:frontend

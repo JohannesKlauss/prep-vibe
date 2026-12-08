@@ -7,3 +7,4 @@ src-tauri/gen/
 .DS_Store
 .vite-hooks/_/
 .native-vm/
+.deliver-pr/

@@ -11,6 +11,7 @@
     "design:dev": "vp dev --config docs/design/preview/vite.config.mjs",
     "design:build": "vp build --config docs/design/preview/vite.config.mjs",
     "storybook": "storybook dev -p 6006",
+    "check:frontend": "sh tools/check-frontend.sh",
     "check:native": "node tools/check-cargo-age.mjs",
     "check:native:all": "python3 tools/native-vm.py check",
     "check:lint-policy": "node tools/check-lint-policy.mjs",

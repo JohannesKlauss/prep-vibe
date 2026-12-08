@@ -23,3 +23,11 @@ The same check limits each component to 500 physical lines and seven `$state` or
 ## Native macOS validation
 
 Run `pnpm check:native:all` for the full check and `pnpm test:native` for the WKWebView suite. Both use the shared `prep-vibe-native` Tart VM from the current worktree. Use `pnpm native:vm app` to validate the bundled app and `pnpm native:vm screenshot` or `pnpm native:vm record 10` in a second terminal in the same worktree. Use the VM for app launches so native windows and input stay on the guest desktop. See [the VM workflow](docs/agents/native-vm.md).
+
+## Implementation and PR readiness
+
+At the start of implementation, fetch the target branch, verify the current worktree's pre-commit and pre-push hooks are executable, and check CodeScene access. Install dependencies and run `pnpm run prepare` if hooks are missing. Identify a meaningful failure case and exercise it at a public boundary.
+
+Before the first push, refresh the target branch, resolve conflicts, and fix confirmed in-scope review findings. Run `pnpm check:frontend`, `pnpm check:native:all`, and CodeScene `analyze_change_set` against the current base from the candidate worktree. Inspect the returned `quality_gates` verdict and resolve failures. Re-run affected checks after changes. Treat failed or unavailable checks as unfinished and report the blocker. Carry these requirements into later requests to create a PR. An explicitly requested early draft may document unfinished checks and findings. Apply the same readiness checks before marking an integration draft ready.
+
+Use the [deliver-pr skill](.agents/skills/deliver-pr/SKILL.md) when asked to take an issue through implementation, evidence, bot review, and owner-approved merge.
