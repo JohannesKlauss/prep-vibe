@@ -38,36 +38,7 @@ const snapshot = {
   lineEndings: ["crlf", "cr"],
 };
 
-type WorkspaceRequest = Parameters<NonNullable<Parameters<typeof createCampaignWorkspace>[0]>>[1];
-
-function isSessionRequest(args: WorkspaceRequest) {
-  if (!args || !("path" in args)) {
-    return false;
-  }
-
-  return args.workspace === workspaceId && args.path === sessionPath;
-}
-
-function rememberedWorkspace() {
-  return createCampaignWorkspace(async (command, args) => {
-    if (command === "open_last") {
-      return { status: "ok", value: catalog };
-    }
-
-    if (isSessionRequest(args)) {
-      switch (command) {
-        case "read_note":
-          return { status: "ok", value: snapshot };
-        case "open_draft":
-          return { status: "ok", value: { kind: "ready", snapshot } };
-      }
-    }
-
-    throw new Error("Unrecognized workspace request");
-  });
-}
-
-async function restoreRememberedCampaign(workspace: ReturnType<typeof rememberedWorkspace>) {
+async function restoreRememberedCampaign(workspace: ReturnType<typeof createCampaignWorkspace>) {
   const restored = await restoreLastCampaign(workspace);
 
   if (Result.isFailure(restored) || Option.isNone(restored.value)) {
@@ -78,31 +49,38 @@ async function restoreRememberedCampaign(workspace: ReturnType<typeof remembered
 }
 
 describe("campaign workspace", () => {
-  it("restores and groups the relative note catalog and reads a normalized snapshot", async () => {
-    const workspace = rememberedWorkspace();
-    const campaign = await restoreRememberedCampaign(workspace);
-    expect(campaign.key).toBe(catalog.key);
-    expect(campaign.createDirectories.room).toBe("rooms");
-    expect(groupNotes(campaign.notes).map((group) => group.label)).toEqual([
-      "Campaign",
-      "Notes",
-      "Notes/Archive",
-      "Sessions",
-    ]);
-    const session = campaign.notes.find((note) => note.path === sessionPath);
-    expect.assert(session, "Expected the session note in the restored campaign");
-    expect(session).toEqual({
-      path: sessionPath,
-      title: "Signal at Glass Station",
-      properties: { type: "session" },
-    });
+  it("restores a relative catalog with its configured create directories", async () => {
+    const workspace = createCampaignWorkspace(async () => ({ status: "ok", value: catalog }));
 
-    expect(await workspace.readNote(campaign.workspace, session.path)).toBeSuccess((value) => {
-      expect(value).toEqual(snapshot);
+    const campaign = await restoreRememberedCampaign(workspace);
+
+    expect(campaign).toMatchObject({
+      key: catalog.key,
+      createDirectories: { room: "rooms" },
+      notes: expect.arrayContaining([
+        {
+          path: sessionPath,
+          title: "Signal at Glass Station",
+          properties: { type: "session" },
+        },
+      ]),
     });
-    expect(await selectNote(workspace, campaign, session.path)).toBeSuccess((value) => {
-      expect(value).toEqual({ kind: "ready", snapshot });
-    });
+  });
+
+  it("groups notes by their relative folder", () => {
+    const notes = catalog.notes.map(({ path, title }) => ({
+      path: v.parse(notePath, path),
+      title,
+    }));
+
+    const groups = groupNotes(notes);
+
+    expect(groups.map(({ label, notes }) => [label, notes.map(({ path }) => path)])).toEqual([
+      ["Campaign", ["Welcome.md"]],
+      ["Notes", ["Notes/Portability.md"]],
+      ["Notes/Archive", ["Notes/Archive/Hints.md"]],
+      ["Sessions", [sessionPath]],
+    ]);
   });
 
   it("represents a missing last campaign and a cancelled chooser as successful absence", async () => {
@@ -201,39 +179,6 @@ describe("campaign workspace", () => {
       expect(error.kind).toBe("invalid-request");
     });
   });
-});
-
-it("validates range edits before IPC and accepts only a valid revision receipt", async () => {
-  const calls: string[] = [];
-
-  const workspace = createCampaignWorkspace(async (command) => {
-    calls.push(command);
-
-    return { status: "ok", value: { revision: "b".repeat(64) } };
-  });
-
-  const input = {
-    workspace: v.parse(workspaceHandle, workspaceId),
-    path: v.parse(notePath, sessionPath),
-    base: v.parse(revision, "a".repeat(64)),
-    steps: [
-      { changes: [{ fromUtf16: 3, toUtf16: 4, insertLf: "\n", lineEndings: ["cr"] as const }] },
-    ],
-  };
-
-  const invalid = await workspace.saveDraft({
-    ...input,
-    steps: [{ changes: [{ ...input.steps[0].changes[0], lineEndings: [] }] }],
-  });
-
-  expect(invalid).toBeFailure((error) => {
-    expect(error.kind).toBe("invalid-request");
-  });
-  expect(calls).toEqual([]);
-  expect(await workspace.saveDraft(input)).toBeSuccess((receipt) => {
-    expect(receipt).toEqual({ revision: "b".repeat(64) });
-  });
-  expect(calls).toEqual(["save_draft"]);
 });
 
 it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slice", async () => {

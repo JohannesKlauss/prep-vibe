@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { expect, test } from "vitest";
 import * as v from "valibot";
 import { notePath, workspaceHandle } from "./campaign-workspace";
@@ -77,16 +78,50 @@ test.each([".hidden", "outside/Archive", "outside\\Archive", "Archive\u0007"])(
   },
 );
 
-test("rejects a stale query range and an occupied General-note path", () => {
-  const path = v.parse(notePath, "Notes/Draft.md");
-  const source = { path, markdownLf: "😀 @Archive" };
-  const query = { fromUtf16: 3, toUtf16: 11, title: "Archive" };
-  const existing = [{ path: v.parse(notePath, "Notes/Archive.md"), title: "Different heading" }];
+test("rejects a create path occupied by a canonically equivalent Unicode filename", async () => {
+  const text = fc.string({ unit: fc.constantFrom("a", "船", "🛰") });
 
-  expect(planNoteLink(source, query, existing)).toBeFailure((error) =>
-    expect(error).toBe("path-taken"),
+  await Promise.resolve(
+    fc.assert(
+      fc.property(text, (name) => {
+        const title = `Café ${name} archive`;
+        const source = { path: v.parse(notePath, "Notes/Draft.md"), markdownLf: `@${title}` };
+        const query = { fromUtf16: 0, toUtf16: source.markdownLf.length, title };
+
+        const existing = [
+          {
+            path: v.parse(notePath, `Notes/Cafe\u0301 ${name} archive.md`),
+            title: "Different heading",
+          },
+        ];
+
+        const plan = planNoteLink(source, query, existing);
+
+        expect(plan).toBeFailure((error) => expect(error).toBe("path-taken"));
+      }),
+    ),
   );
-  expect(planNoteLink(source, { ...query, fromUtf16: 1 }, [])).toBeFailure((error) =>
-    expect(error).toBe("invalid-query-range"),
+});
+
+test("rejects a query whose range became stale after text was inserted before it", async () => {
+  const text = fc.string({ unit: fc.constantFrom("a", "船", "🛰"), minLength: 1 });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(text, (before) => {
+        const title = "Archive";
+
+        const source = {
+          path: v.parse(notePath, "Notes/Draft.md"),
+          markdownLf: `${before}@Archive`,
+        };
+
+        const query = { fromUtf16: 0, toUtf16: "@Archive".length, title };
+
+        const plan = planNoteLink(source, query, []);
+
+        expect(plan).toBeFailure((error) => expect(error).toBe("invalid-query-range"));
+      }),
+    ),
   );
 });

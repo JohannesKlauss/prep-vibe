@@ -1,8 +1,10 @@
 import { defaultCreateDirectories } from "./campaign-workspace";
+import fc from "fast-check";
 import * as v from "valibot";
 import { expect, it } from "vitest";
-import { notePath, revision, workspaceHandle } from "./campaign-workspace";
+import { notePath, revision, workspaceHandle, type LineEnding } from "./campaign-workspace";
 import { prepareNote } from "./note-import";
+import { pfmMarker } from "./note-protection";
 import { projectPfm } from "./pfm";
 
 it("preserves literal HTML and multiline Obsidian comments during preparation", () => {
@@ -50,8 +52,64 @@ it("preserves literal HTML and multiline Obsidian comments during preparation", 
 
     const rendered = projectPfm(snapshot.markdownLf, context).read();
 
-    expect(rendered.kind).toBe("pfm");
-    expect(JSON.stringify(rendered)).not.toContain("Secret");
-    expect(JSON.stringify(rendered)).toContain("%% code %%");
+    expect.assert(rendered.kind === "pfm");
+    expect(rendered.safeSource).not.toContain("Secret");
+    expect(rendered.safeSource).toContain("%% code %%");
   });
 });
+
+it("keeps metadata and its mixed line endings when marking a note as PFM", async () => {
+  const word = fc.string({ unit: fc.constantFrom("a", "🧭", "船", "e\u0301") });
+  const ending = fc.constantFrom<LineEnding>("lf", "crlf", "cr");
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(word, fc.tuple(ending, ending, ending), (title, lineEndings) => {
+        const header = `---\ntitle: "Relay ${title}"\n---\n`;
+        const body = "# Opening";
+
+        const original = {
+          path: v.parse(notePath, "Notes/Import.md"),
+          revision: v.parse(revision, "a".repeat(64)),
+          markdownLf: header + body,
+          lineEndings,
+        };
+
+        const prepared = prepareNote(original, "pfm");
+
+        expect(prepared).toBeSuccess(({ snapshot }) => {
+          expect(snapshot.markdownLf).toBe(`${header}${pfmMarker}\n\n${body}`);
+          expect(snapshot.lineEndings.slice(0, lineEndings.length)).toEqual(lineEndings);
+        });
+      }),
+    ),
+  );
+});
+
+it.each(["pfm", "obsidian"] as const)(
+  "opens already marked PFM without staging a second import as %s",
+  async (format) => {
+    await Promise.resolve(
+      fc.assert(
+        fc.property(fc.string({ unit: "grapheme" }), (body) => {
+          const snapshot = {
+            path: v.parse(notePath, "Notes/Import.md"),
+            revision: v.parse(revision, "a".repeat(64)),
+            markdownLf: `${pfmMarker}\n\n${body}`,
+            lineEndings: [
+              "crlf",
+              "cr",
+              ...Array.from(body.matchAll(/\n/g), () => "lf" as const),
+            ] as const,
+          };
+
+          const prepared = prepareNote(snapshot, format);
+
+          expect(prepared).toBeSuccess((value) => {
+            expect(value).toEqual({ snapshot, preparation: undefined, notices: [] });
+          });
+        }),
+      ),
+    );
+  },
+);

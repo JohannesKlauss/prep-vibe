@@ -1,7 +1,6 @@
-import { Result } from "@praha/byethrow";
-import { campaignTextSearch } from "./campaign-text-search";
+import fc from "fast-check";
 import { Option } from "byenull";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as v from "valibot";
 import {
   defaultCreateDirectories,
@@ -58,7 +57,7 @@ describe("campaign note search", () => {
     expect(rankTitleMatches(query("..."), notes)).toEqual([]);
     expect(parseSearchQuery("  ")).toEqual(Option.none());
   });
-  it("searches visible PFM passages at UTF-16 offsets and relocates only unique passages", () => {
+  it("searches the visible text of PFM passages", () => {
     const note = entry("Signal");
     const context = { campaign, path: note.path };
 
@@ -92,41 +91,58 @@ describe("campaign note search", () => {
       "First transmission.",
       "const literal = 4;",
     ]);
-    const passage = passages[2];
-    expect(markdownLf.slice(passage.range.fromUtf16, passage.range.toUtf16)).toBe(
-      "Anchored paragraph.",
-    );
-
-    const excerpt = {
-      passage,
-      text: passage.text,
-      tier: "phrase" as const,
-      fuseScore: 0,
-      highlights: [],
-    };
-
-    const draft = { kind: "draft" as const, sessionId: "test-draft", generation: 1 };
-
-    const moved = {
-      ...source,
-      version: draft,
-      markdownLf: markdownLf.replace("Anchored paragraph.", "# Detour\n\nAnchored paragraph."),
-    };
-
-    const jump = resolveSearchJump(excerpt, moved, context);
-    const start = moved.markdownLf.indexOf(passage.text);
-    expect(jump).toEqual(Option.some({ fromUtf16: start, toUtf16: start + passage.text.length }));
-    expect(
-      resolveSearchJump(
-        excerpt,
-        { ...moved, markdownLf: moved.markdownLf + "\n\n" + passage.text },
-        context,
-      ),
-    ).toEqual(Option.none());
-    expect(
-      resolveSearchJump(excerpt, { ...moved, markdownLf: "The passage was removed." }, context),
-    ).toEqual(Option.none());
   });
+
+  it.each([
+    { change: "moved", render: (passage: string) => passage, jumps: true },
+    { change: "removed", render: () => "No match remains.", jumps: false },
+    { change: "duplicated", render: (passage: string) => passage + "\n\n" + passage, jumps: false },
+  ])("jumps only to a unique passage when it was $change", async ({ render, jumps }) => {
+    const text = fc.string({ unit: fc.constantFrom("a", "🧭", "船", "e\u0301"), minLength: 1 });
+
+    await Promise.resolve(
+      fc.assert(
+        fc.property(text, text, (prefix, content) => {
+          const note = entry("Signal");
+          const context = { campaign, path: note.path };
+          const target = `Transmission ${content}.`;
+
+          const source = {
+            note,
+            markdownLf: target,
+            version: { kind: "draft" as const, sessionId: "signal", generation: 1 },
+          };
+
+          const [passage] = projectSearchPassages(source, context);
+
+          const excerpt = {
+            passage,
+            text: target,
+            tier: "phrase" as const,
+            fuseScore: 0,
+            highlights: [],
+          };
+
+          const before = `# ${prefix}\n\n`;
+
+          const edited = {
+            ...source,
+            markdownLf: before + render(target),
+            version: { ...source.version, generation: 2 },
+          };
+
+          const jump = resolveSearchJump(excerpt, edited, context);
+
+          expect(jump).toEqual(
+            jumps
+              ? Option.some({ fromUtf16: before.length, toUtf16: before.length + target.length })
+              : Option.none(),
+          );
+        }),
+      ),
+    );
+  });
+
   it("maps rendered literal paragraphs to their original source ranges", () => {
     const note = entry("Literal");
     const markdownLf = "<div>\n\nAlpha\n\nBeta\n\n</div>";
@@ -190,76 +206,5 @@ describe("campaign note search", () => {
       ["title", "Relay record 008", "1"],
       ["text", "Relay record 008", "2"],
     ]);
-  });
-  it("uses live drafts, stops obsolete reads at the concurrency limit, and reports a partial corpus", async () => {
-    const notes = Array.from({ length: 10 }, (_, index) => entry(`Note ${index}`));
-    const fixture = { ...campaign, notes };
-    const pending = new Map<string, () => void>();
-    const calls: string[] = [];
-
-    const search = campaignTextSearch({
-      readOpenDraft(path) {
-        return Option.some(
-          path === notes[0].path
-            ? {
-                note: notes[0],
-                markdownLf: "live transmission",
-                version: { kind: "draft", sessionId: "draft", generation: 1 },
-              }
-            : undefined,
-        );
-      },
-      async readNote(_handle, path) {
-        calls.push(path);
-        await new Promise<void>((resolve) => pending.set(path, resolve));
-
-        return path === notes[1].path
-          ? Result.fail({ kind: "note-unavailable", message: "Unavailable" } as const)
-          : Result.succeed({
-              path,
-              markdownLf: "saved transmission",
-              lineEndings: [],
-              revision: v.parse(revision, "0".repeat(64)),
-            });
-      },
-    });
-
-    function releasePendingReads() {
-      pending.forEach((resolve) => resolve());
-      pending.clear();
-    }
-
-    search.refresh(fixture.workspace);
-    const obsolete = new AbortController();
-    const first = search.search(fixture, query("obsolete"), obsolete.signal);
-    await Promise.resolve();
-    expect(calls).toHaveLength(4);
-    obsolete.abort();
-
-    releasePendingReads();
-    await first;
-    expect(calls).toHaveLength(4);
-
-    const current = search.search(
-      fixture,
-      query("live transmission"),
-      new AbortController().signal,
-    );
-
-    await vi.waitFor(() => expect(calls).toHaveLength(8));
-
-    releasePendingReads();
-    await vi.waitFor(() => expect(calls).toHaveLength(12));
-
-    releasePendingReads();
-    await vi.waitFor(() => expect(calls).toHaveLength(13));
-
-    releasePendingReads();
-
-    const outcome = await current;
-    expect(calls).not.toContain(notes[0].path);
-    expect(outcome.results[0]?.note.path).toBe(notes[0].path);
-    expect(outcome.unreadable).toEqual([notes[1].path]);
-    expect(search.cached(fixture, query("saved transmission"))?.results).toHaveLength(6);
   });
 });

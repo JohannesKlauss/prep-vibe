@@ -48,6 +48,23 @@ import {
   toggleReading,
 } from "./webdriver-fixture.mjs";
 
+async function openSharedCampaign() {
+  // Select the native window even when a filtered run skips the campaign-opening scenario.
+  await browser.switchToWindow(await browser.getWindowHandle());
+
+  const rail = $('nav[aria-label="Campaign notes"]');
+  const open = $("button=Open Campaign Folder…");
+
+  await browser.waitUntil(async () => {
+    if (await rail.isDisplayed()) return true;
+
+    return (await open.isDisplayed()) && (await open.getAttribute("aria-disabled")) === "false";
+  });
+
+  if (!(await rail.isDisplayed())) await open.click();
+  await rail.waitForDisplayed();
+}
+
 async function expectFieldBoundaryEditing(label, value) {
   const selectedText = () => browser.execute(() => getSelection().toString());
   await clickTextEdge(".note-field-value", value);
@@ -259,6 +276,8 @@ describe("installed campaign workspace in WKWebView", () => {
 });
 
 describe("installed draft and autosave in WKWebView", () => {
+  beforeEach(openSharedCampaign);
+
   it("preserves source bytes and restores the backward selection across delete, undo, redo and reopen", async () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", draftFilename);
     await $("button=Draft Fidelity").click();
@@ -376,6 +395,8 @@ describe("installed draft and autosave in WKWebView", () => {
 });
 
 describe("writing commands and clipboard in WKWebView", () => {
+  beforeEach(openSharedCampaign);
+
   it("moves through wrapped Unicode and saves source-backed formatting and list edits", async () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", formatFilename);
     await $("button=Writing Commands").click();
@@ -605,6 +626,8 @@ async function emitGoCommand(command) {
 }
 
 describe("PFM reading and import in WKWebView", () => {
+  beforeEach(openSharedCampaign);
+
   it("follows an escaped destination and leaves a missing link in the draft", async () => {
     const draft = $("button=Signal Under Glass");
     await draft.click();
@@ -889,6 +912,8 @@ describe("PFM reading and import in WKWebView", () => {
 });
 
 describe("save recovery and external edits in bundled WKWebView", () => {
+  beforeEach(openSharedCampaign);
+
   const original = `\uFEFF${pfmHeader}Opening\r\nSecond\rThird`;
 
   function sessions() {

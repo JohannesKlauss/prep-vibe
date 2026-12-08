@@ -34,13 +34,14 @@ export function serializePfmInline(
   const serialize = contentType === "text" ? escapePfmText : (text: string) => text;
 
   if (action === "inline-code") {
-    let count = 1;
+    // PFM inline code accepts one or two backticks and closes on an exact run.
+    const runs = new Set(Array.from(content.matchAll(/`+/g), ([run]) => run.length));
+    const delimiter = runs.has(1) ? "``" : "`";
 
-    for (const match of content.matchAll(/`+/g)) {
-      count = Math.max(count, match[0].length + 1);
+    if (runs.has(delimiter.length)) {
+      return surround(escapePfmText(content), "", "");
     }
 
-    const delimiter = "`".repeat(count);
     const padding = /^[ `]|[ `]$/.test(content) && !!content.trim() ? " " : "";
 
     return surround(content, delimiter + padding, padding + delimiter);
