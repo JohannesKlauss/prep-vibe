@@ -29,12 +29,10 @@ function handleTabShortcut(host: ShortcutHost, event: KeyboardEvent) {
 
   if (shortcut !== "w" && !indexedTab) return false;
 
-  event.preventDefault();
-
-  if (firstPress(event)) {
+  runShortcut(event, () => {
     if (indexedTab) host.activateTab(indexedTab.id);
     else if (host.activeTab) host.closeTab(host.activeTab);
-  }
+  });
 
   return true;
 }

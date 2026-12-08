@@ -6,7 +6,7 @@ import * as v from "valibot";
 import type { DraftChanges } from "./workspace/campaign-workspace";
 import { editorMenuAction, type EditorMenuAction } from "./writing/editor/editor-menu";
 import { nativeGoCommand, type NativeGoCommand } from "./writing/navigation/go-command";
-import { tauriUpdate } from "./updates/tauri-update";
+import { createAppUpdate } from "./updates/tauri-update";
 import WritingScreen from "./writing/WritingScreen.svelte";
 import { createCampaignWorkspace } from "./workspace/tauri-workspace";
 
@@ -18,7 +18,7 @@ if (target) {
     props: {
       workspace: createCampaignWorkspace(),
       nativeTitleBar: /Mac/.test(navigator.platform),
-      appUpdate: tauriUpdate,
+      appUpdate: createAppUpdate(),
       subscribeToCheckUpdate: (check: () => void) => listen("check-update", check),
       subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", openFolder),
       subscribeToNewNote: (newNote: () => void) => listen("new-note", newNote),

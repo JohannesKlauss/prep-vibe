@@ -18,6 +18,10 @@ export function markerEnd(source: string): number {
   return marker ? after + marker[0].length : 0;
 }
 
+export function detectNoteFormat(source: string) {
+  return markerEnd(source) ? "marked-pfm" : "needs-choice";
+}
+
 const notes = markdown({ pasteURLAsLink: false });
 
 type NoteBody = { source: string; start: number };

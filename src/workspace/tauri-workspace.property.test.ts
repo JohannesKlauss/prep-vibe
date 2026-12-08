@@ -206,7 +206,7 @@ it.each(invalidSnapshots)("rejects a snapshot with $name from either read", asyn
 
 it.each([
   { name: "the requested note", receivedPath: path, errorKind: "conflict" },
-  { name: "another note", receivedPath: otherPath, errorKind: "invalid-request" },
+  { name: "another note", receivedPath: otherPath, errorKind: "recovery-needed" },
 ])("reports $errorKind for a save conflict about $name", async ({ receivedPath, errorKind }) => {
   await fc.assert(
     fc.asyncProperty(draft, markdown, markdown, async (request, external, local) => {
@@ -223,7 +223,7 @@ it.each([
       }));
 
       const expected =
-        errorKind === "conflict" ? { kind: "conflict", conflict } : { kind: "invalid-request" };
+        errorKind === "conflict" ? { kind: "conflict", conflict } : { kind: "recovery-needed" };
 
       const saved = await workspace.saveDraft(request);
 
@@ -287,7 +287,7 @@ it("passes the exact create-and-link request and rejects a receipt for a differe
         expect(value).toEqual(receipt),
       );
       expect(await workspace.createAndLink(request)).toBeFailure((error) =>
-        expect(error.kind).toBe("invalid-request"),
+        expect(error.kind).toBe("recovery-needed"),
       );
       expect(invoke.mock.calls).toEqual([
         ["create_and_link", { request }],
@@ -367,7 +367,7 @@ it("decodes a restored snapshot and rejects a receipt with partial line endings"
         expect(value).toEqual(receipt),
       );
       expect(await workspace.restoreNote(request)).toBeFailure((error) =>
-        expect(error.kind).toBe("invalid-request"),
+        expect(error.kind).toBe("recovery-needed"),
       );
       expect(invoke.mock.calls).toEqual([
         ["restore_note", { request }],
@@ -375,4 +375,81 @@ it("decodes a restored snapshot and rejects a receipt with partial line endings"
       ]);
     }),
   );
+});
+
+it("checks a create receipt against the target sent even if the caller changes its request", async () => {
+  const request = {
+    workspace: handle,
+    operationId: "f09d576e-ef81-4459-a824-28f148109ce4",
+    target: path,
+    title: v.parse(noteTitle, "Scene"),
+    noteType: "general" as const,
+    initialMarkdownLf: "",
+  };
+
+  const invoke = vi.fn(async () => ({
+    status: "ok",
+    value: { path: otherPath, revision: base, markdownLf: "", lineEndings: [] },
+  }));
+
+  const workspace = createCampaignWorkspace(invoke);
+  expect(await workspace.createNote({ ...request, operationId: "" })).toBeFailure((error) =>
+    expect(error.kind).toBe("invalid-request"),
+  );
+  expect(invoke).not.toHaveBeenCalled();
+
+  const pending = workspace.createNote(request);
+  request.target = otherPath;
+
+  expect(await pending).toBeFailure((error) =>
+    expect(error).toMatchObject({
+      kind: "recovery-needed",
+      message: expect.stringContaining(path),
+    }),
+  );
+  expect(invoke.mock.calls).toEqual([["create_note", { request: { ...request, target: path } }]]);
+});
+
+it.each([
+  { name: "lost reply", invoke: () => Promise.reject(new Error("lost reply")) },
+  {
+    name: "malformed resolution",
+    invoke: async () => ({ status: "ok", value: { choice: "prep-vibe", snapshot: null } }),
+  },
+  {
+    name: "unexpected native error",
+    invoke: async () => ({ status: "error", error: { kind: "path-taken", path } }),
+  },
+])("reports an unconfirmed choice after a $name", async ({ invoke }) => {
+  const workspace = createCampaignWorkspace(invoke);
+  const id = "80810a9f-d244-46d4-8e15-33afc9df167b";
+
+  expect(await workspace.applyConflictChoice(handle, id, "prep-vibe")).toBeFailure((error) =>
+    expect(error.kind).toBe("unconfirmed"),
+  );
+});
+
+it("accepts an already committed conflict choice and preserves confirmed native failures", async () => {
+  const id = "80810a9f-d244-46d4-8e15-33afc9df167b";
+  const applied = { choice: "external", snapshot: null, recoveryWarning: "Already kept." };
+  const failed = { kind: "write-failed", message: "Disk is full." };
+  const args = { workspace: handle, conflictId: id, choice: "prep-vibe" };
+
+  const invoke = vi
+    .fn()
+    .mockResolvedValueOnce({ status: "ok", value: applied })
+    .mockResolvedValueOnce({ status: "error", error: failed });
+
+  const workspace = createCampaignWorkspace(invoke);
+
+  expect(await workspace.applyConflictChoice(handle, id, "prep-vibe")).toBeSuccess((value) =>
+    expect(value).toEqual(applied),
+  );
+  expect(await workspace.applyConflictChoice(handle, id, "prep-vibe")).toBeFailure((error) =>
+    expect(error).toEqual(failed),
+  );
+  expect(invoke.mock.calls).toEqual([
+    ["apply_conflict_choice", args],
+    ["apply_conflict_choice", args],
+  ]);
 });

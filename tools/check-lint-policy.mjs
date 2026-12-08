@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 function vp(...args) {
   const result = spawnSync("pnpm", ["exec", "vp", ...args], { encoding: "utf8" });
@@ -20,9 +20,58 @@ function check(...args) {
   }
 }
 
+function checkNotePlanningImports(scratch) {
+  const directory = join(scratch, "src/campaign/creation");
+  mkdirSync(directory, { recursive: true });
+  const planner = join(directory, "note-creation.ts");
+  const adapter = join(directory, "writing-new-note.svelte.ts");
+
+  for (const statement of [
+    'import "svelte";',
+    'import "svelte/store";',
+    'import "@tauri-apps/api/core";',
+    'export const loadTauri = () => import("@tauri-apps/api/core");',
+  ]) {
+    writeFileSync(planner, statement + "\n");
+    const lint = vp("lint", planner);
+
+    if (lint.status !== 1 || !lint.output.includes("no-restricted-imports")) {
+      throw new Error(`Expected no-restricted-imports for ${statement}\n${lint.output}`);
+    }
+  }
+
+  const domainModules = [
+    "src/campaign/deletion/note-deletion.ts",
+    "src/authoring/import/note-import-plan.ts",
+    "src/drafts/draft-batch.ts",
+    "src/drafts/conflict-review.ts",
+    "src/writing/note-tabs/tab-transitions.ts",
+    "src/workspace/workspace-protocol.ts",
+  ].map((path) => join(scratch, path));
+
+  for (const file of domainModules) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, 'import "svelte";\n');
+  }
+
+  const restricted = vp("lint", ...domainModules);
+
+  if (restricted.status !== 1 || domainModules.some((file) => !restricted.output.includes(file))) {
+    throw new Error(
+      `Expected runtime imports to fail in each domain module.\n${restricted.output}`,
+    );
+  }
+
+  writeFileSync(planner, 'export type { Snippet } from "svelte";\n');
+  writeFileSync(adapter, 'import "svelte";\nimport "@tauri-apps/api/core";\n');
+  check("lint", planner, adapter);
+}
+
 const scratch = mkdtempSync("lint-policy-");
 
 try {
+  checkNotePlanningImports(scratch);
+
   for (const [filename, source] of [
     ["vitest-import.ts", "vitest"],
     ["vite-plus-import.ts", "vite-plus/test"],
@@ -97,4 +146,4 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-console.log("Verified anti-slop, Byethrow, and Byenull lint rules and spacing convergence.");
+console.log("Verified note planner import restrictions, lint rules, and spacing convergence.");

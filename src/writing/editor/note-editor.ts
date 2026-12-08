@@ -35,7 +35,7 @@ import {
   type ClipboardInput,
   type FormattingAction,
 } from "./editor-commands";
-import { blockAnchor, type BlockTarget } from "../../authoring/pfm/pfm";
+import type { BlockTarget } from "../../authoring/pfm/pfm";
 import { type EmbedSource } from "../../authoring/embeds/embed-content";
 import { type EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
 import { editorNoteEmbeds } from "../../authoring/embeds/editor-note-embeds";
@@ -46,10 +46,11 @@ import { planAddField } from "./editor-fields";
 import {
   passageAtSelection,
   planBlockAnchor,
-  planSourceAnchor,
+  currentSourcePassage,
+  type BlockAnchorPlan,
   planTaskToggle,
 } from "../../authoring/blocks/editor-blocks";
-import * as v from "valibot";
+import { newBlockAnchor } from "../../authoring/blocks/pfm-blocks";
 import { formatShortcuts, type EditorMenuAction } from "./editor-menu";
 import {
   captureReturnPoint,
@@ -217,7 +218,7 @@ export function mountNoteEditor(
     const passage = passageAtSelection(target.state);
 
     const plan = passage
-      ? planBlockAnchor(target.state, passage, v.parse(blockAnchor, crypto.randomUUID()))
+      ? planBlockAnchor(target.state, passage, newBlockAnchor())
       : Result.fail("no-target");
 
     if (Result.isFailure(plan)) {
@@ -422,19 +423,7 @@ export function mountNoteEditor(
 
   const watchHeadlines: WatchHeadlines = (publish) => observeHeadlines({ editor: view }, publish);
 
-  function anchorEmbedTarget(source: EmbedSource, target: BlockTarget) {
-    if (!callbacks.canAnchor()) {
-      return Result.fail("stale-source" as const);
-    }
-
-    const plan = planSourceAnchor(view.state, source, target);
-
-    if (Result.isFailure(plan)) {
-      return plan;
-    }
-
-    const { anchor, change } = plan.value;
-
+  function commitAnchor({ anchor, change }: BlockAnchorPlan) {
     if (Option.isSome(change)) {
       const expected = change.value.changes.apply(view.state.doc);
       dispatchEditorChange(view, change.value, "input.embed-anchor");
@@ -445,6 +434,18 @@ export function mountNoteEditor(
     }
 
     return Result.succeed(anchor);
+  }
+
+  function anchorEmbedTarget(source: EmbedSource, target: BlockTarget) {
+    if (!callbacks.canAnchor()) {
+      return Result.fail("stale-source" as const);
+    }
+
+    return Result.pipe(
+      currentSourcePassage(view.state, source, target),
+      Result.andThen((current) => planBlockAnchor(view.state, current, newBlockAnchor())),
+      Result.andThen(commitAnchor),
+    );
   }
 
   function changeRoomParent(campaign: NoteContext["campaign"], change: RoomParentChange) {

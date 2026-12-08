@@ -1,15 +1,18 @@
 import { Result } from "@praha/byethrow";
 import fc from "fast-check";
 import * as v from "valibot";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   notePath,
+  noteTitle,
+  markdownDestination,
   revision,
   workspaceHandle,
   type DraftChanges,
   type SaveOutcome,
 } from "../workspace/campaign-workspace";
 import { NoteDraft, type DraftStatus } from "./draft";
+import { planFailedChoice } from "./conflict-review";
 import { draftRecovery, type AcceptedResolution, type ConflictReview } from "./draft-recovery";
 import { createCampaignWorkspace } from "../workspace/tauri-workspace";
 
@@ -196,3 +199,91 @@ function deferred<Value>() {
 
   return { promise, resolve };
 }
+
+it("keeps the query and skips create-and-link when its source draft cannot be saved", async () => {
+  const writeError = { kind: "write-failed", message: "Disk is full" } as const;
+  const createAndLink = vi.fn<ReturnType<typeof createCampaignWorkspace>["createAndLink"]>();
+
+  const workspace = {
+    ...createCampaignWorkspace(),
+    createAndLink,
+    saveDraft: async () => Result.fail(writeError),
+    recoverDraft: async () => Result.succeed(undefined),
+  };
+
+  const draft = new NoteDraft(workspace, handle, livePath, liveRevision, () => {});
+  draft.append(insertText("@Door"));
+
+  const outcome = await draft.createAndLink({
+    title: v.parse(noteTitle, "Door"),
+    target: v.parse(notePath, "Notes/Door.md"),
+    noteType: "general",
+    initialMarkdownLf: "# Door",
+    destination: v.parse(markdownDestination, "Door.md"),
+    linkEdit: { fromUtf16: 0, toUtf16: 5, insertLf: "[Door](Door.md)", lineEndings: [] },
+  });
+
+  expect(outcome).toBeFailure((error) => expect(error).toEqual(writeError));
+  expect(createAndLink).not.toHaveBeenCalled();
+  expect(draft.hasPendingEdits).toBe(true);
+  expect(draft.savedRevision).toBe(liveRevision);
+});
+
+it("keeps a live conflict under review without writing another copy after an unconfirmed choice", async () => {
+  const recoverDraft = vi.fn(async () => Result.succeed(undefined));
+
+  const workspace = {
+    ...workspaceWithConflictReceipt(),
+    recoverDraft,
+    applyConflictChoice: async () =>
+      Result.fail({ kind: "unconfirmed", message: "Check again" } as const),
+  };
+
+  const draft = new NoteDraft(workspace, handle, recoveredPath, liveRevision, () => {});
+  const reviews: (ConflictReview | undefined)[] = [];
+  const recovery = draftRecovery((next) => reviews.push(next));
+  recovery.trackSave({ kind: "failed", error: { kind: "conflict", conflict } });
+  recovery.revealDeferred();
+  const accepted = vi.fn();
+
+  await recovery.choose(
+    "external",
+    { workspace, handle, active: { path: recoveredPath, draft } },
+    accepted,
+  );
+
+  expect(accepted).not.toHaveBeenCalled();
+  expect(recoverDraft).not.toHaveBeenCalled();
+  expect(reviews.at(-1)).toMatchObject({
+    kind: "ready",
+    conflict,
+    origin: "live",
+    error: "Check again",
+  });
+});
+
+it("only refreshes the conflict being reviewed and requests a copy only for an unprotected live draft", () => {
+  fc.assert(
+    fc.property(
+      fc.uuid(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      (id, samePath, live, hasCopy) => {
+        const updated = { ...conflict, id, path: samePath ? recoveredPath : livePath };
+        const origin = live ? "live" : "recovered";
+
+        const plan = planFailedChoice(
+          { conflict, origin },
+          { kind: "conflict", conflict: updated },
+          hasCopy,
+        );
+
+        expect(plan.kind).toBe(live && !hasCopy ? "recover" : "review");
+        expect((plan.kind === "review" ? plan.review : plan.source).conflict).toEqual(
+          samePath ? updated : conflict,
+        );
+      },
+    ),
+  );
+});

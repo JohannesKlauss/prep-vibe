@@ -23,6 +23,8 @@ it("searches live drafts and identifies unreadable notes in a partial result", a
   const unreadable = note("Unavailable log");
   const fixture = { ...campaign, notes: [draft, unreadable] };
 
+  const savedReads: NotePath[] = [];
+
   const search = campaignTextSearch({
     readOpenDraft(path) {
       return path === draft.path
@@ -33,13 +35,16 @@ it("searches live drafts and identifies unreadable notes in a partial result", a
           })
         : Option.none();
     },
-    async readNote() {
+    async readNote(_handle, path) {
+      savedReads.push(path);
+
       return Result.fail({ kind: "note-unavailable", message: "Unavailable" });
     },
   });
 
   const result = await search.search(fixture, transmission, new AbortController().signal);
 
+  expect(savedReads).toEqual([unreadable.path]);
   expect({
     found: result.results.map(({ note }) => note.path),
     unreadable: result.unreadable,

@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
 import fc from "fast-check";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import * as v from "valibot";
 import {
   defaultCreateDirectories,
@@ -10,7 +10,8 @@ import {
   type Campaign,
   type Snapshot,
 } from "../../workspace/campaign-workspace";
-import { planNoteDeletion } from "./note-deletion";
+import { planDeletionCommit, planNoteDeletion } from "./note-deletion";
+import { commitNoteDeletion, prepareDeletion, type DeletionHost } from "./delete-note";
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
 
 function fixture(files: Record<string, string>) {
@@ -209,4 +210,80 @@ test("counts live references to a note without counting identical commented refe
       }),
     ),
   );
+});
+
+test("requires every approved source to keep its text and revision before deleting", () => {
+  const { sources, target } = fixture({ "Target.md": "Target", "Source.md": "Before" });
+  const preview = { target, rewrites: [] };
+  fc.assert(
+    fc.property(
+      fc.oneof(fc.constant(sources[1].markdownLf), fc.string()),
+      fc.boolean(),
+      (markdownLf, keepRevision) => {
+        const current = [
+          {
+            ...sources[1],
+            markdownLf,
+            revision: keepRevision ? sources[1].revision : v.parse(revision, "b".repeat(64)),
+          },
+          sources[0],
+        ];
+
+        const plan = planDeletionCommit(preview, sources, current);
+
+        if (keepRevision && markdownLf === sources[1].markdownLf) {
+          expect(plan).toBeSuccess(({ observed }) =>
+            expect(observed.map(({ path }) => path)).toEqual(current.map(({ path }) => path)),
+          );
+        } else {
+          expect(plan).toBeFailure((error) =>
+            expect(error).toMatchObject({ kind: "stale-preview", paths: [sources[1].path] }),
+          );
+        }
+      },
+    ),
+  );
+});
+
+test("rejects added, removed or repeated sources at commit", () => {
+  const { sources, target } = fixture({ "Target.md": "Target", "A.md": "A", "B.md": "B" });
+  const [first, second, third] = sources;
+  const approved = [first, second];
+
+  for (const current of [[...approved, third], [first], [...approved, second]]) {
+    expect(planDeletionCommit({ target, rewrites: [] }, approved, current)).toBeFailure((error) =>
+      expect(error.kind).toBe("stale-preview"),
+    );
+  }
+});
+
+test("keeps the Trash untouched when another note changes after approving a deletion", async () => {
+  const { campaign, target, sources } = fixture({ "Target.md": "Target", "Source.md": "Before" });
+  const [original, source] = sources;
+  let saved = source;
+  const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
+
+  const host: DeletionHost = {
+    campaign: () => campaign,
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+      readNote: async (_handle, path) => Result.succeed(path === target ? original : saved),
+      deleteNote,
+    }),
+    draftsToSettle: () => [],
+    canSettle: () => true,
+    pendingSource: () => undefined,
+  };
+
+  const reviewed = await prepareDeletion(host, campaign, target);
+
+  if (Result.isFailure(reviewed) || !reviewed.value.approval) {
+    throw new Error("Expected an unreferenced target");
+  }
+
+  saved = { ...source, markdownLf: "[Target](Target.md)" };
+  expect(await commitNoteDeletion(host, reviewed.value.approval)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "stale-preview", paths: [source.path] }),
+  );
+  expect(deleteNote).not.toHaveBeenCalled();
 });

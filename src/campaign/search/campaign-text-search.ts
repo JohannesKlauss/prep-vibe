@@ -38,15 +38,14 @@ export async function readSearchSource(
   if (Option.isSome(draft)) return Result.succeed(draft.value);
 
   try {
-    const read = await host.readNote(handle, note.path);
-
-    if (Result.isFailure(read)) return read;
-
-    return Result.succeed({
-      note,
-      markdownLf: read.value.markdownLf,
-      version: { kind: "saved", revision: read.value.revision },
-    });
+    return await Result.pipe(
+      host.readNote(handle, note.path),
+      Result.map((snapshot): SearchSource => ({
+        note,
+        markdownLf: snapshot.markdownLf,
+        version: { kind: "saved", revision: snapshot.revision },
+      })),
+    );
   } catch {
     return Result.fail({ kind: "note-unavailable", message: "This note couldn’t be read." });
   }
@@ -63,6 +62,23 @@ type Corpus = {
   index: ReturnType<typeof createPassageIndex>;
   unreadable: readonly NotePath[];
 };
+
+function indexCatalog(campaign: Campaign, loaded: readonly (Projection | undefined)[]): Corpus {
+  const passages: SearchPassage[] = [];
+  const unreadable: NotePath[] = [];
+
+  for (const [index, note] of campaign.notes.entries()) {
+    const projection = loaded[index];
+
+    if (projection) {
+      for (const passage of projection.passages) passages.push(passage);
+    } else {
+      unreadable.push(note.path);
+    }
+  }
+
+  return { campaign, index: createPassageIndex(passages), unreadable };
+}
 
 const readLimit = 4;
 const emptyOutcome: TextSearchOutcome = { results: [], unreadable: [] };
@@ -169,20 +185,7 @@ export function campaignTextSearch(host: SearchSourceHost) {
 
     if (!current()) return;
 
-    const passages: SearchPassage[] = [];
-    const unreadable: NotePath[] = [];
-
-    for (const [index, note] of campaign.notes.entries()) {
-      const projection = loaded[index];
-
-      if (projection) {
-        for (const passage of projection.passages) passages.push(passage);
-      } else {
-        unreadable.push(note.path);
-      }
-    }
-
-    return { campaign, index: createPassageIndex(passages), unreadable };
+    return indexCatalog(campaign, loaded);
   }
 
   function hasCorpus(campaign: Campaign) {

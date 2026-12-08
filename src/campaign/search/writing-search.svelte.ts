@@ -7,7 +7,12 @@ import type {
   Snapshot,
 } from "../../workspace/campaign-workspace";
 import { campaignTextSearch } from "./campaign-text-search";
-import type { RankedExcerpt, SearchSource, SearchSourceVersion } from "./note-search";
+import {
+  openSearchVersion,
+  type RankedExcerpt,
+  type SearchSource,
+  type SearchSourceVersion,
+} from "./note-search";
 import { resolveSearchJump } from "./search-note-passages";
 import type { SourceRange } from "../../authoring/pfm/pfm";
 import { isComposingKey, searchToggleKey } from "./search-shortcuts";
@@ -58,18 +63,10 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
 
     if (!content) return;
 
-    const draft = version(session);
-
-    const saved =
-      versionKind === "saved" &&
-      draft.generation === 0 &&
-      !session.preparedForImport &&
-      content.markdownLf === session.snapshot.markdownLf;
-
     return {
       note,
       ...content,
-      version: saved ? { kind: "saved", revision: session.snapshot.revision } : draft,
+      version: openSearchVersion(versionKind, session, version(session), content.markdownLf),
     };
   }
 

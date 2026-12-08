@@ -1,5 +1,6 @@
-import { parse_markdown_svelte } from "@mdsvex/parse";
-import { Cursor } from "@mdsvex/parse/cursor";
+import { Result } from "@praha/byethrow";
+import { literalKinds, parsePfmSyntax, PfmSourceError } from "./pfm-syntax";
+import type { Cursor } from "@mdsvex/parse/cursor";
 import { collectBlockTargets } from "../blocks/pfm-blocks";
 import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
 import { blockPreview } from "../embeds/pfm-embed-preview";
@@ -9,7 +10,6 @@ import { prepareReading } from "./pfm-reading";
 import {
   intersects,
   range,
-  replaceRanges,
   walk,
   type NoteContext,
   type PfmProjection,
@@ -42,50 +42,7 @@ export type {
   TaskMarker,
 } from "./pfm-tree";
 
-// These nodes can represent source syntax whose default runtime rendering is
-// inappropriate for campaign notes. A second parse checks the reader's input.
-export const literalKinds = new Set([
-  "html",
-  "html_comment",
-  "mustache",
-  "svelte_tag",
-  "svelte_block",
-  "svelte_branch",
-  "frontmatter",
-  "import_statement",
-  "footnote_reference",
-  "footnote_definition",
-]);
-
 const verbatimKinds = new Set(["code_fence", "definition", "table", "thematic_break"]);
-
-export function maskConcealedSource(markdownLf: string, protectedRanges: readonly SourceRange[]) {
-  const masked = replaceRanges(
-    markdownLf,
-    protectedRanges.map((span) => ({
-      span,
-      replace: (text) => text.replace(/[^\n]/g, " "),
-    })),
-  );
-
-  if (masked === undefined) {
-    throw new Error("Overlapping protected PFM ranges");
-  }
-
-  return masked;
-}
-
-export function parsePfmSyntax(markdownLf: string, protectedRanges: readonly SourceRange[]) {
-  const { nodes, source, errors } = parse_markdown_svelte(
-    maskConcealedSource(markdownLf, protectedRanges),
-  );
-
-  if (errors.size) {
-    throw new Error("Unreadable PFM source");
-  }
-
-  return new Cursor(nodes, source);
-}
 
 function listMarker(cursor: Cursor) {
   const { start, end, source } = cursor;
@@ -250,51 +207,67 @@ function collectProjection(tree: Cursor, context: NoteContext) {
   return projection;
 }
 
+function projectionFromSyntax(
+  tree: Cursor,
+  markdownLf: string,
+  context: NoteContext,
+  protectedRanges: readonly SourceRange[],
+): PfmProjection {
+  const projection = collectProjection(tree, context);
+  const passages = collectBlockTargets(tree, markdownLf, projection.directives);
+  const markers = passages.markers.map(({ range }) => range);
+
+  const protectedWithAnchors = markers.length
+    ? [...protectedRanges, ...markers].sort((a, b) => a.fromUtf16 - b.fromUtf16)
+    : protectedRanges;
+
+  const markerStarts = new Set(markers.map(({ fromUtf16 }) => fromUtf16));
+
+  const literal = projection.literal.filter(({ fromUtf16, toUtf16 }) => {
+    const start = markdownLf.lastIndexOf("\n", fromUtf16 - 1) + 1;
+
+    return (
+      !markerStarts.has(start) ||
+      !/^<!-- prep-vibe:block /i.test(markdownLf.slice(fromUtf16, toUtf16))
+    );
+  });
+
+  const hidden = [...literal, ...protectedWithAnchors];
+
+  return {
+    ...projection,
+    passages,
+    literal,
+    inline: visibleRanges(projection.inline, hidden, (span) => span.range),
+    escapes: visibleRanges(projection.escapes, projection.literal, (span) => span),
+    protected: protectedWithAnchors,
+    failed: false,
+  };
+}
+
 function analyzeProjection(
   markdownLf: string,
   context: NoteContext,
   protectedRanges: readonly SourceRange[],
 ): PfmProjection {
-  try {
-    const tree = parsePfmSyntax(markdownLf, protectedRanges);
-    const projection = collectProjection(tree, context);
-    const passages = collectBlockTargets(tree, markdownLf, projection.directives);
-    const markers = passages.markers.map(({ range }) => range);
+  const projection = Result.pipe(
+    parsePfmSyntax(markdownLf, protectedRanges),
+    Result.andThen((tree) =>
+      Result.try({
+        try: () => projectionFromSyntax(tree, markdownLf, context, protectedRanges),
+        catch: (cause) => new PfmSourceError({ reason: "unreadable-source", cause }),
+      }),
+    ),
+  );
 
-    const protectedWithAnchors = markers.length
-      ? [...protectedRanges, ...markers].sort((a, b) => a.fromUtf16 - b.fromUtf16)
-      : protectedRanges;
+  if (Result.isSuccess(projection)) return projection.value;
 
-    const markerStarts = new Set(markers.map(({ fromUtf16 }) => fromUtf16));
-
-    const literal = projection.literal.filter(({ fromUtf16, toUtf16 }) => {
-      const start = markdownLf.lastIndexOf("\n", fromUtf16 - 1) + 1;
-
-      return (
-        !markerStarts.has(start) ||
-        !/^<!-- prep-vibe:block /i.test(markdownLf.slice(fromUtf16, toUtf16))
-      );
-    });
-
-    const hidden = [...literal, ...protectedWithAnchors];
-
-    return {
-      ...projection,
-      passages,
-      literal,
-      inline: visibleRanges(projection.inline, hidden, (span) => span.range),
-      escapes: visibleRanges(projection.escapes, projection.literal, (span) => span),
-      protected: protectedWithAnchors,
-      failed: false,
-    };
-  } catch {
-    return {
-      ...emptyProjection(),
-      passages: { targets: [], markers: [] },
-      protected: protectedRanges,
-      failed: true,
-    };
-  }
+  return {
+    ...emptyProjection(),
+    passages: { targets: [], markers: [] },
+    protected: protectedRanges,
+    failed: true,
+  };
 }
 
 function leadingHeading(source: string, projection: PfmProjection) {

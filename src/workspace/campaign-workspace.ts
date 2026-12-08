@@ -133,9 +133,11 @@ export type DraftChanges = {
 
 export type SaveReceipt = { revision: Revision; recoveryWarning?: string };
 
+export type NoteTitle = v.InferOutput<typeof noteTitle>;
+
 export type NoteTarget = {
   target: NotePath;
-  title: v.InferOutput<typeof noteTitle>;
+  title: NoteTitle;
 };
 
 export type CreatePlan = NoteTarget & {
@@ -143,7 +145,9 @@ export type CreatePlan = NoteTarget & {
   linkEdit: RangeEdit;
 };
 
-export type TypedNotePlan = NoteTarget & { noteType: NoteType; initialMarkdownLf: string };
+export type NoteStarter = { noteType: NoteType; initialMarkdownLf: string };
+
+export type TypedNotePlan = NoteTarget & NoteStarter;
 
 export type TypedCreatePlan = CreatePlan & TypedNotePlan;
 

@@ -1,5 +1,7 @@
+import fc from "fast-check";
 import { expect, it } from "vitest";
 
+import { notePropertiesFromSnapshot, noteType } from "./note-properties";
 import frontmatter from "../../../test/fixtures/frontmatter.json";
 import { leadingTitle, renderNote } from "./note-document";
 
@@ -17,3 +19,14 @@ it.each(frontmatter)(
     expect(renderNote(source)).toBe(html);
   },
 );
+
+it("assigns an authored parent only to a Room in the catalog", () => {
+  fc.assert(
+    fc.property(fc.constantFrom(...noteType.options), fc.string(), (type, parent) => {
+      const markdownLf = `---\ntype: ${type}\nparent: ${JSON.stringify(parent)}\n---\n`;
+      expect(notePropertiesFromSnapshot({ markdownLf })).toEqual(
+        type === "room" ? { type, parent } : { type },
+      );
+    }),
+  );
+});

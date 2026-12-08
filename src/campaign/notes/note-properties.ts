@@ -18,7 +18,9 @@ const yamlStringTag = v.optional(v.literal("tag:yaml.org,2002:str"));
 
 export type NoteType = v.InferOutput<typeof noteType>;
 
-export type NoteProperties = { type: NoteType; parent?: string };
+export type NoteProperties =
+  | { type: "room"; parent?: string }
+  | { type: Exclude<NoteType, "room">; parent?: never };
 
 const noteTypeLabels: Record<NoteType, string> = {
   general: "General",

@@ -139,15 +139,29 @@ it("rejects unsafe and unknown references before rendering", async () => {
   });
 });
 
-it("stops a repeated target or a deeply nested chain before reading", async () => {
-  await expect(resolve("", passage, [`${note.path}#${anchor}`])).resolves.toMatchObject({
-    kind: "unavailable",
-    reason: "cycle",
-  });
-  await expect(resolve("", passage, ["1", "2", "3", "4", "5"])).resolves.toMatchObject({
-    kind: "unavailable",
-    reason: "depth",
-  });
+it("rejects cycles and depth overflow before reading the source, with cycles taking precedence", async () => {
+  const unrelated = fc.array(
+    fc.string().map((entry) => "other:" + entry),
+    { maxLength: 10 },
+  );
+
+  await fc.assert(
+    fc.asyncProperty(unrelated, fc.boolean(), fc.boolean(), async (ancestors, repeats, isBlock) => {
+      const identity = isBlock ? `${note.path}#${anchor}` : note.path;
+      const trail = repeats ? [...ancestors, identity] : ancestors;
+      let reads = 0;
+
+      const content = await loadEmbed(isBlock ? passage : summary, host, trail, async () => {
+        reads += 1;
+
+        return Result.fail("read-failed");
+      });
+
+      const reason = repeats ? "cycle" : trail.length >= 5 ? "depth" : "read-failed";
+      expect(content).toEqual({ kind: "unavailable", reason, title: note.title });
+      expect(reads).toBe(reason === "read-failed" ? 1 : 0);
+    }),
+  );
 });
 
 it("keeps the first 220 Unicode code points when shortening a single long word", async () => {

@@ -1,13 +1,8 @@
 <script lang="ts">
   import { DragDropProvider, DragOverlay, PointerSensor } from "@dnd-kit/svelte";
   import { tick, type ComponentProps } from "svelte";
-  import {
-    compareNotes,
-    type NoteEntry,
-    type NotePath,
-    type TypedNoteEntry,
-  } from "../../workspace/campaign-workspace";
-  import { groupNotesWithRooms } from "../room-parents/room-parent";
+  import type { NoteEntry, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
+  import { noteRail } from "./note-rail";
   import NoteRailRow from "./NoteRailRow.svelte";
 
   type Props = {
@@ -34,31 +29,8 @@
     onParentDrop,
   }: Props = $props();
 
-  const groups = $derived(groupNotesWithRooms(notes));
-
-  const locations = $derived(
-    notes.filter((note) => note.properties.type === "location").sort(compareNotes),
-  );
-
+  const { groups, locations, dropParents, roomPaths } = $derived(noteRail(notes));
   const room = $derived(notes.find((note) => note.path === parentRoom));
-
-  const dropParents = $derived.by(() => {
-    const parents = new Map<NotePath, NotePath>();
-
-    for (const { path } of locations) parents.set(path, path);
-
-    for (const { notes } of groups) {
-      for (const { note, rooms } of notes) {
-        for (const room of rooms) parents.set(room.path, note.path);
-      }
-    }
-
-    return parents;
-  });
-
-  const roomPaths = $derived(
-    new Set(notes.filter((note) => note.properties.type === "room").map((note) => note.path)),
-  );
 
   const sensors = [PointerSensor];
   let rail = $state<HTMLElement>();

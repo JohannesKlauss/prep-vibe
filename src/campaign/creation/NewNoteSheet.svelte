@@ -3,9 +3,14 @@
   import { onMount } from "svelte";
   import NoteTypeOptions from "./NoteTypeOptions.svelte";
   import type { Campaign, NewNoteRequest } from "../../workspace/campaign-workspace";
-  import { invalidTitlePrompt, titleFromQuery } from "./general-note";
+  import { parseNoteTitle } from "./note-creation";
   import { noteType, type NoteType } from "../notes/note-properties";
-  import { noteTypeOptionId, noteTypeOptions, stepNoteType } from "./typed-note";
+  import {
+    invalidTitlePrompt,
+    noteTypeOptionId,
+    noteTypeOptions,
+    stepNoteType,
+  } from "./typed-note";
 
   type Props = {
     campaign: Campaign;
@@ -30,7 +35,7 @@
   let selected = $state<NoteType>("general");
   let writeError = $state("");
   let lastRequest: NewNoteRequest | undefined;
-  const parsedTitle = $derived(titleFromQuery(title));
+  const parsedTitle = $derived(parseNoteTitle(title));
 
   const options = $derived(
     noteTypeOptions(campaign, Result.isSuccess(parsedTitle) ? parsedTitle.value : undefined),

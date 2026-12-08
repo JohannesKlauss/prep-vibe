@@ -1,8 +1,9 @@
+import { Result } from "@praha/byethrow";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import type { NotePath } from "../../workspace/campaign-workspace";
 import type { ReferenceOccurrence } from "../../campaign/deletion/note-deletion-contract";
-import { literalKinds, maskConcealedSource, parsePfmSyntax } from "./pfm";
+import { literalKinds, maskConcealedSource, parsePfmSyntax, PfmSourceError } from "./pfm-syntax";
 import { readDirectiveSpan } from "./pfm-directives";
 import { resolveNoteLink } from "../note-links/note-destination";
 import { protectPfm } from "./pfm-protection";
@@ -153,6 +154,7 @@ function collectInlineLinks(
   raw: RawReferences,
   source: string,
   definitions: ReturnType<typeof definitionTable>,
+  multiline: ReturnType<typeof markdownBlocks>["multiline"],
 ) {
   // CommonMark recognizes forms PFM leaves unprojected, including shortcuts and
   // definitions nested in quotes or lists. Keep PFM locations for authored PFM syntax.
@@ -170,37 +172,32 @@ function collectInlineLinks(
     }
   }
 
+  for (const lines of multiline) {
+    links.push(...multilineMarkdownLinks(lines, source, definitions));
+  }
+
   return links;
 }
 
-export function sourceReferences(source: string, context: NoteContext, target: NotePath) {
-  const protectedRanges = protectPfm(source).ranges;
-  const body = maskConcealedSource(source, protectedRanges);
-  const blocks = markdownBlocks(markdownOutline(source, protectedRanges) ?? body);
-  const syntax = parsePfmSyntax(body, blocks.code);
-  const raw = collectRawReferences(syntax, context, target);
-  const definitions = mergeDefinitions(raw, blocks.definitions);
+function locateReferences(
+  embeds: readonly LocatedReference[],
+  definitions: ReturnType<typeof mergeDefinitions>,
+  links: readonly LocatedLink[],
+  reachesTarget: (destination: string) => boolean,
+) {
   const definitionRanges = definitions.map(({ span }) => span);
-  const ignored = [...raw.literals, ...definitionRanges].sort((a, b) => a.fromUtf16 - b.fromUtf16);
-  const readable = maskConcealedSource(syntax.source, ignored);
-  const occurrences = [...raw.embeds];
+  const occurrences = [...embeds];
 
   for (const { span, value, rawHref = value.href } of definitions) {
-    if ([value.href, rawHref].some((href) => reaches(context, href, target))) {
+    if ([value.href, rawHref].some(reachesTarget)) {
       occurrences.push({ span, kind: "reference-definition" });
     }
   }
 
   const inlineByStart = new Map<number, LocatedReference>();
-  const references = definitionTable(definitions);
-  const links = collectInlineLinks(raw, readable, references);
-
-  for (const lines of blocks.multiline) {
-    links.push(...multilineMarkdownLinks(lines, readable, references));
-  }
 
   for (const { span, destination } of links) {
-    if (!reaches(context, destination, target)) continue;
+    if (!reachesTarget(destination)) continue;
 
     if (definitionRanges.some((definition) => intersects(definition, span))) continue;
     inlineByStart.set(span.fromUtf16, { span, kind: "link" });
@@ -209,4 +206,47 @@ export function sourceReferences(source: string, context: NoteContext, target: N
   return [...occurrences, ...inlineByStart.values()].sort(
     (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
   );
+}
+
+export function sourceReferences(
+  source: string,
+  context: NoteContext,
+  target: NotePath,
+): Result.Result<LocatedReference[], PfmSourceError> {
+  try {
+    const protectedRanges = protectPfm(source).ranges;
+    const body = maskConcealedSource(source, protectedRanges);
+
+    if (Result.isFailure(body)) return body;
+
+    const blocks = markdownBlocks(markdownOutline(source, protectedRanges) ?? body.value);
+    const syntax = parsePfmSyntax(body.value, blocks.code);
+
+    if (Result.isFailure(syntax)) return syntax;
+
+    const raw = collectRawReferences(syntax.value, context, target);
+    const definitions = mergeDefinitions(raw, blocks.definitions);
+
+    const ignored = [...raw.literals, ...definitions.map(({ span }) => span)].sort(
+      (a, b) => a.fromUtf16 - b.fromUtf16,
+    );
+
+    return Result.pipe(
+      maskConcealedSource(syntax.value.source, ignored),
+      Result.map((readable) => {
+        const links = collectInlineLinks(
+          raw,
+          readable,
+          definitionTable(definitions),
+          blocks.multiline,
+        );
+
+        return locateReferences(raw.embeds, definitions, links, (href) =>
+          reaches(context, href, target),
+        );
+      }),
+    );
+  } catch (cause) {
+    return Result.fail(new PfmSourceError({ reason: "unreadable-source", cause }));
+  }
 }

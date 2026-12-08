@@ -10,6 +10,10 @@ export const blockAnchor = v.pipe(v.string(), v.uuid(), v.brand("BlockAnchor"));
 
 export type BlockAnchor = v.InferOutput<typeof blockAnchor>;
 
+export function newBlockAnchor(): BlockAnchor {
+  return v.parse(blockAnchor, crypto.randomUUID());
+}
+
 export type BlockTarget = {
   kind: "paragraph" | "section" | "directive";
   range: SourceRange;

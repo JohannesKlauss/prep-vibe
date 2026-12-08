@@ -1,3 +1,4 @@
+import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { notePath, type CampaignKey } from "../../workspace/campaign-workspace";
 
@@ -15,19 +16,14 @@ function storageKey(campaign: CampaignKey) {
 }
 
 export function readTabLayout(campaign: CampaignKey): TabLayout | undefined {
-  try {
-    const saved = localStorage.getItem(storageKey(campaign));
-
-    if (saved) {
-      const parsed = v.safeParse(savedLayout, JSON.parse(saved));
-
-      if (parsed.success) {
-        return parsed.output;
-      }
-    }
-  } catch {
-    // The chooser is usable even if local tab preferences are unavailable.
-  }
+  return Result.pipe(
+    Result.try({
+      try: () => localStorage.getItem(storageKey(campaign)),
+      catch: () => "storage-unavailable" as const,
+    }),
+    Result.andThen(Result.parse(v.pipe(v.string(), v.parseJson(), savedLayout))),
+    Result.unwrap(undefined),
+  );
 }
 
 export function writeTabLayout(campaign: CampaignKey, layout: TabLayout) {

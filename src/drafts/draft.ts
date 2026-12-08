@@ -66,15 +66,17 @@ export class NoteDraft {
     await this.flush();
   }
 
-  async createAndLink(plan: TypedCreatePlan): Result.ResultAsync<CreateReceipt, WorkspaceError> {
-    const flushed = await this.flushResult();
+  createAndLink(plan: TypedCreatePlan): Result.ResultAsync<CreateReceipt, WorkspaceError> {
+    return Result.pipe(
+      this.flushResult(),
+      Result.inspect(() => this.finishRecovery()),
+      Result.andThen(() => this.persistLinkedNote(plan)),
+    );
+  }
 
-    if (Result.isFailure(flushed)) {
-      return flushed;
-    }
-
-    await this.recovery;
-
+  private async persistLinkedNote(
+    plan: TypedCreatePlan,
+  ): Result.ResultAsync<CreateReceipt, WorkspaceError> {
     try {
       const result = await this.workspace.createAndLink({
         operationId: crypto.randomUUID(),

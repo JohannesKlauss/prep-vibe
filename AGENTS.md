@@ -12,6 +12,10 @@ Triage uses the canonical labels `needs-triage`, `needs-info`, `ready-for-agent`
 
 Domain documentation uses a single-context layout: root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
 
+## Functional architecture
+
+When implementing or reviewing TypeScript domain behavior, follow the [functional architecture guide](docs/agents/functional-architecture.md). Include it in the inputs for delegated implementation and Standards review. Start with the domain rule and its fast-check property, then compose the pure decisions into the workflow that performs the effects.
+
 ## Code Health
 
 Use the CodeScene CodeHealth MCP server for Code Health reviews. Use `code_health_review` for individual files and `analyze_change_set` to check a branch for regressions against its base. Pass paths from the current worktree.

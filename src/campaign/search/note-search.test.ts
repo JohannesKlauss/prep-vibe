@@ -10,7 +10,12 @@ import {
 } from "../../workspace/campaign-workspace";
 import { createPassageIndex, rankTextMatches } from "./search-text-ranking";
 import { projectSearchPassages, resolveSearchJump } from "./search-note-passages";
-import { assignSearchShortcuts, parseSearchQuery, rankTitleMatches } from "./note-search";
+import {
+  assignSearchShortcuts,
+  openSearchVersion,
+  parseSearchQuery,
+  rankTitleMatches,
+} from "./note-search";
 
 const entry = (title: string, file = title) => ({
   title,
@@ -57,6 +62,34 @@ describe("campaign note search", () => {
     expect(rankTitleMatches(query("..."), notes)).toEqual([]);
     expect(parseSearchQuery("  ")).toEqual(Option.none());
   });
+  it("uses a saved jump only for an unedited open copy of that snapshot", () => {
+    const snapshot = { markdownLf: "Before", revision: v.parse(revision, "0".repeat(64)) };
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.nat({ max: 2 }),
+        (requestedSaved, preparedForImport, sameText, generation) => {
+          const draft = { kind: "draft" as const, generation, sessionId: "tab" };
+
+          const version = openSearchVersion(
+            requestedSaved ? "saved" : "draft",
+            { snapshot, preparedForImport },
+            draft,
+            sameText ? snapshot.markdownLf : "After",
+          );
+
+          expect(version).toEqual(
+            requestedSaved && !preparedForImport && sameText && generation === 0
+              ? { kind: "saved", revision: snapshot.revision }
+              : draft,
+          );
+        },
+      ),
+    );
+  });
+
   it("searches the visible text of PFM passages", () => {
     const note = entry("Signal");
     const context = { campaign, path: note.path };

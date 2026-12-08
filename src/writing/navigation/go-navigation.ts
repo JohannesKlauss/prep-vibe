@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type {
   CampaignWorkspace,
+  DraftOpen,
   EditStep,
   NotePath,
   Snapshot,
@@ -101,29 +102,21 @@ export function keyboardGoCommand(event: KeyboardEvent, isMac: boolean): GoComma
   return hasGoModifier(event, isMac) ? command : undefined;
 }
 
-async function openLinkedDraft<Session>(current: GoLocation<Session>, target: NotePath) {
-  const { handle, workspace } = current;
-  const read = await workspace.readNote(handle, target);
+function linkedSnapshot(opened: DraftOpen): Result.Result<Snapshot, NavigationError> {
+  return opened.kind === "ready"
+    ? Result.succeed(opened.snapshot)
+    : Result.fail({
+        kind: "note-unavailable",
+        message: "Open the linked note from the Notes Rail to review its recovered changes.",
+      });
+}
 
-  if (Result.isFailure(read)) {
-    return read;
-  }
-
-  // Opening the draft registers the editable revision and checks local recovery.
-  const opened = await workspace.openDraft(handle, read.value.path);
-
-  if (Result.isFailure(opened)) {
-    return opened;
-  }
-
-  if (opened.value.kind === "needs-review") {
-    return Result.fail({
-      kind: "note-unavailable",
-      message: "Open the linked note from the Notes Rail to review its recovered changes.",
-    } satisfies NavigationError);
-  }
-
-  return Result.succeed(opened.value.snapshot);
+function openLinkedDraft<Session>({ handle, workspace }: GoLocation<Session>, target: NotePath) {
+  return Result.pipe(
+    workspace.readNote(handle, target),
+    Result.andThen(({ path }) => workspace.openDraft(handle, path)),
+    Result.andThen(linkedSnapshot),
+  );
 }
 
 function failedCommand(command: GoCommand): Outcome {
@@ -265,12 +258,10 @@ export class GoNavigation<Session extends object> {
       return Result.succeed({ kind: "live", session: live });
     }
 
-    const opened = await openLinkedDraft(current, target);
-
-    return Result.map((snapshot: Snapshot): GoDestination<Session> => ({
-      kind: "snapshot",
-      snapshot,
-    }))(opened);
+    return Result.pipe(
+      openLinkedDraft(current, target),
+      Result.map((snapshot): GoDestination<Session> => ({ kind: "snapshot", snapshot })),
+    );
   }
 
   private async follow(
@@ -290,28 +281,32 @@ export class GoNavigation<Session extends object> {
     };
 
     this.following = origin;
-    const destination = await this.resolveDestination(current, target);
 
-    if (Result.isFailure(destination)) {
-      return destination;
-    }
+    return Result.pipe(
+      this.resolveDestination(current, target),
+      Result.inspect((destination) => this.showFollowedNote(current, origin, destination)),
+      Result.map(() => undefined),
+    );
+  }
 
+  private async showFollowedNote(
+    current: GoLocation<Session>,
+    origin: ReturnSession<Session>,
+    destination: GoDestination<Session>,
+  ) {
     if (!this.stillCurrent(current) || !(await this.host.flushBeforeLeaving())) {
-      return Result.succeed(undefined);
+      return;
     }
 
     if (!this.stillCurrent(current)) {
-      return Result.succeed(undefined);
+      return;
     }
 
     this.following = undefined;
-    this.transitionSession =
-      destination.value.kind === "live" ? destination.value.session : undefined;
+    this.transitionSession = destination.kind === "live" ? destination.session : undefined;
     this.origin = origin;
     this.publish();
-    await this.host.showLinkedNote(destination.value);
-
-    return Result.succeed(undefined);
+    await this.host.showLinkedNote(destination);
   }
 
   private activateOrigin(

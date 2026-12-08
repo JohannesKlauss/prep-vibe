@@ -35,6 +35,8 @@ Look for the originating spec, in this order:
 
 Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
 
+For TypeScript domain or workflow changes, include the [functional architecture guide](../../../docs/agents/functional-architecture.md) in the Standards inputs. Trace the changed decision through its actual callers and tests.
+
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 
 - **The repo overrides.** A documented repo standard always wins; where it endorses something the baseline would flag, suppress the smell.
@@ -63,6 +65,9 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 - The full diff command and commit list.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
+- For a changed domain rule, ask which invalid state the type excludes, where input acquires that type, and which fast-check property exercises the rule through its public interface. Cite an accepted invalid input or an untested invariant when reporting a gap.
+- Check planner inputs for hidden reads of clocks, random IDs, or mutable runtime state. For an asynchronous write, trace how its receipt identifies the validated request and how the workflow handles an uncertain write.
+- For a changed workflow, ask which failure prevents which later effect and where a test observes that effect being skipped. Check that callers retain the domain error and its context. Prefer a named `Result.pipe` for ordered fallible steps. Treat readability as a judgment call and allow direct returns and simple exhaustive branches for total decisions.
 - The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
 
 **Spec sub-agent prompt** should include:

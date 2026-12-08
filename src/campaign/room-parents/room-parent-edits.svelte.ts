@@ -3,7 +3,9 @@ import type {
   Campaign,
   CampaignWorkspace,
   Conflict,
+  DraftOpen,
   NotePath,
+  Snapshot,
 } from "../../workspace/campaign-workspace";
 import { NoteDraft, type DraftStatus } from "../../drafts/draft";
 import { stageSourceChanges } from "../../drafts/source-edits";
@@ -37,6 +39,24 @@ const parentError: Record<ParentError, string> = {
   "stale-source": "This Room has changed. Reopen it before changing its parent.",
 };
 
+function editableRoom(opened: DraftOpen) {
+  return opened.kind === "ready"
+    ? Result.succeed(opened.snapshot)
+    : Result.fail({ kind: "conflict" as const, conflict: opened.conflict });
+}
+
+function stageRoomParentEdit(snapshot: Snapshot, campaign: Campaign, request: RoomParentChange) {
+  return Result.pipe(
+    planRoomParentChange(snapshot.markdownLf, campaign, request),
+    Result.mapError((reason) => ({ kind: "parent-change" as const, message: parentError[reason] })),
+    Result.map(({ changes, properties }) => ({
+      revision: snapshot.revision,
+      step: stageSourceChanges(snapshot, changes).step,
+      properties,
+    })),
+  );
+}
+
 export function roomParentEdits(host: Host) {
   let loading = $state(false);
   let pending = $state.raw<Pending>();
@@ -57,43 +77,31 @@ export function roomParentEdits(host: Host) {
   async function editClosedRoom(campaign: Campaign, request: RoomParentChange) {
     const workspace = host.workspace();
     const { room: path } = request;
-    const opened = await workspace.openDraft(campaign.workspace, path);
 
-    if (Result.isFailure(opened)) {
-      if (opened.error.kind === "conflict") showRecovery(opened.error.conflict);
-      else
-        host.report("message" in opened.error ? opened.error.message : "This Room is unavailable.");
+    const edit = await Result.pipe(
+      workspace.openDraft(campaign.workspace, path),
+      Result.andThen(editableRoom),
+      Result.andThen((snapshot) => stageRoomParentEdit(snapshot, campaign, request)),
+    );
 
-      return;
-    }
-
-    if (opened.value.kind === "needs-review") {
-      showRecovery(opened.value.conflict);
+    if (Result.isFailure(edit)) {
+      if (edit.error.kind === "conflict") showRecovery(edit.error.conflict);
+      else host.report("message" in edit.error ? edit.error.message : "This Room is unavailable.");
 
       return;
     }
 
-    const { snapshot } = opened.value;
-
-    const plan = planRoomParentChange(snapshot.markdownLf, campaign, request);
-
-    if (Result.isFailure(plan)) {
-      host.report(parentError[plan.error]);
-
-      return;
-    }
-
-    const { step } = stageSourceChanges(snapshot, plan.value.changes);
+    const { revision, step, properties } = edit.value;
 
     if (!step) return;
 
-    const draft = new NoteDraft(workspace, campaign.workspace, path, snapshot.revision, (status) =>
+    const draft = new NoteDraft(workspace, campaign.workspace, path, revision, (status) =>
       trackStatus(path, status),
     );
 
     pending = { path, draft, status: { kind: "ready" } };
     draft.append(step);
-    host.reconcile(path, plan.value.properties);
+    host.reconcile(path, properties);
   }
 
   async function change(request: RoomParentChange) {

@@ -31,6 +31,7 @@
     "@mdsvex/migrate": "0.2.1",
     "@mdsvex/parse": "1.2.0",
     "@praha/byethrow": "0.13.0",
+    "@praha/error-factory": "1.4.1",
     "@tauri-apps/api": "2.12.5",
     "bits-ui": "2.22.0",
     "byenull": "0.1.0",
