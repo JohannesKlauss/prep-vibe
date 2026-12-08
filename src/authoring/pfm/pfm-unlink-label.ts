@@ -146,11 +146,16 @@ function visiblyEquivalent(proof: UnlinkProof) {
   const before = reflect(visibleSource(source));
   const after = reflect(visibleSource(cleaned));
   const occupied = [source.markdownLf, before, after].join("\n");
-  let href = "/prep-vibe-unlink-label";
 
-  while (occupied.includes(href)) href += "x";
+  const taken = new Set(
+    Array.from(occupied.matchAll(/\/prep-vibe-unlink-label-\d+-/g), ([href]) => href),
+  );
 
-  const proofLink = { href, markedPfm };
+  let suffix = 0;
+
+  while (taken.has(`/prep-vibe-unlink-label-${suffix}-`)) suffix++;
+
+  const proofLink = { href: `/prep-vibe-unlink-label-${suffix}-`, markedPfm };
   const tagged = taggedSource(proof, proofLink);
 
   if (tagged === undefined) return false;
@@ -159,7 +164,7 @@ function visiblyEquivalent(proof: UnlinkProof) {
 
   if (markedPfm) return pfmContent(visible, proofLink) === after;
 
-  const anchor = new RegExp('<a href="' + href + '">([\\s\\S]*?)</a>', "g");
+  const anchor = new RegExp('<a href="' + proofLink.href + '">([\\s\\S]*?)</a>', "g");
   const expected = markdown.render(visible.markdownLf).replace(anchor, "$1");
 
   return expected.replaceAll("<p></p>", "").trim() === after.trim();

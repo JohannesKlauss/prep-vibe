@@ -41,6 +41,10 @@ export class NoteDraft {
     return this.state.pending.length > 0;
   }
 
+  get deferredPreparation() {
+    return this.preparation;
+  }
+
   get savedRevision() {
     return this.state.base;
   }
@@ -100,6 +104,11 @@ export class NoteDraft {
 
   accept(revision: Revision) {
     this.state = { kind: "ready", base: revision, pending: [] };
+  }
+
+  acceptRewrite(revision: Revision) {
+    this.preparation = undefined;
+    this.accept(revision);
   }
 
   finishRecovery() {

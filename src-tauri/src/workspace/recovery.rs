@@ -208,13 +208,22 @@ pub(super) fn check_recovery(
     disk: Option<&[u8]>,
 ) -> Result<(), WorkspaceError> {
     let files = RecoveryFiles::for_note(store, active, path)?;
-    let record = files.read()?;
-    let copy = match record {
-        RecoveryRecord::Pending(bytes) if Some(bytes.as_slice()) != disk => &files.record,
-        RecoveryRecord::Legacy(bytes) if Some(bytes.as_slice()) != disk => &files.legacy_copy,
-        RecoveryRecord::CreateInterrupted { .. } => &files.record,
-        _ => return Ok(()),
+    let (bytes, copy) = match files.read()? {
+        RecoveryRecord::Pending(bytes) | RecoveryRecord::CreateInterrupted { bytes, .. } => {
+            (bytes, &files.record)
+        }
+        RecoveryRecord::Legacy(bytes) => (bytes, &files.legacy_copy),
+        RecoveryRecord::Missing | RecoveryRecord::Retired => return Ok(()),
     };
+    if Some(bytes.as_slice()) == disk {
+        return match RecoveryCommit::prepare(store, active, path, &bytes)?
+            .and_then(RecoveryCommit::finish)
+        {
+            Some(message) => Err(WorkspaceError::WriteFailed { message }),
+            None => Ok(()),
+        };
+    }
+
     Err(WorkspaceError::Conflict {
         path: path.clone(),
         message: format!(

@@ -460,14 +460,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     onStart() {
       state.noteRequest += 1;
     },
-    pendingSource(path) {
-      const opened = tabSessions.find(path);
-
-      if (!opened?.draft.hasPendingEdits) return;
-      const source = editors.get(opened)?.readDraftSource();
-
-      return source && { draft: opened.draft, markdownLf: source.markdownLf };
-    },
+    draftSource: noteMutations.draftSource,
     draftsToSettle,
     canSettle: (path) => canLeave(tabSessions.find(path)),
     onDelete: noteMutations.applyDeletedNote,
@@ -653,7 +646,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   function canEditNote(opened: EditingSession) {
-    return opened === session && writeAvailable(opened);
+    const status = opened.view.status;
+    const conflicting = status.kind === "failed" && status.error.kind === "conflict";
+
+    return opened === session && !conflicting && writeAvailable(opened);
   }
 
   function writeAvailable(opened: EditingSession) {

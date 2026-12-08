@@ -244,7 +244,7 @@ export function registerNoteDeletionSuite() {
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
     it("cleans up inline backlinks and restores only the file", cleanUpAndRestoreBacklinks);
     it(
-      "keeps reading mode task controls aligned after inline backlink cleanup",
+      "keeps reading mode aligned when cleanup is the first save of an imported note",
       cleanUpWhileReading,
     );
     it(
@@ -567,7 +567,7 @@ async function reportsDeleteAndCleanupFailures() {
 
 async function cleanUpWhileReading() {
   const target = `Target ${randomUUID().slice(0, 8)}.md`;
-  const before = `${pfmHeader}# Journal\n\n[Map](${encodeURIComponent(target)})\n\n- [ ] Check the radio`;
+  const before = `[Map](${encodeURIComponent(target)})\n\n- [ ] Check the radio`;
   const { fixture, root } = fixtureWithNotes({ [target]: "# Target", "Journal.md": before });
   const journal = join(root, "Journal.md");
   let app;
@@ -577,18 +577,21 @@ async function cleanUpWhileReading() {
     const { client } = app;
     await openCampaign(client);
     await client.$('button[data-rail-note="Journal.md"]').click();
+    await client.$("button=Open as PFM").click();
     await client.$(activeEditor).waitForDisplayed();
     await toggleReading(client);
     const task = client.$('[aria-label="Note preview"] .note-task-checkbox');
     await task.waitForDisplayed();
+    expect(readFileSync(journal, "utf8")).toBe(before);
 
     await backspaceOnRow(client, target);
     const sheet = client.$(dialog);
     await sheet.$("button=Move to Trash").click();
     await expect(sheet).not.toBeDisplayed();
+    expect(readFileSync(journal, "utf8")).toBe(`${pfmHeader}Map\n\n- [ ] Check the radio`);
     await task.click();
 
-    const expected = `${pfmHeader}# Journal\n\nMap\n\n- [x] Check the radio`;
+    const expected = `${pfmHeader}Map\n\n- [x] Check the radio`;
     await client.waitUntil(() => readFileSync(journal, "utf8") === expected);
     await expect(task).toBeSelected();
   } finally {

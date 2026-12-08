@@ -450,6 +450,34 @@ fn a_legacy_recovery_conflict_reports_and_preserves_the_copy() {
 }
 
 #[test]
+fn opening_a_note_retires_any_recovery_copy_that_matches_its_saved_text() {
+    let (area, root) = temporary_campaign("Campaign");
+    let path = NotePath("Session.md".into());
+    let saved = b"Opening\r\n";
+    fs::write(root.join(&path.0), saved).unwrap();
+    let state = area.path().join("state");
+    let recovery_directory = state.join("recovery").join(digest(
+        fs::canonicalize(&root)
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+    ));
+    fs::create_dir_all(&recovery_directory).unwrap();
+    let store = WorkspaceStore::new(state.join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+
+    for (extension, prefix) in [("md", ""), ("draft", "P"), ("draft", "CSession.md\n")] {
+        let copy = recovery_directory.join(format!("{}.{extension}", digest(path.0.as_bytes())));
+        fs::write(&copy, [prefix.as_bytes(), saved].concat()).unwrap();
+
+        let snapshot = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+
+        assert_eq!(snapshot.markdown_lf, "Opening\n");
+        assert!(!copy.exists());
+    }
+}
+
+#[test]
 fn a_missing_note_with_a_recovered_draft_reports_recovery_when_creating() {
     let (area, root) = temporary_campaign("Campaign");
     let path = NotePath("Notes/Opening Scene.md".into());

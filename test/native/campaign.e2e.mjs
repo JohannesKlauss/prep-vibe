@@ -900,6 +900,7 @@ describe("PFM reading and import in WKWebView", () => {
     await selectLines("Import Conflict", 0);
     await browser.keys("X");
     await expect($('//*[@role="alert" and contains(., "Import Conflict.md")]')).toBeDisplayed();
+    await browser.keys("Y");
     await expect($(`.cm-line=XImport Conflict`)).toBeDisplayed();
     await expectBytes(conflicted, "# External update");
     await browser.keys([Key.Command, "w"]);

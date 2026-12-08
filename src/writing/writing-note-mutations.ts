@@ -140,6 +140,23 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     if (removal) host.tabSessions.commit(removal);
   }
 
+  function draftSource(path: NotePath) {
+    const opened = host.tabSessions.find(path);
+
+    if (!opened) return;
+
+    const { snapshot, draft } = opened;
+    const step = draft.deferredPreparation;
+
+    if (step) return { draft, markdownLf: snapshot.markdownLf, preparation: { snapshot, step } };
+
+    if (!draft.hasPendingEdits) return;
+
+    const source = host.editors.get(opened)?.readDraftSource();
+
+    return source && { draft, markdownLf: source.markdownLf };
+  }
+
   function applyRewrite(rewrite: CommittedRewrite) {
     const { snapshot } = rewrite;
     const opened = host.tabSessions.find(snapshot.path);
@@ -147,7 +164,8 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     if (!opened) return;
 
     opened.snapshot = snapshot;
-    opened.draft.accept(snapshot.revision);
+    opened.draft.acceptRewrite(snapshot.revision);
+    opened.preparedForImport = false;
     const editor = host.editors.get(opened);
     editor?.applyCommittedRewrite(rewrite);
 
@@ -188,6 +206,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
   return {
     removeDeletedNote,
+    draftSource,
     discardConflictSession,
     showCreatedNote,
     applyDeletedNote,

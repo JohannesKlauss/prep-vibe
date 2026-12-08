@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import type {
   Campaign,
   CampaignWorkspace,
+  EditStep,
   NotePath,
   Snapshot,
 } from "../../workspace/campaign-workspace";
@@ -22,9 +23,19 @@ type DeletionWorkspace = Pick<
   "deletionCatalog" | "readNote" | "openDraft" | "deleteNote" | "saveDraft"
 >;
 
-type PendingSource = { draft: NoteDraft; markdownLf: string };
+type DeferredPreparation = { snapshot: Snapshot; step: EditStep };
 
-type ApprovedSource = { snapshot: Snapshot; draft?: NoteDraft };
+type DraftSource = {
+  draft: NoteDraft;
+  markdownLf: string;
+  preparation?: DeferredPreparation;
+};
+
+type ApprovedSource = {
+  snapshot: Snapshot;
+  draft?: NoteDraft;
+  preparation?: DeferredPreparation;
+};
 
 type Approval = {
   preview: DeletionPreview;
@@ -38,7 +49,7 @@ export type DeletionReview =
 
 export type DeletionHost = {
   workspace(): DeletionWorkspace;
-  pendingSource(path: NotePath): PendingSource | undefined;
+  draftSource(path: NotePath): DraftSource | undefined;
   draftsToSettle(): Iterable<DraftTarget>;
   canSettle(path: NotePath): boolean;
 };
@@ -104,21 +115,22 @@ function readDeletionSources(workspace: DeletionWorkspace, campaign: Campaign, t
   );
 }
 
-function approveSources(
-  snapshots: readonly Snapshot[],
-  pendingSource: DeletionHost["pendingSource"],
-) {
+function approveSources(snapshots: readonly Snapshot[], draftSource: DeletionHost["draftSource"]) {
   return snapshots.map((snapshot): ApprovedSource => {
-    const pending = pendingSource(snapshot.path);
+    const opened = draftSource(snapshot.path);
 
-    return pending
-      ? { snapshot: { ...snapshot, markdownLf: pending.markdownLf }, draft: pending.draft }
+    return opened
+      ? {
+          snapshot: { ...snapshot, markdownLf: opened.markdownLf },
+          draft: opened.draft,
+          preparation: opened.preparation,
+        }
       : { snapshot };
   });
 }
 
 export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: NotePath) {
-  const pending = new Map(campaign.notes.map(({ path }) => [path, host.pendingSource(path)]));
+  const drafts = new Map(campaign.notes.map(({ path }) => [path, host.draftSource(path)]));
 
   function reviewSources(sources: readonly ApprovedSource[]) {
     return Result.pipe(
@@ -137,7 +149,7 @@ export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: 
 
   return Result.pipe(
     readDeletionSources(host.workspace(), campaign, target),
-    Result.map((snapshots) => approveSources(snapshots, (path) => pending.get(path))),
+    Result.map((snapshots) => approveSources(snapshots, (path) => drafts.get(path))),
     Result.andThen(reviewSources),
   );
 }
@@ -166,12 +178,13 @@ function saveCleanup(
   workspace: DeletionWorkspace,
   handle: Campaign["workspace"],
   { path, changes }: DeletionPreview["rewrites"][number],
+  preparation?: DeferredPreparation,
 ) {
   return Result.pipe(
     workspace.openDraft(handle, path),
     Result.andThen(({ snapshot: source }) => {
       const { markdownLf, lineEndings } = stageSourceChanges(
-        source,
+        preparation?.snapshot ?? source,
         changes.map(({ fromUtf16: from, toUtf16: to, insertLf: insert }) => ({ from, to, insert })),
       );
 
@@ -180,7 +193,7 @@ function saveCleanup(
           workspace: handle,
           path,
           base: source.revision,
-          steps: [{ changes }],
+          steps: preparation ? [preparation.step, { changes }] : [{ changes }],
         }),
         Result.map(({ revision }): CommittedRewrite => ({
           snapshot: { path, revision, markdownLf, lineEndings },
@@ -193,13 +206,22 @@ function saveCleanup(
 
 async function cleanUpBacklinks(
   workspace: DeletionWorkspace,
-  { campaign, preview }: Approval,
+  { campaign, preview, sources }: Approval,
   receipt: DeleteReceipt,
 ): Promise<CompletedDeletion> {
   const rewrites: CommittedRewrite[] = [];
 
+  const preparations = new Map(
+    sources.map(({ snapshot, preparation }) => [snapshot.path, preparation]),
+  );
+
   for (const [index, edit] of preview.rewrites.entries()) {
-    const saved = await saveCleanup(workspace, campaign.workspace, edit);
+    const saved = await saveCleanup(
+      workspace,
+      campaign.workspace,
+      edit,
+      preparations.get(edit.path),
+    );
 
     if (Result.isFailure(saved)) {
       const paths = preview.rewrites.slice(index).map(({ path }) => path);

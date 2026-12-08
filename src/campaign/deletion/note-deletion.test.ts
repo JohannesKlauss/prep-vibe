@@ -182,7 +182,7 @@ test.each([
       }),
       draftsToSettle: () => [],
       canSettle: () => true,
-      pendingSource: () => undefined,
+      draftSource: () => undefined,
     };
 
     const approval = await approveDeletion(host, campaign, target);
@@ -229,7 +229,7 @@ test("cleans up links inside image alt text at their authored positions", () => 
 });
 
 test("retains nested PFM emphasis and unrelated link destinations", () => {
-  const source = pfmMarker + "\n[Other](/prep\\-vibe-unlink-label) *[**word**](Target.md)*";
+  const source = pfmMarker + "\n[Other](/prep\\-vibe-unlink-label-0-) *[**word**](Target.md)*";
   const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
