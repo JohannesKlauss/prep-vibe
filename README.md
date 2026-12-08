@@ -11,19 +11,16 @@ On Linux, run these from the repository root.
 ```sh
 npm install --global pnpm@12.26.0
 pnpm install --frozen-lockfile
-pnpm exec vp check
-pnpm check:lint-policy
-pnpm exec svelte-check --tsconfig ./tsconfig.json
-pnpm exec vitest run --project unit
-pnpm exec playwright install --with-deps chromium
-pnpm exec vitest run --project storybook
+pnpm exec playwright install --with-deps --only-shell chromium
+pnpm check:frontend
 ```
 
-On macOS, install dependencies to enable the Vite+ pre-push hook. The hook runs both app builds and the WKWebView tests in a shared headless Tart VM. Set up that VM once per Mac account, then run the checks from any worktree.
+On macOS, install dependencies to enable the Vite+ pre-push hook. The hook runs the frontend checks, both app builds, and the WKWebView tests. Native validation runs in a shared headless Tart VM. Set up that VM once per Mac account, then run the checks from any worktree.
 
 ```sh
 brew install openai/tools/tart
 pnpm install --frozen-lockfile
+pnpm exec playwright install --only-shell chromium
 pnpm native:vm setup
 pnpm check:native:all
 ```
