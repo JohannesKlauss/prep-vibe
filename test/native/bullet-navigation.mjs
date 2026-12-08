@@ -11,6 +11,7 @@ export async function expectWrappedBulletNavigation() {
     const lines = [...content.querySelectorAll(".cm-line")];
     const start = lines.findIndex((line) => line.textContent === "Background Events");
     const end = lines.findIndex((line) => line.textContent.startsWith("• Station Command."));
+
     const rowCenters = lines.slice(start, end + 1).map((line) => {
       const { top, height } = line.getBoundingClientRect();
       const lineHeight = parseFloat(getComputedStyle(line).lineHeight);
@@ -33,6 +34,7 @@ export async function expectWrappedBulletNavigation() {
         browser.execute((expected) => {
           const active = document.querySelector(".editor-session:not([inert])");
           const origin = active.querySelector(".cm-content").getBoundingClientRect().top;
+
           const { top, height } = active
             .querySelector(".cm-cursor-primary")
             .getBoundingClientRect();
