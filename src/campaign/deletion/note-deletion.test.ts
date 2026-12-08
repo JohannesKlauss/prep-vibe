@@ -204,8 +204,10 @@ test.each([
   ["[&](Target.md)amp;", "[&](Target.md)"],
   [pfmMarker + "\n[_word_](Target.md)<!--x-->abc", "[_word_](Target.md)"],
   [pfmMarker + "\n`before`[`inside`](Target.md)", "[`inside`](Target.md)"],
+  ["[Label](Target.md <!--comment-->)", "[Label](Target.md <!--comment-->)"],
+  ["[Label](Target.md %% private %%)", "[Label](Target.md %% private %%)"],
 ])(
-  "requests manual removal when unwrapping changes the surrounding syntax in %s",
+  "requests manual removal when unwrapping would change visible or protected text in %s",
   (source, excerpt) => {
     const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
 

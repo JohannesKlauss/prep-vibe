@@ -7,7 +7,7 @@ import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import { detectNoteFormat } from "./note-protection";
 import { parsePfmSyntax } from "./pfm-syntax";
 import { protectPfm } from "./pfm-protection";
-import { range, replaceRanges, type SourceRange, walk } from "./pfm-tree";
+import { intersects, range, replaceRanges, type SourceRange, walk } from "./pfm-tree";
 
 type InlineBacklink = { span: SourceRange; label: SourceRange };
 
@@ -177,6 +177,13 @@ export function unlinkLabelEdits(
       range(label.toUtf16, span.toUtf16),
     ])
     .sort((a, b) => a.fromUtf16 - b.fromUtf16);
+
+  const { ranges: protectedRanges } = protectPfm(source.markdownLf);
+
+  if (
+    edits.some((edit) => protectedRanges.some((protectedRange) => intersects(edit, protectedRange)))
+  )
+    return;
 
   const cleaned = replaceRanges(
     source.markdownLf,
