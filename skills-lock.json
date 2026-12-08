@@ -50,6 +50,14 @@
       "skillPath": "skills/productivity/grilling/SKILL.md",
       "computedHash": "485451958784497cd4c4dbea13cb5bbb579da58fac0d0e45f3bcb310fab68ac7"
     },
+    "guiding-refactoring-with-code-health": {
+      "source": "codescene-oss/codehealth-mcp",
+      "commit": "aeed6a710d049b998131dbdc49783a279ed4287e",
+      "sourceType": "github",
+      "skillPath": "skills/guiding-refactoring-with-code-health/SKILL.md",
+      "computedHash": "480f8410372bf83210f27056101124a5beb8285437f2550d1a625b82095bd074",
+      "installMode": "copy"
+    },
     "handoff": {
       "source": "mattpocock/skills",
       "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
@@ -85,6 +93,14 @@
       "skillPath": "skills/engineering/pr/SKILL.md",
       "computedHash": "a66195583d0f9323004cdd4da169f93449071f29023671f3e31a916e740f6861"
     },
+    "prioritizing-technical-debt": {
+      "source": "codescene-oss/codehealth-mcp",
+      "commit": "aeed6a710d049b998131dbdc49783a279ed4287e",
+      "sourceType": "github",
+      "skillPath": "skills/prioritizing-technical-debt/SKILL.md",
+      "computedHash": "0d0e27f2be1c21c55ec8fea62e9e881a0318cff1e573a2d8226b98d152282e20",
+      "installMode": "copy"
+    },
     "prototype": {
       "source": "mattpocock/skills",
       "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
@@ -98,6 +114,14 @@
       "sourceType": "github",
       "skillPath": "skills/engineering/research/SKILL.md",
       "computedHash": "7662666af51f8b1672ed7d88360d4b82656da21bb7b11c49e956eeb3036b85d5"
+    },
+    "safeguarding-ai-generated-code": {
+      "source": "codescene-oss/codehealth-mcp",
+      "commit": "aeed6a710d049b998131dbdc49783a279ed4287e",
+      "sourceType": "github",
+      "skillPath": "skills/safeguarding-ai-generated-code/SKILL.md",
+      "computedHash": "bc42e72cec0a24a2281fbc453bd2cea6ea56b7a1bcf43cd030ecc6c89f847d97",
+      "installMode": "copy"
     },
     "show-me": {
       "source": "humanlayer/skills",
