@@ -1120,7 +1120,7 @@ fn reports_a_newer_source_written_at_the_trash_boundary() {
     ));
 
     let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
-    assert_eq!(reopened.deletion_recovery, [NotePath(SOURCE.into())]);
+    assert!(reopened.deletion_recovery.is_empty());
     assert_eq!(fs::read(source).unwrap(), newer);
     assert_eq!(fs::read(fixture.root.join(SECOND)).unwrap(), LABEL_BYTES);
     assert_eq!(

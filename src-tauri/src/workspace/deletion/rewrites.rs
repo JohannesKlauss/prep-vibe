@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, CommittedRewrite, DeleteFailure, DeleteJournal, DeleteRestoreError, Intent,
-    MutationCheckpoint, NotePath, NoteRewrite, Revision, WorkspaceError, stale,
+    MutationCheckpoint, NotePath, NoteRewrite, Revision, WorkspaceError, WorkspaceStore, recovery,
+    stale,
     trash::{self, FileIdentity},
 };
 use crate::workspace::{
@@ -58,10 +59,22 @@ enum Exchange {
 }
 
 impl Rewrite {
-    fn new(active: &ActiveWorkspace, request: NoteRewrite) -> Result<Self, DeleteRestoreError> {
+    fn new(
+        store: &WorkspaceStore,
+        active: &mut ActiveWorkspace,
+        request: NoteRewrite,
+    ) -> Result<Self, DeleteRestoreError> {
         let path = &request.base.path;
         let origin = trash::origin(active, path, &request.base.revision)
             .ok_or_else(|| stale(vec![path.clone()]))?;
+        if recovery::review_recovery(store, active, path, Some(&origin.bytes))?.is_some() {
+            return Err(DeleteRestoreError::Operation(
+                DeleteFailure::RewriteFailed {
+                    paths: vec![path.clone()],
+                    message: "Open the note and review its recovered edits before changing its links.",
+                },
+            ));
+        }
         let source = active.current_source(path, &request.base.revision, &origin.bytes)?;
         let (after, inverse) = rewrite_source(source, &request.changes)?;
         let revision = Revision::of(&after.to_bytes());
@@ -234,7 +247,7 @@ impl Rewrite {
         Err(uncertain())
     }
 
-    fn roll_back(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
+    fn revert(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
         let paths = self.location(active)?;
         match self.classify(&paths.directory, &paths.temporary) {
             RewriteFile::Missing => return self.verify_rollback(&paths),
@@ -242,7 +255,7 @@ impl Rewrite {
             RewriteFile::Original => self.undo_exchange(&paths)?,
             RewriteFile::Unknown => return Err(WorkspaceError::recovery_needed()),
         }
-        discard_file(&paths.directory, &paths.temporary)
+        sync_directory(&paths.directory)
     }
 
     fn verify_rollback(&self, paths: &RewritePaths) -> Result<(), WorkspaceError> {
@@ -272,20 +285,25 @@ impl Rewrite {
         self.exchange_allowed && self.staged.is_some()
     }
 
-    fn finish(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
+    fn cleanup(
+        &self,
+        active: &ActiveWorkspace,
+        owned: &[RewriteFile],
+    ) -> Result<(), WorkspaceError> {
         let RewritePaths {
             directory,
-            note,
             temporary,
+            ..
         } = self.location(active)?;
-        if self.classify(&directory, &note) != RewriteFile::Replacement {
-            return Err(WorkspaceError::recovery_needed());
+        let file = self.classify(&directory, &temporary);
+
+        if file == RewriteFile::Missing {
+            return sync_directory(&directory);
         }
-        match self.classify(&directory, &temporary) {
-            RewriteFile::Missing => sync_directory(&directory),
-            RewriteFile::Original => discard_file(&directory, &temporary),
-            _ => Err(WorkspaceError::recovery_needed()),
+        if owned.contains(&file) {
+            return discard_file(&directory, &temporary);
         }
+        Err(WorkspaceError::recovery_needed())
     }
 
     fn is_published(&self, active: &ActiveWorkspace) -> bool {
@@ -302,12 +320,13 @@ fn read_file(directory: &Dir, path: &Path) -> Option<(FileIdentity, Vec<u8>)> {
 }
 
 pub(super) fn prepare(
-    active: &ActiveWorkspace,
+    store: &WorkspaceStore,
+    active: &mut ActiveWorkspace,
     requests: Vec<NoteRewrite>,
 ) -> Result<Vec<Rewrite>, DeleteRestoreError> {
     requests
         .into_iter()
-        .map(|request| Rewrite::new(active, request))
+        .map(|request| Rewrite::new(store, active, request))
         .collect()
 }
 
@@ -348,7 +367,10 @@ pub(super) fn apply(
     active: &ActiveWorkspace,
     record: &DeleteJournal,
     intent: &mut Intent,
-    checkpoint: &mut impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
+    (checkpoint, map_error): (
+        &mut impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
+        impl FnOnce(DeleteRestoreError) -> DeleteRestoreError,
+    ),
 ) -> Result<(), DeleteRestoreError> {
     record.create(intent)?;
     record.sync_publication()?;
@@ -358,7 +380,7 @@ pub(super) fn apply(
 
     stage(active, record, intent, checkpoint)
         .and_then(|()| publish(active, intent, checkpoint))
-        .map_err(|error| abort(active, record, intent, error))
+        .map_err(|error| abort(active, record, intent, map_error(error)))
 }
 
 fn stage(
@@ -401,7 +423,7 @@ fn publish(
 pub(super) fn abort(
     active: &ActiveWorkspace,
     record: &DeleteJournal,
-    intent: &Intent,
+    intent: &mut Intent,
     error: DeleteRestoreError,
 ) -> DeleteRestoreError {
     if matches!(
@@ -410,9 +432,8 @@ pub(super) fn abort(
     ) {
         return error;
     }
-    let unresolved = rollback(active, intent.operation_rewrites());
-    if !unresolved.is_empty() {
-        return incomplete(unresolved);
+    if let Err(failure) = rollback(active, record, intent) {
+        return failure;
     }
     let retired = if intent.restore.is_some() {
         record.abandon_restore()
@@ -437,13 +458,32 @@ pub(super) fn abort(
     })
 }
 
-pub(super) fn rollback(active: &ActiveWorkspace, rewrites: &[Rewrite]) -> Vec<NotePath> {
-    rewrites
-        .iter()
-        .rev()
-        .filter(|rewrite| rewrite.roll_back(active).is_err())
-        .map(|rewrite| rewrite.path().clone())
-        .collect()
+pub(super) fn rollback(
+    active: &ActiveWorkspace,
+    record: &DeleteJournal,
+    intent: &mut Intent,
+) -> Result<(), DeleteRestoreError> {
+    if intent.operation_rewrites().is_empty() {
+        return Ok(());
+    }
+
+    if !intent.sources_rolled_back {
+        affected(intent.operation_rewrites().iter().rev(), |rewrite| {
+            rewrite.revert(active)
+        })
+        .map_err(incomplete)?;
+        // Keep all stages until a durable record proves the batch was reversed.
+        intent.sources_rolled_back = true;
+        record.persist(intent).map_err(|_| intent.unresolved())?;
+    } else {
+        record.sync_publication().map_err(|_| intent.unresolved())?;
+    }
+
+    cleanup(
+        active,
+        intent.operation_rewrites(),
+        &[RewriteFile::Replacement, RewriteFile::Reservation],
+    )
 }
 
 pub(super) fn verify(
@@ -466,15 +506,34 @@ pub(super) fn finish(
     active: &ActiveWorkspace,
     rewrites: &[Rewrite],
 ) -> Result<(), DeleteRestoreError> {
+    cleanup(active, rewrites, &[RewriteFile::Original])
+}
+
+fn cleanup(
+    active: &ActiveWorkspace,
+    rewrites: &[Rewrite],
+    owned: &[RewriteFile],
+) -> Result<(), DeleteRestoreError> {
+    affected(rewrites.iter(), |rewrite| rewrite.cleanup(active, owned)).map_err(incomplete)
+}
+
+fn affected<'a>(
+    rewrites: impl Iterator<Item = &'a Rewrite>,
+    apply: impl Fn(&Rewrite) -> Result<(), WorkspaceError>,
+) -> Result<(), Vec<NotePath>> {
     let paths = rewrites
-        .iter()
-        .filter(|rewrite| rewrite.finish(active).is_err())
+        .filter(|rewrite| apply(rewrite).is_err())
         .map(|rewrite| rewrite.path().clone())
         .collect::<Vec<_>>();
-    if paths.is_empty() {
-        Ok(())
-    } else {
-        Err(incomplete(paths))
+    if paths.is_empty() { Ok(()) } else { Err(paths) }
+}
+
+pub(super) fn unverified_commit(error: DeleteRestoreError) -> DeleteRestoreError {
+    match error {
+        DeleteRestoreError::Operation(DeleteFailure::StalePreview { paths, .. }) => {
+            incomplete(paths)
+        }
+        other => other,
     }
 }
 

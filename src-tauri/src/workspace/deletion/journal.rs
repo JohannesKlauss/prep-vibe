@@ -25,6 +25,8 @@ pub(super) struct Intent {
     pub(super) trash_item: Option<PathBuf>,
     #[serde(default)]
     pub(super) source_recovery_required: bool,
+    #[serde(default)]
+    pub(super) sources_rolled_back: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) restore: Option<Restoration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -61,6 +63,7 @@ impl Intent {
             identity,
             trash_item: None,
             source_recovery_required: false,
+            sources_rolled_back: false,
             restore: None,
             rewrites: vec![],
         }
@@ -307,18 +310,16 @@ impl CampaignJournal {
         active: &ActiveWorkspace,
         target: &NotePath,
         operation: Uuid,
-    ) -> Result<bool, WorkspaceError> {
-        for (journal, intent) in self.records()? {
+    ) -> Result<(), DeleteRestoreError> {
+        for (journal, mut intent) in self.records()? {
             if intent.operation_id == operation || !intent.pending_target(target) {
                 continue;
             }
 
-            if !super::roll_back_deletion(active, &intent).is_empty() {
-                return Ok(false);
-            }
-            journal.retire()?;
+            super::roll_back_deletion(active, &journal, &mut intent)?;
+            journal.retire().map_err(|_| intent.unresolved())?;
         }
-        Ok(true)
+        Ok(())
     }
 }
 

@@ -7,6 +7,8 @@ import type {
   DeleteRestoreError,
   NoteRewrite,
 } from "./note-deletion-contract";
+import { inlineLinkSpans } from "./pfm-references";
+import { range, replaceRanges } from "./pfm-tree";
 import { diffSource } from "./source-diff";
 
 type Unchanged = { before: number; after: number; length: number };
@@ -29,14 +31,14 @@ function unchangedEdges(before: string, after: string) {
 function unchangedRanges(before: string, after: string) {
   const changes = diffSource(before, after, 0, 2_000);
 
-  if (!changes) return unchangedEdges(before, after);
+  if (!changes) return { ranges: unchangedEdges(before, after), limited: true };
 
   const ranges: Unchanged[] = [];
   ChangeSet.of(changes, before.length).iterGaps((before, after, length) =>
     ranges.push({ before, after, length }),
   );
 
-  return ranges;
+  return { ranges, limited: false };
 }
 
 function uniquePosition(text: string, context: string, at: number) {
@@ -68,10 +70,31 @@ function includesEdit(
   return from >= firstInsertion && to <= lastInsertion;
 }
 
-function mapInverse(change: RangeEdit, base: Snapshot, current: Snapshot, unchanged: Unchanged[]) {
+function interiorAnchor(change: RangeEdit, base: Snapshot, current: Snapshot) {
+  const before = Math.max(0, change.fromUtf16 - 48);
+  const end = Math.min(base.markdownLf.length, change.toUtf16 + 48);
+  const context = base.markdownLf.slice(before, end);
+  const after = current.markdownLf.indexOf(context);
+  const length = context.length;
+
+  if (after < 0 || !includesEdit({ before, after, length }, change, base.markdownLf.length)) return;
+
+  if (lineEndingsIn(base, before, end) !== lineEndingsIn(current, after, after + length)) return;
+
+  return { before, after, length };
+}
+
+function mapInverse(
+  change: RangeEdit,
+  base: Snapshot,
+  current: Snapshot,
+  unchanged: ReturnType<typeof unchangedRanges>,
+) {
   const { fromUtf16: from, toUtf16: to } = change;
 
-  const aligned = unchanged.find((range) => includesEdit(range, change, base.markdownLf.length));
+  const aligned =
+    unchanged.ranges.find((range) => includesEdit(range, change, base.markdownLf.length)) ??
+    (unchanged.limited ? interiorAnchor(change, base, current) : undefined);
 
   if (!aligned) return;
 
@@ -99,7 +122,53 @@ function sameEndings(change: RangeEdit, base: Snapshot, current: Snapshot) {
   return lineEndingsIn(base, from, to) === lineEndingsIn(current, from, to);
 }
 
-function rebase({ snapshot, inverse }: CommittedRewrite, current: Snapshot) {
+function restoredLinkSignature({ markdownLf }: Snapshot, changes: readonly RangeEdit[]) {
+  let shift = 0;
+
+  const inserted = changes.map(({ fromUtf16, toUtf16, insertLf }) => {
+    const start = fromUtf16 + shift;
+    shift += insertLf.length - (toUtf16 - fromUtf16);
+
+    return range(start, start + insertLf.length);
+  });
+
+  const after = replaceRanges(
+    markdownLf,
+    changes.map((edit) => ({ span: edit, replace: () => edit.insertLf })),
+  );
+
+  if (after === undefined) return;
+
+  const links = inlineLinkSpans(after);
+
+  const restored = inserted.map(({ fromUtf16: start, toUtf16: end }) => {
+    const offsets = links.flatMap(({ fromUtf16, toUtf16 }) =>
+      start <= fromUtf16 && toUtf16 <= end ? [`${fromUtf16 - start}:${toUtf16 - start}`] : [],
+    );
+
+    return [...new Set(offsets)].sort((left, right) => left.localeCompare(right));
+  });
+
+  return JSON.stringify(restored);
+}
+
+function restoresSameLinks(
+  committed: CommittedRewrite,
+  current: Snapshot,
+  changes: readonly RangeEdit[],
+) {
+  try {
+    const expected = restoredLinkSignature(committed.snapshot, committed.inverse);
+
+    return expected !== undefined && expected === restoredLinkSignature(current, changes);
+  } catch {
+    return false;
+  }
+}
+
+function rebase(committed: CommittedRewrite, current: Snapshot) {
+  const { snapshot, inverse } = committed;
+
   if (snapshot.markdownLf === current.markdownLf) {
     return inverse.every((change) => sameEndings(change, snapshot, current)) ? inverse : undefined;
   }
@@ -114,7 +183,7 @@ function rebase({ snapshot, inverse }: CommittedRewrite, current: Snapshot) {
     changes.push(mapped);
   }
 
-  return changes;
+  return restoresSameLinks(committed, current, changes) ? changes : undefined;
 }
 
 export function restoreBlocked(paths: readonly NotePath[]): DeleteRestoreError {

@@ -3,6 +3,7 @@ import type { ReferenceOccurrence } from "./note-deletion-contract";
 import { parsePfmSyntax } from "./pfm";
 import {
   exposesBlockMarker,
+  exposesIndentedCode,
   joinInline,
   linkBlockEscapes,
   readInlineMarkup,
@@ -121,11 +122,11 @@ function blockProtection({ masked, composed }: Composition) {
 
   for (const { position: span } of composed) {
     const placement = { text: masked, span };
-    const exposed = exposesBlockMarker(placement);
+    const exposed = exposesBlockMarker(placement) ?? exposesIndentedCode(placement);
 
-    if (exposed?.escapeAt !== undefined) escapes.add(exposed.escapeAt);
+    if (exposed?.kind === "escape") escapes.add(exposed.at);
 
-    if (exposed?.separateAt !== undefined) separators.add(exposed.separateAt);
+    if (exposed?.kind === "separate") separators.add(exposed.at);
 
     for (const at of linkBlockEscapes(placement)) escapes.add(at);
   }

@@ -328,21 +328,15 @@ fn delete_with(
 
     if let Some(mut intent) = journal.read()? {
         if let Some(receipt) = retry_intent(active, &journal, (&request, &versions), &mut intent)? {
-            active.sources.remove(&receipt.target);
-            active.conflicts.remove(&receipt.target);
+            acknowledge_deletion(active, &receipt);
             return Ok(receipt);
         }
 
-        let unresolved = rewrites::rollback(active, &intent.rewrites);
-        if !unresolved.is_empty() {
-            return Err(rewrites::incomplete(unresolved));
-        }
-        journal.retire()?;
+        roll_back_deletion(active, &journal, &mut intent)?;
+        journal.retire().map_err(|_| intent.unresolved())?;
     }
 
-    if !campaign_journal.clear_unmoved_target(active, target, request.operation_id)? {
-        return Err(incomplete(target));
-    }
+    campaign_journal.clear_unmoved_target(active, target, request.operation_id)?;
     verify_catalog(active, &versions)?;
     let source = trash::origin(active, target, &versions[target])
         .ok_or_else(|| stale(vec![target.clone()]))?;
@@ -354,8 +348,13 @@ fn delete_with(
     }
     let mut intent = Intent::new(&request, versions, source.identity);
     campaign_journal.check_pending_sources(target, &request.rewrites, &intent)?;
-    intent.rewrites = rewrites::prepare(active, request.rewrites)?;
-    rewrites::apply(active, &journal, &mut intent, &mut checkpoint)?;
+    intent.rewrites = rewrites::prepare(store, active, request.rewrites)?;
+    rewrites::apply(
+        active,
+        &journal,
+        &mut intent,
+        (&mut checkpoint, std::convert::identity),
+    )?;
     let receipt =
         move_to_trash_and_finish(active, (&journal, intent), move_to_trash, &mut checkpoint)?;
 
@@ -370,7 +369,7 @@ fn move_to_trash_and_finish(
     checkpoint: &mut impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let move_result = move_approved_target(active, &intent, move_to_trash, checkpoint);
-    let item = move_result.map_err(|error| rewrites::abort(active, journal, &intent, error))?;
+    let item = move_result.map_err(|error| rewrites::abort(active, journal, &mut intent, error))?;
     checkpoint(MutationCheckpoint::AfterMove).map_err(|_| intent.unresolved())?;
     if !trash::verifies_move(active, &intent, &item) {
         return Err(intent.unresolved());
@@ -381,6 +380,7 @@ fn move_to_trash_and_finish(
     journal.persist(&intent).map_err(|_| intent.unresolved())?;
     if intent.needs_source_recovery() {
         checkpoint(MutationCheckpoint::BeforeSourceCleanup).map_err(|_| intent.unresolved())?;
+        rewrites::verify(active, &intent.rewrites).map_err(rewrites::unverified_commit)?;
         finish_deletion(active, journal, &mut intent)?;
     }
     Ok(intent.receipt())
@@ -439,12 +439,15 @@ fn finish_deletion(
     record.persist(intent).map_err(|_| intent.unresolved())
 }
 
-fn roll_back_deletion(active: &ActiveWorkspace, intent: &Intent) -> Vec<NotePath> {
-    if trash::original_at_origin(active, intent) {
-        rewrites::rollback(active, &intent.rewrites)
-    } else {
-        intent.unresolved_paths()
+fn roll_back_deletion(
+    active: &ActiveWorkspace,
+    record: &DeleteJournal,
+    intent: &mut Intent,
+) -> Result<(), DeleteRestoreError> {
+    if !intent.sources_rolled_back && !trash::original_at_origin(active, intent) {
+        return Err(intent.unresolved());
     }
+    rewrites::rollback(active, record, intent)
 }
 
 fn acknowledge_deletion(active: &mut ActiveWorkspace, receipt: &DeleteReceipt) {
@@ -485,9 +488,6 @@ fn retry_intent(
         };
     }
 
-    if !trash::original_at_origin(active, intent) {
-        return Err(intent.unresolved());
-    }
     Ok(None)
 }
 
@@ -571,10 +571,7 @@ fn restore_or_roll_back(
         return finish_deletion(active, record, intent);
     }
     if !intent.completed() {
-        let paths = roll_back_deletion(active, intent);
-        if !paths.is_empty() {
-            return Err(rewrites::incomplete(paths));
-        }
+        roll_back_deletion(active, record, intent)?;
     }
     Ok(())
 }

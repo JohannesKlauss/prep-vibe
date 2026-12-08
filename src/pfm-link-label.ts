@@ -27,9 +27,38 @@ function continuationStart(text: string, start: number, quoteDepth: number) {
   return start + (quote ? quote.index + quote[0].length : 0);
 }
 
+function lineStart({ text, span }: LabelPlacement) {
+  return text.lastIndexOf("\n", span.fromUtf16 - 1) + 1;
+}
+
+type LabelLine = { line: string; span: SourceRange; from: number };
+
+function crossedRule({ line, span, from }: LabelLine) {
+  if (from >= span.fromUtf16 || !/^(?:-[ \t]*){3,}$/.test(line)) return [];
+
+  const labelOnLine = line.slice(span.fromUtf16 - from, span.toUtf16 - from);
+  const hyphen = labelOnLine.indexOf("-");
+
+  return hyphen < 0 ? [] : [span.fromUtf16 + hyphen];
+}
+
+function headingHashes({ line, span, from }: LabelLine) {
+  if (!/^[ \t]*#{1,6}[ \t]/.test(line)) return [];
+
+  const closing = /[ \t](#+)[ \t]*$/.exec(line);
+
+  if (!closing) return [];
+
+  const first = from + closing.index + 1;
+  const at = Math.max(first, span.fromUtf16);
+
+  return at < Math.min(span.toUtf16, first + closing[1].length) ? [at] : [];
+}
+
 export function linkBlockEscapes({ text, span }: LabelPlacement) {
   const start = span.fromUtf16;
-  const before = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+  const from = lineStart({ text, span });
+  const before = text.slice(from, start);
   const container = containerPrefix.exec(before)?.[0] ?? "";
   const quoteDepth = quoteMarkers(container).length;
   const starts = container.length === before.length ? [start] : [];
@@ -38,15 +67,38 @@ export function linkBlockEscapes({ text, span }: LabelPlacement) {
     starts.push(continuationStart(text, start + index + 1, quoteDepth));
   }
 
-  return starts.map((from) => markerOffset(text, from)).filter((offset) => offset !== undefined);
+  const content = from + container.length;
+  const line = { from: content, span, line: text.slice(content).split("\n", 1)[0] };
+
+  return [
+    ...starts.flatMap((at) => {
+      const marker = markerOffset(text, at);
+
+      return marker === undefined ? [] : [marker];
+    }),
+    ...crossedRule(line),
+    ...headingHashes(line),
+    ...joinedEntityEscapes({ text, span }),
+  ];
 }
 
-export function exposesBlockMarker({ text, span }: LabelPlacement) {
+type BlockProtection = { kind: "escape" | "separate"; at: number };
+
+export function exposesIndentedCode({ text, span }: LabelPlacement): BlockProtection | undefined {
+  const before = text.slice(lineStart({ text, span }), span.fromUtf16);
+  const label = text.slice(span.fromUtf16, span.toUtf16);
+
+  if (!/^ {0,3}$/.test(before) || !label.trim()) return;
+
+  if (/^(?: {4}| {0,3}\t)/.test(before + label)) return { kind: "separate", at: span.fromUtf16 };
+}
+
+export function exposesBlockMarker({ text, span }: LabelPlacement): BlockProtection | undefined {
   const at = span.fromUtf16;
 
   if (text.slice(at, span.toUtf16).trim()) return;
 
-  const before = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
+  const before = text.slice(lineStart({ text, span }), at);
   const marker = before.replace(containerPrefix, "");
   const from = at - marker.length;
   const line = text.slice(from).split("\n", 1)[0].trimEnd();
@@ -55,15 +107,29 @@ export function exposesBlockMarker({ text, span }: LabelPlacement) {
     // Escaping the last delimiter also keeps PFM from consuming it as emphasis.
     const last = from + line.length - 1;
 
-    return last >= span.toUtf16 ? { escapeAt: last } : { separateAt: at };
+    return last >= span.toUtf16 ? { kind: "escape", at: last } : { kind: "separate", at };
   }
 
   if (
     /^(?:#{1,6}|\d{1,9}[.)]|:{2,}|[-+=*]+)$/.test(marker) &&
     markerOffset(text, from) !== undefined
   ) {
-    return { separateAt: at };
+    return { kind: "separate", at };
   }
+}
+
+function joinedEntityEscapes({ text, span }: LabelPlacement) {
+  const ampersand = text.slice(span.fromUtf16, span.toUtf16).lastIndexOf("&");
+
+  if (ampersand < 0) return [];
+
+  const at = span.fromUtf16 + ampersand;
+
+  if (escapedAt({ text, at })) return [];
+
+  const entity = /^&(?:[a-z][a-z0-9]{1,31}|#(?:x[\da-f]{1,6}|\d{1,7}));/i.exec(text.slice(at));
+
+  return entity && at + entity[0].length > span.toUtf16 ? [at] : [];
 }
 
 export type InlineMarkup = { span: SourceRange; ranges: SourceRange[]; delimiter: boolean };
@@ -195,15 +261,16 @@ function joinFormatting(left: InlineNeighbor, right: InlineNeighbor, pipe: strin
   return sameMarker || needsIntrawordMarker(right.character) ? "|" : "";
 }
 
-function precedingPipeMarker({ text, at, preservePrecedingPipe }: JoiningEdge) {
-  if (!preservePrecedingPipe) return "";
-
-  const pipe = at - 1;
-  let start = pipe;
+function escapedAt({ text, at }: Pick<JoiningEdge, "text" | "at">) {
+  let start = at;
 
   while (text[start - 1] === "\\") start -= 1;
 
-  return (pipe - start) % 2 === 0 ? "|" : "";
+  return (at - start) % 2 === 1;
+}
+
+function precedingPipeMarker({ text, at, preservePrecedingPipe }: JoiningEdge) {
+  return preservePrecedingPipe && !escapedAt({ text, at: at - 1 }) ? "|" : "";
 }
 
 export function joinInline(edge: JoiningEdge) {

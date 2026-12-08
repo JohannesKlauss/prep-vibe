@@ -269,35 +269,75 @@ test("preserves PFM subscript, superscript, and intraword strikethrough", () => 
   ).toEqual(["H~2~O", "E = mc^2^", "|~~word~~|"]);
 });
 
-test("restores a unique earlier label after a large unrelated paste", () => {
-  const { sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": "Meet at Harbor after sunset.\n\n",
-  });
+test.each([
+  {
+    scenario: "a trailing paste",
+    before: "",
+    after: "A long unrelated passage. ".repeat(120),
+    blocked: false,
+  },
+  {
+    scenario: "pastes at both ends",
+    before: "a".repeat(1_100) + "\n\n",
+    after: "z".repeat(1_100),
+    blocked: false,
+  },
+  { scenario: "a fenced code block", before: "```\n", after: "```\n", blocked: true },
+  {
+    scenario: "an edit without an inline link",
+    before: "New writing.\n\n",
+    after: "",
+    blocked: false,
+    insertLf: "Old Harbor",
+  },
+])(
+  "checks restoration after $scenario",
+  ({ before, after, blocked, insertLf = "[Harbor](Target.md)" }) => {
+    const { sources, target } = fixture({
+      "Target.md": "Target",
+      "Source.md": "Meet at Harbor after sunset.\n\n",
+    });
 
-  const snapshot = sources[1];
+    const snapshot = sources[1];
 
-  const receipt = {
-    deletionId: v.parse(deletionId, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
-    target,
-    rewrites: [
-      {
-        snapshot,
-        inverse: [{ fromUtf16: 8, toUtf16: 14, insertLf: "[Harbor](Target.md)", lineEndings: [] }],
-      },
-    ],
-  };
+    const receipt = {
+      deletionId: v.parse(deletionId, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
+      target,
+      rewrites: [
+        {
+          snapshot,
+          inverse: [{ fromUtf16: 8, toUtf16: 14, insertLf, lineEndings: [] }],
+        },
+      ],
+    };
 
-  const current: Snapshot = {
-    ...snapshot,
-    markdownLf: snapshot.markdownLf + "A long unrelated passage. ".repeat(120),
-    revision: v.parse(revision, "b".repeat(64)),
-  };
+    const markdownLf = before + snapshot.markdownLf + after;
 
-  const result = planNoteRestoration(receipt, [current]);
+    const current: Snapshot = {
+      ...snapshot,
+      markdownLf,
+      lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf"),
+      revision: v.parse(revision, "b".repeat(64)),
+    };
 
-  expect(Result.isSuccess(result) && result.value[0].changes).toEqual(receipt.rewrites[0].inverse);
-});
+    const result = planNoteRestoration(receipt, [current]);
+
+    if (blocked) {
+      expect(Result.isFailure(result) && result.error).toMatchObject({
+        kind: "restore-blocked",
+        paths: ["Source.md"],
+      });
+    } else {
+      expect(Result.isSuccess(result) && result.value[0].changes).toEqual([
+        {
+          ...receipt.rewrites[0].inverse[0],
+          fromUtf16: before.length + 8,
+          toUtf16: before.length + 14,
+        },
+      ]);
+    }
+  },
+);
 
 test("restores a repeated label at its original offset after a separate ending changes", () => {
   const { sources, target } = fixture({
@@ -331,6 +371,14 @@ test.each([
     "a|_b_|c see <!-- private -->label",
   ],
   ["#[](Target.md) Heading", "#\u2060 Heading"],
+  ["[    *Harbor*](Target.md)", "\u2060    *Harbor*"],
+  ["--[-](Target.md)", "--\\-"],
+  ["[-](Target.md)--", "\\---"],
+  ["# [x ###](Target.md)", "# x \\###"],
+  ["# [x](Target.md) ###", "# x ###"],
+  ["[&am](Target.md)p;", "\\&amp;"],
+  ["[&amp;](Target.md)", "&amp;"],
+  ["[\\&am](Target.md)p;", "\\&amp;"],
   ["###[ ](Target.md) Heading", "###\u2060  Heading"],
   ["----[](Target.md)", "----\u2060"],
   ["12.[](Target.md) item", "12.\u2060 item"],

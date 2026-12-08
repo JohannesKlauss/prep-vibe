@@ -87,11 +87,11 @@ pub(super) fn restore_with(
         .ok_or_else(invalid)?;
     verify_request(&deletion.1, &request)?;
     journal.check_pending_sources(&deletion.1.target, &request.rewrites, &deletion.1)?;
-    restore_intent(active, deletion, request, checkpoint)
+    restore_intent((store, active), deletion, request, checkpoint)
 }
 
 fn restore_intent(
-    active: &mut ActiveWorkspace,
+    (store, active): (&WorkspaceStore, &mut ActiveWorkspace),
     (record, mut intent): (DeleteJournal, Intent),
     request: RestoreNoteRequest,
     mut checkpoint: impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
@@ -111,11 +111,17 @@ fn restore_intent(
     intent.restore = Some(Restoration {
         operation_id: request.operation_id,
         finished: false,
-        rewrites: rewrites::prepare(active, request.rewrites).map_err(restore_source_error)?,
+        rewrites: rewrites::prepare(store, active, request.rewrites)
+            .map_err(restore_source_error)?,
     });
-    rewrites::apply(active, &record, &mut intent, &mut checkpoint).map_err(restore_source_error)?;
+    rewrites::apply(
+        active,
+        &record,
+        &mut intent,
+        (&mut checkpoint, restore_source_error),
+    )?;
     let move_result = move_restored_target(active, &intent, &mut checkpoint);
-    move_result.map_err(|error| rewrites::abort(active, &record, &intent, error))?;
+    move_result.map_err(|error| rewrites::abort(active, &record, &mut intent, error))?;
     checkpoint(MutationCheckpoint::AfterMove).map_err(|_| intent.unresolved())?;
     if !target_was_moved(active, &intent) {
         return Err(intent.unresolved());
@@ -261,12 +267,10 @@ fn roll_back_unmoved(
     {
         return Err(intent.unresolved());
     }
-    let unresolved = rewrites::rollback(active, intent.operation_rewrites());
-    if !unresolved.is_empty() {
-        return Err(rewrites::incomplete(unresolved));
-    }
+    rewrites::rollback(active, record, intent)?;
     record.abandon_restore()?;
     intent.restore = None;
+    intent.sources_rolled_back = false;
     Ok(())
 }
 
@@ -298,6 +302,7 @@ fn finish(
     let (directory, _) = note_directory(&active.root, &intent.target).map_err(|_| failure())?;
     sync_directory(&directory).map_err(|_| failure())?;
     transfer(intent)?.finish().map_err(|_| failure())?;
+    rewrites::verify(active, intent.operation_rewrites()).map_err(rewrites::unverified_commit)?;
     rewrites::finish(active, intent.operation_rewrites())?;
     intent
         .restore

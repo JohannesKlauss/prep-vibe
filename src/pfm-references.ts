@@ -80,7 +80,7 @@ function rawLink(cursor: Cursor, span: SourceRange): LocatedLink | undefined {
   };
 }
 
-function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
+function collectRawReferences(syntax: Cursor, isEmbed: (cursor: Cursor) => boolean) {
   const definitions = new Map<number, LocatedDefinition>();
   const containers: (SourceRange & { tableCell: boolean })[] = [];
   const literals: SourceRange[] = [];
@@ -121,7 +121,7 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
       }
 
       case "directive_leaf": {
-        if (embedReaches(cursor, context, target)) embeds.push({ span, kind: "embed" });
+        if (isEmbed(cursor)) embeds.push({ span, kind: "embed" });
 
         return false;
       }
@@ -220,13 +220,17 @@ type LinkScan = {
   ignored: readonly SourceRange[];
 };
 
-function linkIsLiteral(span: SourceRange, scan: LinkScan) {
+function linkIsLiteral(span: SourceRange, scan: Pick<LinkScan, "source" | "ignored">) {
   const text = scan.source.slice(span.fromUtf16, span.toUtf16);
 
   return coveredStart(span, scan.ignored) || /^\[\[[^\]\n]+\]\]/.test(text);
 }
 
-function labelForTarget(link: LocatedLink, authored: LocatedLink | undefined, scan: LinkScan) {
+function labelForTarget(
+  link: LocatedLink,
+  authored: LocatedLink | undefined,
+  scan: Pick<LinkScan, "context" | "target">,
+) {
   if (!authored) return link.label;
 
   // Keep an ambiguous destination visible in preflight. PFM owns the destination when it resolves.
@@ -237,7 +241,11 @@ function labelForTarget(link: LocatedLink, authored: LocatedLink | undefined, sc
     : link.label;
 }
 
-function matchingLinks(raw: RawReferences, links: readonly LocatedLink[], scan: LinkScan) {
+function matchingLinks(
+  raw: RawReferences,
+  links: readonly LocatedLink[],
+  scan: Pick<LinkScan, "context" | "target">,
+) {
   const byStart = new Map<number, LocatedReference>();
   const authored = new Map(raw.links.map((link) => [link.span.fromUtf16, link]));
 
@@ -257,23 +265,16 @@ function matchingLinks(raw: RawReferences, links: readonly LocatedLink[], scan: 
   return byStart.values();
 }
 
-export function sourceReferences(source: string, context: NoteContext, target: NotePath) {
+function scanSource(source: string, isEmbed: (cursor: Cursor) => boolean) {
   const protectedRanges = protectPfm(source).ranges;
   const body = maskConcealedSource(source, protectedRanges);
   const blocks = markdownBlocks(markdownOutline(source, protectedRanges) ?? body);
   const syntax = parsePfmSyntax(body, blocks.code);
-  const raw = collectRawReferences(syntax, context, target);
+  const raw = collectRawReferences(syntax, isEmbed);
   const definitions = mergeDefinitions(raw, blocks.definitions);
   const definitionRanges = definitions.map(({ span }) => span);
   const ignored = [...raw.literals, ...definitionRanges].sort((a, b) => a.fromUtf16 - b.fromUtf16);
   const readable = maskConcealedSource(syntax.source, ignored);
-  const occurrences = [...raw.embeds];
-
-  for (const { span, value, rawHref = value.href } of definitions) {
-    if ([value.href, rawHref].some((href) => reaches(context, href, target))) {
-      occurrences.push({ span, kind: "reference-definition" });
-    }
-  }
 
   const { links, images } = collectInlineLinks(
     raw,
@@ -282,12 +283,35 @@ export function sourceReferences(source: string, context: NoteContext, target: N
     blocks.multiline,
   );
 
-  const scan = { ignored: [...ignored, ...images], source, context, target };
-  const navigable = links.filter(({ span }) => !linkIsLiteral(span, scan));
+  const excluded = [...ignored, ...images];
+  const navigable = links.filter(({ span }) => !linkIsLiteral(span, { ignored: excluded, source }));
 
-  const referencesFound = [...occurrences, ...matchingLinks(raw, navigable, scan)].sort(
-    (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
+  return { raw, definitions, body, protectedRanges, navigable };
+}
+
+export function inlineLinkSpans(source: string) {
+  return scanSource(source, () => false).navigable.flatMap(({ span, label }) =>
+    label ? [span] : [],
   );
+}
+
+export function sourceReferences(source: string, context: NoteContext, target: NotePath) {
+  const { raw, definitions, body, protectedRanges, navigable } = scanSource(source, (cursor) =>
+    embedReaches(cursor, context, target),
+  );
+
+  const occurrences = [...raw.embeds];
+
+  for (const { span, value, rawHref = value.href } of definitions) {
+    if ([value.href, rawHref].some((href) => reaches(context, href, target))) {
+      occurrences.push({ span, kind: "reference-definition" });
+    }
+  }
+
+  const referencesFound = [
+    ...occurrences,
+    ...matchingLinks(raw, navigable, { context, target }),
+  ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 
   return {
     references: referencesFound,
