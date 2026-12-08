@@ -27,5 +27,28 @@ jobs:
           run-install: |
             cwd: .
             args: ["--frozen-lockfile"]
-      - run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Get installed Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium headless shell
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-ubuntu-24.04-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Install and verify Playwright Chromium
+        run: |
+          pnpm exec playwright install --only-shell chromium
+
+          launch_chromium() {
+            node --input-type=module -e '
+              import { chromium } from "playwright";
+              const browser = await chromium.launch({ timeout: 10_000 });
+              await browser.close();
+            '
+          }
+
+          if ! launch_chromium; then
+            pnpm exec playwright install-deps chromium
+            launch_chromium
+          fi
       - run: pnpm check:frontend
