@@ -63,6 +63,7 @@ export type Editor = Pick<
   | "runHistory"
   | "nextWritingUndo"
   | "isolateWritingGroup"
+  | "applyCommittedRewrite"
   | "toggleTask"
   | "isComposing"
   | "isCreating"

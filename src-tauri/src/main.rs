@@ -253,8 +253,25 @@ async fn delete_note(
     let store = Arc::clone(app.state::<SharedStore>().inner());
     spawn_blocking(move || {
         #[cfg(feature = "native-test")]
-        if native_test_directory().is_some_and(|directory| directory.join("fail-trash").is_file()) {
-            return workspace::delete_with_trash_failure(&store, request);
+        if let Some(directory) = native_test_directory() {
+            return workspace::delete_with_test_effects(
+                &store,
+                request,
+                directory.join("fail-trash").is_file(),
+                |checkpoint| match checkpoint {
+                    workspace::DeleteCheckpoint::BeforeRewrite(1)
+                        if directory.join("fail-delete-source").is_file() =>
+                    {
+                        Err(WorkspaceError::WriteFailed {
+                            message: "Prep Vibe couldn’t save a source note.",
+                        })
+                    }
+                    workspace::DeleteCheckpoint::AfterRewrite(1) => {
+                        pause_native_test_at("pause-delete-source", "delete-source-paused")
+                    }
+                    _ => Ok(()),
+                },
+            );
         }
         workspace::delete_note(&store, request)
     })

@@ -5,7 +5,6 @@ import * as v from "valibot";
 import {
   type CampaignWorkspace,
   type ConflictChoiceError,
-  type NotePath,
   type RecoveryError,
   notePath,
 } from "./campaign-workspace";
@@ -41,11 +40,11 @@ function unconfirmedWrite(message: string) {
   return { kind: "recovery-needed", message } as const;
 }
 
-function unconfirmedDeletion(target: NotePath) {
+function unconfirmedDeletion({ target, rewrites }: Parameters<CampaignWorkspace["deleteNote"]>[0]) {
   return {
     kind: "recovery-incomplete" as const,
-    paths: [target],
-    message: "Prep Vibe couldn’t confirm the Trash move. Check this note in Finder or Trash.",
+    paths: [target, ...rewrites.map(({ base }) => base.path)],
+    message: "Prep Vibe couldn’t confirm Delete. Check the affected notes in Finder or Trash.",
   };
 }
 
@@ -164,10 +163,10 @@ function deletionCommands(
       sendRequest(Result.parse(protocol.deleteRequest, input), (request) =>
         call(
           "delete_note",
-          protocol.deletionReceiptFor(request.target),
+          protocol.deletionReceiptFor(request),
           protocol.deleteError,
           { request },
-          unconfirmedDeletion(request.target),
+          unconfirmedDeletion(request),
         ),
       ),
     restoreNote: (input) =>

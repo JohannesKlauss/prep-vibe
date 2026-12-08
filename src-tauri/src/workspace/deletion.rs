@@ -13,27 +13,27 @@ use super::{
 
 mod journal;
 mod restoration;
+mod rewrite;
 mod trash;
 
 pub(super) use journal::DeletionSession;
 use journal::{CampaignJournal, DeleteJournal, Intent};
 pub use restoration::{RestoreNoteRequest, RestoreReceipt, restore_note};
+use rewrite::Rewrite;
 use trash::{TrashError, TrashTarget};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NoteVersion {
     path: NotePath,
     revision: Revision,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NoteRewrite {
-    #[serde(rename = "base")]
-    _base: NoteVersion,
-    #[serde(rename = "changes")]
-    _changes: Vec<RangeEdit>,
+    base: NoteVersion,
+    changes: Vec<RangeEdit>,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +50,7 @@ pub struct DeleteNoteRequest {
 #[serde(rename_all = "camelCase")]
 struct CommittedRewrite {
     snapshot: Snapshot,
-    inverse: Vec<RangeEdit>,
+    changes: Vec<RangeEdit>,
 }
 
 #[derive(Debug, Serialize)]
@@ -137,6 +137,15 @@ fn incomplete(path: &NotePath) -> DeleteRestoreError {
     })
 }
 
+fn incomplete_cleanup(mut paths: Vec<NotePath>) -> DeleteRestoreError {
+    paths.sort_by(|left, right| left.0.cmp(&right.0));
+    paths.dedup();
+    DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete {
+        paths,
+        message: "Prep Vibe couldn’t roll back these changes. Review the affected notes before trying again.",
+    })
+}
+
 fn unavailable(path: &NotePath) -> DeleteRestoreError {
     DeleteRestoreError::Operation(DeleteFailure::TrashUnavailable {
         path: path.clone(),
@@ -150,9 +159,17 @@ impl NoteVersion {
     }
 }
 
+impl NoteRewrite {
+    fn is_approved(&self, versions: &HashMap<NotePath, Revision>, target: &NotePath) -> bool {
+        self.base.path != *target
+            && versions.get(&self.base.path) == Some(&self.base.revision)
+            && !self.changes.is_empty()
+    }
+}
+
 impl DeleteNoteRequest {
     fn versions(&self) -> Result<HashMap<NotePath, Revision>, WorkspaceError> {
-        if self.operation_id.is_nil() || !self.rewrites.is_empty() {
+        if self.operation_id.is_nil() {
             return Err(WorkspaceError::invalid_request());
         }
         if !self.observed.iter().all(NoteVersion::is_valid) {
@@ -166,6 +183,13 @@ impl DeleteNoteRequest {
             .collect();
 
         if versions.len() != self.observed.len() || !versions.contains_key(&self.target) {
+            return Err(WorkspaceError::invalid_request());
+        }
+
+        let mut rewritten = HashSet::new();
+        if self.rewrites.iter().any(|rewrite| {
+            !rewrite.is_approved(&versions, &self.target) || !rewritten.insert(&rewrite.base.path)
+        }) {
             return Err(WorkspaceError::invalid_request());
         }
 
@@ -253,6 +277,10 @@ fn verify_catalog(
 
 #[derive(Clone, Copy)]
 pub enum DeleteCheckpoint {
+    #[cfg(feature = "native-test")]
+    BeforeRewrite(usize),
+    #[cfg(feature = "native-test")]
+    AfterRewrite(usize),
     BeforeTrash,
     AfterTrash,
 }
@@ -270,11 +298,17 @@ pub fn delete_note(
 }
 
 #[cfg(feature = "native-test")]
-pub fn delete_with_trash_failure(
+pub fn delete_with_test_effects(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
+    fail_trash: bool,
+    checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
-    delete_with(store, request, |_| Err(TrashError::Unconfirmed), |_| Ok(()))
+    if fail_trash {
+        delete_with(store, request, |_| Err(TrashError::Unconfirmed), checkpoint)
+    } else {
+        delete_with(store, request, trash::move_to_trash, checkpoint)
+    }
 }
 
 fn delete_with(
@@ -289,8 +323,8 @@ fn delete_with(
         .as_mut()
         .filter(|active| active.handle == request.workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    let target = &request.target;
-    let revision = &versions[target];
+    let target = request.target.clone();
+    let revision = &versions[&target];
     let campaign_journal = CampaignJournal::for_deletion(store, active)?;
     if active.deletion_session.is_none() {
         active.deletion_session = Some(campaign_journal.hold_session(&active.handle)?);
@@ -304,41 +338,37 @@ fn delete_with(
         return Ok(receipt);
     }
 
-    if !campaign_journal.clear_unmoved_target(active, target, request.operation_id)? {
-        return Err(incomplete(target));
+    if let Some(intent) = existing {
+        journal.recover_unmoved(active, &intent)?;
     }
+    campaign_journal.clear_unmoved_target(active, &target, request.operation_id)?;
+    verify_catalog(active, &versions)?;
     let source =
-        trash::origin(active, target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
-    if recovery::review_recovery(store, active, target, Some(&source.bytes))?.is_some() {
+        trash::origin(active, &target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
+    if recovery::review_recovery(store, active, &target, Some(&source.bytes))?.is_some() {
         return Err(WorkspaceError::RecoveryNeeded {
             message: "Review the note’s recovered edits before deleting it.",
         }
         .into());
     }
-    let intent = match existing {
-        Some(intent) => {
-            journal.sync_publication()?;
-            intent
-        }
-        None => {
-            let intent = Intent::new(&request, versions, source.identity);
-            journal.persist(&intent)?;
-            intent
-        }
-    };
+    let mut intent = Intent::new(&request, versions, source.identity);
+    for rewrite in request.rewrites {
+        intent.cleanup.push(Rewrite::plan(store, active, rewrite)?);
+    }
+    journal.persist(&intent)?;
     let effects = DeleteEffects {
         trash: move_to_trash,
         checkpoint,
     };
-    let receipt = journal.move_to_trash(active, intent, effects)?;
+    let receipt = journal.commit_deletion(active, intent, effects)?;
 
-    active.sources.remove(target);
-    active.conflicts.remove(target);
+    active.sources.remove(&target);
+    active.conflicts.remove(&target);
     Ok(receipt)
 }
 
 fn retry_intent(
-    active: &ActiveWorkspace,
+    active: &mut ActiveWorkspace,
     journal: &DeleteJournal,
     request: &DeleteNoteRequest,
     approval: (&Intent, &HashMap<NotePath, Revision>),
@@ -356,15 +386,12 @@ fn retry_intent(
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
         return if absent {
             journal.sync_publication().map_err(|_| incomplete(target))?;
-            Ok(Some(intent.receipt()))
+            Ok(Some(intent.receipt(active, false)?))
         } else {
             Err(stale(vec![target.clone()]))
         };
     }
 
-    if !trash::original_at_origin(active, intent) {
-        return Err(incomplete(target));
-    }
     Ok(None)
 }
 
@@ -403,8 +430,9 @@ fn recover_records(
         if intent.completed() && journal.session_is_live(&intent.workspace)? {
             continue;
         }
-        if !intent.recovery_resolved(active) {
-            report.paths.push(intent.target);
+        let affected = intent.recovery_paths(active);
+        if !affected.is_empty() {
+            report.paths.extend(affected);
             continue;
         }
         if record.retire().is_err() {

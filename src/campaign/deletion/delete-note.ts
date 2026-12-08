@@ -32,7 +32,7 @@ type Approval = {
 
 export type DeletionReview =
   | { occurrences: DeletionPreview["occurrences"]; approval?: undefined }
-  | { occurrences: readonly []; approval: Approval };
+  | { occurrences: DeletionPreview["occurrences"]; approval: Approval };
 
 export type DeletionHost = {
   campaign(): Campaign | undefined;
@@ -117,6 +117,8 @@ function approveSources(
 }
 
 export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: NotePath) {
+  const pending = new Map(campaign.notes.map(({ path }) => [path, host.pendingSource(path)]));
+
   function reviewSources(sources: readonly ApprovedSource[]) {
     return Result.pipe(
       planNoteDeletion(
@@ -125,16 +127,16 @@ export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: 
         sources.map(({ snapshot }) => snapshot),
       ),
       Result.map((preview): DeletionReview =>
-        preview.occurrences.length
+        preview.occurrences.some(({ kind }) => kind !== "inline-link")
           ? { occurrences: preview.occurrences }
-          : { occurrences: [], approval: { preview, sources, campaign } },
+          : { occurrences: preview.occurrences, approval: { preview, sources, campaign } },
       ),
     );
   }
 
   return Result.pipe(
     readDeletionSources(host.workspace(), campaign, target),
-    Result.map((snapshots) => approveSources(snapshots, (path) => host.pendingSource(path))),
+    Result.map((snapshots) => approveSources(snapshots, (path) => pending.get(path))),
     Result.andThen(reviewSources),
   );
 }

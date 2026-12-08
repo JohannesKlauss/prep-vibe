@@ -2,9 +2,10 @@ import MarkdownIt from "markdown-it";
 import reference from "markdown-it/lib/rules_block/reference.mjs";
 import type Token from "markdown-it/lib/token.mjs";
 import link from "markdown-it/lib/rules_inline/link.mjs";
+import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { range, type SourceRange } from "./pfm-tree";
 
-type ResolvedLink = { span: SourceRange; destination: string };
+export type LocatedLink = { span: SourceRange; destination: string; label?: SourceRange };
 
 type LinkDefinition = { href: string; title: string };
 
@@ -14,7 +15,7 @@ type LocatedDefinition = { key: string; value: LinkDefinition; span: SourceRange
 
 type BlockScan = { definitions: LocatedDefinition[]; references: Record<string, LinkDefinition> };
 
-type InlineScan = { links: ResolvedLink[]; references: LinkDefinitions };
+type InlineScan = { links: LocatedLink[]; references: LinkDefinitions };
 
 type InlineLine = { indent: string; from: number; length: number };
 
@@ -34,6 +35,12 @@ markdown.inline.ruler.before("link", "legacy_wikilink", (state, silent) => {
   return true;
 });
 
+function inlineLinkLabel(state: StateInline, start: number) {
+  const end = state.md.helpers.parseLinkLabel(state, start, true);
+
+  if (state.src[end + 1] === "(" && state.pos > end + 1) return range(start + 1, end);
+}
+
 markdown.inline.ruler.at("link", (state, silent) => {
   const start = state.pos;
   const nextToken = state.tokens.length;
@@ -45,14 +52,20 @@ markdown.inline.ruler.at("link", (state, silent) => {
     const token = state.tokens.slice(nextToken).find((token) => token.type === "link_open");
     const destination = token?.attrGet("href");
 
-    if (destination) scan.links.push({ span: range(start, state.pos), destination });
+    if (destination) {
+      scan.links.push({
+        span: range(start, state.pos),
+        destination,
+        label: inlineLinkLabel(state, start),
+      });
+    }
   }
 
   return true;
 });
 
 export function inlineMarkdownLinks(source: string, references: LinkDefinitions) {
-  const links: ResolvedLink[] = [];
+  const links: LocatedLink[] = [];
   const scan: InlineScan = { references, links };
   markdown.parseInline(source, scan);
 
@@ -121,7 +134,7 @@ export function multilineMarkdownLinks(
   lines: readonly InlineLine[],
   readableSource: string,
   references: LinkDefinitions,
-): ResolvedLink[] {
+): LocatedLink[] {
   let offset = 0;
 
   const locations = lines.map(({ indent, from, length }) => {
@@ -139,9 +152,10 @@ export function multilineMarkdownLinks(
   };
 
   return inlineMarkdownLinks(locations.map(({ text }) => text).join("\n"), references).map(
-    ({ span, destination }) => ({
+    ({ span, destination, label }) => ({
       span: range(sourceOffset(span.fromUtf16), sourceOffset(span.toUtf16 - 1) + 1),
       destination,
+      label: label && range(sourceOffset(label.fromUtf16 - 1) + 1, sourceOffset(label.toUtf16)),
     }),
   );
 }

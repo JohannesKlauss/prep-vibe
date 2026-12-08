@@ -26,7 +26,7 @@ export type NoteRewrite = { base: NoteVersion; changes: readonly RangeEdit[] };
 export type ReferenceOccurrence = {
   source: NotePath;
   excerpt: string;
-  kind: "link" | "embed" | "room-parent" | "reference-definition";
+  kind: "inline-link" | "link" | "embed" | "room-parent" | "reference-definition";
 };
 
 export type DeletionPreview = {
@@ -44,7 +44,7 @@ export type DeleteNoteRequest = {
   rewrites: readonly NoteRewrite[];
 };
 
-export type CommittedRewrite = { snapshot: Snapshot; inverse: readonly RangeEdit[] };
+export type CommittedRewrite = { snapshot: Snapshot; changes: readonly RangeEdit[] };
 
 export type DeleteReceipt = {
   deletionId: DeletionId;

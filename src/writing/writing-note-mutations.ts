@@ -18,7 +18,7 @@ import {
 } from "../workspace/campaign-workspace";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
-import type { DeleteReceipt } from "../campaign/deletion/note-deletion-contract";
+import type { CommittedRewrite, DeleteReceipt } from "../campaign/deletion/note-deletion-contract";
 
 import type { EditingSession, Editor } from "./writing-screen-types";
 
@@ -140,11 +140,24 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     if (removal) host.tabSessions.commit(removal);
   }
 
+  function applyRewrite(rewrite: CommittedRewrite) {
+    const { snapshot } = rewrite;
+    const opened = host.tabSessions.find(snapshot.path);
+
+    if (!opened) return;
+
+    opened.snapshot = snapshot;
+    opened.draft.accept(snapshot.revision);
+    host.editors.get(opened)?.applyCommittedRewrite(rewrite);
+  }
+
   function applyDeletedNote(receipt: DeleteReceipt, note: TypedNoteEntry) {
     const path = receipt.target;
     host.restoration.record(receipt, note.title);
 
     for (const mounted of host.editors.values()) mounted.isolateWritingGroup();
+
+    for (const rewrite of receipt.rewrites) applyRewrite(rewrite);
 
     discardConflictSession(path, host.tabSessions.find(path));
     host.state.approvedDiscards.delete(path);

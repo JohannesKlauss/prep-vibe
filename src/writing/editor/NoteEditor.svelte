@@ -123,6 +123,12 @@
     return editor?.readDraftSource();
   }
 
+  export function applyCommittedRewrite(
+    rewrite: Parameters<ReturnType<typeof mountNoteEditor>["applyCommittedRewrite"]>[0],
+  ) {
+    editor?.applyCommittedRewrite(rewrite);
+  }
+
   export function readEmbedSource(context: NoteContext) {
     return editor?.readEmbedSource(context);
   }

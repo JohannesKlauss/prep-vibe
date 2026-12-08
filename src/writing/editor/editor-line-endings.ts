@@ -9,7 +9,7 @@ import {
 } from "@codemirror/state";
 import type { EditStep, LineEnding } from "../../workspace/campaign-workspace";
 
-const restoreEndings = StateEffect.define<readonly LineEnding[]>();
+export const restoreEndings = StateEffect.define<readonly LineEnding[]>();
 export const suppliedEndings = Annotation.define<readonly LineEnding[]>();
 
 type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
@@ -29,11 +29,11 @@ function changesEndings(tr: Transaction) {
 export const endingState = StateField.define<EndingState>({
   create: () => ({ endings: [] }),
   update(value, tr) {
-    if (!tr.docChanged) {
-      return value;
-    }
+    const proposed = tr.effects.find((effect) => effect.is(restoreEndings))?.value;
+    // History can be mapped across a committed rewrite that removes a line.
+    const restored = proposed?.length === tr.newDoc.lines - 1 ? proposed : undefined;
 
-    const restored = tr.effects.find((effect) => effect.is(restoreEndings))?.value;
+    if (!tr.docChanged) return restored ? { endings: restored } : value;
 
     const step = toEditStep(
       { before: tr.startState.doc, after: tr.newDoc, changes: tr.changes },

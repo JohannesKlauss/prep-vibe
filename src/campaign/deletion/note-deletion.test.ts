@@ -8,6 +8,7 @@ import {
   revision,
   workspaceHandle,
   type Campaign,
+  type RangeEdit,
   type Snapshot,
 } from "../../workspace/campaign-workspace";
 import { planDeletionCommit, planNoteDeletion } from "./note-deletion";
@@ -71,8 +72,12 @@ test("plans one occurrence per authored reference across the complete catalog", 
 
   const result = planNoteDeletion(campaign, target, sources);
   expect(Result.isSuccess(result) && result.value.occurrences).toEqual([
-    { source: "Notes/Source.md", kind: "link", excerpt: "[First](../Locations/Target.md#spot)" },
-    { source: "Notes/Source.md", kind: "link", excerpt: "[Second](../Locations/Target.md)" },
+    {
+      source: "Notes/Source.md",
+      kind: "inline-link",
+      excerpt: "[First](../Locations/Target.md#spot)",
+    },
+    { source: "Notes/Source.md", kind: "inline-link", excerpt: "[Second](../Locations/Target.md)" },
     { source: "Notes/Source.md", kind: "link", excerpt: "[Full][dest]" },
     { source: "Notes/Source.md", kind: "link", excerpt: "[dest][]" },
     { source: "Notes/Source.md", kind: "link", excerpt: "[dest]" },
@@ -107,6 +112,65 @@ test("refuses a preview when a catalog source is missing", () => {
     paths: ["Unreadable.md"],
   });
 });
+
+test("removes only the authored link markup across formatted labels and literal neighbors", async () => {
+  const { campaign, target, sources } = fixture({
+    "Target Note.md": "# Target",
+    "Source.md":
+      "# Intro\n\n[**First**](Target%20Note.md#heading) [brack[et]](Target%20Note.md)\n\n" +
+      "`[Literal](Target%20Note.md)` [Other](Other.md)",
+    "Other.md": "[Another](Target%20Note.md)",
+  });
+
+  const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
+
+  const host: DeletionHost = {
+    campaign: () => campaign,
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+      readNote: async (_handle, path) =>
+        Result.succeed(sources.find((source) => source.path === path)!),
+      deleteNote,
+    }),
+    draftsToSettle: () => [],
+    canSettle: () => true,
+    pendingSource: () => undefined,
+  };
+
+  const reviewed = await prepareDeletion(host, campaign, target);
+
+  if (Result.isFailure(reviewed) || !reviewed.value.approval) {
+    throw new Error("Expected inline backlinks to be approved for cleanup");
+  }
+
+  expect(reviewed.value.occurrences.map(({ excerpt }) => excerpt)).toEqual([
+    "[**First**](Target%20Note.md#heading)",
+    "[brack[et]](Target%20Note.md)",
+    "[Another](Target%20Note.md)",
+  ]);
+  deleteNote.mockResolvedValue(Result.fail({ kind: "write-failed", message: "Injected failure" }));
+  await commitNoteDeletion(host, reviewed.value.approval);
+  const request = deleteNote.mock.calls[0][0];
+
+  const after = request.rewrites.map(({ base, changes }) =>
+    applyCleanup(sources.find(({ path }) => path === base.path)!.markdownLf, changes),
+  );
+
+  expect(after).toEqual([
+    "# Intro\n\n**First** brack[et]\n\n`[Literal](Target%20Note.md)` [Other](Other.md)",
+    "Another",
+  ]);
+});
+
+function applyCleanup(markdownLf: string, changes: readonly RangeEdit[]) {
+  let actual = markdownLf;
+
+  for (const { fromUtf16, toUtf16, insertLf } of [...changes].reverse()) {
+    actual = actual.slice(0, fromUtf16) + insertLf + actual.slice(toUtf16);
+  }
+
+  return actual;
+}
 
 test("uses standard Markdown destinations for nested definitions and tolerates unresolved labels", () => {
   const { campaign, sources, target } = fixture({
@@ -143,7 +207,7 @@ test("preserves live references after protected inline comments", () => {
 
   const result = planNoteDeletion(campaign, target, sources);
   expect(Result.isSuccess(result) && result.value.occurrences.map(({ kind }) => kind)).toEqual([
-    "link",
+    "inline-link",
     "embed",
   ]);
 });
@@ -188,14 +252,17 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
   ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
 });
 
-test("counts live references to a note without counting identical commented references", async () => {
+test("cleans up Unicode labels without changing identical commented references", async () => {
   const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
 
   await Promise.resolve(
     fc.assert(
       fc.property(fc.array(label, { minLength: 1 }), fc.array(label), (visible, hidden) => {
-        const live = visible.map((text) => `[${text}](Target.md)`);
-        const comments = [...visible, ...hidden].map((text) => `<!-- [${text}](Target.md) -->`);
+        const live = visible.map((text) => `[**${text}**](Target.md#spot)`);
+
+        const comments = [...visible, ...hidden].map(
+          (text) => `<!-- [**${text}**](Target.md#spot) -->`,
+        );
 
         const { campaign, sources, target } = fixture({
           "Target.md": "Target",
@@ -204,8 +271,16 @@ test("counts live references to a note without counting identical commented refe
 
         const plan = planNoteDeletion(campaign, target, sources);
 
-        expect(plan).toBeSuccess(({ occurrences }) => {
+        expect(plan).toBeSuccess(({ occurrences, rewrites }) => {
           expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(live);
+          const [{ changes }] = rewrites;
+
+          expect(
+            changes.every((edit, index) => !index || changes[index - 1].toUtf16 <= edit.fromUtf16),
+          ).toBe(true);
+          expect(applyCleanup(sources[1].markdownLf, changes)).toEqual(
+            [...comments, ...visible.map((text) => `**${text}**`)].join("\n\n"),
+          );
         });
       }),
     ),

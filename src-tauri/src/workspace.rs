@@ -30,7 +30,7 @@ pub use commit::{SaveReceipt, save_draft};
 pub use create::{CreateCheckpoint, create_with_checkpoint};
 pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, create_note};
 #[cfg(feature = "native-test")]
-pub use deletion::delete_with_trash_failure;
+pub use deletion::{DeleteCheckpoint, delete_with_test_effects};
 pub use draft::DraftChanges;
 use recovery::{Conflict, PendingConflict};
 pub use recovery::{

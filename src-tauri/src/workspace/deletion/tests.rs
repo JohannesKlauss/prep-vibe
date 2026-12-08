@@ -20,6 +20,48 @@ const SOURCE: &str = "Source.md";
 const TARGET_BYTES: &[u8] = b"\xef\xbb\xbf# Target\r\n\rDraft edit\n";
 const SOURCE_BYTES: &[u8] = b"# Source";
 
+#[test]
+fn rollback_leaves_an_externally_replaced_source_with_identical_cleanup_bytes() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(Uuid::new_v4());
+    request.rewrites.push(NoteRewrite {
+        base: NoteVersion {
+            path: NotePath(SOURCE.into()),
+            revision: Revision::of(SOURCE_BYTES),
+        },
+        changes: vec![RangeEdit {
+            from_utf16: 0,
+            to_utf16: 2,
+            insert_lf: String::new(),
+            line_endings: vec![],
+        }],
+    });
+
+    let source = fixture.root.join(SOURCE);
+    let replacement = fixture.root.join(".external-replacement");
+    let error = delete_with(
+        &fixture.store,
+        request,
+        |_| Err(TrashError::Unconfirmed),
+        |checkpoint| {
+            if matches!(checkpoint, DeleteCheckpoint::BeforeTrash) {
+                assert_eq!(fs::read(&source).unwrap(), b"Source");
+                fs::write(&replacement, b"Source").unwrap();
+                fs::rename(&replacement, &source).unwrap();
+            }
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { paths, .. })
+            if paths == [NotePath(SOURCE.into())]
+    ));
+    assert_eq!(fs::read(&source).unwrap(), b"Source");
+    fixture.assert_target_intact();
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation() {
@@ -521,8 +563,8 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
         request(),
         |target| fixture.trash(target),
         |checkpoint| match checkpoint {
-            DeleteCheckpoint::BeforeTrash => Ok(()),
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
+            _ => Ok(()),
         },
     )
     .unwrap_err();
@@ -750,6 +792,8 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
                 Ok(())
             }
             DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
+            #[cfg(feature = "native-test")]
+            _ => Ok(()),
         },
     );
     assert!(matches!(

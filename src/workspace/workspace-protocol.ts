@@ -148,6 +148,7 @@ const snapshot = v.pipe(
 );
 
 const noteVersion = v.strictObject({ path: notePath, revision });
+const noteRewrite = v.strictObject({ base: noteVersion, changes: editStep.entries.changes });
 
 export const deleteRequest = v.pipe(
   v.strictObject({
@@ -155,19 +156,26 @@ export const deleteRequest = v.pipe(
     operationId: deleteOperationId,
     target: notePath,
     observed: v.pipe(v.array(noteVersion), v.nonEmpty()),
-    rewrites: v.strictTuple([]),
+    rewrites: v.array(noteRewrite),
   }),
-  v.check(
-    ({ observed, target }) =>
-      observed.some(({ path }) => path === target) &&
-      new Set(observed.map(({ path }) => path)).size === observed.length,
-  ),
+  v.check(({ observed, target, rewrites }) => {
+    const versions = new Map(observed.map(({ path, revision }) => [path, revision]));
+    const paths = new Set(rewrites.map(({ base }) => base.path));
+
+    return (
+      versions.has(target) &&
+      versions.size === observed.length &&
+      paths.size === rewrites.length &&
+      !paths.has(target) &&
+      rewrites.every(({ base }) => versions.get(base.path) === base.revision)
+    );
+  }),
 );
 
 const deleteReceipt = v.strictObject({
   deletionId,
   target: notePath,
-  rewrites: v.strictTuple([]),
+  rewrites: v.array(v.strictObject({ snapshot, changes: editStep.entries.changes })),
 });
 
 export const restoreRequest = v.strictObject({
@@ -247,10 +255,22 @@ export function creationReceiptFor(target: NotePath) {
   );
 }
 
-export function deletionReceiptFor(target: NotePath) {
+export function deletionReceiptFor({ target, rewrites }: v.InferOutput<typeof deleteRequest>) {
   return v.pipe(
     deleteReceipt,
-    v.check((receipt) => receipt.target === target),
+    v.check(
+      (receipt) =>
+        receipt.target === target &&
+        receipt.rewrites.length === rewrites.length &&
+        receipt.rewrites.every(({ snapshot, changes }, index) => {
+          const rewrite = rewrites[index];
+
+          return (
+            snapshot.path === rewrite.base.path &&
+            JSON.stringify(changes) === JSON.stringify(rewrite.changes)
+          );
+        }),
+    ),
   );
 }
 
