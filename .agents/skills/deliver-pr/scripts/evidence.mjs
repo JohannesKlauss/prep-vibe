@@ -65,6 +65,12 @@ export function evidence({ mode, path, scenario }, head) {
   };
 }
 
+export function verifyEvidence(asset, head) {
+  if (evidence(asset, head).hash !== asset.hash) {
+    throw new Error("Evidence changed after validation.");
+  }
+}
+
 export const attachmentPath = (asset) =>
   `./.deliver-pr/${basename(asset.path)}`;
 const marker = (asset) =>

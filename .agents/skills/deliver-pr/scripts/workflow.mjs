@@ -12,7 +12,8 @@ import {
   validate,
 } from "./worktree.mjs";
 import { evidence } from "./evidence.mjs";
-import { merge, publish } from "./publication.mjs";
+import { merge } from "./merge.mjs";
+import { publish } from "./publication.mjs";
 import { requestLens } from "./lens.mjs";
 import { inspect, saveReports } from "./reviews.mjs";
 
