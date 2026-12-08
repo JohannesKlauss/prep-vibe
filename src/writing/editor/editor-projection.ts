@@ -7,6 +7,7 @@ import {
   EditorState,
   StateEffect,
   StateField,
+  countColumn,
   type Range,
   type SelectionRange,
   type Transaction,
@@ -245,16 +246,29 @@ function titleSelectionMode(
   return touchesSelection(selection, opening) ? "source" : "outside";
 }
 
-function listDecorations(block: ListItem, toggleTask?: ToggleTask) {
+function bulletDecorations(state: EditorState, { fromUtf16, toUtf16 }: SourceRange) {
+  const { from } = state.doc.lineAt(fromUtf16);
+  const spaces = countColumn(state.sliceDoc(from, toUtf16), state.tabSize) - 1;
+
+  return [
+    Decoration.line({
+      class: "note-bullet-line",
+      attributes: { style: `--note-bullet-spaces: ${spaces};` },
+    }).range(from),
+    // Include the replacement widget when the marker starts at the line boundary.
+    Decoration.mark({ class: "note-bullet-prefix", inclusiveStart: true }).range(from, toUtf16),
+    Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
+  ];
+}
+
+function listDecorations(state: EditorState, block: ListItem, toggleTask?: ToggleTask) {
   const { fromUtf16 } = block.marker;
   const { task } = block;
 
   if (!task) {
-    return [
-      block.ordered
-        ? Decoration.mark({ class: "note-list-marker" }).range(fromUtf16, block.marker.toUtf16)
-        : Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
-    ];
+    return block.ordered
+      ? [Decoration.mark({ class: "note-list-marker" }).range(fromUtf16, block.marker.toUtf16)]
+      : bulletDecorations(state, block.marker);
   }
 
   const decorations = [
@@ -325,7 +339,7 @@ function blockDecorations(state: EditorState, toggleTask?: ToggleTask) {
   for (const block of projection.blocks) {
     if (block.kind === "list-item") {
       if (!fieldLists.has(block.listFrom)) {
-        decorations.push(...listDecorations(block, toggleTask));
+        decorations.push(...listDecorations(state, block, toggleTask));
       }
 
       continue;

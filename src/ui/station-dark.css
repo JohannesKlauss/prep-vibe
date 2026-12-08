@@ -212,7 +212,7 @@ aside.note-rich {
 }
 
 .cm-editor .cm-line.note-rich {
-  padding-inline: 16px;
+  padding-inline: calc(16px + var(--note-bullet-prefix-width, 0px)) 16px;
   position: relative;
 }
 
