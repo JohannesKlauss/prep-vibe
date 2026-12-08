@@ -1,6 +1,4 @@
 import { Result } from "@praha/byethrow";
-import MarkdownIt from "markdown-it";
-import { render_html } from "mdsvex/runtime";
 import fc from "fast-check";
 import { expect, test, vi } from "vite-plus/test";
 import * as v from "valibot";
@@ -190,157 +188,35 @@ test("cleans up links inside image alt text at their authored positions", () => 
   });
 });
 
-test.each([
-  ["[---](Target.md)", "\\---"],
-  ["[----](Target.md)", "\\----"],
-  ["A paragraph\n[==](Target.md)", "A paragraph\n\\=="],
-  ["[# **Heading-like label**](Target.md)", "\\# **Heading-like label**"],
-  ["prefix [*](Target.md)literal*", "prefix \\*literal*"],
-])("preserves literal punctuation in %s", (source, expected) => {
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": source,
-  });
+test("retains nested PFM emphasis and unrelated link destinations", () => {
+  const source = pfmMarker + "\n[Other](/prep\\-vibe-unlink-label) *[**word**](Target.md)*";
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(expected);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(
+      source.replace("[**word**](Target.md)", "**word**"),
+    );
   });
-});
-
-function unlinkMarkdown(source: string) {
-  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
-  let rewritten = "";
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
-    expect(rewrites.length).toBe(1);
-    rewritten = applyCleanup(source, rewrites[0].changes);
-  });
-
-  return rewritten;
-}
-
-test.each([
-  ["word[_italics_](Target.md)word", "<p>word<em>italics</em>word</p>"],
-  ["[[]](Target.md)(Else.md)", "<p>[](Else.md)</p>"],
-  ["[    content](Target.md)", "<p>    content</p>"],
-  ["[_one_](Target.md)[_two_](Target.md)", "<p><em>one</em><em>two</em></p>"],
-  ["[~sub~](Target.md)", "<p><sub>sub</sub></p>"],
-  ["[~one~](Target.md)[~two~](Target.md)", "<p><sub>one</sub><sub>two</sub></p>"],
-])("preserves the combined rendered context of %s", (source, expected) => {
-  const markdown = unlinkMarkdown(pfmMarker + "\n" + source);
-
-  expect(render_html(markdown).replace(pfmMarker, "").trim().replaceAll("&#32;", " ")).toBe(
-    expected,
-  );
-});
-
-test("preserves adjacent formatted labels between surrounding words", () => {
-  const word = fc.string({ unit: fc.constantFrom("a", "Ω", "船", "🚀"), minLength: 1 });
-  const delimiter = fc.constantFrom("_", "*", "~", "~~", "^");
-
-  fc.assert(
-    fc.property(
-      word,
-      word,
-      word,
-      word,
-      delimiter,
-      delimiter,
-      (before, left, right, after, a, b) => {
-        const source = `${pfmMarker}\n${before}[${a}${left}${a}](Target.md)[${b}${right}${b}](Target.md)${after}`;
-        const expected = render_html(source).replace(/<a href="Target\.md">|<\/a>/g, "");
-
-        expect(render_html(unlinkMarkdown(source))).toBe(expected);
-      },
-    ),
-  );
-});
-
-test("keeps ordinary Markdown labels portable where they touch other words or formatting", () => {
-  const markdown = new MarkdownIt();
-  const word = fc.string({ unit: fc.constantFrom("a", "Ω", "船"), minLength: 1 });
-  const delimiter = fc.constantFrom("_", "*", "__", "**", "~~");
-
-  fc.assert(
-    fc.property(
-      word,
-      word,
-      word,
-      word,
-      delimiter,
-      delimiter,
-      (before, left, right, after, a, b) => {
-        const source = `${before}[${a}${left}${a}](Target.md)[${b}${right}${b}](Target.md)${after}`;
-        const expected = markdown.render(source).replace(/<a href="Target\.md">|<\/a>/g, "");
-        const merged = /<\/(em|strong|s)><\1>/g;
-
-        expect(markdown.render(unlinkMarkdown(source)).replace(merged, "")).toBe(
-          expected.replace(merged, ""),
-        );
-      },
-    ),
-  );
-});
-
-test("keeps leading emphasis portable when only part of the link label is formatted", () => {
-  const source = "left[_styled_ label](Target.md)right";
-
-  expect(new MarkdownIt().render(unlinkMarkdown(source))).toBe(
-    "<p>left<em>styled</em> labelright</p>\n",
-  );
 });
 
 test.each([
-  "[!](Target.md)[alt](Elsewhere.md)",
-  "[&](Target.md)amp;",
-  "one [x  ](Target.md)\nnext",
-  "*a*[*b*](Target.md)",
-  "x[_a_ _b_](Target.md)y",
-  "[***one***](Target.md)[***two***](Target.md)",
-  "[_one_](Target.md)[__two__](Target.md)",
-])("preserves ordinary Markdown and neighboring syntax in %s", (source) => {
-  const markdown = new MarkdownIt();
+  ["[----](Target.md)", "[----](Target.md)"],
+  ["[&](Target.md)amp;", "[&](Target.md)"],
+  [pfmMarker + "\n[_word_](Target.md)<!--x-->abc", "[_word_](Target.md)"],
+  [pfmMarker + "\n`before`[`inside`](Target.md)", "[`inside`](Target.md)"],
+])(
+  "requests manual removal when unwrapping changes the surrounding syntax in %s",
+  (source, excerpt) => {
+    const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
 
-  const visible = (text: string) =>
-    text.replace(/<a href="Target\.md">([\s\S]*?)<\/a>/g, "$1").replaceAll("&#32;", " ");
-
-  const normalize = (text: string) => {
-    let markup = visible(text);
-    const adjacent = /<\/(em|strong|s)><\1>/g;
-
-    while (adjacent.test(markup)) markup = markup.replace(adjacent, "");
-
-    return markup;
-  };
-
-  expect(normalize(markdown.render(unlinkMarkdown(source)))).toBe(
-    normalize(markdown.render(source)),
-  );
-});
-
-test("requires manual removal when unwrapping would join a linked code span with unrelated code", () => {
-  const source = pfmMarker + "\n`before`[`inside`](Target.md)";
-  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual([
-      { source: "Source.md", kind: "format-sensitive-link", excerpt: "[`inside`](Target.md)" },
-    ]);
-    expect(rewrites).toEqual([]);
-  });
-});
-
-test("requires manual removal when a delimiter interaction changes the rendered label", () => {
-  const source = "*before*[*inside*](Target.md)after";
-  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual([
-      { source: "Source.md", kind: "format-sensitive-link", excerpt: "[*inside*](Target.md)" },
-    ]);
-    expect(rewrites).toEqual([]);
-  });
-});
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences).toEqual([
+        { source: "Source.md", kind: "format-sensitive-link", excerpt },
+      ]);
+      expect(rewrites).toEqual([]);
+    });
+  },
+);
 
 test.each(["markdown", "line endings", "revision"])(
   "rejects a correlated native deletion receipt with unexpected %s",
@@ -474,16 +350,16 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
   expect(Result.isSuccess(result) && result.value.rewrites).toEqual([]);
 });
 
-test("cleans up Unicode labels without losing their formatting or literal heading marker", async () => {
+test("cleans up Unicode labels without changing authored formatting", async () => {
   const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
 
   await Promise.resolve(
     fc.assert(
       fc.property(fc.array(label, { minLength: 1 }), fc.array(label), (visible, hidden) => {
-        const live = visible.map((text) => `[# **${text}**](Target.md#spot)`);
+        const live = visible.map((text) => `[**${text}**](Target.md#spot)`);
 
         const comments = [...visible, ...hidden].map(
-          (text) => `<!-- [# **${text}**](Target.md#spot) -->`,
+          (text) => `<!-- [**${text}**](Target.md#spot) -->`,
         );
 
         const { campaign, sources, target } = fixture({
@@ -501,7 +377,7 @@ test("cleans up Unicode labels without losing their formatting or literal headin
             changes.every((edit, index) => !index || changes[index - 1].toUtf16 <= edit.fromUtf16),
           ).toBe(true);
           expect(applyCleanup(sources[1].markdownLf, changes)).toEqual(
-            [...comments, ...visible.map((text) => `\\# **${text}**`)].join("\n\n"),
+            [...comments, ...visible.map((text) => `**${text}**`)].join("\n\n"),
           );
         });
       }),

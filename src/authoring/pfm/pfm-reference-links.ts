@@ -1,7 +1,6 @@
 import MarkdownIt from "markdown-it";
 import reference from "markdown-it/lib/rules_block/reference.mjs";
 import type Token from "markdown-it/lib/token.mjs";
-import image from "markdown-it/lib/rules_inline/image.mjs";
 import link from "markdown-it/lib/rules_inline/link.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { range, type SourceRange } from "./pfm-tree";
@@ -16,7 +15,12 @@ type LocatedDefinition = { key: string; value: LinkDefinition; span: SourceRange
 
 type BlockScan = { definitions: LocatedDefinition[]; references: Record<string, LinkDefinition> };
 
-type InlineScan = { links: LocatedLink[]; references: LinkDefinitions; offset: number };
+type InlineScan = {
+  links: LocatedLink[];
+  references: LinkDefinitions;
+  offset: number;
+  active?: StateInline;
+};
 
 type InlineLine = { indent: string; from: number; length: number };
 
@@ -46,20 +50,28 @@ function inlineLinkLabel(state: StateInline, span: SourceRange) {
   if (state.src[end + 1] === "(" && span.toUtf16 > end + 1) return range(span.fromUtf16 + 1, end);
 }
 
-markdown.inline.ruler.at("image", (state, silent) => {
-  if (silent || !state.src.startsWith("![", state.pos)) return image(state, silent);
+const tokenize = markdown.inline.tokenize.bind(markdown.inline);
 
+markdown.inline.tokenize = (state) => {
   const scan: InlineScan = state.env;
+  const caller = scan.active;
   const previous = scan.offset;
-  // Markdown-it parses the alt text in a new inline state starting at offset zero.
-  scan.offset += state.pos + 2;
+
+  if (caller && caller !== state) {
+    // Image alt text starts a new inline state over the substring after ![.
+    if (!caller.src.startsWith("![", caller.pos)) throw new Error("Unmapped inline source");
+    scan.offset += caller.pos + 2;
+  }
+
+  scan.active = state;
 
   try {
-    return image(state, false);
+    tokenize(state);
   } finally {
+    scan.active = caller;
     scan.offset = previous;
   }
-});
+};
 
 markdown.inline.ruler.at("link", (state, silent) => {
   const start = state.pos;

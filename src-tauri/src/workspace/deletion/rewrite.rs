@@ -9,7 +9,7 @@ use super::{
     trash::{self, FileIdentity},
 };
 use crate::workspace::draft::{
-    Source, StagedNote, apply_range_edits, current_note, note_directory, sync_directory,
+    Source, apply_range_edits, current_note, note_directory, stage_note, sync_directory,
 };
 
 mod transfer;
@@ -35,14 +35,6 @@ impl Stage {
             .strip_prefix(".prep-vibe-")
             .and_then(|name| name.strip_suffix(".tmp"))
             .is_some_and(|id| Uuid::parse_str(id).is_ok())
-    }
-
-    fn from_note(note: &StagedNote<'_>) -> Result<Self, WorkspaceError> {
-        let identity = file_identity(&note.file).ok_or_else(WorkspaceError::recovery_needed)?;
-        Ok(Self {
-            name: note.name.clone(),
-            identity,
-        })
     }
 }
 
@@ -118,11 +110,17 @@ impl Rewrite {
     fn stage(&self, active: &ActiveWorkspace) -> Result<Stage, WorkspaceError> {
         let (parent, name) = note_directory(&active.root, self.path())?;
         let (permissions, _) = current_note(&parent, &name)?;
-        let staged = StagedNote::new(&parent, &self.after()?.to_bytes(), Some(permissions))?;
-        let record = Stage::from_note(&staged)?;
-        sync_directory(&parent)?;
-        staged.retain();
-        Ok(record)
+        let (staged, file) = stage_note(&parent, &self.after()?.to_bytes(), Some(permissions))?;
+        let record = file_identity(&file)
+            .ok_or_else(WorkspaceError::recovery_needed)
+            .and_then(|identity| sync_directory(&parent).map(|()| identity));
+        if record.is_err() {
+            let _ = parent.remove_file(&staged);
+        }
+        Ok(Stage {
+            name: staged,
+            identity: record?,
+        })
     }
 
     fn transfer<'a>(

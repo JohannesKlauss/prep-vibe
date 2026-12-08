@@ -54,7 +54,7 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
     Result.mapError(() => path),
     Result.map((references) => {
       const links = references.flatMap(({ span, label }) => (label ? [{ span, label }] : []));
-      const changes = unlinkLabelEdits(markdownLf, links);
+      const changes = unlinkLabelEdits(source, links);
 
       const occurrences: ReferenceOccurrence[] = references.map(({ kind, span, label }) => ({
         source: path,

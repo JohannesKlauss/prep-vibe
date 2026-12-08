@@ -175,19 +175,16 @@ pub(super) fn current_note(
     directory: &Dir,
     name: &Path,
 ) -> Result<(Permissions, Vec<u8>), WorkspaceError> {
-    let (note, bytes) = open_current_note(directory, name)?;
-    let permissions = note.metadata().map_err(|_| write_failed())?.permissions();
-    Ok((permissions, bytes))
-}
-
-fn open_current_note(directory: &Dir, name: &Path) -> Result<(File, Vec<u8>), WorkspaceError> {
     if !directory
         .symlink_metadata(name)
         .is_ok_and(|metadata| metadata.is_file())
     {
         return Err(WorkspaceError::note_unavailable());
     }
-    open_markdown(directory, name).map_err(|_| WorkspaceError::note_unavailable())
+    let (note, bytes) =
+        open_markdown(directory, name).map_err(|_| WorkspaceError::note_unavailable())?;
+    let permissions = note.metadata().map_err(|_| write_failed())?.permissions();
+    Ok((permissions, bytes))
 }
 
 pub(super) fn replace_note(
@@ -197,78 +194,28 @@ pub(super) fn replace_note(
     bytes: &[u8],
 ) -> Result<ReplaceNote, WorkspaceError> {
     let (base, permissions) = expected.unzip();
-    StagedNote::new(directory, bytes, permissions)?.publish(name, base)
+    let (temporary, _) = stage_note(directory, bytes, permissions)?;
+    let result = publish_replacement(directory, Path::new(&temporary), name, base);
+    let _ = directory.remove_file(&temporary);
+    result
 }
 
-pub(super) struct StagedNote<'a> {
-    directory: &'a Dir,
-    pub(super) name: String,
-    pub(super) file: File,
-    retained: bool,
-}
-
-impl<'a> StagedNote<'a> {
-    pub(super) fn new(
-        directory: &'a Dir,
-        bytes: &[u8],
-        permissions: Option<Permissions>,
-    ) -> Result<Self, WorkspaceError> {
-        let name = format!(".prep-vibe-{}.tmp", Uuid::new_v4());
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true).mode(0o600);
-        let file = directory
-            .open_with(&name, &options)
-            .map_err(|_| write_failed())?;
-        let stage = Self {
-            directory,
-            name,
-            file,
-            retained: false,
-        };
-        write_replacement(&stage.file, bytes, permissions)?;
-        Ok(stage)
+pub(super) fn stage_note(
+    directory: &Dir,
+    bytes: &[u8],
+    permissions: Option<Permissions>,
+) -> Result<(String, File), WorkspaceError> {
+    let name = format!(".prep-vibe-{}.tmp", Uuid::new_v4());
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(0o600);
+    let file = directory
+        .open_with(&name, &options)
+        .map_err(|_| write_failed())?;
+    if let Err(error) = write_replacement(&file, bytes, permissions) {
+        let _ = directory.remove_file(&name);
+        return Err(error);
     }
-
-    pub(super) fn retain(mut self) {
-        self.retained = true;
-    }
-
-    pub(super) fn publish(
-        self,
-        name: &Path,
-        base: Option<&[u8]>,
-    ) -> Result<ReplaceNote, WorkspaceError> {
-        if let Some(base) = base {
-            return self.replace(name, base);
-        }
-        match self.directory.hard_link(&self.name, self.directory, name) {
-            Ok(()) => Ok(ReplaceNote::Written),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                Ok(ReplaceNote::Changed(current_note(self.directory, name)?.1))
-            }
-            Err(_) => Err(write_failed()),
-        }
-    }
-
-    fn replace(self, name: &Path, base: &[u8]) -> Result<ReplaceNote, WorkspaceError> {
-        // Check again after preparing the replacement, before overwriting the note.
-        let (_, current) = current_note(self.directory, name)?;
-        if current != base {
-            return Ok(ReplaceNote::Changed(current));
-        }
-        self.directory
-            .rename(&self.name, self.directory, name)
-            .map_err(|_| write_failed())?;
-        Ok(ReplaceNote::Written)
-    }
-}
-
-impl Drop for StagedNote<'_> {
-    fn drop(&mut self) {
-        if !self.retained {
-            let _ = self.directory.remove_file(&self.name);
-        }
-    }
+    Ok((name, file))
 }
 
 fn write_replacement(
@@ -282,6 +229,33 @@ fn write_replacement(
             .map_err(|_| write_failed())?;
     }
     file.sync_all().map_err(|_| write_failed())
+}
+
+fn publish_replacement(
+    directory: &Dir,
+    temporary: &Path,
+    name: &Path,
+    base: Option<&[u8]>,
+) -> Result<ReplaceNote, WorkspaceError> {
+    let Some(base) = base else {
+        return match directory.hard_link(temporary, directory, name) {
+            Ok(()) => Ok(ReplaceNote::Written),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Ok(ReplaceNote::Changed(current_note(directory, name)?.1))
+            }
+            Err(_) => Err(write_failed()),
+        };
+    };
+
+    // Check again after preparing the replacement, before overwriting the note.
+    let (_, current) = current_note(directory, name)?;
+    if current != base {
+        return Ok(ReplaceNote::Changed(current));
+    }
+    directory
+        .rename(temporary, directory, name)
+        .map_err(|_| write_failed())?;
+    Ok(ReplaceNote::Written)
 }
 
 pub(super) enum ReplaceNote {

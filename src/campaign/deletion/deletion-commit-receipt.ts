@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import { Text } from "@codemirror/state";
+import { ChangeSet, Text } from "@codemirror/state";
 import { applyEndings } from "../../drafts/source-edits";
 import type { Snapshot } from "../../workspace/campaign-workspace";
 import type {
@@ -11,18 +11,6 @@ import type {
 
 type CommitPlan = Pick<DeleteNoteRequest, "target" | "rewrites">;
 
-function rewrittenMarkdown(markdownLf: string, changes: NoteRewrite["changes"]) {
-  let text = "";
-  let previous = 0;
-
-  for (const { fromUtf16, toUtf16, insertLf } of changes) {
-    text += markdownLf.slice(previous, fromUtf16) + insertLf;
-    previous = toUtf16;
-  }
-
-  return text + markdownLf.slice(previous);
-}
-
 function confirmsRewrite(saved: Snapshot | undefined, rewrite: NoteRewrite, actual: Snapshot) {
   if (!saved) return false;
 
@@ -30,10 +18,20 @@ function confirmsRewrite(saved: Snapshot | undefined, rewrite: NoteRewrite, actu
 
   const { changes } = rewrite;
   const document = Text.of(saved.markdownLf.split("\n"));
+
+  const expected = ChangeSet.of(
+    changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
+      from: fromUtf16,
+      to: toUtf16,
+      insert: insertLf,
+    })),
+    document.length,
+  ).apply(document);
+
   const endings = applyEndings(saved.lineEndings, document, { changes });
 
   return (
-    actual.markdownLf === rewrittenMarkdown(saved.markdownLf, changes) &&
+    actual.markdownLf === expected.toString() &&
     actual.lineEndings.length === endings.length &&
     endings.every((ending, index) => actual.lineEndings[index] === ending)
   );

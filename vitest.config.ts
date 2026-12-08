@@ -15,9 +15,6 @@ export default defineConfig({
       },
       {
         plugins: [svelte(), storybookTest({ configDir: ".storybook" })],
-        optimizeDeps: {
-          include: ["mdsvex/runtime", "markdown-it/lib/rules_inline/image.mjs"],
-        },
         test: {
           name: "storybook",
           browser: {

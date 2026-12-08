@@ -15,7 +15,7 @@ export function escapePfmText(content: string) {
   return content.replace(/[\\_`*~$[\]{}<>^|:]|&(?=(?:#\w+|\w+);)/g, "\\$&");
 }
 
-export function needsIntrawordMarker(character: string | undefined) {
+function needsIntrawordMarker(character: string | undefined) {
   return (
     !!character &&
     (character.length > 1 ||

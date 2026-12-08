@@ -1,7 +1,7 @@
 import { migrate_document } from "@mdsvex/migrate";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
-import { diffChars } from "diff";
+import { diffSource, type SourceChange } from "../../drafts/source-diff";
 import {
   disjointRanges,
   detectNoteFormat,
@@ -17,8 +17,6 @@ export const noteFormats = ["pfm", "obsidian"] as const;
 
 export type NoteFormat = (typeof noteFormats)[number];
 
-type SourceChange = { from: number; to: number; insert: string };
-
 export class NoteImportError extends ErrorFactory({
   name: "NoteImportError",
   fields: ErrorFactory.fields<{
@@ -27,43 +25,6 @@ export class NoteImportError extends ErrorFactory({
   message:
     "Prep Vibe couldn’t convert this note. The file is still available in its original format.",
 }) {}
-
-function diffSource(source: string, range: HiddenRange, replacement: string) {
-  // Bound the effort on divergent documents such as large legacy tables.
-  const chunks = diffChars(source.slice(range.from, range.to), replacement, {
-    maxEditLength: 10_000,
-  });
-
-  if (!chunks) {
-    return Result.fail(new NoteImportError({ reason: "diff-limit" }));
-  }
-
-  const changes: SourceChange[] = [];
-  let offset = range.from;
-  let pending: SourceChange | undefined;
-
-  for (const chunk of chunks) {
-    if (!chunk.added && !chunk.removed) {
-      pending = undefined;
-      offset += chunk.value.length;
-      continue;
-    }
-
-    if (!pending) {
-      pending = { from: offset, to: offset, insert: "" };
-      changes.push(pending);
-    }
-
-    if (chunk.added) {
-      pending.insert += chunk.value;
-    } else {
-      offset += chunk.value.length;
-      pending.to = offset;
-    }
-  }
-
-  return Result.succeed(changes);
-}
 
 function placeholderPrefix(source: string) {
   let name = "prepVibeProtectedComment";
@@ -157,9 +118,17 @@ function planObsidianImport(note: ObsidianImport) {
       Result.pipe(
         migrationGaps(note, anchors, code),
         Result.andThen((gaps) =>
-          Result.sequence(gaps, ({ range, replacement }) =>
-            diffSource(note.source, range, replacement),
-          ),
+          Result.sequence(gaps, ({ range, replacement }) => {
+            const changes = diffSource(
+              note.source.slice(range.from, range.to),
+              replacement,
+              range.from,
+            );
+
+            return changes
+              ? Result.succeed(changes)
+              : Result.fail(new NoteImportError({ reason: "diff-limit" }));
+          }),
         ),
         Result.map((groups) => ({ changes: groups.flat(), notices })),
       ),

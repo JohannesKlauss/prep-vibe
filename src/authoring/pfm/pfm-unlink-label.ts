@@ -1,239 +1,194 @@
-import { ChangeSet, Text } from "@codemirror/state";
-import type { RangeEdit } from "../../workspace/campaign-workspace";
+import { reader_text, SourceTextSource } from "@mdsvex/parse";
+import { Result } from "@praha/byethrow";
+import type { Cursor } from "@mdsvex/parse/cursor";
+import { kind_to_string } from "@mdsvex/parse/utils";
+import MarkdownIt from "markdown-it";
+import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import { detectNoteFormat } from "./note-protection";
-import { preservesUnlinkedContent } from "./pfm-unlink-equivalence";
-import {
-  authoredLabel,
-  labelEdit,
-  labelFormatting,
-  type AuthoredLabel,
-} from "./pfm-unlink-formatting";
-import { range, type SourceRange, walkPfmSource } from "./pfm-tree";
+import { parsePfmSyntax } from "./pfm-syntax";
+import { protectPfm } from "./pfm-protection";
+import { range, replaceRanges, type SourceRange, walk } from "./pfm-tree";
 
-export type WrappedLabel = { span: SourceRange; label: SourceRange };
+type InlineBacklink = { span: SourceRange; label: SourceRange };
 
-const inlineDelimiter = /[*_\x60~^]/g;
-const blockPrefix = /^[\t ]*(?:>[\t ]*)*(?:(?:[-+*]|\d{1,9}[.)])[\t ]+)?$/;
-const blockMarker = /^(?:#{1,6}(?=[\t ]|$)|>|[-+*](?=[\t ]|$)|[-=]+[\t ]*$|:{3,}|~{3,}|\x60{3,})/;
-const thematicBreak = /^(?:-(?:[\t ]*-){2,}|\*(?:[\t ]*\*){2,}|_(?:[\t ]*_){2,})[\t ]*$/;
-const entity = /^&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]*);/i;
+const markdown = new MarkdownIt({ html: false, linkify: false });
 
-const whitespaceEntities = new Map([
-  [" ", "&#32;"],
-  ["\t", "&#9;"],
-]);
+type NoteSource = Pick<Snapshot, "markdownLf">;
 
-function escaped({ value }: AuthoredLabel, index: number) {
-  let start = index;
+type UnlinkProof = { source: NoteSource; cleaned: NoteSource; links: readonly InlineBacklink[] };
 
-  while (value[start - 1] === "\\") start -= 1;
+type ProofLink = { href: string; markedPfm: boolean };
 
-  return (index - start) % 2 !== 0;
-}
+function visibleSource({ markdownLf }: NoteSource): NoteSource {
+  const ranges = protectPfm(markdownLf).ranges;
 
-function escapeAt(at: number) {
-  return labelEdit(range(at, at), "\\");
-}
-
-function orderedEdits(changes: RangeEdit[]) {
-  changes.sort((left, right) => left.fromUtf16 - right.fromUtf16 || left.toUtf16 - right.toUtf16);
-
-  if (changes.every((change, index) => !index || changes[index - 1].toUtf16 <= change.fromUtf16))
-    return changes;
-}
-
-function changeSource(source: Text, edits: readonly RangeEdit[]) {
-  const changes = ChangeSet.of(
-    edits.map(({ fromUtf16, toUtf16, insertLf }) => ({
-      from: fromUtf16,
-      to: toUtf16,
-      insert: insertLf,
-    })),
-    source.length,
+  const visible = replaceRanges(
+    markdownLf,
+    ranges.map((span) => ({ span, replace: () => "" })),
   );
 
-  return { text: changes.apply(source).toString(), changes };
+  return { markdownLf: visible ?? markdownLf };
 }
 
-type ChangedSource = ReturnType<typeof changeSource>;
+function readSyntax({ markdownLf }: NoteSource) {
+  const parsed = parsePfmSyntax(markdownLf, protectPfm(markdownLf).ranges);
 
-function lineEdges(source: string, at: number) {
-  const start = at > 0 ? source.lastIndexOf("\n", at - 1) + 1 : 0;
-  const next = source.indexOf("\n", at);
+  if (Result.isSuccess(parsed)) return parsed.value;
 
-  return {
-    prefix: source.slice(start, at),
-    rest: source.slice(at, next === -1 ? source.length : next),
-  };
+  throw parsed.error;
 }
 
-function lineMarker(line: string) {
-  const leading = line.match(/^[\t ]*/)?.[0].length ?? 0;
-  const content = line.slice(leading);
-  const numberedList = content.match(/^\d{1,9}(?=[.)](?:[\t ]|$))/);
+type SyntaxText = { text: string };
 
-  if (numberedList) return leading + numberedList[0].length;
+type Syntax = SyntaxText | SyntaxNode;
 
-  if (blockMarker.test(content) || thematicBreak.test(content)) return leading;
+type SyntaxNode = {
+  kind: number;
+  extra: number;
+  metadata: ReturnType<Cursor["meta"]>;
+  body: Syntax[];
+};
+
+function appendText(output: Syntax[], value: SyntaxText) {
+  const previous = output.at(-1);
+
+  if (previous && "text" in previous) previous.text += value.text;
+  else if (value.text) output.push(value);
 }
 
-function needsIndentationProtection(prefix: string, line: string) {
-  if (!line.trim()) return true;
+function labelContent(cursor: Cursor, removedLinks: ReadonlySet<unknown>) {
+  const text = new SourceTextSource(cursor.source);
 
-  const extraIndent = prefix.match(/^[\t ]*$/)?.[0] ?? "";
-
-  return /^(?: {4}| *\t)/.test(extraIndent + line);
-}
-
-function blockEdit({ text, changes }: ChangedSource, { label, value }: AuthoredLabel) {
-  const at = label.fromUtf16;
-  const { prefix, rest } = lineEdges(text, changes.mapPos(at));
-
-  if (!blockPrefix.test(prefix)) return;
-
-  if (/^[\t ]/.test(value) && needsIndentationProtection(prefix, rest))
-    return labelEdit(range(at, at + 1), value.startsWith("\t") ? "&#9;" : "&#32;");
-
-  const marker = lineMarker(rest);
-
-  if (marker !== undefined && marker < value.length) return escapeAt(at + marker);
-}
-
-function literalDelimiterEdits(authored: AuthoredLabel) {
-  const { label, value, syntax } = authored;
-  const edits: RangeEdit[] = [];
-
-  for (const { index } of value.matchAll(inlineDelimiter)) {
-    if (!syntax.formatting.has(index) && !escaped(authored, index))
-      edits.push(escapeAt(label.fromUtf16 + index));
-  }
-
-  return edits;
-}
-
-function contextEdits(projected: ChangedSource, authored: AuthoredLabel) {
-  const edits = [...literalDelimiterEdits(authored), ...closingLabelEdits(projected, authored)];
-  const block = blockEdit(projected, authored);
-
-  if (block && !edits.some(({ fromUtf16 }) => fromUtf16 === block.fromUtf16)) edits.push(block);
-
-  return edits;
-}
-
-function preventJoinedEntity(authored: AuthoredLabel, suffix: string) {
-  const { label, value, syntax } = authored;
-  const ampersand = value.lastIndexOf("&");
-
-  if (ampersand < 0) return;
-
-  if (syntax.formatting.has(ampersand) || escaped(authored, ampersand)) return;
-
-  const remaining = value.slice(ampersand);
-
-  if (!entity.test(remaining) && entity.test(remaining + suffix))
-    return escapeAt(label.fromUtf16 + ampersand);
-}
-
-function preserveTrailingWhitespace({ label, value }: AuthoredLabel, suffix: string) {
-  const white = whitespaceEntities.get(value.at(-1) ?? "");
-
-  if (white && suffix.startsWith("\n"))
-    return labelEdit(range(label.toUtf16 - 1, label.toUtf16), white);
-}
-
-function closingLabelEdits(projected: ChangedSource, authored: AuthoredLabel) {
-  const after = projected.changes.mapPos(authored.label.toUtf16);
-  const suffix = projected.text.slice(after, after + 64);
-
-  const edit =
-    preserveTrailingWhitespace(authored, suffix) ?? preventJoinedEntity(authored, suffix);
-
-  return edit ? [edit] : [];
-}
-
-function mappedLiteralBrackets(candidate: ChangedSource, labels: readonly AuthoredLabel[]) {
-  const literalBrackets = new Map<number, number>();
-
-  for (const authored of labels) {
-    const { label, value, syntax } = authored;
-
-    for (const { index } of value.matchAll(/[![\]]/g)) {
-      if (syntax.formatting.has(index) || escaped(authored, index)) continue;
-
-      const at = label.fromUtf16 + index;
-      literalBrackets.set(candidate.changes.mapPos(at, 1), at);
+  function readChildren(output: Syntax[]) {
+    for (const index of cursor.children()) {
+      cursor.move_to(index);
+      readNode(output);
     }
   }
 
-  return literalBrackets;
-}
+  function readNode(output: Syntax[]) {
+    const kind = kind_to_string(cursor.kind);
+    const metadata = cursor.meta();
 
-function escapePromotedLinks(candidate: ChangedSource, labels: readonly AuthoredLabel[]) {
-  const literalBrackets = mappedLiteralBrackets(candidate, labels);
+    if (kind === "text") {
+      appendText(output, { text: reader_text(cursor.buffer, text, cursor.index, undefined) });
 
-  if (!literalBrackets.size) return [];
-
-  const escapes: RangeEdit[] = [];
-  walkPfmSource(candidate.text, (kind, cursor) => {
-    if (kind === "link" || kind === "image") {
-      const at =
-        literalBrackets.get(cursor.start) ??
-        literalBrackets.get(cursor.value_start - 1) ??
-        literalBrackets.get(cursor.value_end);
-
-      if (at !== undefined) escapes.push(escapeAt(at));
+      return;
     }
 
-    return true;
-  });
+    if (kind === "link" && removedLinks.has(metadata?.href)) {
+      readChildren(output);
 
-  return escapes;
+      return;
+    }
+
+    const node: SyntaxNode = { kind: cursor.kind, extra: cursor.extra, metadata, body: [] };
+    const raw = cursor.text();
+    readChildren(node.body);
+
+    if (!node.body.length) appendText(node.body, { text: raw });
+
+    if (kind !== "paragraph" || node.body.length) output.push(node);
+  }
+
+  const output: Syntax[] = [];
+  readChildren(output);
+
+  return output;
+}
+
+function pfmContent(source: NoteSource, proofLink?: ProofLink) {
+  const cursor = readSyntax(source);
+
+  const removedLinks = new Set(proofLink ? [proofLink.href] : []);
+
+  return JSON.stringify(labelContent(cursor, removedLinks));
+}
+
+function taggedSource({ source, links }: UnlinkProof, { href, markedPfm }: ProofLink) {
+  const { markdownLf } = source;
+  const parsedLinks = new Set<number>();
+
+  if (markedPfm)
+    walk(readSyntax(source), (kind, cursor) => {
+      if (kind === "link") parsedLinks.add(cursor.start);
+
+      return true;
+    });
+
+  return replaceRanges(
+    markdownLf,
+    links.map(({ span, label }) => ({
+      span,
+      replace: () => {
+        const text = markdownLf.slice(label.fromUtf16, label.toUtf16);
+
+        // CommonMark accepts nested bracket labels that the PFM parser may leave literal.
+        const authored =
+          markedPfm && !parsedLinks.has(span.fromUtf16)
+            ? text.replace(/(?<!\\)[[\]]/g, "\\$&")
+            : text;
+
+        return "[" + authored + "](" + href + ")";
+      },
+    })),
+  );
+}
+
+function visiblyEquivalent(proof: UnlinkProof) {
+  const { source, cleaned } = proof;
+  const markedPfm = detectNoteFormat(source.markdownLf) === "marked-pfm";
+
+  const reflect = markedPfm
+    ? pfmContent
+    : ({ markdownLf }: NoteSource) => markdown.render(markdownLf);
+
+  const before = reflect(visibleSource(source));
+  const after = reflect(visibleSource(cleaned));
+  const occupied = [source.markdownLf, before, after].join("\n");
+  let href = "/prep-vibe-unlink-label";
+
+  while (occupied.includes(href)) href += "x";
+
+  const proofLink = { href, markedPfm };
+  const tagged = taggedSource(proof, proofLink);
+
+  if (tagged === undefined) return false;
+
+  const visible = visibleSource({ markdownLf: tagged });
+
+  if (markedPfm) return pfmContent(visible, proofLink) === after;
+
+  const anchor = new RegExp('<a href="' + href + '">([\\s\\S]*?)</a>', "g");
+  const expected = markdown.render(visible.markdownLf).replace(anchor, "$1");
+
+  return expected.replaceAll("<p></p>", "").trim() === after.trim();
 }
 
 export function unlinkLabelEdits(
-  source: string,
-  links: readonly WrappedLabel[],
+  source: NoteSource,
+  links: readonly InlineBacklink[],
 ): RangeEdit[] | undefined {
-  const removals = orderedEdits(
-    links.flatMap(({ span, label }) => [
-      labelEdit(range(span.fromUtf16, label.fromUtf16)),
-      labelEdit(range(label.toUtf16, span.toUtf16)),
-    ]),
+  if (!links.length) return;
+
+  const edits = links
+    .flatMap(({ span, label }) => [
+      range(span.fromUtf16, label.fromUtf16),
+      range(label.toUtf16, span.toUtf16),
+    ])
+    .sort((a, b) => a.fromUtf16 - b.fromUtf16);
+
+  const cleaned = replaceRanges(
+    source.markdownLf,
+    edits.map((span) => ({ span, replace: () => "" })),
   );
 
-  if (!removals?.length) return;
+  if (cleaned === undefined) return;
 
-  const document = Text.of(source.split("\n"));
-  // Every label sees its actual neighbors after all approved link wrappers are removed.
-  const projected = changeSource(document, removals);
-  const labels = links.map(({ span, label }) => authoredLabel(source, span, label));
-
-  const marked = detectNoteFormat(source) === "marked-pfm";
-  const seams = labelFormatting(projected, labels, marked);
-
-  if (!seams) return;
-
-  const localized = orderedEdits([
-    ...removals,
-    ...seams,
-    ...labels.flatMap((label) => contextEdits(projected, label)),
-  ]);
-
-  if (!localized) return;
-
-  const candidate = changeSource(document, localized);
-
-  // Check literal brackets after contextual edits so they cannot acquire a destination.
-  const edits = orderedEdits([...localized, ...escapePromotedLinks(candidate, labels)]);
-
-  if (!edits) return;
-
-  const proof = {
-    before: source,
-    after: changeSource(document, edits).text,
-    links: links.map(({ span }, index) => ({ span, authored: labels[index] })),
-    marked,
-  };
-
-  if (preservesUnlinkedContent(proof)) return edits;
+  try {
+    if (visiblyEquivalent({ source, cleaned: { markdownLf: cleaned }, links }))
+      return edits.map((edit) => ({ ...edit, insertLf: "", lineEndings: [] }));
+  } catch {
+    // When the parser cannot confirm the effect, the confirmation requests manual removal.
+  }
 }
