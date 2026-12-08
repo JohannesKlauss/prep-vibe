@@ -7,7 +7,7 @@ import {
   workspaceHandle,
 } from "../../workspace/campaign-workspace";
 import { projectPfm, type NoteContext, type SourceRange } from "./pfm";
-import { relativeNoteDestination } from "./pfm-links";
+import { relativeNoteDestination } from "../note-links/note-destination";
 import { serializePfmInline, serializePfmLink } from "./pfm-serialization";
 
 const context: NoteContext = {

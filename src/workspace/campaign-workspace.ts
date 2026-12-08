@@ -79,6 +79,8 @@ export type ConflictChoice = v.InferOutput<typeof conflictChoice>;
 
 export const lineEnding = v.picklist(["lf", "crlf", "cr"]);
 
+export type MarkdownDestination = v.InferOutput<typeof markdownDestination>;
+
 export type NotePath = v.InferOutput<typeof notePath>;
 
 export type WorkspaceHandle = v.InferOutput<typeof workspaceHandle>;
@@ -137,7 +139,7 @@ export type NoteTarget = {
 };
 
 export type CreatePlan = NoteTarget & {
-  destination: v.InferOutput<typeof markdownDestination>;
+  destination: MarkdownDestination;
   linkEdit: RangeEdit;
 };
 

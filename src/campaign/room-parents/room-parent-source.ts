@@ -1,8 +1,6 @@
 import { isScalar, visit, type visitor } from "yaml";
 import type { YamlNoteProperties } from "../notes/note-properties";
-import type { relativeNoteDestination } from "../../authoring/pfm/pfm-links";
-
-type ParentDestination = ReturnType<typeof relativeNoteDestination>;
+import type { MarkdownDestination } from "../../workspace/campaign-workspace";
 
 type YamlPair = YamlNoteProperties["items"][number];
 
@@ -179,12 +177,12 @@ function existingParent(source: YamlSource, pair: YamlPair) {
   return new ExistingParent(source, syntax);
 }
 
-function parentScalar(destination: ParentDestination) {
+function parentScalar(destination: MarkdownDestination) {
   // A percent-encoded filename can start with YAML's reserved directive indicator.
   return destination.startsWith("%") ? JSON.stringify(destination) : destination;
 }
 
-export function parentPropertyEdit(source: YamlSource, destination?: ParentDestination) {
+export function parentPropertyEdit(source: YamlSource, destination?: MarkdownDestination) {
   const pair = source.yaml.items.find(({ key }) => isScalar(key) && key.value === "parent");
 
   if (!pair) return destination && addParent(source, parentScalar(destination));

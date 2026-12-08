@@ -4,7 +4,7 @@ import type { NotePath } from "../../workspace/campaign-workspace";
 import type { ReferenceOccurrence } from "../../campaign/deletion/note-deletion-contract";
 import { literalKinds, maskConcealedSource, parsePfmSyntax } from "./pfm";
 import { readDirectiveSpan } from "./pfm-directives";
-import { resolveNoteLink } from "./pfm-links";
+import { resolveNoteLink } from "../note-links/note-destination";
 import { protectPfm } from "./pfm-protection";
 import {
   inlineMarkdownLinks,

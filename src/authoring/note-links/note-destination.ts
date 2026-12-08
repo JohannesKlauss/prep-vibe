@@ -1,6 +1,14 @@
 import * as v from "valibot";
-import { markdownDestination, type NotePath } from "../../workspace/campaign-workspace";
-import type { NoteContext, NoteLink } from "./pfm-tree";
+import {
+  markdownDestination,
+  type Campaign,
+  type MarkdownDestination,
+  type NotePath,
+} from "../../workspace/campaign-workspace";
+
+export type NoteLink =
+  | { kind: "campaign-note"; path: NotePath; fragment: string }
+  | { kind: "inert"; destination: string };
 
 function encodeSegment(segment: string) {
   return encodeURIComponent(segment).replace(
@@ -9,7 +17,7 @@ function encodeSegment(segment: string) {
   );
 }
 
-export function relativeNoteDestination(host: NotePath, path: NotePath) {
+export function relativeNoteDestination(host: NotePath, path: NotePath): MarkdownDestination {
   const from = host.split("/").slice(0, -1);
   const to = path.split("/");
   let common = 0;
@@ -65,7 +73,7 @@ function relativePath(from: string, to: string) {
 }
 
 export function resolveNoteLink(
-  context: { campaign: Pick<NoteContext["campaign"], "notes">; path: NotePath },
+  context: { campaign: Pick<Campaign, "notes">; path: NotePath },
   destination: string,
 ): NoteLink {
   const inert: NoteLink = { kind: "inert", destination };

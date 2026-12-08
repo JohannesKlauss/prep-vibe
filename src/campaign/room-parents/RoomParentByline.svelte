@@ -4,7 +4,7 @@
   import Button from "../../ui/Button.svelte";
   import TooltipButton from "../../ui/TooltipButton.svelte";
   import type { NotePath } from "../../workspace/campaign-workspace";
-  import { relativeNoteDestination } from "../../authoring/pfm/pfm-links";
+  import { relativeNoteDestination } from "../../authoring/note-links/note-destination";
   import { resolveRoomParent } from "./room-parent";
   import type { WritingScreenModel } from "../../writing/writing-screen.svelte";
 

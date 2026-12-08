@@ -1,4 +1,4 @@
-import { resolveNoteLink } from "../pfm/pfm-links";
+import { resolveNoteLink } from "../note-links/note-destination";
 import type { BlockPreview, DirectiveSpan, NoteContext } from "../pfm/pfm-tree";
 
 export function blockPreview(directive: DirectiveSpan, context: NoteContext): BlockPreview {

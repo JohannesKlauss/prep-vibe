@@ -6,6 +6,7 @@ import {
   groupNotes,
   markdownDestination,
   type Campaign,
+  type MarkdownDestination,
   type NoteEntry,
   type NotePath,
   type TypedNoteEntry,
@@ -19,7 +20,10 @@ import {
   type NoteProperties,
   type YamlNoteProperties,
 } from "../notes/note-properties";
-import { relativeNoteDestination, resolveNoteLink } from "../../authoring/pfm/pfm-links";
+import {
+  relativeNoteDestination,
+  resolveNoteLink,
+} from "../../authoring/note-links/note-destination";
 import { parentPropertyEdit } from "./room-parent-source";
 
 export type RoomParent =
@@ -114,7 +118,7 @@ export type RoomParentEdit = {
 function planParentProperty(
   markdownLf: string,
   source: RoomSource,
-  destination?: ReturnType<typeof relativeNoteDestination>,
+  destination?: MarkdownDestination,
 ): Result.Result<RoomParentEdit, ParentError> {
   const edit = parentPropertyEdit(source, destination);
 

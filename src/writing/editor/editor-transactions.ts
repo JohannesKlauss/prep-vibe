@@ -28,8 +28,7 @@ import {
   suspendPicker,
 } from "../../campaign/creation/note-type-picker.svelte";
 import type { NoteContext } from "../../authoring/pfm/pfm";
-import { relativeNoteDestination } from "../../authoring/pfm/pfm-links";
-import { serializePfmLink } from "../../authoring/pfm/pfm-serialization";
+import { authorNoteLink } from "../../authoring/note-links/author-note-link";
 
 type Composition = {
   start: EditorState;
@@ -302,14 +301,9 @@ export function editorTransactions(
 
     if (state.sliceDoc(query.fromUtf16, query.toUtf16) !== `@${query.title}`) return;
 
-    const insertLf = serializePfmLink(
-      note.title,
-      relativeNoteDestination(context.path, note.path),
-    ).source;
+    const { linkEdit } = authorNoteLink(context.path, note, query);
 
-    const edit = { fromUtf16: query.fromUtf16, toUtf16: query.toUtf16, insertLf, lineEndings: [] };
-
-    if (!rendersCreatedLink(state, edit)) {
+    if (!rendersCreatedLink(state, linkEdit)) {
       view.dispatch({
         effects: pickerMessage.of("Choose a place in the note’s prose for this link."),
       });
@@ -318,8 +312,8 @@ export function editorTransactions(
     }
 
     view.dispatch({
-      changes: { from: query.fromUtf16, to: query.toUtf16, insert: insertLf },
-      selection: { anchor: query.fromUtf16 + insertLf.length },
+      changes: { from: linkEdit.fromUtf16, to: linkEdit.toUtf16, insert: linkEdit.insertLf },
+      selection: { anchor: linkEdit.fromUtf16 + linkEdit.insertLf.length },
       effects: clearPicker.of(null),
       annotations: isolateHistory.of("full"),
       userEvent: "input.link",

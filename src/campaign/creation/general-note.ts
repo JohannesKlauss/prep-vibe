@@ -8,9 +8,9 @@ import {
   type NotePath,
   type Snapshot,
 } from "../../workspace/campaign-workspace";
-import { relativeNoteDestination } from "../../authoring/pfm/pfm-links";
+import { authorNoteLink } from "../../authoring/note-links/author-note-link";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
-import { escapePfmText, serializePfmLink } from "../../authoring/pfm/pfm-serialization";
+import { escapePfmText } from "../../authoring/pfm/pfm-serialization";
 
 export type ActiveQuery = { fromUtf16: number; toUtf16: number; title: string };
 
@@ -75,8 +75,6 @@ export function planNoteLink(
   notes: readonly NoteEntry[],
   directory = "Notes",
 ): Result.Result<CreatePlan, PlanError> {
-  const { fromUtf16, toUtf16 } = query;
-
   if (!matchesQuery(source, query)) {
     return Result.fail("invalid-query-range");
   }
@@ -94,17 +92,7 @@ export function planNoteLink(
     return Result.fail("path-taken");
   }
 
-  const destination = relativeNoteDestination(source.path, target);
+  const link = authorNoteLink(source.path, { path: target, title }, query);
 
-  return Result.succeed({
-    title,
-    target,
-    destination,
-    linkEdit: {
-      fromUtf16,
-      toUtf16,
-      insertLf: serializePfmLink(title, destination).source,
-      lineEndings: [],
-    },
-  });
+  return Result.succeed({ title, target, ...link });
 }

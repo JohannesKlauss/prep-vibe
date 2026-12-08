@@ -1,6 +1,6 @@
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
-import { resolveNoteLink } from "./pfm-links";
+import { resolveNoteLink } from "../note-links/note-destination";
 import { range, walk, type InlineSpan, type NoteContext, type SourceRange } from "./pfm-tree";
 
 export function escapedTextStart(cursor: Cursor) {

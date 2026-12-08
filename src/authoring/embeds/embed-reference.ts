@@ -1,9 +1,9 @@
 import * as v from "valibot";
-import { markdownDestination } from "../../workspace/campaign-workspace";
+import { markdownDestination, type MarkdownDestination } from "../../workspace/campaign-workspace";
 import { blockAnchor, type BlockAnchor } from "../blocks/pfm-blocks";
 
 export type EmbedReference = {
-  destination: v.InferOutput<typeof markdownDestination>;
+  destination: MarkdownDestination;
   target: { kind: "summary" } | { kind: "block"; anchor: BlockAnchor };
 };
 

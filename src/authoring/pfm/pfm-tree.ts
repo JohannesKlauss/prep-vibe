@@ -1,3 +1,4 @@
+import type { NoteLink } from "../note-links/note-destination";
 import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
@@ -9,10 +10,6 @@ import type { EmbedReference } from "../embeds/embed-reference";
 export type SourceRange = { readonly fromUtf16: number; readonly toUtf16: number };
 
 export type NoteContext = { campaign: Campaign; path: NotePath; title?: string };
-
-export type NoteLink =
-  | { kind: "campaign-note"; path: NotePath; fragment: string }
-  | { kind: "inert"; destination: string };
 
 export type InlineSpan =
   | { kind: "strong" | "emphasis" | "code"; range: SourceRange; content: SourceRange }

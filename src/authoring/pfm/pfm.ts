@@ -27,7 +27,7 @@ export type { BuiltInBlockKind, PlainBlockKind, RichBlockKind } from "../blocks/
 
 export { readAuthoredDirective } from "./pfm-directives";
 
-export { resolveNoteLink } from "./pfm-links";
+export { resolveNoteLink, type NoteLink } from "../note-links/note-destination";
 
 export { rawHtmlRanges } from "./pfm-tree";
 
@@ -37,7 +37,6 @@ export type {
   FieldRow,
   ListItem,
   NoteContext,
-  NoteLink,
   PfmProjection,
   SourceRange,
   TaskMarker,

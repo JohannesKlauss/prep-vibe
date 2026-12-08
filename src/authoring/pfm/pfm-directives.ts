@@ -3,7 +3,7 @@ import type { Cursor } from "@mdsvex/parse/cursor";
 import { Option } from "byenull";
 import * as v from "valibot";
 import { readReferenceBody } from "./pfm-fields";
-import { resolveNoteLink } from "./pfm-links";
+import { resolveNoteLink } from "../note-links/note-destination";
 import { parseEmbedReference } from "../embeds/embed-reference";
 import {
   range,

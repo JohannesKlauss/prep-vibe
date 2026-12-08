@@ -5,7 +5,7 @@
   import type { EmbedReference } from "../embeds/embed-reference";
   import type { InsertChoice } from "./block-insertion";
   import type { NoteContext } from "../pfm/pfm";
-  import { relativeNoteDestination } from "../pfm/pfm-links";
+  import { relativeNoteDestination } from "../note-links/note-destination";
   import { embedPassages, type EmbedSource } from "../embeds/embed-content";
   import type { EmbedAnchorError, EmbedWorkspace } from "../embeds/embed-workspace";
   import { anchorFailureMessage, slashActions } from "./slash-choices";
