@@ -9,78 +9,296 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ActiveWorkspace, CommittedRewrite, DeleteFailure, DeleteRestoreError, NotePath, NoteRewrite,
-    Revision, Snapshot, WorkspaceError, stale,
+    ActiveWorkspace, CommittedRewrite, DeleteFailure, DeleteJournal, DeleteRestoreError, Intent,
+    MutationCheckpoint, NotePath, NoteRewrite, Revision, WorkspaceError, stale,
     trash::{self, FileIdentity},
 };
-use crate::workspace::draft::{
-    Source, current_note, note_directory, rewrite_source, sync_directory, write_replacement,
+use crate::workspace::{
+    draft::{Source, note_directory, rewrite_source, sync_directory, write_replacement},
+    open_markdown,
 };
-
-#[derive(Deserialize, Serialize)]
-struct RewritePlan {
-    request: NoteRewrite,
-    before: Vec<u8>,
-    original: FileIdentity,
-    committed: CommittedRewrite,
-}
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Rewrite {
-    #[serde(flatten)]
-    plan: RewritePlan,
+    request: NoteRewrite,
+    original: FileIdentity,
+    committed: CommittedRewrite,
     staged: Option<FileIdentity>,
     temporary: Uuid,
+    #[serde(default)]
+    bom: bool,
     #[serde(default = "previous_exchange_policy")]
     exchange_allowed: bool,
 }
 
+// Older intents populated and published a stage in one step.
 fn previous_exchange_policy() -> bool {
-    // Older intents populated and published a stage in one step.
     true
 }
 
-impl RewritePlan {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RewriteFile {
+    Missing,
+    Original,
+    Replacement,
+    Reservation,
+    Unknown,
+}
+
+struct RewritePaths {
+    directory: Dir,
+    note: PathBuf,
+    temporary: PathBuf,
+}
+
+#[derive(Clone, Copy)]
+enum Exchange {
+    Publish,
+    RollBack,
+}
+
+impl Rewrite {
     fn new(active: &ActiveWorkspace, request: NoteRewrite) -> Result<Self, DeleteRestoreError> {
         let path = &request.base.path;
         let origin = trash::origin(active, path, &request.base.revision)
             .ok_or_else(|| stale(vec![path.clone()]))?;
-        let source = Source::from_bytes(&origin.bytes)?;
+        let source = active.current_source(path, &request.base.revision, &origin.bytes)?;
         let (after, inverse) = rewrite_source(source, &request.changes)?;
         let revision = Revision::of(&after.to_bytes());
+        let bom = after.bom;
         let snapshot = after.into_snapshot(path.clone(), revision);
-
         Ok(Self {
             request,
-            before: origin.bytes,
             original: origin.identity,
             committed: CommittedRewrite { snapshot, inverse },
+            staged: None,
+            temporary: Uuid::new_v4(),
+            bom,
+            exchange_allowed: false,
         })
     }
 
-    fn bytes_after(&self) -> Result<Vec<u8>, WorkspaceError> {
-        let mut source = Source::from_bytes(&self.before)?;
-        source
-            .markdown_lf
-            .clone_from(&self.committed.snapshot.markdown_lf);
-        source
-            .line_endings
-            .clone_from(&self.committed.snapshot.line_endings);
+    pub(super) fn path(&self) -> &NotePath {
+        &self.request.base.path
+    }
 
-        Ok(source.to_bytes())
+    pub(super) fn request(&self) -> &NoteRewrite {
+        &self.request
+    }
+
+    pub(super) fn committed(&self) -> &CommittedRewrite {
+        &self.committed
+    }
+
+    fn location(&self, active: &ActiveWorkspace) -> Result<RewritePaths, WorkspaceError> {
+        let (directory, note) = note_directory(&active.root, self.path())?;
+        let temporary = format!(".prep-vibe-{}.tmp", self.temporary).into();
+        Ok(RewritePaths {
+            directory,
+            note,
+            temporary,
+        })
+    }
+
+    fn reserve(&mut self, active: &ActiveWorkspace) -> Result<(), DeleteRestoreError> {
+        let RewritePaths {
+            directory,
+            temporary: temp,
+            ..
+        } = self.location(active)?;
+        let failed = || write_error(&self.request.base.path);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let stage = directory.open_with(&temp, &options).map_err(|_| failed())?;
+        self.staged = FileIdentity::of(&stage.into_std().metadata().map_err(|_| failed())?);
+        sync_directory(&directory).map_err(|_| failed())
+    }
+
+    fn classify(&self, directory: &Dir, path: &Path) -> RewriteFile {
+        match directory.symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return RewriteFile::Missing,
+            Ok(metadata) if metadata.is_file() => (),
+            _ => return RewriteFile::Unknown,
+        }
+        let Some((identity, bytes)) = read_file(directory, path) else {
+            return RewriteFile::Unknown;
+        };
+        self.classify_bytes(identity, &bytes)
+    }
+
+    fn classify_bytes(&self, identity: FileIdentity, bytes: &[u8]) -> RewriteFile {
+        let revision = Revision::of(bytes);
+        if identity == self.original && revision == self.request.base.revision {
+            return RewriteFile::Original;
+        }
+        // The UUID is durable before reserving any file, but its identity is recorded later.
+        match (self.staged, bytes.is_empty()) {
+            (None, true) => RewriteFile::Reservation,
+            (Some(staged), _) if identity == staged => self.classify_stage(&revision),
+            _ => RewriteFile::Unknown,
+        }
+    }
+
+    fn classify_stage(&self, revision: &Revision) -> RewriteFile {
+        if *revision == self.committed.snapshot.revision {
+            RewriteFile::Replacement
+        } else if self.exchange_allowed {
+            RewriteFile::Unknown
+        } else {
+            RewriteFile::Reservation
+        }
+    }
+
+    fn stage(&self, active: &ActiveWorkspace) -> Result<(), DeleteRestoreError> {
+        let RewritePaths {
+            directory,
+            note: name,
+            temporary: temp,
+        } = self.location(active)?;
+        let failed = || write_error(self.path());
+        if self.classify(&directory, &name) != RewriteFile::Original {
+            return Err(stale(vec![self.path().clone()]));
+        }
+        let permissions = directory
+            .symlink_metadata(&name)
+            .map_err(|_| failed())?
+            .permissions();
+        let mut options = OpenOptions::new();
+        options.write(true);
+        let staged = directory.open_with(&temp, &options).map_err(|_| failed())?;
+        let file = staged.into_std();
+        if FileIdentity::of(&file.metadata().map_err(|_| failed())?) != self.staged {
+            return Err(failed());
+        }
+        let snapshot = &self.committed.snapshot;
+        let source = Source {
+            markdown_lf: snapshot.markdown_lf.clone(),
+            line_endings: snapshot.line_endings.clone(),
+            bom: self.bom,
+        };
+        write_replacement(
+            &cap_std::fs::File::from_std(file),
+            &source.to_bytes(),
+            Some(permissions),
+        )
+        .map_err(|_| failed())
+    }
+
+    fn publish(
+        &self,
+        active: &ActiveWorkspace,
+        before_exchange: impl FnOnce() -> Result<(), WorkspaceError>,
+    ) -> Result<(), DeleteRestoreError> {
+        let paths = self.location(active)?;
+        if self.classify(&paths.directory, &paths.temporary) != RewriteFile::Replacement {
+            return Err(write_error(self.path()));
+        }
+        let conflict = || stale(vec![self.path().clone()]);
+        if self.classify(&paths.directory, &paths.note) != RewriteFile::Original {
+            return Err(conflict());
+        }
+
+        before_exchange()?;
+        if self.swap(&paths, Exchange::Publish)? {
+            Ok(())
+        } else {
+            Err(conflict())
+        }
+    }
+
+    fn swap(&self, paths: &RewritePaths, effect: Exchange) -> Result<bool, DeleteRestoreError> {
+        let RewritePaths {
+            directory,
+            note,
+            temporary,
+        } = paths;
+        let (expected, incoming) = match effect {
+            Exchange::Publish => (RewriteFile::Original, RewriteFile::Replacement),
+            Exchange::RollBack => (RewriteFile::Replacement, RewriteFile::Original),
+        };
+        let uncertain = || incomplete(vec![self.path().clone()]);
+        exchange(directory, temporary, note).map_err(|_| write_error(self.path()))?;
+        sync_directory(directory).map_err(|_| uncertain())?;
+
+        // Keep the displaced file, then reverse the exchange if a concurrent write won.
+        if self.classify(directory, temporary) == expected {
+            return Ok(true);
+        }
+        if self.classify(directory, note) == incoming {
+            exchange(directory, temporary, note).map_err(|_| uncertain())?;
+            sync_directory(directory).map_err(|_| uncertain())?;
+            if self.classify(directory, temporary) == incoming {
+                return Ok(false);
+            }
+        }
+        Err(uncertain())
+    }
+
+    fn roll_back(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
+        let paths = self.location(active)?;
+        match self.classify(&paths.directory, &paths.temporary) {
+            RewriteFile::Missing => return self.verify_rollback(&paths),
+            RewriteFile::Reservation | RewriteFile::Replacement => (),
+            RewriteFile::Original => self.undo_exchange(&paths)?,
+            RewriteFile::Unknown => return Err(WorkspaceError::recovery_needed()),
+        }
+        discard_file(&paths.directory, &paths.temporary)
+    }
+
+    fn verify_rollback(&self, paths: &RewritePaths) -> Result<(), WorkspaceError> {
+        if self.may_have_exchanged()
+            && self.classify(&paths.directory, &paths.note) != RewriteFile::Original
+        {
+            return Err(WorkspaceError::recovery_needed());
+        }
+        sync_directory(&paths.directory)
+    }
+
+    fn undo_exchange(&self, paths: &RewritePaths) -> Result<(), WorkspaceError> {
+        let failed = WorkspaceError::recovery_needed;
+        if !self.may_have_exchanged()
+            || self.classify(&paths.directory, &paths.note) != RewriteFile::Replacement
+        {
+            return Err(failed());
+        }
+        if self.swap(paths, Exchange::RollBack).map_err(|_| failed())? {
+            Ok(())
+        } else {
+            Err(failed())
+        }
+    }
+
+    fn may_have_exchanged(&self) -> bool {
+        self.exchange_allowed && self.staged.is_some()
+    }
+
+    fn finish(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
+        let RewritePaths {
+            directory,
+            note,
+            temporary,
+        } = self.location(active)?;
+        if self.classify(&directory, &note) != RewriteFile::Replacement {
+            return Err(WorkspaceError::recovery_needed());
+        }
+        match self.classify(&directory, &temporary) {
+            RewriteFile::Missing => sync_directory(&directory),
+            RewriteFile::Original => discard_file(&directory, &temporary),
+            _ => Err(WorkspaceError::recovery_needed()),
+        }
+    }
+
+    fn is_published(&self, active: &ActiveWorkspace) -> bool {
+        trash::origin(active, self.path(), &self.committed.snapshot.revision)
+            .is_some_and(|origin| Some(origin.identity) == self.staged)
     }
 }
 
-fn temporary_name(id: Uuid) -> String {
-    format!(".prep-vibe-{id}.tmp")
-}
-
-fn file_identity(directory: &Dir, name: &Path) -> Option<FileIdentity> {
-    if !directory.symlink_metadata(name).ok()?.is_file() {
-        return None;
-    }
-
-    FileIdentity::of(&directory.open(name).ok()?.into_std().metadata().ok()?)
+fn read_file(directory: &Dir, path: &Path) -> Option<(FileIdentity, Vec<u8>)> {
+    let (file, bytes) = open_markdown(directory, path).ok()?;
+    let file = file.into_std();
+    let identity = FileIdentity::of(&file.metadata().ok()?)?;
+    Some((identity, bytes))
 }
 
 pub(super) fn prepare(
@@ -89,236 +307,8 @@ pub(super) fn prepare(
 ) -> Result<Vec<Rewrite>, DeleteRestoreError> {
     requests
         .into_iter()
-        .map(|request| {
-            let plan = RewritePlan::new(active, request)?;
-            Ok(Rewrite {
-                plan,
-                staged: None,
-                temporary: Uuid::new_v4(),
-                exchange_allowed: false,
-            })
-        })
+        .map(|request| Rewrite::new(active, request))
         .collect()
-}
-
-impl Rewrite {
-    pub(super) fn path(&self) -> &NotePath {
-        &self.plan.request.base.path
-    }
-
-    pub(super) fn request(&self) -> &NoteRewrite {
-        &self.plan.request
-    }
-
-    pub(super) fn committed(&self) -> &CommittedRewrite {
-        &self.plan.committed
-    }
-
-    pub(super) fn reserve(&mut self, active: &ActiveWorkspace) -> Result<(), DeleteRestoreError> {
-        let (directory, _) = note_directory(&active.root, self.path())?;
-        let temp = self.temporary_path();
-        let staged = reserve_stage(&directory, &temp).map_err(|_| write_error(self.path()))?;
-        self.staged = Some(staged);
-
-        Ok(())
-    }
-
-    fn temporary_path(&self) -> PathBuf {
-        temporary_name(self.temporary).into()
-    }
-
-    fn staged_at(&self, directory: &Dir, path: &Path) -> bool {
-        self.staged
-            .is_some_and(|identity| file_identity(directory, path) == Some(identity))
-    }
-
-    fn published_at(&self, directory: &Dir, path: &Path) -> bool {
-        self.staged_at(directory, path)
-            && bytes_at(directory, path)
-                .is_some_and(|bytes| Revision::of(&bytes) == self.committed().snapshot.revision)
-    }
-
-    fn original_at(&self, directory: &Dir, path: &Path) -> bool {
-        file_identity(directory, path) == Some(self.plan.original)
-            && bytes_at(directory, path).is_some_and(|bytes| bytes == self.plan.before)
-    }
-
-    pub(super) fn stage(&self, active: &ActiveWorkspace) -> Result<(), DeleteRestoreError> {
-        let path = self.path();
-        let (directory, name) =
-            note_directory(&active.root, path).map_err(|_| write_error(path))?;
-        let (permissions, _) = current_note(&directory, &name).map_err(|_| write_error(path))?;
-        if !self.original_at(&directory, &name) {
-            return Err(stale(vec![path.clone()]));
-        }
-
-        self.write_stage(&directory, &self.temporary_path(), permissions)
-            .map_err(|_| write_error(path))
-    }
-
-    pub(super) fn allow_exchange(&mut self) {
-        self.exchange_allowed = true;
-    }
-
-    pub(super) fn publish(
-        &self,
-        active: &ActiveWorkspace,
-        before_exchange: impl FnOnce() -> Result<(), WorkspaceError>,
-    ) -> Result<(), DeleteRestoreError> {
-        let path = self.path();
-        let (directory, name) =
-            note_directory(&active.root, path).map_err(|_| write_error(path))?;
-        let temp = self.temporary_path();
-        if !self.exchange_allowed || !self.published_at(&directory, &temp) {
-            return Err(write_error(path));
-        }
-        if !self.original_at(&directory, &name) {
-            return Err(stale(vec![path.clone()]));
-        }
-
-        before_exchange()?;
-        self.publish_stage(&directory, &temp, &name)
-    }
-
-    fn publish_stage(
-        &self,
-        directory: &Dir,
-        temp: &Path,
-        name: &Path,
-    ) -> Result<(), DeleteRestoreError> {
-        let path = self.path();
-        exchange(directory, temp, name).map_err(|_| write_error(path))?;
-        sync_directory(directory).map_err(|_| write_error(path))?;
-
-        // The atomic exchange preserves the exact file that occupied the note path.
-        if self.original_at(directory, temp) {
-            return Ok(());
-        }
-        if self.published_at(directory, name) {
-            exchange(directory, temp, name).map_err(|_| incomplete(vec![path.clone()]))?;
-            sync_directory(directory).map_err(|_| incomplete(vec![path.clone()]))?;
-            if self.published_at(directory, temp) {
-                return Err(stale(vec![path.clone()]));
-            }
-        }
-
-        Err(incomplete(vec![path.clone()]))
-    }
-
-    fn write_stage(
-        &self,
-        directory: &Dir,
-        name: &Path,
-        permissions: cap_std::fs::Permissions,
-    ) -> Result<(), WorkspaceError> {
-        let failed = WorkspaceError::recovery_needed;
-        if !self.staged_at(directory, name) {
-            return Err(failed());
-        }
-        let mut options = OpenOptions::new();
-        options.write(true);
-        let file = directory.open_with(name, &options).map_err(|_| failed())?;
-        let file = file.into_std();
-        if FileIdentity::of(&file.metadata().map_err(|_| failed())?) != self.staged {
-            return Err(failed());
-        }
-        file.set_len(0).map_err(|_| failed())?;
-        write_replacement(
-            &cap_std::fs::File::from_std(file),
-            &self.plan.bytes_after()?,
-            Some(permissions),
-        )?;
-        let (_, staged) = current_note(directory, name)?;
-        if Revision::of(&staged) != self.committed().snapshot.revision
-            || !self.staged_at(directory, name)
-        {
-            return Err(failed());
-        }
-
-        Ok(())
-    }
-
-    fn roll_back(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
-        let (directory, name) = note_directory(&active.root, self.path())?;
-        let temp = self.temporary_path();
-
-        if !self.exchange_allowed {
-            return self.discard_unpublished(&directory, &name, &temp);
-        }
-        if self.published_at(&directory, &name) && self.original_at(&directory, &temp) {
-            exchange(&directory, &temp, &name).map_err(|_| WorkspaceError::recovery_needed())?;
-            if !self.published_at(&directory, &temp) {
-                return Err(WorkspaceError::recovery_needed());
-            }
-        }
-
-        self.discard_unpublished(&directory, &name, &temp)
-    }
-
-    fn discard_unpublished(
-        &self,
-        directory: &Dir,
-        name: &Path,
-        temp: &Path,
-    ) -> Result<(), WorkspaceError> {
-        if stage_missing(directory, temp)? {
-            return self.sync_after_stage_cleanup(directory, name);
-        }
-        // The journal permits exchange only after the stage has been fully saved.
-        if !self.exchange_allowed && self.staged_at(directory, temp) {
-            return discard_file(directory, temp);
-        }
-
-        let empty = bytes_at(directory, temp).is_some_and(|bytes| bytes.is_empty());
-        let owns_empty = empty && (self.staged.is_none() || self.staged_at(directory, temp));
-        if owns_empty || self.published_at(directory, temp) {
-            return discard_file(directory, temp);
-        }
-
-        Err(WorkspaceError::recovery_needed())
-    }
-
-    fn sync_after_stage_cleanup(&self, directory: &Dir, name: &Path) -> Result<(), WorkspaceError> {
-        let might_have_published = self.exchange_allowed && self.staged.is_some();
-        if might_have_published && !self.original_at(directory, name) {
-            return Err(WorkspaceError::recovery_needed());
-        }
-
-        sync_directory(directory)
-    }
-
-    fn finish(&self, active: &ActiveWorkspace) -> Result<(), WorkspaceError> {
-        let (directory, _) = note_directory(&active.root, self.path())?;
-        let temp = self.temporary_path();
-        if !self.is_published(active) {
-            return Err(WorkspaceError::recovery_needed());
-        }
-        if stage_missing(&directory, &temp)? {
-            return sync_directory(&directory);
-        }
-        if !self.original_at(&directory, &temp) {
-            return Err(WorkspaceError::recovery_needed());
-        }
-
-        discard_file(&directory, &temp)
-    }
-
-    pub(super) fn is_published(&self, active: &ActiveWorkspace) -> bool {
-        trash::origin(active, self.path(), &self.committed().snapshot.revision)
-            .is_some_and(|origin| Some(origin.identity) == self.staged)
-    }
-}
-
-fn bytes_at(directory: &Dir, path: &Path) -> Option<Vec<u8>> {
-    current_note(directory, path).ok().map(|(_, bytes)| bytes)
-}
-
-fn stage_missing(directory: &Dir, path: &Path) -> Result<bool, WorkspaceError> {
-    match directory.symlink_metadata(path) {
-        Ok(_) => Ok(false),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
-        Err(_) => Err(WorkspaceError::recovery_needed()),
-    }
 }
 
 fn discard_file(directory: &Dir, path: &Path) -> Result<(), WorkspaceError> {
@@ -347,25 +337,103 @@ fn exchange(_directory: &Dir, _left: &Path, _right: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-fn reserve_stage(directory: &Dir, name: &Path) -> Result<FileIdentity, WorkspaceError> {
-    let failed = WorkspaceError::recovery_needed;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true).mode(0o600);
-    let file = directory.open_with(name, &options).map_err(|_| failed())?;
-    let result = sync_directory(directory).and_then(|()| {
-        FileIdentity::of(&file.into_std().metadata().map_err(|_| failed())?).ok_or_else(failed)
-    });
-    if result.is_err() {
-        let _ = directory.remove_file(name);
-    }
-
-    result
-}
-
 pub(super) fn valid_requests(requests: &[NoteRewrite]) -> bool {
     let mut seen = HashSet::new();
     requests.iter().all(|request| {
         request.base.is_valid() && seen.insert(&request.base.path) && !request.changes.is_empty()
+    })
+}
+
+pub(super) fn apply(
+    active: &ActiveWorkspace,
+    record: &DeleteJournal,
+    intent: &mut Intent,
+    checkpoint: &mut impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
+) -> Result<(), DeleteRestoreError> {
+    record.create(intent)?;
+    record.sync_publication()?;
+    if intent.operation_rewrites().is_empty() {
+        return Ok(());
+    }
+
+    stage(active, record, intent, checkpoint)
+        .and_then(|()| publish(active, intent, checkpoint))
+        .map_err(|error| abort(active, record, intent, error))
+}
+
+fn stage(
+    active: &ActiveWorkspace,
+    record: &DeleteJournal,
+    intent: &mut Intent,
+    checkpoint: &mut impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
+) -> Result<(), DeleteRestoreError> {
+    for rewrite in intent.operation_rewrites_mut() {
+        rewrite.reserve(active)?;
+    }
+    record.persist(intent)?;
+    for rewrite in intent.operation_rewrites_mut() {
+        rewrite.stage(active)?;
+    }
+    if checkpoint(MutationCheckpoint::StageWritten).is_err() {
+        return Err(intent.unresolved());
+    }
+    for rewrite in intent.operation_rewrites_mut() {
+        rewrite.exchange_allowed = true;
+    }
+    Ok(record.persist(intent)?)
+}
+
+fn publish(
+    active: &ActiveWorkspace,
+    intent: &Intent,
+    checkpoint: &mut impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
+) -> Result<(), DeleteRestoreError> {
+    for rewrite in intent.operation_rewrites() {
+        checkpoint(MutationCheckpoint::BeforeSource)?;
+        rewrite.publish(active, || {
+            checkpoint(MutationCheckpoint::BeforeSourceExchange)
+        })?;
+        checkpoint(MutationCheckpoint::AfterSource).map_err(|_| intent.unresolved())?;
+    }
+    Ok(())
+}
+
+pub(super) fn abort(
+    active: &ActiveWorkspace,
+    record: &DeleteJournal,
+    intent: &Intent,
+    error: DeleteRestoreError,
+) -> DeleteRestoreError {
+    if matches!(
+        error,
+        DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
+    ) {
+        return error;
+    }
+    let unresolved = rollback(active, intent.operation_rewrites());
+    if !unresolved.is_empty() {
+        return incomplete(unresolved);
+    }
+    let retired = if intent.restore.is_some() {
+        record.abandon_restore()
+    } else {
+        record.retire()
+    };
+    if retired.is_ok() {
+        return error;
+    }
+    let cause = match &error {
+        DeleteRestoreError::Operation(
+            DeleteFailure::RestoreBlocked { message, .. }
+            | DeleteFailure::TrashUnavailable { message, .. }
+            | DeleteFailure::RewriteFailed { message, .. }
+            | DeleteFailure::StalePreview { message, .. },
+        ) => message,
+        _ => "Prep Vibe couldn’t finish the note changes.",
+    };
+    DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete {
+        paths: intent.unresolved_paths(),
+        message: format!("{cause} Prep Vibe couldn’t clear the note mutation journal.").into(),
     })
 }
 
@@ -378,20 +446,36 @@ pub(super) fn rollback(active: &ActiveWorkspace, rewrites: &[Rewrite]) -> Vec<No
         .collect()
 }
 
-pub(super) fn unverified(active: &ActiveWorkspace, rewrites: &[Rewrite]) -> Vec<NotePath> {
-    rewrites
+pub(super) fn verify(
+    active: &ActiveWorkspace,
+    rewrites: &[Rewrite],
+) -> Result<(), DeleteRestoreError> {
+    let paths = rewrites
         .iter()
         .filter(|rewrite| !rewrite.is_published(active))
         .map(|rewrite| rewrite.path().clone())
-        .collect()
+        .collect::<Vec<_>>();
+    if paths.is_empty() {
+        Ok(())
+    } else {
+        Err(stale(paths))
+    }
 }
 
-pub(super) fn finish(active: &ActiveWorkspace, rewrites: &[Rewrite]) -> Vec<NotePath> {
-    rewrites
+pub(super) fn finish(
+    active: &ActiveWorkspace,
+    rewrites: &[Rewrite],
+) -> Result<(), DeleteRestoreError> {
+    let paths = rewrites
         .iter()
         .filter(|rewrite| rewrite.finish(active).is_err())
         .map(|rewrite| rewrite.path().clone())
-        .collect()
+        .collect::<Vec<_>>();
+    if paths.is_empty() {
+        Ok(())
+    } else {
+        Err(incomplete(paths))
+    }
 }
 
 pub(super) fn incomplete(paths: Vec<NotePath>) -> DeleteRestoreError {
@@ -406,24 +490,4 @@ fn write_error(path: &NotePath) -> DeleteRestoreError {
         paths: vec![path.clone()],
         message: "Prep Vibe couldn’t save the link changes.",
     })
-}
-
-pub(super) fn snapshots(rewrites: &[Rewrite]) -> Vec<Snapshot> {
-    rewrites
-        .iter()
-        .map(|rewrite| rewrite.committed().snapshot.clone())
-        .collect()
-}
-
-pub(super) fn remember_sources<'a>(
-    active: &mut ActiveWorkspace,
-    snapshots: impl IntoIterator<Item = &'a Snapshot>,
-) {
-    for snapshot in snapshots {
-        if let Some(origin) = trash::origin(active, &snapshot.path, &snapshot.revision)
-            && let Ok(source) = Source::from_bytes(&origin.bytes)
-        {
-            active.remember_rewritten_source(&snapshot.path, source, snapshot.revision.clone());
-        }
-    }
 }

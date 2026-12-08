@@ -1,8 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type { Campaign, NotePath, RangeEdit, Snapshot } from "./campaign-workspace";
 import type { DeleteRestoreError, ReferenceOccurrence } from "./note-deletion-contract";
-import { linkBlockEscapes, type LabelPlacement } from "./pfm-link-block-context";
-import { serializeUnwrappedLabel } from "./pfm-link-label";
+import { linkBlockEscapes, serializeUnwrappedLabel, type LabelPlacement } from "./pfm-link-label";
 import { sourceReferences } from "./pfm-references";
 import { range, replaceRanges, type SourceRange } from "./pfm-tree";
 
@@ -10,16 +9,23 @@ type InlineLink = { span: SourceRange; label: SourceRange };
 
 type ComposedLink = InlineLink & { placement: LabelPlacement };
 
-function disjointLinks(references: ReturnType<typeof sourceReferences>) {
+function collectBacklinks(source: Snapshot, references: ReturnType<typeof sourceReferences>) {
   const links: InlineLink[] = [];
+  const occurrences: ReferenceOccurrence[] = [];
+  let blocked = false;
 
-  for (const { label, span } of references) {
-    if (!label || (links.at(-1)?.span.toUtf16 ?? 0) > span.fromUtf16) continue;
+  for (const { kind, label, span } of references) {
+    occurrences.push({
+      source: source.path,
+      kind,
+      excerpt: source.markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
+    });
 
-    links.push({ label, span });
+    if (label && (links.at(-1)?.span.toUtf16 ?? 0) <= span.fromUtf16) links.push({ label, span });
+    else blocked = true;
   }
 
-  return links;
+  return { links, occurrences, blocked };
 }
 
 function composeLinks(source: Snapshot, links: readonly InlineLink[]) {
@@ -96,6 +102,7 @@ export function planInlineBacklinks(
   {
     occurrences: readonly ReferenceOccurrence[];
     changes: readonly RangeEdit[];
+    blocked: boolean;
   },
   DeleteRestoreError
 > {
@@ -103,14 +110,9 @@ export function planInlineBacklinks(
 
   try {
     const references = sourceReferences(markdownLf, { campaign, path }, target);
+    const { links, occurrences, blocked } = collectBacklinks(source, references);
 
-    const occurrences = references.map(({ kind, span }) => ({
-      source: path,
-      kind,
-      excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
-    }));
-
-    return Result.succeed({ occurrences, changes: unwrapLinks(source, disjointLinks(references)) });
+    return Result.succeed({ occurrences, blocked, changes: unwrapLinks(source, links) });
   } catch {
     return Result.fail({
       kind: "unreadable-notes",

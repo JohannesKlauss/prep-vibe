@@ -1,8 +1,46 @@
-import type { LabelPlacement } from "./pfm-link-block-context";
 import { parsePfmSyntax } from "./pfm";
 import { protectPfm } from "./pfm-protection";
 import { needsIntrawordMarker } from "./pfm-serialization";
 import { range, replaceRanges, walk, type SourceRange } from "./pfm-tree";
+
+export type LabelPlacement = { text: string; span: SourceRange };
+
+const containerPrefix = /^[ \t]*(?:>[ \t]*|(?:[-+*]|\d{1,9}[.)])[ \t]+)*/;
+
+const blockMarker =
+  /^[ \t]*(?:([-+]|#{1,6})(?=[ \t]|$)|\d{1,9}[.)](?=[ \t]|$)|[-=](?=[-=]*[ \t]*$)|:(?=:)|>)/;
+
+function markerOffset(text: string, from: number) {
+  const end = text.indexOf("\n", from);
+  const marker = blockMarker.exec(text.slice(from, end < 0 ? undefined : end));
+
+  return marker ? from + marker[0].length - 1 : undefined;
+}
+
+function quoteMarkers(prefix: string) {
+  return [...prefix.matchAll(/>[ \t]*/g)];
+}
+
+function continuationStart(text: string, start: number, quoteDepth: number) {
+  const prefix = /^[ \t]*(?:>[ \t]*)*/.exec(text.slice(start))?.[0] ?? "";
+  const quote = quoteMarkers(prefix).slice(0, quoteDepth).at(-1);
+
+  return start + (quote ? quote.index + quote[0].length : 0);
+}
+
+export function linkBlockEscapes({ text, span }: LabelPlacement) {
+  const start = span.fromUtf16;
+  const before = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+  const container = containerPrefix.exec(before)?.[0] ?? "";
+  const quoteDepth = quoteMarkers(container).length;
+  const starts = container.length === before.length ? [start] : [];
+
+  for (const { index } of text.slice(start, span.toUtf16).matchAll(/\n/g)) {
+    starts.push(continuationStart(text, start + index + 1, quoteDepth));
+  }
+
+  return starts.map((from) => markerOffset(text, from)).filter((offset) => offset !== undefined);
+}
 
 type Label = { text: string; markup: readonly SourceRange[] };
 

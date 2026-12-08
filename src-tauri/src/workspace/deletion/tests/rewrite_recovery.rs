@@ -12,7 +12,7 @@ fn preserves_an_external_write_at_the_source_exchange_boundary() {
         request,
         |_| panic!("Trash should not run after an external source edit"),
         |checkpoint| {
-            if matches!(checkpoint, DeleteCheckpoint::BeforeSourceExchange) {
+            if matches!(checkpoint, MutationCheckpoint::BeforeSourceExchange) {
                 fs::write(&source, newer).unwrap();
             }
             Ok(())
@@ -74,7 +74,7 @@ fn retry_and_reopen_can_both_finish_a_recorded_trash_move_for_its_live_owner() {
             request.clone(),
             |target| fixture.trash(target),
             |checkpoint| match checkpoint {
-                DeleteCheckpoint::BeforeSourceCleanup => Err(WorkspaceError::recovery_needed()),
+                MutationCheckpoint::BeforeSourceCleanup => Err(WorkspaceError::recovery_needed()),
                 _ => Ok(()),
             },
         );
@@ -116,7 +116,7 @@ fn reopening_discards_a_partially_written_unpublished_stage() {
         request.clone(),
         |_| panic!("Trash should not run during staging"),
         |checkpoint| {
-            if matches!(checkpoint, DeleteCheckpoint::StageWritten) {
+            if matches!(checkpoint, MutationCheckpoint::StageWritten) {
                 let stage = fs::read_dir(&fixture.root)
                     .unwrap()
                     .filter_map(|entry| entry.ok().map(|entry| entry.path()))

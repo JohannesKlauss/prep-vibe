@@ -8,7 +8,6 @@ import type {
 } from "./campaign-workspace";
 import type { DraftTarget, NoteDraft } from "./draft";
 import {
-  readMutationSnapshot,
   readMutationSources,
   refreshMutationSources,
   settleMutationDrafts,
@@ -22,7 +21,7 @@ import {
   type DeletionPreview,
 } from "./note-deletion-contract";
 
-type PendingSource = { draft: NoteDraft; markdownLf: string };
+type PendingSource = Pick<Snapshot, "markdownLf" | "lineEndings"> & { draft: NoteDraft };
 
 type ApprovedSource = { snapshot: Snapshot; draft?: NoteDraft };
 
@@ -37,8 +36,7 @@ type Confirmation =
   | {
       kind: "preview";
       note: TypedNoteEntry;
-      occurrences: DeletionPreview["occurrences"];
-      blocked: boolean;
+      approval: Approval;
     }
   | { kind: "error"; note: TypedNoteEntry; error: DeleteRestoreError; retryable: boolean };
 
@@ -80,24 +78,13 @@ async function readDeletionSources(
 
   if (changed.length) return Result.fail(stalePreview(changed));
 
-  const sources: Snapshot[] = [];
-  const unreadable: NotePath[] = [];
-  const readLimit = 8;
+  const { snapshots, missing } = await readMutationSources(
+    workspace,
+    campaign.workspace,
+    campaign.notes.map(({ path }) => path),
+  );
 
-  for (let index = 0; index < campaign.notes.length; index += readLimit) {
-    const batch = await Promise.all(
-      campaign.notes
-        .slice(index, index + readLimit)
-        .map(({ path }) => readMutationSnapshot(workspace, campaign.workspace, path)),
-    );
-
-    for (const { path, snapshot } of batch) {
-      if (snapshot) sources.push(snapshot);
-      else unreadable.push(path);
-    }
-  }
-
-  return unreadable.length ? Result.fail(unreadableNotes(unreadable)) : Result.succeed(sources);
+  return missing.length ? Result.fail(unreadableNotes(missing)) : Result.succeed(snapshots);
 }
 
 function approveSources(
@@ -108,7 +95,14 @@ function approveSources(
     const pending = pendingSource(snapshot.path);
 
     return pending
-      ? { snapshot: { ...snapshot, markdownLf: pending.markdownLf }, draft: pending.draft }
+      ? {
+          snapshot: {
+            ...snapshot,
+            markdownLf: pending.markdownLf,
+            lineEndings: pending.lineEndings,
+          },
+          draft: pending.draft,
+        }
       : { snapshot };
   });
 }
@@ -133,40 +127,13 @@ async function prepareDeletion(
   return Result.isSuccess(plan) ? Result.succeed({ preview: plan.value, sources, campaign }) : plan;
 }
 
-function changedSinceApproval(current: readonly Snapshot[], approved: readonly ApprovedSource[]) {
-  const byPath = new Map(current.map((snapshot) => [snapshot.path, snapshot]));
-
-  return approved.flatMap(({ snapshot, draft }) => {
-    const saved = byPath.get(snapshot.path);
-    const expectedRevision = draft?.savedRevision ?? snapshot.revision;
-
-    return saved?.revision === expectedRevision && saved.markdownLf === snapshot.markdownLf
-      ? []
-      : [snapshot.path];
-  });
-}
-
-async function deletionPlanAfterSaving(host: DeletionHost, approval: Approval) {
-  const campaign = host.campaign();
-  const { target } = approval.preview;
-
-  if (
-    campaign?.workspace !== approval.campaign.workspace ||
-    campaign.notes.length !== approval.sources.length
-  ) {
-    return Result.fail(stalePreview([target]));
-  }
-
-  const workspace = host.workspace();
-  const read = await readDeletionSources(workspace, campaign, target);
-
-  if (Result.isFailure(read)) return read;
-
-  const changed = changedSinceApproval(read.value, approval.sources);
-
-  if (changed.length) return Result.fail(stalePreview(changed));
-
-  return planNoteDeletion(campaign, target, read.value);
+function matchesApproval(saved: Snapshot | undefined, { draft, snapshot }: ApprovedSource) {
+  return (
+    saved?.revision === (draft?.savedRevision ?? snapshot.revision) &&
+    saved.markdownLf === snapshot.markdownLf &&
+    saved.lineEndings.length === snapshot.lineEndings.length &&
+    saved.lineEndings.every((ending, index) => ending === snapshot.lineEndings[index])
+  );
 }
 
 async function settleDeletionDrafts(host: DeletionHost) {
@@ -186,41 +153,46 @@ async function deletionRequest(
   host: DeletionHost,
   approval: Approval,
 ): Result.ResultAsync<DeleteNoteRequest, DeleteRestoreError> {
-  const settled = await settleDeletionDrafts(host);
+  const campaign = host.campaign();
+  const { target, rewrites } = approval.preview;
 
-  if (Result.isFailure(settled)) return settled;
-
-  const plan = await deletionPlanAfterSaving(host, approval);
-
-  if (Result.isFailure(plan)) return plan;
-
-  const { blockedSources, target, observed, rewrites } = plan.value;
-
-  if (blockedSources.length) {
-    return Result.fail<DeleteRestoreError>({
-      kind: "delete-blocked",
-      paths: blockedSources,
-      message: "Remove the references in these notes before moving this note to Trash.",
-    });
+  if (
+    campaign?.workspace !== approval.campaign.workspace ||
+    campaign.notes.length !== approval.sources.length
+  ) {
+    return Result.fail(stalePreview([target]));
   }
 
+  const read = await readDeletionSources(host.workspace(), campaign, target);
+
+  if (Result.isFailure(read)) return read;
+
+  const byPath = new Map(read.value.map((snapshot) => [snapshot.path, snapshot]));
+
+  const changed = approval.sources.flatMap((source) =>
+    matchesApproval(byPath.get(source.snapshot.path), source) ? [] : [source.snapshot.path],
+  );
+
+  if (changed.length) return Result.fail(stalePreview(changed));
+
   return Result.succeed({
-    workspace: approval.campaign.workspace,
+    workspace: campaign.workspace,
     operationId: newDeleteOperationId(),
     target,
-    observed,
-    rewrites,
+    observed: read.value.map(({ path, revision }) => ({ path, revision })),
+    rewrites: rewrites.map(({ base, changes }) => ({
+      base: { path: base.path, revision: byPath.get(base.path)!.revision },
+      changes,
+    })),
   });
 }
 
 export function writingDeletion(host: DeletionHost) {
   let confirmation = $state.raw<Confirmation>();
-  let approval: Approval | undefined;
   let row: HTMLButtonElement | undefined;
   const pending = new Map<NotePath, PendingDeletion>();
 
   function reportError(note: TypedNoteEntry, error: DeleteRestoreError) {
-    approval = undefined;
     confirmation = { note, kind: "error", error, retryable: pending.has(note.path) };
   }
 
@@ -258,58 +230,45 @@ export function writingDeletion(host: DeletionHost) {
       return;
     }
 
-    approval = planned.value;
-    confirmation = {
-      note,
-      kind: "preview",
-      occurrences: approval.preview.occurrences,
-      blocked: approval.preview.blockedSources.length > 0,
-    };
+    confirmation = { note, kind: "preview", approval: planned.value };
   }
 
-  async function confirm() {
+  function confirm() {
     const dialog = confirmation;
 
-    if (dialog?.kind !== "preview" || dialog.blocked) return;
-
-    if (!approval) return;
-
-    const approved = approval;
-    approval = undefined;
-    confirmation = { note: dialog.note, kind: "deleting" };
-    const request = await deletionRequest(host, approved);
-
-    if (Result.isFailure(request)) {
-      reportError(dialog.note, request.error);
-
-      return;
+    if (dialog?.kind === "preview" && !dialog.approval.preview.blockedSources.length) {
+      return commit(dialog.note, dialog.approval);
     }
-
-    await sendDeletion(dialog.note, request.value);
   }
 
-  async function checkUnconfirmedDeletion() {
+  function checkUnconfirmedDeletion() {
     const dialog = confirmation;
 
     if (dialog?.kind !== "error") return;
 
     const outstanding = pending.get(dialog.note.path);
 
-    if (!outstanding) return;
+    if (outstanding) return commit(dialog.note, outstanding.request);
+  }
 
-    confirmation = { note: dialog.note, kind: "deleting" };
+  async function commit(note: TypedNoteEntry, approved: Approval | DeleteNoteRequest) {
+    confirmation = { note, kind: "deleting" };
     const settled = await settleDeletionDrafts(host);
 
     if (Result.isFailure(settled)) {
-      reportError(dialog.note, settled.error);
+      reportError(note, settled.error);
 
       return;
     }
 
-    await sendDeletion(dialog.note, outstanding.request, true);
+    const request =
+      "preview" in approved ? await deletionRequest(host, approved) : Result.succeed(approved);
+
+    if (Result.isSuccess(request)) await sendDeletion(note, request.value);
+    else reportError(note, request.error);
   }
 
-  async function sendDeletion(note: TypedNoteEntry, request: DeleteNoteRequest, checking = false) {
+  async function sendDeletion(note: TypedNoteEntry, request: DeleteNoteRequest) {
     const workspace = host.workspace();
     const result = await workspace.deleteNote(request);
     const paths = request.rewrites.map(({ base }) => base.path);
@@ -329,20 +288,32 @@ export function writingDeletion(host: DeletionHost) {
       return;
     }
 
-    const sources = checking
+    const sources = pending.has(note.path)
       ? await readMutationSources(workspace, request.workspace, paths)
-      : result.value.rewrites.map(({ snapshot }) => snapshot);
+      : { snapshots: result.value.rewrites.map(({ snapshot }) => snapshot), missing: [] };
+
+    if (sources.missing.length) {
+      const error: DeleteRestoreError = {
+        kind: "recovery-incomplete",
+        paths: sources.missing,
+        message: "Prep Vibe couldn’t read the latest versions of these notes. Try again.",
+      };
+
+      pending.set(note.path, { request, error });
+      reportError(note, error);
+
+      return;
+    }
 
     pending.delete(note.path);
     row = undefined;
     confirmation = undefined;
-    host.onDelete(result.value, note, sources);
+    host.onDelete(result.value, note, sources.snapshots);
   }
 
   function dismiss() {
     if (!confirmation || confirmation.kind === "deleting") return;
 
-    approval = undefined;
     confirmation = undefined;
     host.onDismiss();
   }

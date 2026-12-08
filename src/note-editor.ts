@@ -11,7 +11,7 @@ import { Option } from "byenull";
 import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type { TypedCreatePlan, EditStep, NotePath, Snapshot } from "./campaign-workspace";
-import { editorLineEndings } from "./editor-line-endings";
+import { editorLineEndings, endingState } from "./editor-line-endings";
 import {
   deleteEscapedLinkCharacter,
   firstVisiblePosition,
@@ -468,7 +468,11 @@ export function mountNoteEditor(
     changeRoomParent,
     applyCommittedSnapshot: (committed: Snapshot) => applyCommittedSnapshot(view, committed),
     readDraftSource() {
-      return { markdownLf: view.state.sliceDoc(), document: readPfmDocument(view.state) };
+      return {
+        markdownLf: view.state.sliceDoc(),
+        lineEndings: view.state.field(endingState).endings,
+        document: readPfmDocument(view.state),
+      };
     },
     readEmbedSource(context: NoteContext): EmbedSource {
       return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };

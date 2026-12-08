@@ -69,7 +69,6 @@ export type DeleteRestoreError =
         | "unreadable-notes"
         | "stale-preview"
         | "restore-blocked"
-        | "delete-blocked"
         | "recovery-incomplete"
         | "rewrite-failed";
       paths: readonly NotePath[];

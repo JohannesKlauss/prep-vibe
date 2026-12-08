@@ -103,13 +103,13 @@ function sourceDeletion(campaign: Campaign, target: NotePath, source: Snapshot) 
 
   if (Result.isFailure(plan)) return plan;
 
-  const { occurrences, changes } = plan.value;
+  const { occurrences, changes, blocked } = plan.value;
   const room = roomReference(source, campaign, target);
   const allOccurrences = room ? [room, ...occurrences] : occurrences;
 
   return Result.succeed({
     occurrences: allOccurrences,
-    blocked: allOccurrences.length !== changes.length,
+    blocked: blocked || !!room,
     rewrite: changes.length
       ? { base: { path: source.path, revision: source.revision }, changes }
       : undefined,

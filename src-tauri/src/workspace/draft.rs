@@ -47,7 +47,7 @@ pub struct DraftChanges {
 pub(super) struct Source {
     pub(super) markdown_lf: String,
     pub(super) line_endings: Vec<LineEnding>,
-    bom: bool,
+    pub(super) bom: bool,
 }
 
 impl Source {
@@ -126,7 +126,7 @@ pub(super) fn materialize_draft(
     steps: &[EditStep],
 ) -> Result<Source, WorkspaceError> {
     for step in steps {
-        apply_edit_step(&mut source, step)?;
+        source = apply_changes(&source, &step.changes, |_, _, _| Ok(()))?;
     }
     Ok(source)
 }
@@ -135,33 +135,22 @@ pub(super) fn rewrite_source(
     source: Source,
     changes: &[RangeEdit],
 ) -> Result<(Source, Vec<RangeEdit>), WorkspaceError> {
-    let rewritten = materialize_draft(
-        source.clone(),
-        &[EditStep {
-            changes: changes.to_vec(),
-        }],
-    )?;
     let mut inverse: Vec<RangeEdit> = Vec::with_capacity(changes.len());
-    let mut cursor = Offset::default();
+    let mut previous = 0u32;
     let mut rewritten_end = 0u32;
-
-    for change in changes {
-        let unchanged = change.from_utf16 - cursor.utf16 as u32;
+    let rewritten = apply_changes(&source, changes, |change, start, end| {
         rewritten_end = rewritten_end
-            .checked_add(unchanged)
+            .checked_add(change.from_utf16 - previous)
             .ok_or_else(WorkspaceError::invalid_request)?;
-        advance(&mut cursor, &source.markdown_lf, change.from_utf16)?;
-        let start = cursor;
-        advance(&mut cursor, &source.markdown_lf, change.to_utf16)?;
-
+        previous = change.to_utf16;
         let insert_len = u32::try_from(change.insert_lf.encode_utf16().count())
             .map_err(|_| WorkspaceError::invalid_request())?;
         let from_utf16 = rewritten_end;
         rewritten_end = rewritten_end
             .checked_add(insert_len)
             .ok_or_else(WorkspaceError::invalid_request)?;
-        let original = &source.markdown_lf[start.byte..cursor.byte];
-        let endings = &source.line_endings[start.ending..cursor.ending];
+        let original = &source.markdown_lf[start.byte..end.byte];
+        let endings = &source.line_endings[start.ending..end.ending];
 
         if let Some(previous) = inverse
             .last_mut()
@@ -178,7 +167,8 @@ pub(super) fn rewrite_source(
                 line_endings: endings.to_vec(),
             });
         }
-    }
+        Ok(())
+    })?;
 
     canonicalize_rewrite(rewritten, inverse)
 }
@@ -237,14 +227,18 @@ fn joined_newlines(source: &Source) -> Vec<u32> {
     joins
 }
 
-fn apply_edit_step(source: &mut Source, step: &EditStep) -> Result<(), WorkspaceError> {
-    if step.changes.is_empty() {
+fn apply_changes(
+    source: &Source,
+    changes: &[RangeEdit],
+    mut replaced: impl FnMut(&RangeEdit, Offset, Offset) -> Result<(), WorkspaceError>,
+) -> Result<Source, WorkspaceError> {
+    if changes.is_empty() {
         return Err(WorkspaceError::invalid_request());
     }
     let mut markdown_lf = String::with_capacity(source.markdown_lf.len());
     let mut line_endings = Vec::with_capacity(source.line_endings.len());
     let mut cursor = Offset::default();
-    for change in &step.changes {
+    for change in changes {
         change.validate_insertion()?;
         let previous = cursor;
         advance(&mut cursor, &source.markdown_lf, change.from_utf16)?;
@@ -252,13 +246,17 @@ fn apply_edit_step(source: &mut Source, step: &EditStep) -> Result<(), Workspace
         line_endings.extend_from_slice(&source.line_endings[previous.ending..cursor.ending]);
         markdown_lf.push_str(&change.insert_lf);
         line_endings.extend_from_slice(&change.line_endings);
+        let start = cursor;
         advance(&mut cursor, &source.markdown_lf, change.to_utf16)?;
+        replaced(change, start, cursor)?;
     }
     markdown_lf.push_str(&source.markdown_lf[cursor.byte..]);
     line_endings.extend_from_slice(&source.line_endings[cursor.ending..]);
-    source.markdown_lf = markdown_lf;
-    source.line_endings = line_endings;
-    Ok(())
+    Ok(Source {
+        markdown_lf,
+        line_endings,
+        bom: source.bom,
+    })
 }
 
 pub(super) fn write_failed() -> WorkspaceError {

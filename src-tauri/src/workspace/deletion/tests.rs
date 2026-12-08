@@ -43,7 +43,7 @@ fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation()
     };
     let target = fixture.root.join(TARGET);
     let error = restoration::restore_with(&fixture.store, request(), |checkpoint| {
-        if matches!(checkpoint, restoration::Checkpoint::BeforeMove) {
+        if matches!(checkpoint, MutationCheckpoint::BeforeMove) {
             fs::write(&target, b"Replacement").unwrap();
         }
         Ok(())
@@ -58,7 +58,7 @@ fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation()
     fs::remove_file(&target).unwrap();
 
     let error = restoration::restore_with(&fixture.store, request(), |checkpoint| {
-        if matches!(checkpoint, restoration::Checkpoint::AfterMove) {
+        if matches!(checkpoint, MutationCheckpoint::AfterMove) {
             return Err(WorkspaceError::recovery_needed());
         }
         Ok(())
@@ -103,7 +103,7 @@ fn reopening_returns_a_staged_restore_to_trash_and_expires_its_deletion() {
     let error =
         restoration::restore_with(&fixture.store, request(fixture.workspace), |checkpoint| {
             match checkpoint {
-                restoration::Checkpoint::AfterStaging => Err(WorkspaceError::recovery_needed()),
+                MutationCheckpoint::AfterStaging => Err(WorkspaceError::recovery_needed()),
                 _ => Ok(()),
             }
         })
@@ -140,7 +140,7 @@ fn reopening_keeps_a_replaced_staged_item_and_reports_the_original_note() {
         &fixture.store,
         fixture.restore_request(deleted.deletion_id),
         |checkpoint| {
-            if matches!(checkpoint, restoration::Checkpoint::AfterStaging) {
+            if matches!(checkpoint, MutationCheckpoint::AfterStaging) {
                 fs::rename(&staged, &moved_elsewhere).unwrap();
                 fs::write(&staged, TARGET_BYTES).unwrap();
                 return Err(WorkspaceError::recovery_needed());
@@ -181,7 +181,7 @@ fn restore_returns_the_note_to_trash_when_its_parent_moves_during_staging() {
     let relocated = fixture.root.join("Relocated");
 
     let result = restoration::restore_with(&fixture.store, request, |checkpoint| {
-        if matches!(checkpoint, restoration::Checkpoint::AfterStaging) {
+        if matches!(checkpoint, MutationCheckpoint::AfterStaging) {
             fs::rename(&original, &relocated).unwrap();
             fs::create_dir(&original).unwrap();
         }
@@ -275,7 +275,7 @@ fn interrupted_restore_survives_legacy_deletion_record_cleanup() {
         &fixture.store,
         fixture.restore_request(deleted.deletion_id),
         |checkpoint| match checkpoint {
-            restoration::Checkpoint::AfterStaging => Err(WorkspaceError::recovery_needed()),
+            MutationCheckpoint::AfterStaging => Err(WorkspaceError::recovery_needed()),
             _ => Ok(()),
         },
     );
@@ -523,13 +523,14 @@ fn retains_an_interrupted_move_and_names_it_after_relaunch_without_repeating_it(
         request(),
         |target| fixture.trash(target),
         |checkpoint| match checkpoint {
-            DeleteCheckpoint::StageWritten
-            | DeleteCheckpoint::BeforeSourceCleanup
-            | DeleteCheckpoint::BeforeSource
-            | DeleteCheckpoint::BeforeSourceExchange
-            | DeleteCheckpoint::AfterSource
-            | DeleteCheckpoint::BeforeTrash => Ok(()),
-            DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
+            MutationCheckpoint::StageWritten
+            | MutationCheckpoint::BeforeSourceCleanup
+            | MutationCheckpoint::BeforeSource
+            | MutationCheckpoint::BeforeSourceExchange
+            | MutationCheckpoint::AfterSource
+            | MutationCheckpoint::AfterStaging
+            | MutationCheckpoint::BeforeMove => Ok(()),
+            MutationCheckpoint::AfterMove => Err(WorkspaceError::recovery_needed()),
         },
     )
     .unwrap_err();
@@ -633,7 +634,7 @@ fn refuses_a_source_that_changes_after_the_intent_is_written() {
         fixture.request(Uuid::new_v4()),
         |_| panic!("Trash should not run after the source changed"),
         |checkpoint| {
-            if let DeleteCheckpoint::BeforeTrash = checkpoint {
+            if let MutationCheckpoint::BeforeMove = checkpoint {
                 fs::write(fixture.root.join(SOURCE), b"[New link](Target.md)").unwrap();
             }
             Ok(())
@@ -735,7 +736,7 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
         fixture.request(operation),
         |target| fixture.trash(target),
         |checkpoint| match checkpoint {
-            DeleteCheckpoint::BeforeTrash => {
+            MutationCheckpoint::BeforeMove => {
                 let campaign = restore_campaign(&other).unwrap().unwrap();
                 assert_eq!(campaign.notes.len(), 2);
                 let active = other.active().unwrap();
@@ -756,12 +757,13 @@ fn another_workspace_can_open_but_cannot_retire_a_live_intent() {
                 ));
                 Ok(())
             }
-            DeleteCheckpoint::StageWritten
-            | DeleteCheckpoint::BeforeSourceCleanup
-            | DeleteCheckpoint::BeforeSource
-            | DeleteCheckpoint::BeforeSourceExchange
-            | DeleteCheckpoint::AfterSource => Ok(()),
-            DeleteCheckpoint::AfterTrash => Err(WorkspaceError::recovery_needed()),
+            MutationCheckpoint::StageWritten
+            | MutationCheckpoint::BeforeSourceCleanup
+            | MutationCheckpoint::BeforeSource
+            | MutationCheckpoint::BeforeSourceExchange
+            | MutationCheckpoint::AfterStaging
+            | MutationCheckpoint::AfterSource => Ok(()),
+            MutationCheckpoint::AfterMove => Err(WorkspaceError::recovery_needed()),
         },
     );
     assert!(matches!(
@@ -881,13 +883,13 @@ fn delete_rolls_back_published_sources_if_the_next_write_or_trash_fails() {
                 Err(TrashError::Unconfirmed)
             },
             |checkpoint| {
-                if matches!(checkpoint, DeleteCheckpoint::AfterSource) {
+                if matches!(checkpoint, MutationCheckpoint::AfterSource) {
                     assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
                     writes.set(writes.get() + 1);
                 }
                 if matches!(
                     (fail_write, writes.get(), checkpoint),
-                    (true, 1, DeleteCheckpoint::BeforeSource)
+                    (true, 1, MutationCheckpoint::BeforeSource)
                 ) {
                     return Err(WorkspaceError::recovery_needed());
                 }
@@ -915,7 +917,7 @@ fn reopening_rolls_back_an_interrupted_rewrite_and_preserves_a_newer_source() {
             request,
             |_| panic!("Trash should follow the entire rewrite batch"),
             |checkpoint| {
-                if matches!(checkpoint, DeleteCheckpoint::AfterSource) {
+                if matches!(checkpoint, MutationCheckpoint::AfterSource) {
                     assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
                     return Err(WorkspaceError::recovery_needed());
                 }
@@ -973,8 +975,8 @@ fn restore_checks_the_source_set_and_uses_the_committed_inverse() {
     ));
     assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
 
-    let mut request = fixture.restore_request(deleted.deletion_id);
-    request.rewrites = deleted
+    let request = fixture.restore_request(deleted.deletion_id);
+    let changes: Vec<_> = deleted
         .rewrites
         .into_iter()
         .map(|rewrite| NoteRewrite {
@@ -985,13 +987,37 @@ fn restore_checks_the_source_set_and_uses_the_committed_inverse() {
             changes: rewrite.inverse,
         })
         .collect();
-    let receipt = restore_note(&fixture.store, request).unwrap();
+    let restore = || {
+        restore_note(
+            &fixture.store,
+            RestoreNoteRequest {
+                workspace: request.workspace.clone(),
+                rewrites: changes.clone(),
+                ..request
+            },
+        )
+    };
+    let receipt = restore().unwrap();
     assert_eq!(receipt.sources.len(), 2);
 
     for path in [SOURCE, SECOND] {
         assert_eq!(fs::read(fixture.root.join(path)).unwrap(), LINK_BYTES);
     }
     fixture.assert_target_intact();
+
+    fs::remove_file(fixture.root.join(SECOND)).unwrap();
+    assert!(matches!(
+        restore(),
+        Err(DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { paths, .. }))
+            if paths == [NotePath(SECOND.into())]
+    ));
+    fs::write(fixture.root.join(SECOND), b"A newer source").unwrap();
+    fs::write(fixture.root.join(TARGET), b"A newer target").unwrap();
+    let retried = restore().unwrap();
+    assert_eq!(retried.target.markdown_lf, "A newer target");
+    assert!(retried.sources.iter().any(|source| {
+        source.path == NotePath(SECOND.into()) && source.markdown_lf == "A newer source"
+    }));
 }
 
 #[cfg(target_os = "macos")]

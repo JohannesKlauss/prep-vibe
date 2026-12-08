@@ -440,7 +440,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       if (!opened?.draft.hasPendingEdits) return;
       const source = editors.get(opened)?.readDraftSource();
 
-      return source && { draft: opened.draft, markdownLf: source.markdownLf };
+      return source && { draft: opened.draft, ...source };
     },
     draftsToSettle,
     canSettle: (path) => canLeave(tabSessions.find(path)),

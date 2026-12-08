@@ -57,28 +57,15 @@ async function sendRestore(
     });
   }
 
-  if (Result.isSuccess(result)) {
-    entry.unconfirmed = undefined;
-  } else {
-    rememberRestoreRequest(entry, request, result.error);
+  if (Result.isFailure(result)) {
+    if (result.error.kind === "recovery-incomplete") entry.unconfirmed = request;
+
+    if (result.error.kind === "restore-blocked") entry.unconfirmed = undefined;
+
+    return result;
   }
 
   return result;
-}
-
-function rememberRestoreRequest(
-  entry: Entry,
-  request: RestoreNoteRequest,
-  error: DeleteRestoreError,
-) {
-  switch (error.kind) {
-    case "recovery-incomplete":
-      entry.unconfirmed = request;
-      break;
-    case "restore-blocked":
-      entry.unconfirmed = undefined;
-      break;
-  }
 }
 
 async function commitRestoration(host: RestorationHost, campaign: Campaign, entry: Entry) {
@@ -96,8 +83,8 @@ async function commitRestoration(host: RestorationHost, campaign: Campaign, entr
     if (Result.isSuccess(resumed) || resumed.error.kind !== "restore-blocked") return resumed;
   }
 
-  const sources = await readMutationSources(workspace, campaign.workspace, [...paths]);
-  const plan = planNoteRestoration(entry.receipt, sources);
+  const { snapshots } = await readMutationSources(workspace, campaign.workspace, [...paths]);
+  const plan = planNoteRestoration(entry.receipt, snapshots);
 
   if (Result.isFailure(plan)) return plan;
 

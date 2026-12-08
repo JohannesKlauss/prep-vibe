@@ -249,15 +249,10 @@ impl ActiveWorkspace {
         }
     }
 
-    fn remember_rewritten_source(
-        &mut self,
-        path: &NotePath,
-        source: draft::Source,
-        revision: Revision,
-    ) {
-        let versions = self.sources.entry(path.clone()).or_default();
-        versions.retain(|(known, _)| *known != revision);
-        versions.push((revision, source));
+    fn forget_source(&mut self, snapshot: &Snapshot) {
+        if let Some(versions) = self.sources.get_mut(&snapshot.path) {
+            versions.retain(|(known, _)| *known != snapshot.revision);
+        }
     }
 
     fn source_at(&self, path: &NotePath, revision: &Revision) -> Option<&draft::Source> {
@@ -265,6 +260,26 @@ impl ActiveWorkspace {
             .get(path)?
             .iter()
             .find_map(|(known, source)| (known == revision).then_some(source))
+    }
+
+    fn current_source(
+        &self,
+        path: &NotePath,
+        revision: &Revision,
+        bytes: &[u8],
+    ) -> Result<draft::Source, WorkspaceError> {
+        self.source_at(path, revision)
+            .cloned()
+            .map_or_else(|| draft::Source::from_bytes(bytes), Ok)
+    }
+
+    fn read_snapshot(&self, path: NotePath) -> Result<Snapshot, WorkspaceError> {
+        let bytes =
+            read_markdown(&self.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
+        let revision = Revision::of(&bytes);
+        Ok(self
+            .current_source(&path, &revision, &bytes)?
+            .into_snapshot(path, revision))
     }
 
     fn acknowledge(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
@@ -651,10 +666,7 @@ pub fn read_note(
         .as_ref()
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
-    let bytes =
-        read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
-    let source = draft::Source::from_bytes(&bytes)?;
-    Ok(source.into_snapshot(path, Revision::of(&bytes)))
+    active.read_snapshot(path)
 }
 
 pub fn open_draft(
@@ -678,10 +690,7 @@ pub fn open_draft(
 
     let bytes = bytes.ok_or_else(WorkspaceError::note_unavailable)?;
     let revision = Revision::of(&bytes);
-    let source = active
-        .source_at(&path, &revision)
-        .cloned()
-        .map_or_else(|| draft::Source::from_bytes(&bytes), Ok)?;
+    let source = active.current_source(&path, &revision, &bytes)?;
     active.remember_source(&path, source.clone(), revision.clone());
     Ok(DraftOpen::Ready {
         snapshot: source.into_snapshot(path, revision),

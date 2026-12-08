@@ -8,12 +8,22 @@ import {
   workspaceHandle,
   type Campaign,
   type CampaignWorkspace,
+  type NotePath,
   type OpenOutcome,
+  type RangeEdit,
 } from "../src/campaign-workspace";
-import { deletionId, type DeletionId } from "../src/note-deletion-contract";
+import {
+  deletionId,
+  type DeleteOperationId,
+  type DeleteReceipt,
+  type DeletionId,
+  type NoteRewrite,
+  type NoteVersion,
+} from "../src/note-deletion-contract";
 import { leadingTitle } from "../src/note-document";
 import { notePropertiesFromSnapshot } from "../src/note-properties";
 import { pfmMarker } from "../src/note-protection";
+import { range, replaceRanges } from "../src/pfm-tree";
 import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
 import catalog from "./fixtures/glass-station/Notes/Block catalog.md?raw";
 import fallbacks from "./fixtures/glass-station/Notes/Block source fallbacks.md?raw";
@@ -50,6 +60,31 @@ function campaignFrom(documents: ReadonlyMap<string, string>): Campaign {
 
 const campaign = campaignFrom(notes);
 
+function editSource(source: string, changes: readonly RangeEdit[]) {
+  const inverse: RangeEdit[] = [];
+  let shift = 0;
+
+  const markdownLf = replaceRanges(
+    source,
+    changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
+      span: range(fromUtf16, toUtf16),
+      replace(original) {
+        const start = fromUtf16 + shift;
+        inverse.push({
+          ...range(start, start + insertLf.length),
+          insertLf: original,
+          lineEndings: Array.from(original.matchAll(/\n/g), () => "lf"),
+        });
+        shift += insertLf.length - original.length;
+
+        return insertLf;
+      },
+    })),
+  );
+
+  return markdownLf === undefined ? undefined : { markdownLf, inverse };
+}
+
 export function roomParentsWorkspace(): CampaignWorkspace {
   const sources = new Map(notes);
   sources.set(
@@ -66,76 +101,149 @@ export function glassStationWorkspace(
 ): CampaignWorkspace {
   const documents = new Map(sources);
   const revisions = new Map<string, number>();
-  const trash = new Map<DeletionId, { path: string; markdownLf: string }>();
+
+  const trash = new Map<
+    DeletionId,
+    {
+      markdownLf: string;
+      receipt: DeleteReceipt;
+      deletion: DeleteOperationId;
+      restoration?: DeleteOperationId;
+    }
+  >();
 
   const noteRevision = (path: string) =>
     v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
+
+  const snapshot = (path: NotePath, markdownLf: string) => ({
+    path,
+    revision: noteRevision(path),
+    markdownLf,
+    lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf" as const),
+  });
+
+  function write(path: string, markdownLf: string) {
+    documents.set(path, markdownLf);
+    revisions.set(path, (revisions.get(path) ?? 0) + 1);
+  }
+
+  function rewriteSources(rewrites: readonly NoteRewrite[]) {
+    const staged = [];
+
+    for (const { base, changes } of rewrites) {
+      const source = documents.get(base.path);
+      const edited = source !== undefined && editSource(source, changes);
+
+      if (!edited || noteRevision(base.path) !== base.revision) return;
+      staged.push({ ...edited, path: base.path });
+    }
+
+    return staged.map(({ path, markdownLf, inverse }) => {
+      write(path, markdownLf);
+
+      return { snapshot: snapshot(path, markdownLf), inverse };
+    });
+  }
+
+  function stale(paths: readonly NotePath[]) {
+    return Result.fail({ kind: "stale-preview" as const, paths, message: "The notes changed." });
+  }
+
+  function matchesCatalog(observed: readonly NoteVersion[]) {
+    return (
+      observed.length === documents.size &&
+      observed.every(({ path, revision }) => documents.has(path) && noteRevision(path) === revision)
+    );
+  }
+
+  function restoredReceipt(receipt: DeleteReceipt) {
+    const paths = [receipt.target, ...receipt.rewrites.map(({ snapshot }) => snapshot.path)];
+    const missing = paths.filter((path) => !documents.has(path));
+
+    if (missing.length) {
+      return Result.fail({
+        kind: "recovery-incomplete" as const,
+        paths: missing,
+        message: "A restored note is unavailable.",
+      });
+    }
+
+    const [target, ...sources] = paths.map((path) => snapshot(path, documents.get(path)!));
+
+    return Result.succeed({ target, sources });
+  }
 
   return {
     async deletionCatalog() {
       return Result.succeed(Array.from(documents.keys(), (path) => v.parse(notePath, path)));
     },
-    async deleteNote({ target, observed, rewrites }) {
-      if (rewrites.length)
-        return Result.fail({ kind: "invalid-request", message: "Unexpected note rewrite." });
+    async deleteNote({ workspace, operationId, target, observed, rewrites }) {
+      if (workspace !== campaign.workspace) return stale([target]);
 
-      const unchanged = observed.every(
-        ({ path, revision }) => documents.has(path) && noteRevision(path) === revision,
-      );
+      const previous = [...trash.values()].find((item) => item.deletion === operationId);
 
-      if (observed.length !== documents.size || !unchanged) {
-        return Result.fail({
-          kind: "stale-preview",
-          paths: [target],
-          message: "The notes changed.",
-        });
+      if (previous?.receipt.target === target && !previous.restoration) {
+        return Result.succeed(previous.receipt);
       }
 
+      if (!matchesCatalog(observed)) return stale([target]);
       const markdownLf = documents.get(target);
 
-      if (markdownLf === undefined) {
-        return Result.fail({ kind: "note-unavailable", message: "The note is unavailable." });
-      }
+      if (markdownLf === undefined) return stale([target]);
+
+      const rewritten = rewriteSources(rewrites);
+
+      if (!rewritten) return stale(rewrites.map(({ base }) => base.path));
 
       const id = v.parse(deletionId, crypto.randomUUID());
-      trash.set(id, { path: target, markdownLf });
+      const receipt = { deletionId: id, target, rewrites: rewritten };
+      trash.set(id, { markdownLf, receipt, deletion: operationId });
       documents.delete(target);
 
-      return Result.succeed({
-        deletionId: id,
-        target,
-        rewrites: [],
-      });
+      return Result.succeed(receipt);
     },
-    async restoreNote({ workspace, deletionId, rewrites }) {
-      if (workspace !== campaign.workspace || rewrites.length) {
-        return Result.fail({ kind: "invalid-request", message: "Invalid restore request." });
-      }
+    async restoreNote({ workspace, deletionId, operationId, rewrites }) {
+      const invalid = { kind: "invalid-request" as const, message: "Invalid restore request." };
+
+      if (workspace !== campaign.workspace) return Result.fail(invalid);
 
       const item = trash.get(deletionId);
 
-      if (!item) {
-        return Result.fail({ kind: "invalid-request", message: "The deletion is unavailable." });
+      if (!item) return Result.fail(invalid);
+
+      if (item.restoration) {
+        return item.restoration === operationId
+          ? restoredReceipt(item.receipt)
+          : Result.fail(invalid);
       }
 
-      const path = v.parse(notePath, item.path);
+      const { target } = item.receipt;
 
-      if (documents.has(path)) {
+      if (documents.has(target)) {
         return Result.fail({
           kind: "restore-blocked",
-          paths: [path],
+          paths: [target],
           message: "A file already exists at the original path.",
         });
       }
 
-      documents.set(path, item.markdownLf);
-      trash.delete(deletionId);
+      const sources = rewriteSources(rewrites);
 
-      const restored = await this.readNote(workspace, path);
+      if (!sources) {
+        return Result.fail({
+          kind: "restore-blocked",
+          paths: rewrites.map(({ base }) => base.path),
+          message: "The notes changed.",
+        });
+      }
 
-      return Result.isSuccess(restored)
-        ? Result.succeed({ target: restored.value, sources: [] })
-        : restored;
+      documents.set(target, item.markdownLf);
+      item.restoration = operationId;
+
+      return Result.succeed({
+        target: snapshot(target, item.markdownLf),
+        sources: sources.map(({ snapshot }) => snapshot),
+      });
     },
     async createNote({ workspace, target, initialMarkdownLf }) {
       if (documents.has(target)) {
@@ -159,20 +267,16 @@ export function glassStationWorkspace(
 
       let markdown = before;
 
-      for (const step of draft.steps) {
-        let next = "";
-        let offset = 0;
+      for (const { changes } of draft.steps) {
+        const edited = editSource(markdown, changes);
 
-        for (const change of step.changes) {
-          next += markdown.slice(offset, change.fromUtf16) + change.insertLf;
-          offset = change.toUtf16;
-        }
+        if (!edited)
+          return Result.fail({ kind: "invalid-request", message: "Invalid draft changes." });
 
-        markdown = next + markdown.slice(offset);
+        markdown = edited.markdownLf;
       }
 
-      documents.set(draft.path, markdown);
-      revisions.set(draft.path, (revisions.get(draft.path) ?? 0) + 1);
+      write(draft.path, markdown);
 
       return Result.succeed({ revision: noteRevision(draft.path) });
     },
@@ -222,12 +326,7 @@ export function glassStationWorkspace(
         return Result.fail({ kind: "note-unavailable", message: "That note is unavailable." });
       }
 
-      return Result.succeed({
-        path,
-        revision: noteRevision(path),
-        markdownLf,
-        lineEndings: Array.from(markdownLf.matchAll(/\n/g), () => "lf"),
-      });
+      return Result.succeed(snapshot(path, markdownLf));
     },
   };
 }

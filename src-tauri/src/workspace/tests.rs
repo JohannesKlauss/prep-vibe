@@ -289,7 +289,11 @@ fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
     let joined = save(snapshot.revision, 2, 3, "");
     assert_eq!(fs::read(&note).unwrap(), b"a\r\nb");
 
-    save(joined.revision, 2, 2, "X");
+    let current = read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
+    assert_eq!(current.revision, joined.revision);
+    assert_eq!(current.line_endings, [LineEnding::Cr, LineEnding::Lf]);
+    let second_break = current.markdown_lf.find('b').unwrap() as u32 - 1;
+    save(current.revision, second_break, second_break, "X");
     assert_eq!(fs::read(&note).unwrap(), b"a\rX\nb");
 }
 

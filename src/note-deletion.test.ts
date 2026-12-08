@@ -340,6 +340,8 @@ test.each([
   ["[12](Target.md)3. item", "123\\. item"],
   ["[foo\n===](Target.md)", "foo\n\\==="],
   ["> See [quoted\n> ===](Target.md)", "> See quoted\n> \\==="],
+  ["- - [# title](Target.md)", "- - \\# title"],
+  ["- > [# title](Target.md)", "- > \\# title"],
 ])(
   "preserves prose when an unwrapped label would expose a block marker in %s",
   (source, expected) => {

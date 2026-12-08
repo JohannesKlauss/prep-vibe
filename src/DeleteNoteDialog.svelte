@@ -20,7 +20,7 @@
 
     if (confirmation?.kind !== "preview") return groups;
 
-    for (const occurrence of confirmation.occurrences) {
+    for (const occurrence of confirmation.approval.preview.occurrences) {
       const group = groups.get(occurrence.source);
 
       if (group) group.push(occurrence);
@@ -31,11 +31,15 @@
   });
 
   const referenceCount = $derived(
-    confirmation?.kind === "preview" ? confirmation.occurrences.length : 0,
+    confirmation?.kind === "preview" ? confirmation.approval.preview.occurrences.length : 0,
   );
 
   const busy = $derived(confirmation?.kind === "deleting");
-  const blocked = $derived(confirmation?.kind === "preview" && confirmation.blocked);
+
+  const blocked = $derived(
+    confirmation?.kind === "preview" && confirmation.approval.preview.blockedSources.length,
+  );
+
   const ready = $derived(confirmation?.kind === "preview" && !blocked);
 
   const referenceLabels = {
