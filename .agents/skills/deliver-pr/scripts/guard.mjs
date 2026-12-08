@@ -1,8 +1,7 @@
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const [bundle, state, operation, ...args] = process.argv.slice(2);
+const [state, operation, ...args] = process.argv.slice(2);
 const flags = new Map();
 for (let index = 0; index < args.length; index += 2) {
   const name = args[index];
@@ -58,12 +57,19 @@ if (operation === "advance" || operation === "resume") {
   ) {
     throw new Error("Start a local workflow session in flag mode.");
   }
+  mkdirSync(state, { recursive: true, mode: 0o700 });
 } else if (operation !== "help" || args.length) {
   throw new Error("Use start, advance, resume or help.");
 }
 
-const result = spawnSync(bundle, [operation, ...args, "--session-dir", state], {
-  stdio: "inherit",
-});
-if (result.error) throw result.error;
-process.exitCode = result.status ?? 1;
+const { main } = await import("@contentful/skill-kit/cli");
+const { default: workflow } = await import("./workflow.mjs");
+process.argv = [
+  process.execPath,
+  process.argv[1],
+  operation,
+  ...args,
+  "--session-dir",
+  state,
+];
+await main(workflow);

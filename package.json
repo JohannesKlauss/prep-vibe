@@ -43,6 +43,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@contentful/skill-kit": "1.10.18",
     "@praha/byethrow-oxlint": "0.13.0",
     "@praha/byethrow-testing": "0.13.0",
     "@rsvelte/cli": "0.7.6",
