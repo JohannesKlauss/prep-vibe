@@ -1,6 +1,6 @@
 import { parsePfmSyntax } from "./pfm";
 import { protectPfm } from "./pfm-protection";
-import { needsIntrawordMarker } from "./pfm-serialization";
+import { inlineDelimiterEnd, needsIntrawordMarker } from "./pfm-serialization";
 import { range, replaceRanges, walk, type SourceRange } from "./pfm-tree";
 
 export type LabelPlacement = { text: string; span: SourceRange };
@@ -60,7 +60,9 @@ function readLabel({ text, span }: LabelPlacement): Label {
   const markup = concealed.map(({ fromUtf16, toUtf16 }) => range(fromUtf16 - 2, toUtf16 - 2));
   const syntax = parsePfmSyntax(prose, concealed);
 
-  walk(syntax, (kind, { start, end, value_start: from, value_end: to }) => {
+  walk(syntax, (kind, cursor, parent) => {
+    const { start, end, value_start: from, value_end: to } = cursor;
+
     switch (kind) {
       case "code_span":
       case "image":
@@ -70,7 +72,10 @@ function readLabel({ text, span }: LabelPlacement): Label {
     }
 
     if (inlineFormatting.has(kind)) {
-      markup.push(range(start - 2, from - 2), range(to - 2, end - 2));
+      markup.push(
+        range(start - 2, from - 2),
+        range(to - 2, inlineDelimiterEnd(kind, cursor, parent.end) - 2),
+      );
     }
 
     return true;
@@ -104,31 +109,47 @@ function escapesInLabel(label: Label) {
   return escapes;
 }
 
-function emphasisEdges(label: Label) {
-  return {
-    opens: /^(?:[_*]|~~)/.test(label.text) && label.markup.some(({ fromUtf16 }) => fromUtf16 === 0),
-    closes:
-      /(?:[_*]|~~)$/.test(label.text) &&
-      label.markup.some(({ toUtf16 }) => toUtf16 === label.text.length),
-  };
+function keepCodeSpansApart(at: number, separated: Set<number>) {
+  if (separated.has(at)) return "";
+
+  separated.add(at);
+
+  return "\u2060";
 }
 
-function marker(neighbor: string | undefined, atEmphasis: boolean) {
-  return atEmphasis && needsIntrawordMarker(neighbor) ? "|" : "";
+function edgeDecoration(
+  neighbor: string | undefined,
+  delimiter: string | undefined,
+  at: number,
+  separated: Set<number>,
+) {
+  if (neighbor === "`" && delimiter === "`") return keepCodeSpansApart(at, separated);
+
+  return delimiter && /[_*~]/.test(delimiter) && needsIntrawordMarker(neighbor) ? "|" : "";
 }
 
-function surroundEmphasis(placement: LabelPlacement, label: Label, escaped: string) {
-  const { text, span } = placement;
+function surroundLabel(
+  { text, span }: LabelPlacement,
+  label: Label,
+  escaped: string,
+  separated: Set<number>,
+) {
   const preceding = text.slice(0, span.fromUtf16).match(/.$/su)?.[0];
   const following = text.slice(span.toUtf16).match(/^./su)?.[0];
-  const { opens, closes } = emphasisEdges(label);
+  const opens = label.markup.some(({ fromUtf16 }) => fromUtf16 === 0);
+  const closes = label.markup.some(({ toUtf16 }) => toUtf16 === label.text.length);
 
-  return marker(preceding, opens) + escaped + marker(following, closes);
+  return (
+    edgeDecoration(preceding, opens ? label.text[0] : undefined, span.fromUtf16, separated) +
+    escaped +
+    edgeDecoration(following, closes ? label.text.at(-1) : undefined, span.toUtf16, separated)
+  );
 }
 
 export function serializeUnwrappedLabel(
   placement: LabelPlacement,
   blockEscapes: readonly number[],
+  separated: Set<number>,
 ) {
   const label = readLabel(placement);
   const escapes = escapesInLabel(label);
@@ -148,5 +169,5 @@ export function serializeUnwrappedLabel(
 
   if (escaped === undefined) throw new Error("Overlapping label escapes");
 
-  return surroundEmphasis(placement, label, escaped);
+  return surroundLabel(placement, label, escaped, separated);
 }

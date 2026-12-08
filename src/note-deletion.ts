@@ -101,19 +101,19 @@ function catalogAtPreview(
 function sourceDeletion(campaign: Campaign, target: NotePath, source: Snapshot) {
   const plan = planInlineBacklinks(campaign, target, source);
 
-  if (Result.isFailure(plan)) return plan;
+  if (!plan) return;
 
-  const { occurrences, changes, blocked } = plan.value;
+  const { occurrences, changes, blocked } = plan;
   const room = roomReference(source, campaign, target);
   const allOccurrences = room ? [room, ...occurrences] : occurrences;
 
-  return Result.succeed({
+  return {
     occurrences: allOccurrences,
     blocked: blocked || !!room,
     rewrite: changes.length
       ? { base: { path: source.path, revision: source.revision }, changes }
       : undefined,
-  });
+  };
 }
 
 export function planNoteDeletion(
@@ -135,16 +135,16 @@ export function planNoteDeletion(
 
     const plan = sourceDeletion(catalog.value, target, source);
 
-    if (Result.isFailure(plan)) {
+    if (!plan) {
       unreadable.push(source.path);
       continue;
     }
 
-    occurrences.push(...plan.value.occurrences);
+    occurrences.push(...plan.occurrences);
 
-    if (plan.value.blocked) blockedSources.push(source.path);
+    if (plan.blocked) blockedSources.push(source.path);
 
-    if (plan.value.rewrite) rewrites.push(plan.value.rewrite);
+    if (plan.rewrite) rewrites.push(plan.rewrite);
   }
 
   if (unreadable.length) return Result.fail(unreadableNotes(unreadable));

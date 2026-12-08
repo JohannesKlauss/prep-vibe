@@ -1,3 +1,4 @@
+import type { Cursor } from "@mdsvex/parse/cursor";
 import type { SourceRange } from "./pfm";
 
 type InlinePfm = { source: string; content: SourceRange };
@@ -13,6 +14,15 @@ function surround(content: string, before: string, after: string): InlinePfm {
 
 export function escapePfmText(content: string) {
   return content.replace(/[\\_`*~$[\]{}<>^|:]|&(?=(?:#\w+|\w+);)/g, "\\$&");
+}
+
+const pipeDelimited = new Set(["emphasis", "strong_emphasis", "strikethrough", "subscript"]);
+
+export function inlineDelimiterEnd(kind: string, cursor: Cursor, parentEnd: number) {
+  const { end, source } = cursor;
+  const pipe = end < parentEnd && source[end] === "|";
+
+  return end + Number(pipe && pipeDelimited.has(kind));
 }
 
 export function needsIntrawordMarker(character: string | undefined) {

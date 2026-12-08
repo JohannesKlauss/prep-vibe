@@ -16,6 +16,7 @@ use crate::workspace::draft::{note_directory, sync_directory};
 mod transfer;
 use transfer::TrashTransfer;
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RestoreNoteRequest {
@@ -84,6 +85,7 @@ pub(super) fn restore_with(
                 && intent.completed()
         })
         .ok_or_else(invalid)?;
+    verify_request(&deletion.1, &request)?;
     journal.check_pending_sources(&deletion.1.target, &request.rewrites, &deletion.1)?;
     restore_intent(active, deletion, request, checkpoint)
 }
@@ -94,18 +96,9 @@ fn restore_intent(
     request: RestoreNoteRequest,
     mut checkpoint: impl FnMut(MutationCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RestoreReceipt, DeleteRestoreError> {
-    verify_request(&intent, &request)?;
     if let Some(restore) = &intent.restore {
         record.sync_publication()?;
         if restore.finished || target_was_moved(active, &intent) {
-            if !restore
-                .rewrites
-                .iter()
-                .map(Rewrite::request)
-                .eq(&request.rewrites)
-            {
-                return Err(WorkspaceError::invalid_request().into());
-            }
             finish(active, &record, &mut intent)?;
             return current_receipt(active, &intent);
         }
@@ -178,6 +171,17 @@ fn current_target(
 }
 
 fn verify_request(intent: &Intent, request: &RestoreNoteRequest) -> Result<(), WorkspaceError> {
+    if let Some(restore) = &intent.restore {
+        return (restore.operation_id == request.operation_id
+            && restore
+                .rewrites
+                .iter()
+                .map(Rewrite::request)
+                .eq(&request.rewrites))
+        .then_some(())
+        .ok_or_else(WorkspaceError::invalid_request);
+    }
+
     let source_set: std::collections::HashSet<_> =
         intent.rewrites.iter().map(Rewrite::path).collect();
     if request.rewrites.len() != source_set.len() {
@@ -190,14 +194,6 @@ fn verify_request(intent: &Intent, request: &RestoreNoteRequest) -> Result<(), W
     {
         return Err(WorkspaceError::invalid_request());
     }
-    if intent
-        .restore
-        .as_ref()
-        .is_some_and(|restore| restore.operation_id != request.operation_id)
-    {
-        return Err(WorkspaceError::invalid_request());
-    }
-
     Ok(())
 }
 

@@ -342,23 +342,25 @@ test.each([
   ["> See [quoted\n> ===](Target.md)", "> See quoted\n> \\==="],
   ["- - [# title](Target.md)", "- - \\# title"],
   ["- > [# title](Target.md)", "- > \\# title"],
-])(
-  "preserves prose when an unwrapped label would expose a block marker in %s",
-  (source, expected) => {
-    const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
-    const result = planNoteDeletion(campaign, target, sources);
+  ["<!-- c -->[# text](Target.md)", "<!-- c -->\\# text"],
+  ["[`code`](Target.md)`x`", "`code`\u2060`x`"],
+  ["`x`[`code`](Target.md)", "`x`\u2060`code`"],
+  ["[`a`](Target.md)[`b`](Target.md)", "`a`\u2060`b`"],
+  ["[a|_b_|c](Target.md)", "a|_b_|c"],
+])("preserves authored formatting when unwrapping %s", (source, expected) => {
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+  const result = planNoteDeletion(campaign, target, sources);
 
-    expect(result).toBeSuccess();
+  expect(result).toBeSuccess();
 
-    if (Result.isFailure(result)) throw new Error("Deletion was not planned");
+  if (Result.isFailure(result)) throw new Error("Deletion was not planned");
 
-    const rewrite = result.value.rewrites[0];
-    expect(
-      rewrite.changes.reduceRight(
-        (text, { fromUtf16, toUtf16, insertLf }) =>
-          text.slice(0, fromUtf16) + insertLf + text.slice(toUtf16),
-        source,
-      ),
-    ).toBe(expected);
-  },
-);
+  const rewrite = result.value.rewrites[0];
+  expect(
+    rewrite.changes.reduceRight(
+      (text, { fromUtf16, toUtf16, insertLf }) =>
+        text.slice(0, fromUtf16) + insertLf + text.slice(toUtf16),
+      source,
+    ),
+  ).toBe(expected);
+});

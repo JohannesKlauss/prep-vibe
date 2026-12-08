@@ -1,6 +1,7 @@
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import { resolveNoteLink } from "./pfm-links";
+import { inlineDelimiterEnd } from "./pfm-serialization";
 import { range, walk, type InlineSpan, type NoteContext, type SourceRange } from "./pfm-tree";
 
 export function escapedTextStart(cursor: Cursor) {
@@ -92,11 +93,9 @@ function emphasisSpan(
   content: SourceRange,
   parentEnd: number,
 ): InlineSpan {
-  const pipe = cursor.end < parentEnd && cursor.source[cursor.end] === "|";
-
   return {
     kind: kind === "emphasis" ? "emphasis" : "strong",
-    range: range(cursor.start, cursor.end + Number(pipe)),
+    range: range(cursor.start, inlineDelimiterEnd(kind, cursor, parentEnd)),
     content,
   };
 }

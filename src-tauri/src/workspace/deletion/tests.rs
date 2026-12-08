@@ -975,8 +975,8 @@ fn restore_checks_the_source_set_and_uses_the_committed_inverse() {
     ));
     assert_eq!(fs::read(fixture.root.join(SOURCE)).unwrap(), LABEL_BYTES);
 
-    let request = fixture.restore_request(deleted.deletion_id);
-    let changes: Vec<_> = deleted
+    let mut request = fixture.restore_request(deleted.deletion_id);
+    request.rewrites = deleted
         .rewrites
         .into_iter()
         .map(|rewrite| NoteRewrite {
@@ -987,16 +987,9 @@ fn restore_checks_the_source_set_and_uses_the_committed_inverse() {
             changes: rewrite.inverse,
         })
         .collect();
-    let restore = || {
-        restore_note(
-            &fixture.store,
-            RestoreNoteRequest {
-                workspace: request.workspace.clone(),
-                rewrites: changes.clone(),
-                ..request
-            },
-        )
-    };
+    reject_reordered_restore(&fixture, &request);
+
+    let restore = || restore_note(&fixture.store, request.clone());
     let receipt = restore().unwrap();
     assert_eq!(receipt.sources.len(), 2);
 
@@ -1018,6 +1011,38 @@ fn restore_checks_the_source_set_and_uses_the_committed_inverse() {
     assert!(retried.sources.iter().any(|source| {
         source.path == NotePath(SECOND.into()) && source.markdown_lf == "A newer source"
     }));
+}
+
+#[cfg(target_os = "macos")]
+fn reject_reordered_restore(fixture: &Fixture, request: &RestoreNoteRequest) {
+    let interrupted =
+        restoration::restore_with(&fixture.store, request.clone(), |step| match step {
+            MutationCheckpoint::AfterSource => Err(WorkspaceError::recovery_needed()),
+            _ => Ok(()),
+        });
+    assert!(matches!(
+        interrupted,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RecoveryIncomplete { .. }
+        ))
+    ));
+
+    let mut reordered = request.clone();
+    reordered.rewrites.reverse();
+    assert!(matches!(
+        restore_note(&fixture.store, reordered),
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::InvalidRequest { .. }
+        ))
+    ));
+
+    assert!(!fixture.root.join(TARGET).exists());
+    for (rewrite, expected) in request.rewrites.iter().zip([LINK_BYTES, LABEL_BYTES]) {
+        assert_eq!(
+            fs::read(fixture.root.join(&rewrite.base.path.0)).unwrap(),
+            expected
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

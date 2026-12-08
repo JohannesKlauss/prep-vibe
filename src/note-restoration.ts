@@ -1,5 +1,5 @@
+import { ChangeSet } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
-import { diffChars } from "diff";
 import type { NotePath, RangeEdit, Snapshot } from "./campaign-workspace";
 import type {
   CommittedRewrite,
@@ -7,6 +7,7 @@ import type {
   DeleteRestoreError,
   NoteRewrite,
 } from "./note-deletion-contract";
+import { diffSource } from "./source-diff";
 
 type Unchanged = { before: number; after: number; length: number };
 
@@ -26,26 +27,14 @@ function unchangedEdges(before: string, after: string) {
 }
 
 function unchangedRanges(before: string, after: string) {
+  const changes = diffSource(before, after, 0, 2_000);
+
+  if (!changes) return unchangedEdges(before, after);
+
   const ranges: Unchanged[] = [];
-  let from = 0;
-  let to = 0;
-  const chunks = diffChars(before, after, { maxEditLength: 2_000 });
-
-  if (!chunks) return unchangedEdges(before, after);
-
-  for (const chunk of chunks) {
-    const length = chunk.value.length;
-
-    if (chunk.added) {
-      to += length;
-    } else if (chunk.removed) {
-      from += length;
-    } else {
-      ranges.push({ before: from, after: to, length });
-      from += length;
-      to += length;
-    }
-  }
+  ChangeSet.of(changes, before.length).iterGaps((before, after, length) =>
+    ranges.push({ before, after, length }),
+  );
 
   return ranges;
 }

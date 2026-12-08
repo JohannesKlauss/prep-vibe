@@ -23,7 +23,7 @@ import {
   revision,
   workspaceHandle,
 } from "./campaign-workspace";
-import { deleteOperationId, deletionId } from "./note-deletion-contract";
+import { deleteOperationId, deletionId, matchesRewritePaths } from "./note-deletion-contract";
 import { noteType, parseNoteProperties } from "./note-properties";
 
 const normalizedMarkdown = v.pipe(
@@ -204,14 +204,6 @@ const restoreRequest = v.strictObject({
 });
 
 const restoreReceipt = v.strictObject({ target: snapshot, sources: v.array(snapshot) });
-
-function matchesRewritePaths(expected: readonly NotePath[], actual: readonly NotePath[]) {
-  return (
-    actual.length === expected.length &&
-    uniquePaths(actual) &&
-    actual.every((path) => expected.includes(path))
-  );
-}
 
 const draftOpen = v.variant("kind", [
   v.strictObject({ kind: v.literal("ready"), snapshot }),

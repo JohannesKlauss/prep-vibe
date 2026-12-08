@@ -14,8 +14,7 @@ import {
 } from "../src/campaign-workspace";
 import {
   deletionId,
-  type DeleteOperationId,
-  type DeleteReceipt,
+  matchesRewritePaths,
   type DeletionId,
   type NoteRewrite,
   type NoteVersion,
@@ -105,10 +104,9 @@ export function glassStationWorkspace(
   const trash = new Map<
     DeletionId,
     {
+      target: NotePath;
       markdownLf: string;
-      receipt: DeleteReceipt;
-      deletion: DeleteOperationId;
-      restoration?: DeleteOperationId;
+      sources: readonly NotePath[];
     }
   >();
 
@@ -156,34 +154,13 @@ export function glassStationWorkspace(
     );
   }
 
-  function restoredReceipt(receipt: DeleteReceipt) {
-    const paths = [receipt.target, ...receipt.rewrites.map(({ snapshot }) => snapshot.path)];
-    const missing = paths.filter((path) => !documents.has(path));
-
-    if (missing.length) {
-      return Result.fail({
-        kind: "recovery-incomplete" as const,
-        paths: missing,
-        message: "A restored note is unavailable.",
-      });
-    }
-
-    const [target, ...sources] = paths.map((path) => snapshot(path, documents.get(path)!));
-
-    return Result.succeed({ target, sources });
-  }
-
   return {
     async deletionCatalog() {
       return Result.succeed(Array.from(documents.keys(), (path) => v.parse(notePath, path)));
     },
-    async deleteNote({ workspace, operationId, target, observed, rewrites }) {
-      if (workspace !== campaign.workspace) return stale([target]);
-
-      const previous = [...trash.values()].find((item) => item.deletion === operationId);
-
-      if (previous?.receipt.target === target && !previous.restoration) {
-        return Result.succeed(previous.receipt);
+    async deleteNote({ workspace, target, observed, rewrites }) {
+      if (workspace !== campaign.workspace) {
+        return Result.fail({ kind: "invalid-request", message: "Invalid deletion request." });
       }
 
       if (!matchesCatalog(observed)) return stale([target]);
@@ -196,13 +173,16 @@ export function glassStationWorkspace(
       if (!rewritten) return stale(rewrites.map(({ base }) => base.path));
 
       const id = v.parse(deletionId, crypto.randomUUID());
-      const receipt = { deletionId: id, target, rewrites: rewritten };
-      trash.set(id, { markdownLf, receipt, deletion: operationId });
+      trash.set(id, {
+        markdownLf,
+        target,
+        sources: rewritten.map(({ snapshot }) => snapshot.path),
+      });
       documents.delete(target);
 
-      return Result.succeed(receipt);
+      return Result.succeed({ deletionId: id, target, rewrites: rewritten });
     },
-    async restoreNote({ workspace, deletionId, operationId, rewrites }) {
+    async restoreNote({ workspace, deletionId, rewrites }) {
       const invalid = { kind: "invalid-request" as const, message: "Invalid restore request." };
 
       if (workspace !== campaign.workspace) return Result.fail(invalid);
@@ -211,13 +191,15 @@ export function glassStationWorkspace(
 
       if (!item) return Result.fail(invalid);
 
-      if (item.restoration) {
-        return item.restoration === operationId
-          ? restoredReceipt(item.receipt)
-          : Result.fail(invalid);
-      }
+      if (
+        !matchesRewritePaths(
+          item.sources,
+          rewrites.map(({ base }) => base.path),
+        )
+      )
+        return Result.fail(invalid);
 
-      const { target } = item.receipt;
+      const { target, markdownLf } = item;
 
       if (documents.has(target)) {
         return Result.fail({
@@ -237,11 +219,11 @@ export function glassStationWorkspace(
         });
       }
 
-      documents.set(target, item.markdownLf);
-      item.restoration = operationId;
+      documents.set(target, markdownLf);
+      trash.delete(deletionId);
 
       return Result.succeed({
-        target: snapshot(target, item.markdownLf),
+        target: snapshot(target, markdownLf),
         sources: sources.map(({ snapshot }) => snapshot),
       });
     },

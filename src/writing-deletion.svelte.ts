@@ -5,6 +5,7 @@ import type {
   NotePath,
   Snapshot,
   TypedNoteEntry,
+  WorkspaceHandle,
 } from "./campaign-workspace";
 import type { DraftTarget, NoteDraft } from "./draft";
 import {
@@ -19,16 +20,15 @@ import {
   type DeleteNoteRequest,
   type DeleteReceipt,
   type DeletionPreview,
+  type NoteVersion,
 } from "./note-deletion-contract";
 
 type PendingSource = Pick<Snapshot, "markdownLf" | "lineEndings"> & { draft: NoteDraft };
 
-type ApprovedSource = { snapshot: Snapshot; draft?: NoteDraft };
-
 type Approval = {
   preview: DeletionPreview;
-  sources: readonly ApprovedSource[];
-  campaign: Campaign;
+  workspace: WorkspaceHandle;
+  overlays: ReadonlyMap<NotePath, PendingSource>;
 };
 
 type Confirmation =
@@ -87,26 +87,6 @@ async function readDeletionSources(
   return missing.length ? Result.fail(unreadableNotes(missing)) : Result.succeed(snapshots);
 }
 
-function approveSources(
-  snapshots: readonly Snapshot[],
-  pendingSource: DeletionHost["pendingSource"],
-) {
-  return snapshots.map((snapshot): ApprovedSource => {
-    const pending = pendingSource(snapshot.path);
-
-    return pending
-      ? {
-          snapshot: {
-            ...snapshot,
-            markdownLf: pending.markdownLf,
-            lineEndings: pending.lineEndings,
-          },
-          draft: pending.draft,
-        }
-      : { snapshot };
-  });
-}
-
 async function prepareDeletion(
   host: DeletionHost,
   campaign: Campaign,
@@ -116,23 +96,31 @@ async function prepareDeletion(
 
   if (Result.isFailure(read)) return read;
 
-  const sources = approveSources(read.value, (path) => host.pendingSource(path));
+  const overlays = new Map<NotePath, PendingSource>();
 
-  const plan = planNoteDeletion(
-    campaign,
-    target,
-    sources.map(({ snapshot }) => snapshot),
-  );
+  const sources = read.value.map((snapshot) => {
+    const pending = host.pendingSource(snapshot.path);
 
-  return Result.isSuccess(plan) ? Result.succeed({ preview: plan.value, sources, campaign }) : plan;
+    if (!pending) return snapshot;
+
+    overlays.set(snapshot.path, pending);
+
+    return { ...snapshot, markdownLf: pending.markdownLf, lineEndings: pending.lineEndings };
+  });
+
+  const plan = planNoteDeletion(campaign, target, sources);
+
+  return Result.isSuccess(plan)
+    ? Result.succeed({ preview: plan.value, workspace: campaign.workspace, overlays })
+    : plan;
 }
 
-function matchesApproval(saved: Snapshot | undefined, { draft, snapshot }: ApprovedSource) {
+function matchesApproval(saved: Snapshot, pending: PendingSource) {
   return (
-    saved?.revision === (draft?.savedRevision ?? snapshot.revision) &&
-    saved.markdownLf === snapshot.markdownLf &&
-    saved.lineEndings.length === snapshot.lineEndings.length &&
-    saved.lineEndings.every((ending, index) => ending === snapshot.lineEndings[index])
+    saved.revision === pending.draft.savedRevision &&
+    saved.markdownLf === pending.markdownLf &&
+    saved.lineEndings.length === pending.lineEndings.length &&
+    saved.lineEndings.every((ending, index) => ending === pending.lineEndings[index])
   );
 }
 
@@ -153,37 +141,35 @@ async function deletionRequest(
   host: DeletionHost,
   approval: Approval,
 ): Result.ResultAsync<DeleteNoteRequest, DeleteRestoreError> {
-  const campaign = host.campaign();
-  const { target, rewrites } = approval.preview;
+  const { workspace, preview, overlays } = approval;
 
-  if (
-    campaign?.workspace !== approval.campaign.workspace ||
-    campaign.notes.length !== approval.sources.length
-  ) {
-    return Result.fail(stalePreview([target]));
-  }
+  if (host.campaign()?.workspace !== workspace) return Result.fail(stalePreview([preview.target]));
 
-  const read = await readDeletionSources(host.workspace(), campaign, target);
+  const { snapshots, missing } = await readMutationSources(host.workspace(), workspace, [
+    ...overlays.keys(),
+  ]);
 
-  if (Result.isFailure(read)) return read;
+  if (missing.length) return Result.fail(unreadableNotes(missing));
 
-  const byPath = new Map(read.value.map((snapshot) => [snapshot.path, snapshot]));
-
-  const changed = approval.sources.flatMap((source) =>
-    matchesApproval(byPath.get(source.snapshot.path), source) ? [] : [source.snapshot.path],
+  const changed = snapshots.flatMap((source) =>
+    matchesApproval(source, overlays.get(source.path)!) ? [] : [source.path],
   );
 
   if (changed.length) return Result.fail(stalePreview(changed));
 
+  const revisions = new Map(snapshots.map(({ path, revision }) => [path, revision]));
+
+  const savedVersion = (base: NoteVersion) => ({
+    path: base.path,
+    revision: revisions.get(base.path) ?? base.revision,
+  });
+
   return Result.succeed({
-    workspace: campaign.workspace,
+    workspace,
     operationId: newDeleteOperationId(),
-    target,
-    observed: read.value.map(({ path, revision }) => ({ path, revision })),
-    rewrites: rewrites.map(({ base, changes }) => ({
-      base: { path: base.path, revision: byPath.get(base.path)!.revision },
-      changes,
-    })),
+    target: preview.target,
+    observed: preview.observed.map(savedVersion),
+    rewrites: preview.rewrites.map(({ base, changes }) => ({ base: savedVersion(base), changes })),
   });
 }
 

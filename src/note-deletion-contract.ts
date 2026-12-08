@@ -23,6 +23,16 @@ export type NoteVersion = { path: NotePath; revision: Revision };
 
 export type NoteRewrite = { base: NoteVersion; changes: readonly RangeEdit[] };
 
+export function matchesRewritePaths(expected: readonly NotePath[], actual: readonly NotePath[]) {
+  const paths = new Set(actual);
+
+  return (
+    paths.size === actual.length &&
+    paths.size === expected.length &&
+    expected.every((path) => paths.delete(path))
+  );
+}
+
 export type ReferenceOccurrence = {
   source: NotePath;
   excerpt: string;

@@ -1,7 +1,7 @@
 import { diffChars } from "diff";
 
-export function diffSource(before: string, after: string, start = 0) {
-  const chunks = diffChars(before, after, { maxEditLength: 10_000 });
+export function diffSource(before: string, after: string, start = 0, maxEditLength = 10_000) {
+  const chunks = diffChars(before, after, { maxEditLength });
 
   if (!chunks) return;
 
