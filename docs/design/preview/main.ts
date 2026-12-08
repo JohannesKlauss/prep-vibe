@@ -1,9 +1,9 @@
 import { mount } from "svelte";
 import * as v from "valibot";
-import WritingScreen from "../../../src/WritingScreen.svelte";
-import { notePath } from "../../../src/campaign-workspace";
+import WritingScreen from "../../../src/writing/WritingScreen.svelte";
+import { notePath } from "../../../src/workspace/campaign-workspace";
 import { glassStationWorkspace } from "../../../test/glass-station-workspace";
-import "../../../src/station-dark.css";
+import "../../../src/ui/station-dark.css";
 import "./window.css";
 
 const target = document.getElementById("app");

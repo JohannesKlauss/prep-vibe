@@ -161,7 +161,7 @@ enum EditorMenuAction {
 }
 
 fn format_menu_items() -> Result<Vec<FormatMenuItem>, serde_json::Error> {
-    serde_json::from_str(include_str!("../../src/editor-menu.json"))
+    serde_json::from_str(include_str!("../../src/writing/editor/editor-menu.json"))
 }
 
 async fn run_workspace<T: Send + 'static>(

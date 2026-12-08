@@ -1,14 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { mount } from "svelte";
-import "./station-dark.css";
+import "./ui/station-dark.css";
 import * as v from "valibot";
-import type { DraftChanges } from "./campaign-workspace";
-import { editorMenuAction, type EditorMenuAction } from "./editor-menu";
-import { nativeGoCommand, type NativeGoCommand } from "./go-command";
-import { tauriUpdate } from "./tauri-update";
-import WritingScreen from "./WritingScreen.svelte";
-import { createCampaignWorkspace } from "./tauri-workspace";
+import type { DraftChanges } from "./workspace/campaign-workspace";
+import { editorMenuAction, type EditorMenuAction } from "./writing/editor/editor-menu";
+import { nativeGoCommand, type NativeGoCommand } from "./writing/navigation/go-command";
+import { tauriUpdate } from "./updates/tauri-update";
+import WritingScreen from "./writing/WritingScreen.svelte";
+import { createCampaignWorkspace } from "./workspace/tauri-workspace";
 
 const target = document.getElementById("app");
 

@@ -9,11 +9,11 @@ import {
   type Campaign,
   type CampaignWorkspace,
   type OpenOutcome,
-} from "../src/campaign-workspace";
-import { deletionId, type DeletionId } from "../src/note-deletion-contract";
-import { leadingTitle } from "../src/note-document";
-import { notePropertiesFromSnapshot } from "../src/note-properties";
-import { pfmMarker } from "../src/note-protection";
+} from "../src/workspace/campaign-workspace";
+import { deletionId, type DeletionId } from "../src/campaign/deletion/note-deletion-contract";
+import { leadingTitle } from "../src/campaign/notes/note-document";
+import { notePropertiesFromSnapshot } from "../src/campaign/notes/note-properties";
+import { pfmMarker } from "../src/authoring/pfm/note-protection";
 import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
 import catalog from "./fixtures/glass-station/Notes/Block catalog.md?raw";
 import fallbacks from "./fixtures/glass-station/Notes/Block source fallbacks.md?raw";

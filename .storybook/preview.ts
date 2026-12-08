@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
 
-import "../src/station-dark.css";
+import "../src/ui/station-dark.css";
 
 export default { parameters: { layout: "fullscreen" } };
