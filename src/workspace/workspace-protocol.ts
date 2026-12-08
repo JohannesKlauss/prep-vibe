@@ -5,9 +5,6 @@ import {
   type NotePath,
   type TypedNoteEntry,
   campaignKey,
-  conflict,
-  conflictChoice,
-  conflictId,
   defaultCreateDirectories,
   lineEnding,
   markdownDestination,
@@ -62,12 +59,6 @@ export const catalog = v.nullable(
 );
 
 export const readRequest = v.strictObject({ workspace: workspaceHandle, path: notePath });
-
-export const conflictRequest = v.strictObject({
-  workspace: workspaceHandle,
-  conflictId,
-  choice: conflictChoice,
-});
 
 const utf16Offset = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffffffff));
 
@@ -148,7 +139,6 @@ const snapshot = v.pipe(
 );
 
 const noteVersion = v.strictObject({ path: notePath, revision });
-const noteRewrite = v.strictObject({ base: noteVersion, changes: editStep.entries.changes });
 
 export const deleteRequest = v.pipe(
   v.strictObject({
@@ -156,26 +146,19 @@ export const deleteRequest = v.pipe(
     operationId: deleteOperationId,
     target: notePath,
     observed: v.pipe(v.array(noteVersion), v.nonEmpty()),
-    rewrites: v.array(noteRewrite),
+    rewrites: v.strictTuple([]),
   }),
-  v.check(({ observed, target, rewrites }) => {
-    const versions = new Map(observed.map(({ path, revision }) => [path, revision]));
-    const paths = new Set(rewrites.map(({ base }) => base.path));
-
-    return (
-      versions.has(target) &&
-      versions.size === observed.length &&
-      paths.size === rewrites.length &&
-      !paths.has(target) &&
-      rewrites.every(({ base }) => versions.get(base.path) === base.revision)
-    );
-  }),
+  v.check(
+    ({ observed, target }) =>
+      observed.some(({ path }) => path === target) &&
+      new Set(observed.map(({ path }) => path)).size === observed.length,
+  ),
 );
 
 const deleteReceipt = v.strictObject({
   deletionId,
   target: notePath,
-  rewrites: v.array(v.strictObject({ snapshot, changes: editStep.entries.changes })),
+  rewrites: v.strictTuple([]),
 });
 
 export const restoreRequest = v.strictObject({
@@ -187,21 +170,13 @@ export const restoreRequest = v.strictObject({
 
 export const restoreReceipt = v.strictObject({ target: snapshot, sources: v.strictTuple([]) });
 
-const draftOpen = v.variant("kind", [
-  v.strictObject({ kind: v.literal("ready"), snapshot }),
-  v.strictObject({ kind: v.literal("needs-review"), conflict }),
-]);
+const draftOpen = v.strictObject({ kind: v.literal("ready"), snapshot });
 
-export const conflictResolution = v.pipe(
-  v.strictObject({
-    choice: conflictChoice,
-    snapshot: v.nullable(snapshot),
-    recoveryWarning: v.optional(message),
-  }),
-  v.check((receipt) => receipt.snapshot !== null || receipt.choice === "external"),
-);
-
-const conflictError = v.strictObject({ kind: v.literal("conflict"), conflict });
+const conflictError = v.strictObject({
+  kind: v.literal("conflict"),
+  path: notePath,
+  message: v.string(),
+});
 
 export const recoveryError = v.union([
   v.strictObject({
@@ -242,9 +217,7 @@ export function snapshotFor(path: NotePath) {
 export function draftOpenFor(path: NotePath) {
   return v.pipe(
     draftOpen,
-    v.check(
-      (opened) => (opened.kind === "ready" ? opened.snapshot : opened.conflict).path === path,
-    ),
+    v.check((opened) => opened.snapshot.path === path),
   );
 }
 
@@ -255,29 +228,17 @@ export function creationReceiptFor(target: NotePath) {
   );
 }
 
-export function deletionReceiptFor({ target, rewrites }: v.InferOutput<typeof deleteRequest>) {
+export function deletionReceiptFor(target: NotePath) {
   return v.pipe(
     deleteReceipt,
-    v.check(
-      (receipt) =>
-        receipt.target === target &&
-        receipt.rewrites.length === rewrites.length &&
-        receipt.rewrites.every(({ snapshot, changes }, index) => {
-          const rewrite = rewrites[index];
-
-          return (
-            snapshot.path === rewrite.base.path &&
-            JSON.stringify(changes) === JSON.stringify(rewrite.changes)
-          );
-        }),
-    ),
+    v.check((receipt) => receipt.target === target),
   );
 }
 
 export function saveError(path: NotePath) {
   return v.pipe(
     workspaceError,
-    v.check((error) => error.kind !== "conflict" || error.conflict.path === path),
+    v.check((error) => error.kind !== "conflict" || error.path === path),
   );
 }
 

@@ -4,7 +4,7 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import {
   type CampaignWorkspace,
-  type ConflictChoiceError,
+  type NotePath,
   type RecoveryError,
   notePath,
 } from "./campaign-workspace";
@@ -12,7 +12,6 @@ import * as protocol from "./workspace-protocol";
 
 type CommandArgs =
   | v.InferOutput<typeof protocol.readRequest>
-  | v.InferOutput<typeof protocol.conflictRequest>
   | { request: v.InferOutput<typeof protocol.newNoteRequest> }
   | { request: v.InferOutput<typeof protocol.createRequest> }
   | { request: v.InferOutput<typeof protocol.deleteRequest> }
@@ -31,20 +30,15 @@ const unreachable = {
   message: "Prep Vibe couldn’t reach its local workspace. Try again.",
 } satisfies RecoveryError;
 
-const unconfirmedChoice = {
-  kind: "unconfirmed",
-  message: "Prep Vibe couldn’t confirm the choice. Choose again to check which version was kept.",
-} satisfies ConflictChoiceError;
-
 function unconfirmedWrite(message: string) {
   return { kind: "recovery-needed", message } as const;
 }
 
-function unconfirmedDeletion({ target, rewrites }: Parameters<CampaignWorkspace["deleteNote"]>[0]) {
+function unconfirmedDeletion(target: NotePath) {
   return {
     kind: "recovery-incomplete" as const,
-    paths: [target, ...rewrites.map(({ base }) => base.path)],
-    message: "Prep Vibe couldn’t confirm Delete. Check the affected notes in Finder or Trash.",
+    paths: [target],
+    message: "Prep Vibe couldn’t confirm the Trash move. Check this note in Finder or Trash.",
   };
 }
 
@@ -102,7 +96,7 @@ function nativeCommand(invokeCommand: InvokeCommand) {
 
 function draftCommands(
   call: ReturnType<typeof nativeCommand>,
-): Pick<CampaignWorkspace, "saveDraft" | "recoverDraft" | "applyConflictChoice" | "openDraft"> {
+): Pick<CampaignWorkspace, "saveDraft" | "recoverDraft" | "openDraft"> {
   return {
     saveDraft: (input) =>
       sendRequest(
@@ -132,18 +126,6 @@ function draftCommands(
         ),
         Result.map(() => undefined),
       ),
-    applyConflictChoice: (workspace, conflictId, choice) =>
-      sendRequest(
-        Result.parse(protocol.conflictRequest, { workspace, conflictId, choice }),
-        (request) =>
-          call(
-            "apply_conflict_choice",
-            protocol.conflictResolution,
-            protocol.recoveryError,
-            request,
-            unconfirmedChoice,
-          ),
-      ),
     openDraft: (workspace, path) =>
       sendRequest(Result.parse(protocol.readRequest, { workspace, path }), (request) =>
         call("open_draft", protocol.draftOpenFor(request.path), protocol.workspaceError, request),
@@ -163,10 +145,10 @@ function deletionCommands(
       sendRequest(Result.parse(protocol.deleteRequest, input), (request) =>
         call(
           "delete_note",
-          protocol.deletionReceiptFor(request),
+          protocol.deletionReceiptFor(request.target),
           protocol.deleteError,
           { request },
-          unconfirmedDeletion(request),
+          unconfirmedDeletion(request.target),
         ),
       ),
     restoreNote: (input) =>

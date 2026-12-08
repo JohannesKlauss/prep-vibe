@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -247,11 +248,11 @@ export function registerNoteDeletionSuite() {
       cleanUpWhileReading,
     );
     it(
-      "rolls back inline backlink cleanup after a failed or interrupted Delete",
-      rollbackBacklinks,
+      "keeps backlinks on Trash failure and reports cleanup failure after deletion",
+      reportsDeleteAndCleanupFailures,
     );
 
-    it("names unreadable and changed notes and keeps the target tab open when Trash fails", async () => {
+    it("names unreadable notes and keeps the target tab open when Trash fails", async () => {
       const { fixture, root } = fixtureWithNotes({
         "Target.md": pfmHeader + "# Target\n\nDraft",
         "Source.md": "# Source",
@@ -276,18 +277,6 @@ export function registerNoteDeletionSuite() {
         await sheet.$("button=Close").click();
         await expect(row).toBeFocused();
 
-        writeFileSync(source, "# Source");
-        await backspaceOnRow(client, "Target.md");
-        await sheet.$("button=Move to Trash").waitForDisplayed();
-        writeFileSync(source, "# Source\n\n[New backlink](Target.md)");
-        await sheet.$("button=Move to Trash").click();
-        await expect(sheet).toHaveText(expect.stringContaining("The campaign’s notes changed"));
-        await expect(sheet).toHaveText(expect.stringContaining("Source.md"));
-        await sheet.$("button=Close").click();
-        await expect(row).toBeFocused();
-        await expect(client.$('[role="tab"][aria-selected="true"]')).toHaveText(
-          expect.stringContaining("Target"),
-        );
         writeFileSync(source, "# Source");
         writeFileSync(join(fixture, "fail-trash"), "");
         await backspaceOnRow(client, "Target.md");
@@ -537,67 +526,41 @@ async function cleanUpAndRestoreBacklinks() {
   }
 }
 
-async function rollbackBacklinks() {
-  const first = "First [map](Target.md)";
-  const second = "Second [map](Target.md)";
-
-  const { fixture, root } = fixtureWithNotes({
-    "Target.md": "# Target",
-    "East.md": first,
-    "West.md": second,
-  });
-
-  const sources = [join(root, "East.md"), join(root, "West.md")];
-  const target = join(root, "Target.md");
+async function reportsDeleteAndCleanupFailures() {
+  const target = `Target ${randomUUID().slice(0, 8)}.md`;
+  const source = `[Map](../${encodeURIComponent(target)})`;
+  const { fixture, root } = fixtureWithNotes({ [target]: "# Target", "Notes/Source.md": source });
+  const folder = join(root, "Notes");
+  const failure = join(fixture, "fail-trash");
   let app;
 
-  async function startDelete() {
-    const { client } = app;
-    await backspaceOnRow(client, "Target.md");
-    await client.$(dialog).$("button=Move to Trash").click();
-
-    return client.$(dialog);
-  }
-
   try {
+    writeFileSync(failure, "");
     app = await launchFixture(fixture);
-    await openCampaign(app.client);
+    const { client } = app;
+    await openCampaign(client);
+    await backspaceOnRow(client, target);
+    const sheet = client.$(dialog);
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet).toHaveText(expect.stringContaining("couldn’t move this note to Trash"));
+    expect(readFileSync(join(root, target), "utf8")).toBe("# Target");
+    expect(readFileSync(join(folder, "Source.md"), "utf8")).toBe(source);
+    await sheet.$("button=Close").click();
+    unlinkSync(failure);
 
-    for (const [failure, message] of [
-      ["fail-delete-source", "couldn’t save a source note"],
-      ["fail-trash", "couldn’t move this note to Trash"],
-    ]) {
-      const marker = join(fixture, failure);
-      writeFileSync(marker, "");
-      const sheet = await startDelete();
-      await expect(sheet).toHaveText(expect.stringContaining(message));
-      expect(sources.map((source) => readFileSync(source, "utf8"))).toEqual([first, second]);
-      expect(readFileSync(target, "utf8")).toBe("# Target");
-      await sheet.$("button=Close").click();
-      unlinkSync(marker);
-    }
-
-    const pause = join(fixture, "pause-delete-source");
-    writeFileSync(pause, "");
-    await startDelete();
-    await app.client.waitUntil(() => existsSync(join(fixture, "delete-source-paused")));
-    const cleaned = sources.map((source) => readFileSync(source, "utf8"));
-    expect(cleaned).toEqual(["First map", "Second map"]);
-
-    const newer = "New writing after cleanup";
-    writeFileSync(sources[0], newer);
-    app.child.kill("SIGKILL");
-    await app.exited;
-    unlinkSync(pause);
-    app = await launchFixture(fixture);
-    await expect(app.client.$('button[data-rail-note="Target.md"]')).toBeDisplayed();
-    const warning = app.client.$('[role="alert"]*=East.md');
-    await expect(warning).toBeDisplayed();
-    expect(sources.map((source) => readFileSync(source, "utf8"))).toEqual([newer, second]);
-    expect(readFileSync(target, "utf8")).toBe("# Target");
+    chmodSync(folder, 0o555);
+    await backspaceOnRow(client, target);
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet).toHaveText(expect.stringContaining("Backlink cleanup stopped"));
+    await expect(sheet).toHaveText(expect.stringContaining("Notes/Source.md"));
+    await expect(client.$(`button[data-rail-note="${target}"]`)).not.toExist();
+    expect(existsSync(join(root, target))).toBe(false);
+    expect(readFileSync(join(folder, "Source.md"), "utf8")).toBe(source);
   } finally {
     app?.child.kill();
     await app?.exited;
+    chmodSync(folder, 0o755);
+    rmSync(join(homedir(), ".Trash", target), { force: true });
     rmSync(fixture, { recursive: true, force: true });
   }
 }

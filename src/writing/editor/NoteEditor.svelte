@@ -24,7 +24,6 @@
     onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onAnchorMessage: (message: string) => void;
-    onCompositionSettled: () => void;
     canEdit: () => boolean;
     canAnchor: () => boolean;
     embeds: EmbedWorkspace;
@@ -42,7 +41,6 @@
     onCreate,
     onBlockedEdit,
     onAnchorMessage,
-    onCompositionSettled,
     canEdit,
     canAnchor,
     embeds,
@@ -167,7 +165,6 @@
       onCreate,
       onBlockedEdit,
       onAnchorMessage,
-      onCompositionSettled,
       canEdit,
       canAnchor,
       embeds,

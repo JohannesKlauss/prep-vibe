@@ -255,7 +255,7 @@ export function registerRoomParentSuite() {
     });
   });
 
-  it("regroups the Room using either accepted version of a native parent conflict", async () => {
+  it("stops changing a Room’s parent when the saved file is inconsistent", async () => {
     await withCampaign(async (client, root) => {
       const file = join(root, gallery);
       await client.$(row(gallery)).click();
@@ -264,25 +264,10 @@ export function registerRoomParentSuite() {
       writeFileSync(file, gallerySource(annexParent));
       await client.$(choose).click();
       await client.$(row(relay)).click();
-      await client.$("button=Keep External Change").click();
-      await expectParent(client, gallery, annex);
-      await expect(client.$(parentLink)).toHaveText("West Annex");
-      await expect(client.$(`${active} .note-preview`)).toHaveText(
-        expect.stringContaining(galleryProse),
+      await expect(client.$('//*[@role="alert" and contains(., "Gallery.md")]')).toHaveText(
+        expect.stringContaining("changed on disk"),
       );
-      await expect(readFileSync(file, "utf8")).toBe(gallerySource(annexParent));
-
-      writeFileSync(file, gallerySource());
-      await client.$(choose).click();
-      await client.$(row(relay)).click();
-      await client.$("button=Keep Prep Vibe Change").click();
-      await client.waitUntil(() => readFileSync(file, "utf8") === gallerySource(relayParent));
-      await expectParent(client, gallery, relay);
-      await expect(client.$(parentLink)).toHaveText("Outer Relay");
-      await expect(client.$(`${active} .note-preview`)).toHaveText(
-        expect.stringContaining(galleryProse),
-      );
-      await expect(readFileSync(file, "utf8")).toBe(gallerySource(relayParent));
+      expect(readFileSync(file, "utf8")).toBe(gallerySource(annexParent));
     });
   });
 }

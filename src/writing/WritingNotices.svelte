@@ -24,6 +24,7 @@
     saveError,
     snapshot,
     savingAgain,
+    canRetrySave,
     retrySave,
     parentRoom,
     showGo,
@@ -130,9 +131,11 @@
     <div class="notices save-notice">
       <div class="notice">
         <p role="alert"><strong>Couldn’t save changes.</strong> {saveError}</p>
-        <button type="button" aria-disabled={savingAgain || closing} onclick={retrySave}
-          >Retry</button
-        >
+        {#if canRetrySave}
+          <button type="button" aria-disabled={savingAgain || closing} onclick={retrySave}
+            >Retry</button
+          >
+        {/if}
       </div>
     </div>
   {/if}

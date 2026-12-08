@@ -47,7 +47,6 @@ type TransactionCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
-  onCompositionSettled: () => void;
   canEdit: () => boolean;
   canAnchor: () => boolean;
   onInputStateChange: (view: EditorView) => void;
@@ -375,7 +374,6 @@ export function editorTransactions(
 
     commitComposition(view, staged);
     finishCreation(view);
-    callbacks.onCompositionSettled();
   }
 
   function scheduleSettle(view: EditorView) {

@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
-import type { NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
-import type { DeleteRestoreError, DeleteReceipt } from "./note-deletion-contract";
+import type { Campaign, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
+import type { CompletedDeletion, DeleteRestoreError } from "./note-deletion-contract";
 import {
   commitNoteDeletion,
   prepareDeletion,
@@ -14,10 +14,10 @@ type Confirmation =
   | { kind: "error"; note: TypedNoteEntry; error: DeleteRestoreError };
 
 type Host = DeletionHost & {
+  campaign(): Campaign | undefined;
   canStart(): boolean;
   onStart(): void;
-  onDelete(receipt: DeleteReceipt, note: TypedNoteEntry): void;
-  onDismiss(): void;
+  onDelete(deletion: CompletedDeletion, note: TypedNoteEntry): void;
 };
 
 export function writingDeletion(host: Host) {
@@ -68,7 +68,15 @@ export function writingDeletion(host: Host) {
     }
 
     row = undefined;
-    confirmation = undefined;
+    const failure = result.value.cleanupFailure;
+
+    if (failure) {
+      reportError(dialog.note, {
+        kind: "cleanup-failed",
+        message: `The note was moved to Trash. ${failure.message} Backlinks still need to be removed from these notes.`,
+        paths: failure.paths,
+      });
+    } else confirmation = undefined;
     host.onDelete(result.value, dialog.note);
   }
 
@@ -76,7 +84,6 @@ export function writingDeletion(host: Host) {
     if (!confirmation || confirmation.kind === "deleting") return;
 
     confirmation = undefined;
-    host.onDismiss();
   }
 
   function restoreRowFocus() {

@@ -30,13 +30,9 @@ pub use commit::{SaveReceipt, save_draft};
 pub use create::{CreateCheckpoint, create_with_checkpoint};
 pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, create_note};
 #[cfg(feature = "native-test")]
-pub use deletion::{DeleteCheckpoint, delete_with_test_effects};
+pub use deletion::delete_with_trash_failure;
 pub use draft::DraftChanges;
-use recovery::{Conflict, PendingConflict};
-pub use recovery::{
-    ConflictChoice, ConflictId, ConflictResolution, apply_conflict_choice, discard_recovery,
-    recover_draft,
-};
+pub use recovery::{discard_recovery, recover_draft};
 
 #[cfg(test)]
 mod tests;
@@ -164,7 +160,6 @@ pub struct Snapshot {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum DraftOpen {
     Ready { snapshot: Snapshot },
-    NeedsReview { conflict: Conflict },
 }
 
 #[derive(Debug, Serialize)]
@@ -190,7 +185,7 @@ pub enum WorkspaceError {
     NoteUnavailable { message: &'static str },
     InvalidRequest { message: &'static str },
     RecoveryNeeded { message: &'static str },
-    Conflict { conflict: Conflict },
+    Conflict { path: NotePath, message: String },
     PathTaken { path: NotePath },
     WriteFailed { message: &'static str },
 }
@@ -222,8 +217,12 @@ impl WorkspaceError {
         }
     }
 
-    fn conflict(conflict: Conflict) -> Self {
-        Self::Conflict { conflict }
+    fn conflict(path: NotePath) -> Self {
+        let message = format!(
+            "“{}” changed on disk. Prep Vibe stopped without saving.",
+            path.0
+        );
+        Self::Conflict { path, message }
     }
 }
 
@@ -234,8 +233,6 @@ struct ActiveWorkspace {
     recovery_key: String,
     create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
-    conflicts: HashMap<NotePath, PendingConflict>,
-    last_resolution: Option<(ConflictId, ConflictResolution)>,
     deletion_session: Option<deletion::DeletionSession>,
 }
 
@@ -257,16 +254,6 @@ impl ActiveWorkspace {
     fn acknowledge(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
         // An adjacent CR and LF may have been separate boundaries in the live draft.
         self.sources.insert(path.clone(), vec![(revision, source)]);
-    }
-
-    fn acknowledge_snapshot(
-        &mut self,
-        path: NotePath,
-        source: draft::Source,
-        revision: Revision,
-    ) -> Snapshot {
-        self.acknowledge(&path, source.clone(), revision.clone());
-        source.into_snapshot(path, revision)
     }
 }
 
@@ -377,8 +364,6 @@ fn load_campaign(
         root_path: canonical,
         recovery_key,
         sources: HashMap::new(),
-        conflicts: HashMap::new(),
-        last_resolution: None,
         deletion_session: None,
     };
     create::resume_on_open(store, &active)?;
@@ -659,9 +644,7 @@ pub fn open_draft(
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
     let bytes = read_markdown(&active.root, &path).ok();
-    if let Some(conflict) = recovery::review_recovery(store, active, &path, bytes.as_deref())? {
-        return Ok(DraftOpen::NeedsReview { conflict });
-    }
+    recovery::check_recovery(store, active, &path, bytes.as_deref())?;
 
     let bytes = bytes.ok_or_else(WorkspaceError::note_unavailable)?;
     let revision = Revision::of(&bytes);

@@ -11,7 +11,7 @@ use uuid::{Uuid, Version};
 use super::{
     ActiveWorkspace, DraftChanges, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle,
     WorkspaceStore,
-    draft::{self, EditStep, ReplaceNote, Source, sync_directory},
+    draft::{self, EditStep, Source, sync_directory},
     recovery,
 };
 
@@ -118,12 +118,8 @@ pub(super) fn create_note_with_sync(
     let directory = notes_directory(active, &target, Some(note_type), true)
         .map_err(|_| new_note_write_failed())?;
     let name = target_name(&target)?;
-    if metadata(&directory, name)?.is_none()
-        && recovery::review_recovery(store, active, &target, None)?.is_some()
-    {
-        return Err(WorkspaceError::RecoveryNeeded {
-            message: "A recovered draft uses this note’s path. Choose another title to keep the draft safe.",
-        });
+    if metadata(&directory, name)?.is_none() {
+        recovery::check_recovery(store, active, &target, None)?;
     }
 
     let stage = PathBuf::from(format!(".prep-vibe-new-{}.tmp", operation_id.0));
@@ -221,19 +217,15 @@ fn record_intent(
 
     let (directory, name) = draft::note_directory(&active.root, &draft.path)?;
     let (_, disk) = draft::current_note(&directory, &name)?;
+    if Revision::of(&disk) != draft.base {
+        return Err(WorkspaceError::conflict(draft.path));
+    }
     let pending = draft.materialize_for_create(active, Some(&disk))?;
     plan.validate(
         &draft.path,
         &pending,
         &active.create_directories[&plan.note_type],
     )?;
-    if Revision::of(&disk) != draft.base || active.conflicts.contains_key(&draft.path) {
-        recovery::retain_interrupted_create(store, active, &draft.path, &pending)?;
-        return Err(WorkspaceError::conflict(
-            active.review(draft.path, &disk, pending),
-        ));
-    }
-
     let linked = draft::materialize_draft(
         pending.clone(),
         &[EditStep {
@@ -291,7 +283,7 @@ fn resume_intent(
     }
 
     if !already_linked {
-        write_source_link(&directory, &name, (&disk, permissions), &linked)?;
+        draft::replace_note(&directory, &name, permissions, &linked)?;
     }
     sync_directory(&directory)?;
     checkpoint(CreateCheckpoint::SourceWritten)?;
@@ -305,18 +297,6 @@ fn resume_intent(
         path: intent.target.clone(),
         revision: Revision::of(&linked),
     })
-}
-
-fn write_source_link(
-    directory: &Dir,
-    name: &Path,
-    expected: (&[u8], cap_std::fs::Permissions),
-    linked: &[u8],
-) -> Result<(), WorkspaceError> {
-    match draft::replace_note(directory, name, Some(expected), linked)? {
-        ReplaceNote::Written => Ok(()),
-        ReplaceNote::Changed(_) => Err(interrupted()),
-    }
 }
 
 fn interrupted() -> WorkspaceError {

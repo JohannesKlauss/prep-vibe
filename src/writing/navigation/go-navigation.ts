@@ -2,7 +2,6 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type {
   CampaignWorkspace,
-  DraftOpen,
   EditStep,
   NotePath,
   Snapshot,
@@ -102,20 +101,11 @@ export function keyboardGoCommand(event: KeyboardEvent, isMac: boolean): GoComma
   return hasGoModifier(event, isMac) ? command : undefined;
 }
 
-function linkedSnapshot(opened: DraftOpen): Result.Result<Snapshot, NavigationError> {
-  return opened.kind === "ready"
-    ? Result.succeed(opened.snapshot)
-    : Result.fail({
-        kind: "note-unavailable",
-        message: "Open the linked note from the Notes Rail to review its recovered changes.",
-      });
-}
-
 function openLinkedDraft<Session>({ handle, workspace }: GoLocation<Session>, target: NotePath) {
   return Result.pipe(
     workspace.readNote(handle, target),
     Result.andThen(({ path }) => workspace.openDraft(handle, path)),
-    Result.andThen(linkedSnapshot),
+    Result.map(({ snapshot }) => snapshot),
   );
 }
 

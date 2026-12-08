@@ -83,7 +83,6 @@ type EditorCallbacks = {
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onAnchorMessage: (message: string) => void;
-  onCompositionSettled: () => void;
   canEdit: () => boolean;
   canAnchor: () => boolean;
   embeds: EmbedWorkspace;

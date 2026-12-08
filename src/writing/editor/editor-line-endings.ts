@@ -8,9 +8,8 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import type { EditStep, LineEnding } from "../../workspace/campaign-workspace";
-import { rememberHistoryEndings, restoreHistoryEndings } from "./editor-history-endings";
 
-export const restoreEndings = StateEffect.define<readonly LineEnding[]>();
+const restoreEndings = StateEffect.define<readonly LineEnding[]>();
 export const suppliedEndings = Annotation.define<readonly LineEnding[]>();
 
 type EndingState = { endings: readonly LineEnding[]; step?: EditStep };
@@ -30,18 +29,18 @@ function changesEndings(tr: Transaction) {
 export const endingState = StateField.define<EndingState>({
   create: () => ({ endings: [] }),
   update(value, tr) {
+    if (!tr.docChanged) {
+      return value;
+    }
+
     const restored = tr.effects.find((effect) => effect.is(restoreEndings))?.value;
 
-    if (!tr.docChanged) return restored ? { endings: restored } : value;
-
-    const inherited = toEditStep(
+    const step = toEditStep(
       { before: tr.startState.doc, after: tr.newDoc, changes: tr.changes },
       value.endings,
       restored,
       tr.annotation(suppliedEndings),
     );
-
-    const step = restoreHistoryEndings(tr, inherited);
 
     const endings =
       restored ??
@@ -59,11 +58,7 @@ export function editorLineEndings(initial: readonly LineEnding[]) {
       changesEndings(tr) ? { annotations: isolateHistory.of("full") } : null,
     ),
     invertedEffects.of((tr) =>
-      rememberHistoryEndings(
-        tr.changes,
-        tr.startState.doc,
-        tr.startState.field(endingState).endings,
-      ),
+      changesEndings(tr) ? [restoreEndings.of(tr.startState.field(endingState).endings)] : [],
     ),
   ];
 }

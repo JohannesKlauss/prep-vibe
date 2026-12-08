@@ -67,9 +67,11 @@
       }}
     >
       {#if confirmation}
-        <AlertDialog.Title class="delete-note-title"
-          >Delete {confirmation.note.title}?</AlertDialog.Title
-        >
+        <AlertDialog.Title class="delete-note-title">
+          {confirmation.kind === "error" && confirmation.error.kind === "cleanup-failed"
+            ? "Backlink cleanup stopped"
+            : `Delete ${confirmation.note.title}?`}
+        </AlertDialog.Title>
         <p class="path">{confirmation.note.path}</p>
         <AlertDialog.Description class="delete-note-description" aria-live="polite">
           {#if confirmation.kind === "checking"}

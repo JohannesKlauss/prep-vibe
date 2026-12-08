@@ -12,88 +12,12 @@ import {
   type SaveOutcome,
 } from "../workspace/campaign-workspace";
 import { NoteDraft, type DraftStatus } from "./draft";
-import { planFailedChoice } from "./conflict-review";
-import { draftRecovery, type AcceptedResolution, type ConflictReview } from "./draft-recovery";
 import { createCampaignWorkspace } from "../workspace/tauri-workspace";
 
 const handle = v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e");
 const livePath = v.parse(notePath, "Notes/Session.md");
-const recoveredPath = v.parse(notePath, "Notes/Recovered.md");
 const liveRevision = v.parse(revision, "a".repeat(64));
 const savedRevision = v.parse(revision, "c".repeat(64));
-
-const recovered = {
-  path: recoveredPath,
-  revision: v.parse(revision, "b".repeat(64)),
-  markdownLf: "# Recovered",
-  lineEndings: [],
-};
-
-const conflict = {
-  id: "c1bde4dc-c92d-42dd-8d90-877b608fe6f3",
-  path: recoveredPath,
-  draftMarkdown: recovered.markdownLf,
-  externalMarkdown: "# On disk",
-};
-
-const workspaceWithConflictReceipt = () => ({
-  ...createCampaignWorkspace(async () => {
-    throw new Error("Unexpected native workspace request");
-  }),
-  async applyConflictChoice() {
-    return Result.succeed({ choice: "prep-vibe" as const, snapshot: recovered });
-  },
-});
-
-it("opens the recovered note and leaves the displayed edit ready to save", async () => {
-  const workspace = workspaceWithConflictReceipt();
-  const draft = new NoteDraft(workspace, handle, livePath, liveRevision, () => {});
-  const recovery = draftRecovery(() => {});
-  const accepted: AcceptedResolution[] = [];
-  recovery.openRecovered(conflict);
-  draft.append(insertText("Live edit"));
-
-  try {
-    await recovery.choose(
-      "prep-vibe",
-      { workspace, handle, active: { draft, path: livePath } },
-      (resolution) => accepted.push(resolution),
-    );
-
-    expect({ accepted, pending: draft.hasPendingEdits, revision: draft.savedRevision }).toEqual({
-      accepted: [{ kind: "open", snapshot: recovered, warning: "" }],
-      pending: true,
-      revision: liveRevision,
-    });
-  } finally {
-    // Clear the autosave timer without writing the unrelated edit.
-    draft.accept(liveRevision);
-    await draft.flush();
-  }
-});
-
-it("leaves a review open when the receipt belongs to a different note", async () => {
-  const workspace = workspaceWithConflictReceipt();
-  let current: ConflictReview | undefined;
-  const accepted: AcceptedResolution[] = [];
-  const recovery = draftRecovery((review) => (current = review));
-  const review = { ...conflict, path: livePath };
-  recovery.openRecovered(review);
-
-  await recovery.choose("prep-vibe", { workspace, handle }, (resolution) =>
-    accepted.push(resolution),
-  );
-
-  expect({ accepted, current }).toEqual({
-    accepted: [],
-    current: {
-      kind: "ready",
-      origin: "recovered",
-      conflict: review,
-      error: "Prep Vibe couldn’t confirm the selected version.",
-    },
-  });
-});
 
 it("keeps edits made during a save pending if the following save fails", async () => {
   const started = deferred<void>();
@@ -229,61 +153,34 @@ it("keeps the query and skips create-and-link when its source draft cannot be sa
   expect(draft.savedRevision).toBe(liveRevision);
 });
 
-it("keeps a live conflict under review without writing another copy after an unconfirmed choice", async () => {
+it("reports a conflict and leaves the pending draft without retrying", async () => {
+  const conflict = {
+    kind: "conflict",
+    path: livePath,
+    message: "The note changed on disk.",
+  } as const;
+
+  const saveDraft = vi.fn(async () => Result.fail(conflict));
   const recoverDraft = vi.fn(async () => Result.succeed(undefined));
+  const status = vi.fn();
 
-  const workspace = {
-    ...workspaceWithConflictReceipt(),
-    recoverDraft,
-    applyConflictChoice: async () =>
-      Result.fail({ kind: "unconfirmed", message: "Check again" } as const),
-  };
-
-  const draft = new NoteDraft(workspace, handle, recoveredPath, liveRevision, () => {});
-  const reviews: (ConflictReview | undefined)[] = [];
-  const recovery = draftRecovery((next) => reviews.push(next));
-  recovery.trackSave({ kind: "failed", error: { kind: "conflict", conflict } });
-  recovery.revealDeferred();
-  const accepted = vi.fn();
-
-  await recovery.choose(
-    "external",
-    { workspace, handle, active: { path: recoveredPath, draft } },
-    accepted,
+  const draft = new NoteDraft(
+    { ...createCampaignWorkspace(), saveDraft, recoverDraft },
+    handle,
+    livePath,
+    liveRevision,
+    status,
   );
 
-  expect(accepted).not.toHaveBeenCalled();
-  expect(recoverDraft).not.toHaveBeenCalled();
-  expect(reviews.at(-1)).toMatchObject({
-    kind: "ready",
-    conflict,
-    origin: "live",
-    error: "Check again",
-  });
-});
+  draft.append(insertText("First"));
+  expect(await draft.flush()).toBe(false);
+  draft.append(insertText(" later", 5));
+  await draft.retry();
+  expect(await draft.flush()).toBe(false);
 
-it("only refreshes the conflict being reviewed and requests a copy only for an unprotected live draft", () => {
-  fc.assert(
-    fc.property(
-      fc.uuid(),
-      fc.boolean(),
-      fc.boolean(),
-      fc.boolean(),
-      (id, samePath, live, hasCopy) => {
-        const updated = { ...conflict, id, path: samePath ? recoveredPath : livePath };
-        const origin = live ? "live" : "recovered";
-
-        const plan = planFailedChoice(
-          { conflict, origin },
-          { kind: "conflict", conflict: updated },
-          hasCopy,
-        );
-
-        expect(plan.kind).toBe(live && !hasCopy ? "recover" : "review");
-        expect((plan.kind === "review" ? plan.review : plan.source).conflict).toEqual(
-          samePath ? updated : conflict,
-        );
-      },
-    ),
-  );
+  expect(saveDraft).toHaveBeenCalledOnce();
+  expect(status).toHaveBeenCalledWith({ kind: "failed", error: conflict });
+  expect(draft.hasPendingEdits).toBe(true);
+  expect(await draft.recoverBeforeClose()).toBe("can-close");
+  expect(recoverDraft.mock.calls.length).toBeGreaterThan(0);
 });

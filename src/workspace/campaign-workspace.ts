@@ -31,8 +31,6 @@ export const workspaceHandle = v.pipe(v.string(), v.uuid(), v.brand("WorkspaceHa
 const sha256 = v.pipe(v.string(), v.regex(/^[\da-f]{64}$/));
 export const campaignKey = v.pipe(sha256, v.brand("CampaignKey"));
 export const revision = v.pipe(sha256, v.brand("Revision"));
-export const conflictId = v.pipe(v.string(), v.uuid());
-export const conflictChoice = v.picklist(["external", "prep-vibe"]);
 export const operationId = v.pipe(v.string(), v.uuid());
 
 export type CreateDirectories = Readonly<Record<NoteType, string>>;
@@ -64,18 +62,6 @@ export const markdownDestination = v.pipe(
   v.regex(/^(?!\/)(?!.*\/\/)(?:\.\.\/)*(?:[\w.~/-]|%[\da-fA-F]{2})+\.[mM][dD]$/),
   v.brand("MarkdownDestination"),
 );
-
-export const conflict = v.strictObject({
-  id: conflictId,
-  path: notePath,
-  externalMarkdown: v.string(),
-  draftMarkdown: v.string(),
-  externalState: v.optional(v.picklist(["missing", "unavailable"])),
-});
-
-export type Conflict = v.InferOutput<typeof conflict>;
-
-export type ConflictChoice = v.InferOutput<typeof conflictChoice>;
 
 export const lineEnding = v.picklist(["lf", "crlf", "cr"]);
 
@@ -111,9 +97,7 @@ export type Snapshot = {
   lineEndings: readonly LineEnding[];
 };
 
-export type DraftOpen =
-  | { kind: "ready"; snapshot: Snapshot }
-  | { kind: "needs-review"; conflict: Conflict };
+export type DraftOpen = { kind: "ready"; snapshot: Snapshot };
 
 export type RangeEdit = {
   fromUtf16: number;
@@ -161,17 +145,9 @@ export type NewNoteRequest = TypedNotePlan & { workspace: WorkspaceHandle; opera
 
 export type CreateReceipt = { path: NotePath; revision: Revision };
 
-export type ConflictResolution = {
-  choice: ConflictChoice;
-  snapshot: Snapshot | null;
-  recoveryWarning?: string;
-};
-
 export type RecoveryError =
   | { kind: "invalid-request" | "recovery-needed" | "write-failed"; message: string }
-  | { kind: "conflict"; conflict: Conflict };
-
-export type ConflictChoiceError = RecoveryError | { kind: "unconfirmed"; message: string };
+  | { kind: "conflict"; path: NotePath; message: string };
 
 export type WorkspaceError =
   | RecoveryError
@@ -197,11 +173,6 @@ export interface CampaignWorkspace {
   createNote(input: NewNoteRequest): Result.ResultAsync<Snapshot, WorkspaceError>;
   createAndLink(input: TypedCreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
   recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
-  applyConflictChoice(
-    workspace: WorkspaceHandle,
-    conflictId: string,
-    choice: ConflictChoice,
-  ): Result.ResultAsync<ConflictResolution, ConflictChoiceError>;
   openDraft(
     workspace: WorkspaceHandle,
     path: NotePath,

@@ -16,7 +16,6 @@ export type WritingFocusHost = {
     WritingScreenState,
     | "opening"
     | "closing"
-    | "review"
     | "formatChoice"
     | "formatHeading"
     | "documentPane"
@@ -27,7 +26,6 @@ export type WritingFocusHost = {
   readonly readingDocument: EditingSession["view"]["reading"];
   readonly reading: ReturnType<typeof writingReading<EditingSession>>;
   readonly editor: Editor | undefined;
-  readonly showDeferredConflict: () => void;
   readonly editors: SvelteMap<EditingSession, Editor>;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
   readonly openNote: (
@@ -49,14 +47,13 @@ export function writingFocus(host: WritingFocusHost) {
     if (!canFocusDocument()) return;
 
     focusDocument();
-    host.showDeferredConflict();
   }
 
   function canFocusDocument() {
-    const { opening, closing, review } = host.state;
+    const { opening, closing } = host.state;
     const transitionOpen = opening || closing;
 
-    return !transitionOpen && !review && !host.focusInOverlay;
+    return !transitionOpen && !host.focusInOverlay;
   }
 
   function focusDocument() {

@@ -8,21 +8,15 @@ type Host = Parameters<typeof roomParentEdits>[0] & {
   activePath(): NotePath | undefined;
   documentPane(): HTMLElement;
   canChange(): boolean;
-  reviewing(): boolean;
   startInteraction(): void;
-  showDeferredConflict(): void;
 };
-
-function isConflicted(status?: DraftStatus) {
-  return status?.kind === "failed" && status.error.kind === "conflict";
-}
 
 export function writingRoomParent(host: Host) {
   const edits = roomParentEdits(host);
   let room = $state<NotePath>();
 
   function focusTrigger(path: NotePath) {
-    if (path !== host.activePath() || host.reviewing()) return;
+    if (path !== host.activePath()) return;
 
     host
       .documentPane()
@@ -56,7 +50,6 @@ export function writingRoomParent(host: Host) {
 
     host.startInteraction();
     await edits.change({ room: path, parent: Option.some(parent) });
-    host.showDeferredConflict();
   }
 
   function select(parent: NotePath) {
@@ -84,13 +77,7 @@ export function writingRoomParent(host: Host) {
   }
 
   function actionableDraft(active?: { draft: NoteDraft; status: DraftStatus }) {
-    const pending = edits.pending;
-
-    if (isConflicted(active?.status)) return active;
-
-    if (isConflicted(pending?.status)) return pending;
-
-    return active?.status.kind === "failed" ? active : pending;
+    return active?.status.kind === "failed" ? active : edits.pending;
   }
 
   return {

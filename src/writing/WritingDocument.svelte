@@ -32,7 +32,6 @@
     editors,
     appendEdit,
     onCreateLinkedNote,
-    showDeferredConflict,
     canEditNote,
     canAnchorNote,
     embeds,
@@ -182,7 +181,6 @@
               onAnchorMessage={(message) => {
                 screen.blockedMessage = message;
               }}
-              onCompositionSettled={showDeferredConflict}
               onGoState={(state) => {
                 if (opened === session) {
                   screen.goState = state;

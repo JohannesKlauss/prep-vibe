@@ -884,7 +884,7 @@ describe("PFM reading and import in WKWebView", () => {
     await expectBytes(note, expected);
   });
 
-  it("keeps ambiguous native emphasis and preserves both sides of a first-save conflict", async () => {
+  it("keeps ambiguous native emphasis and reports a first-save conflict and stops saving", async () => {
     const root = join(fixtureDirectory(), "Glass Station", "Notes");
     const native = join(root, "Ambiguous PFM.md");
     await $("button=Ambiguous PFM").click();
@@ -899,15 +899,11 @@ describe("PFM reading and import in WKWebView", () => {
     writeFileSync(conflicted, "# External update");
     await selectLines("Import Conflict", 0);
     await browser.keys("X");
-    const sheet = $("dialog[open]");
-    await expect(sheet).toHaveText(expect.stringContaining("This note changed outside Prep Vibe"));
-    await expect(sheet).toHaveText(expect.stringContaining("XImport Conflict"));
-    await expect(sheet).toHaveText(expect.stringContaining("External update"));
+    await expect($('//*[@role="alert" and contains(., "Import Conflict.md")]')).toBeDisplayed();
+    await expect($(`.cm-line=XImport Conflict`)).toBeDisplayed();
     await expectBytes(conflicted, "# External update");
-    await $("button=Keep External Change").click();
-    await $("button=Open as PFM").click();
-    await expect($(".cm-line=External update")).toBeDisplayed();
-    await expectBytes(conflicted, "# External update");
+    await browser.keys([Key.Command, "w"]);
+    await $(".cm-line=XImport Conflict").waitForDisplayed({ reverse: true });
   });
 });
 
@@ -947,7 +943,7 @@ describe("save recovery and external edits in bundled WKWebView", () => {
     await expectBytes(note, original.replace("Opening", "OpeningABCD"));
   });
 
-  it("rechecks the revision on Retry and keeps the selected external bytes", async () => {
+  it("stops after Retry detects a file conflict", async () => {
     const note = join(sessions(), "External Choice.md");
     await $("button=External Choice").click();
     await selectLines("Opening", 7);
@@ -964,70 +960,12 @@ describe("save recovery and external edits in bundled WKWebView", () => {
     const external = original.replace("Opening", "External revision");
     writeFileSync(note, external);
     await $("button=Retry").click();
-    const sheet = $("dialog[open]");
-    await expect(sheet).toHaveText(expect.stringContaining("External revision"));
-    await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
-    expect(await browser.execute(() => document.activeElement.tagName)).toBe("H2");
-    await $("button=Keep External Change").click();
-    await expect($(".cm-line=External revision")).toBeDisplayed();
-    await expectBytes(note, external);
-    await $("button=Retry Draft").click();
-    await $("button=External Choice").click();
-    await expect($(".cm-line=External revision")).toBeDisplayed();
-    await expectBytes(note, external);
-  });
-
-  it("includes input typed during the failed save and keeps both versions across stale and failed choices", async () => {
-    const fixture = fixtureDirectory();
-    const note = join(sessions(), "Prep Vibe Choice.md");
-    const pause = join(fixture, "pause-save");
-    const paused = join(fixture, "save-paused");
-    rmSync(paused, { force: true });
-    await $("button=Prep Vibe Choice").click();
-    await selectLines("Opening", 7);
-    writeFileSync(pause, "");
-
-    try {
-      await browser.keys("X");
-      await browser.waitUntil(() => existsSync(paused));
-      await browser.keys("Y");
-      writeFileSync(note, original.replace("Opening", "First external revision"));
-    } finally {
-      unlinkSync(pause);
-    }
-
-    const sheet = $("dialog[open]");
-    await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
-    await expect(sheet).toHaveText(expect.stringContaining("First external revision"));
-    const newer = original.replace("Opening", "Newer external revision");
-    writeFileSync(note, newer);
-    await $("button=Keep Prep Vibe Change").click();
-    await expect(sheet).toHaveText(expect.stringContaining("The external version changed again"));
-    await expect(sheet).toHaveText(expect.stringContaining("Newer external revision"));
-    await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
-    await expectBytes(note, newer);
-
-    chmodSync(sessions(), 0o555);
-
-    try {
-      await $("button=Keep Prep Vibe Change").click();
-      await expect(sheet).toHaveText(expect.stringContaining("couldn’t save this note"));
-      await expect(sheet).toHaveText(expect.stringContaining("Newer external revision"));
-      await expect(sheet).toHaveText(expect.stringContaining("OpeningXY"));
-      await expectBytes(note, newer);
-    } finally {
-      chmodSync(sessions(), 0o755);
-    }
-
-    await $("button=Keep Prep Vibe Change").click();
-    const expected = original.replace("Opening", "OpeningXY");
-    await expectBytes(note, expected);
+    await expect($('//*[@role="alert" and contains(., "External Choice.md")]')).toBeDisplayed();
     await expect($(".cm-line=OpeningXY")).toBeDisplayed();
-    expect(await browser.execute(() => document.activeElement.matches(".cm-content"))).toBe(true);
-    await $("button=Retry Draft").click();
-    await $("button=Prep Vibe Choice").click();
-    await expect($(".cm-line=OpeningXY")).toBeDisplayed();
-    await expectBytes(note, expected);
+    await expect($("button=Retry")).not.toExist();
+    await expectBytes(note, external);
+    await browser.keys([Key.Command, "w"]);
+    await $(".cm-line=OpeningXY").waitForDisplayed({ reverse: true });
   });
 
   it("can read a self-reference during a failed save without creating a conflict on Retry", async () => {
@@ -1059,47 +997,7 @@ describe("save recovery and external edits in bundled WKWebView", () => {
     await expect($("dialog[open]")).not.toBeDisplayed();
   });
 
-  it("reconciles an unconfirmed choice with the already committed version", async () => {
-    const relative = "Sessions/Unconfirmed Choice.md";
-    const path = join(fixtureDirectory(), "Glass Station", relative);
-    await $("button=Unconfirmed Choice").click();
-    await selectLines("Opening", 7);
-    writeFileSync(path, original.replace("Opening", "External revision"));
-    await browser.keys("X");
-    await $("button=Keep Prep Vibe Change").waitForDisplayed();
-
-    await browser.execute((path) => {
-      // Leave the native operation intact and corrupt only its first successful acknowledgement.
-      const callbacks = window.__TAURI_INTERNALS__.callbacks;
-      const register = callbacks.set;
-      callbacks.set = (id, callback) =>
-        register.call(callbacks, id, (reply) => {
-          if (
-            reply?.status === "ok" &&
-            (reply.value?.snapshot?.path ?? reply.value?.path) === path
-          ) {
-            callbacks.set = register;
-            callback({});
-          } else {
-            callback(reply);
-          }
-        });
-    }, relative);
-    await $("button=Keep Prep Vibe Change").click();
-    await expect($("dialog[open]")).toHaveText(
-      expect.stringContaining("couldn’t confirm the choice"),
-    );
-    const accepted = original.replace("Opening", "OpeningX");
-    await expectBytes(path, accepted);
-
-    await $("button=Keep External Change").click();
-    await $("dialog[open]").waitForDisplayed({ reverse: true });
-    await $(".cm-line=OpeningX").waitForDisplayed();
-    await expect($("p=Prep Vibe already kept its version.")).toBeDisplayed();
-    await expectBytes(path, accepted);
-  });
-
-  it("relaunches with a recovered draft and blocks close when a fresh recovery copy fails", async () => {
+  it("reports a recovered draft and blocks close when a fresh recovery copy fails", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-close-"));
     const root = join(fixture, "Glass Station");
     const note = join(root, "Close Recovery.md");
@@ -1126,34 +1024,40 @@ describe("save recovery and external edits in bundled WKWebView", () => {
       expect(readFileSync(note, "utf8")).toBe(pfmHeader + "Opening");
 
       chmodSync(root, 0o755);
-      writeFileSync(note, pfmHeader + "External addition");
+      const fresh = join(root, "Fresh Draft.md");
+      writeFileSync(fresh, pfmHeader + "Fresh");
       app = await launchFixture(fixture);
       const reopened = app.client;
       await reopened.$("button=Close Recovery").click();
-      const review = reopened.$("dialog[open]");
-      await expect(review).toHaveText(expect.stringContaining("Review recovered changes"));
-      await expect(review).toHaveText(expect.stringContaining("External addition"));
-      await expect(review).toHaveText(expect.stringContaining("OpeningAB"));
-      await reopened.$("button=Keep Prep Vibe Change").click();
-      await reopened.$(".cm-line=OpeningAB").waitForDisplayed();
-      expect(readFileSync(note, "utf8")).toBe(pfmHeader + "OpeningAB");
+      await expect(
+        reopened.$('//*[@role="alert" and contains(., "Close Recovery.md")]'),
+      ).toHaveText(expect.stringContaining("Recovery copy"));
+      expect(readFileSync(note, "utf8")).toBe(pfmHeader + "Opening");
+      const copies = readdirSync(state, { recursive: true, withFileTypes: true });
+      expect(
+        copies
+          .filter((entry) => entry.isFile())
+          .map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8")),
+      ).toContain("P" + pfmHeader + "OpeningAB");
 
+      await reopened.$("button=Fresh Draft").click();
+      await reopened.$(".cm-line=Fresh").waitForDisplayed();
       renameSync(state, `${state}-saved`);
       writeFileSync(state, "blocks recovery directory creation");
       chmodSync(root, 0o555);
-      await selectLines("OpeningAB", 9, { client: reopened });
+      await selectLines("Fresh", 5, { client: reopened });
       await reopened.keys("C");
       await reopened.$("button=Retry").waitForDisplayed();
       await reopened.closeWindow();
       await reopened.$("button=Keep Editing").click();
-      await reopened.$(".cm-line=OpeningABC").waitForDisplayed();
+      await reopened.$(".cm-line=FreshC").waitForDisplayed();
       await reopened.closeWindow();
       await reopened
         .$("button=Discard Changes and Close")
         .click()
         .catch(() => undefined);
       expect(await app.exited).toEqual([0, null]);
-      expect(readFileSync(note, "utf8")).toBe(pfmHeader + "OpeningAB");
+      expect(readFileSync(fresh, "utf8")).toBe(pfmHeader + "Fresh");
     } finally {
       app?.child.kill();
       chmodSync(root, 0o755);

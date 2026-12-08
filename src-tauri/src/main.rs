@@ -11,9 +11,8 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use workspace::{
-    Campaign, ConflictChoice, ConflictId, ConflictResolution, CreateReceipt, CreateRequest,
-    DraftChanges, DraftOpen, NewNoteRequest, NotePath, Outcome, SaveReceipt, Snapshot,
-    WorkspaceError, WorkspaceHandle, WorkspaceStore,
+    Campaign, CreateReceipt, CreateRequest, DraftChanges, DraftOpen, NewNoteRequest, NotePath,
+    Outcome, SaveReceipt, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
 };
 
 type SharedStore = Arc<WorkspaceStore>;
@@ -253,25 +252,8 @@ async fn delete_note(
     let store = Arc::clone(app.state::<SharedStore>().inner());
     spawn_blocking(move || {
         #[cfg(feature = "native-test")]
-        if let Some(directory) = native_test_directory() {
-            return workspace::delete_with_test_effects(
-                &store,
-                request,
-                directory.join("fail-trash").is_file(),
-                |checkpoint| match checkpoint {
-                    workspace::DeleteCheckpoint::BeforeRewrite(1)
-                        if directory.join("fail-delete-source").is_file() =>
-                    {
-                        Err(WorkspaceError::WriteFailed {
-                            message: "Prep Vibe couldn’t save a source note.",
-                        })
-                    }
-                    workspace::DeleteCheckpoint::AfterRewrite(1) => {
-                        pause_native_test_at("pause-delete-source", "delete-source-paused")
-                    }
-                    _ => Ok(()),
-                },
-            );
+        if native_test_directory().is_some_and(|directory| directory.join("fail-trash").is_file()) {
+            return workspace::delete_with_trash_failure(&store, request);
         }
         workspace::delete_note(&store, request)
     })
@@ -338,18 +320,6 @@ async fn create_and_link(app: AppHandle, request: CreateRequest) -> Outcome<Crea
 async fn recover_draft(app: AppHandle, draft: DraftChanges) -> Outcome<()> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
     run_workspace(move || workspace::recover_draft(&store, draft)).await
-}
-
-#[tauri::command]
-async fn apply_conflict_choice(
-    app: AppHandle,
-    workspace: WorkspaceHandle,
-    conflict_id: ConflictId,
-    choice: ConflictChoice,
-) -> Outcome<ConflictResolution> {
-    let store = Arc::clone(app.state::<SharedStore>().inner());
-    run_workspace(move || workspace::apply_conflict_choice(&store, workspace, conflict_id, choice))
-        .await
 }
 
 #[derive(serde::Deserialize)]
@@ -737,7 +707,6 @@ fn main() {
             create_note,
             create_and_link,
             recover_draft,
-            apply_conflict_choice,
             close_after_flush,
             #[cfg(feature = "native-test")]
             emit_test_go_command

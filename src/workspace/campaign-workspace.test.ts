@@ -181,7 +181,7 @@ describe("campaign workspace", () => {
   });
 });
 
-it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slice", async () => {
+it("rejects deletion rewrites on both sides of the target-only Delete command", async () => {
   const operation = "b9e40505-7eff-4d35-a71f-cc4ca9079aea";
   const path = v.parse(notePath, sessionPath);
   const noted = { path, revision: v.parse(revision, snapshot.revision) };
@@ -191,7 +191,7 @@ it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slic
     operationId: v.parse(deleteOperationId, operation),
     target: path,
     observed: [noted],
-    rewrites: [],
+    rewrites: [] as const,
   };
 
   const calls: string[] = [];
@@ -205,8 +205,9 @@ it("rejects deletion rewrites on both sides of IPC in the unreferenced-note slic
     };
   });
 
+  // SAFETY: deliberately send a nonempty rewrite batch to test runtime validation.
   expect(
-    await workspace.deleteNote({ ...request, rewrites: [{ base: noted, changes: [] }] }),
+    await workspace.deleteNote({ ...request, rewrites: [{ base: noted, changes: [] }] as never }),
   ).toBeFailure((error) => expect(error.kind).toBe("invalid-request"));
   expect(calls).toEqual([]);
 

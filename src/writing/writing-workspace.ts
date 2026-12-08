@@ -30,7 +30,6 @@ export type WritingWorkspaceHost = {
     | "noteRequest"
     | "updateBlockedPath"
     | "tabFailure"
-    | "recoveredIntent"
     | "formatChoice"
     | "importError"
     | "createError"
@@ -42,7 +41,6 @@ export type WritingWorkspaceHost = {
     | "approvedDiscards"
     | "closeBlocked"
     | "exitBlocked"
-    | "review"
     | "closing"
     | "exiting"
   >;
@@ -64,11 +62,9 @@ export type WritingWorkspaceHost = {
   readonly draftsToSettle: () => Iterable<DraftTarget>;
   readonly overlayVisible: boolean;
   readonly closeRail: () => void;
-  readonly showDeferredConflict: () => void;
   readonly tabs: readonly NoteTab[];
   readonly activateNoteTab: (tab: TabId) => void;
   readonly focusNote: () => Promise<void>;
-  readonly choosing: boolean;
   readonly requestExit: WritingScreenProps["requestExit"];
   readonly retainedReturnText: string;
 };
@@ -87,7 +83,6 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     host.state.updateBlockedPath = undefined;
     host.goNavigation.clearReturn();
     host.state.tabFailure = undefined;
-    host.state.recoveredIntent = undefined;
     host.state.formatChoice = undefined;
     host.state.importError = "";
     host.state.createError = "";
@@ -154,19 +149,17 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
 
       if (host.overlayVisible) {
         host.closeRail();
-        host.showDeferredConflict();
 
         return;
       }
     }
 
     await tick();
-    host.showDeferredConflict();
     restoreFolderFocus(focused);
   }
 
   function restoreFolderFocus(focused: Element | null) {
-    if (host.state.review || !(focused instanceof HTMLElement)) return;
+    if (!(focused instanceof HTMLElement)) return;
 
     if (focused.isConnected) focused.focus({ preventScroll: true });
   }
@@ -207,7 +200,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
 
   function canRequestExit(discard: boolean) {
     const decisionPending = host.state.closeBlocked && !discard;
-    const busy = host.changingWorkspaceBlocked || host.choosing;
+    const busy = host.changingWorkspaceBlocked;
 
     return !busy && !decisionPending;
   }

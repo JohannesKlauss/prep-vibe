@@ -181,7 +181,11 @@ export function unlinkLabelEdits(
   const { ranges: protectedRanges } = protectPfm(source.markdownLf);
 
   if (
-    edits.some((edit) => protectedRanges.some((protectedRange) => intersects(edit, protectedRange)))
+    edits.some(
+      (edit) =>
+        source.markdownLf.slice(edit.fromUtf16, edit.toUtf16).includes("\n") ||
+        protectedRanges.some((protectedRange) => intersects(edit, protectedRange)),
+    )
   )
     return;
 

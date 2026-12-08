@@ -197,9 +197,6 @@ export function glassStationWorkspace(
 
       return Result.succeed({ path: plan.target, revision: saved.value.revision });
     },
-    async applyConflictChoice() {
-      return Result.fail({ kind: "invalid-request", message: "That conflict is unavailable." });
-    },
     async openLast() {
       return restore;
     },

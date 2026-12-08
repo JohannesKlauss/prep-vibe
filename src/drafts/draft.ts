@@ -49,17 +49,15 @@ export class NoteDraft {
     this.state = appendDraftEdit(this.state, step, this.preparation);
     this.preparation = undefined;
 
-    if (this.state.kind === "blocked" && this.state.error.kind === "conflict") {
-      // A composition can commit after the save reports a conflict. Review the committed text too.
-      this.onStatus({ kind: "ready" });
-      void this.retry();
-    } else if (this.state.kind === "ready" && this.timer === undefined) {
+    if (this.state.kind === "ready" && this.timer === undefined) {
       this.timer = setTimeout(() => void this.flush(), saveDelayMs);
     }
   }
 
   async retry() {
     if (this.state.kind === "blocked") {
+      if (this.state.error.kind === "conflict") return;
+
       this.state = { kind: "ready", base: this.state.base, pending: this.state.pending };
     }
 
@@ -206,32 +204,28 @@ export class NoteDraft {
   private async save() {
     await this.recovery;
 
-    while (this.state.kind === "saving") {
-      const batch = this.changes();
-      let outcome: SaveOutcome;
+    if (this.state.kind !== "saving") return;
 
-      try {
-        outcome = await this.workspace.saveDraft(batch);
-      } catch {
-        outcome = Result.fail({
-          kind: "write-failed",
-          message: "Prep Vibe couldn’t save this note. Your edits are still open.",
-        });
-      }
+    const batch = this.changes();
+    let outcome: SaveOutcome;
 
-      const next = settleSaveBatch(this.state, batch, outcome);
-
-      if (next.kind === "retry") continue;
-
-      if (next.kind === "superseded") return;
-
-      this.state = next.state;
-
-      if (next.state.kind === "blocked") void this.recover();
-      this.onStatus(next.status);
-
-      return;
+    try {
+      outcome = await this.workspace.saveDraft(batch);
+    } catch {
+      outcome = Result.fail({
+        kind: "write-failed",
+        message: "Prep Vibe couldn’t save this note. Your edits are still open.",
+      });
     }
+
+    const next = settleSaveBatch(this.state, batch, outcome);
+
+    if (next.kind === "superseded") return;
+
+    this.state = next.state;
+
+    if (next.state.kind === "blocked") void this.recover();
+    this.onStatus(next.status);
   }
 }
 

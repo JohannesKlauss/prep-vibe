@@ -3,7 +3,6 @@ import type { Campaign, NotePath, Snapshot } from "../../workspace/campaign-work
 import type {
   DeletionPreview,
   DeleteRestoreError,
-  NoteRewrite,
   ReferenceOccurrence,
 } from "./note-deletion-contract";
 import { readFrontmatter } from "../notes/note-document";
@@ -66,7 +65,7 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
 
       if (parent) occurrences.unshift(parent);
 
-      const rewrite = changes ? { base: { path, revision: source.revision }, changes } : undefined;
+      const rewrite = changes ? { path, changes } : undefined;
 
       return { occurrences, rewrite };
     }),
@@ -131,23 +130,6 @@ function incomingReferences(catalog: Campaign, target: NotePath, sources: readon
   );
 }
 
-function observedVersions(sources: readonly Snapshot[]) {
-  return sources.map(({ path, revision }) => ({ path, revision }));
-}
-
-function bindRewrites(rewrites: readonly NoteRewrite[], current: readonly Snapshot[]) {
-  const versions = new Map(current.map(({ path, revision }) => [path, revision]));
-
-  return Result.pipe(
-    Result.collect(rewrites, ({ base: { path }, changes }) => {
-      const revision = versions.get(path);
-
-      return revision ? Result.succeed({ base: { path, revision }, changes }) : Result.fail(path);
-    }),
-    Result.mapError(stalePreview),
-  );
-}
-
 export function planNoteDeletion(
   campaign: Campaign,
   target: NotePath,
@@ -159,40 +141,7 @@ export function planNoteDeletion(
     Result.map((references) => ({
       target,
       occurrences: references.flatMap(({ occurrences }) => occurrences),
-      observed: observedVersions(sources),
       rewrites: references.flatMap(({ rewrite }) => rewrite ?? []),
     })),
   );
-}
-
-export function planDeletionCommit(
-  preview: Pick<DeletionPreview, "target" | "rewrites">,
-  approved: readonly Snapshot[],
-  current: readonly Snapshot[],
-) {
-  const remaining = new Map(current.map((snapshot) => [snapshot.path, snapshot]));
-
-  if (remaining.size !== current.length) return Result.fail(stalePreview([preview.target]));
-
-  const changed: NotePath[] = [];
-
-  for (const { path, revision, markdownLf } of approved) {
-    const source = remaining.get(path);
-    remaining.delete(path);
-
-    if (source?.revision !== revision || source.markdownLf !== markdownLf) changed.push(path);
-  }
-
-  for (const path of remaining.keys()) changed.push(path);
-
-  return changed.length
-    ? Result.fail(stalePreview(changed))
-    : Result.pipe(
-        bindRewrites(preview.rewrites, current),
-        Result.map((rewrites) => ({
-          target: preview.target,
-          observed: observedVersions(current),
-          rewrites,
-        })),
-      );
 }
