@@ -13,7 +13,8 @@ import {
 } from "./worktree.mjs";
 import { evidence } from "./evidence.mjs";
 import { merge, publish } from "./publication.mjs";
-import { inspect, requestLens, saveReports } from "./reviews.mjs";
+import { requestLens } from "./lens.mjs";
+import { inspect, saveReports } from "./reviews.mjs";
 
 const implemented = type({ head: "string", detail: "string" });
 const review = type({

@@ -1,62 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { publishedEvidence } from "./evidence.mjs";
-import { get, gh, list, pages } from "./github.mjs";
-import { repo, state } from "./worktree.mjs";
+import { get, list } from "./github.mjs";
+import { checkResults } from "./checks.mjs";
+import { lens, lensReview } from "./lens.mjs";
+import { state } from "./worktree.mjs";
 
-const lens = "coldtea-pr-lens[bot]";
 const rabbit = "coderabbitai[bot]";
 const bots = new Set([lens, rabbit]);
-const expectedChecks = [
-  ["Frontend (Linux)", "github-actions"],
-  ["CodeScene Code Health Review (main)", "codescene-access"],
-  ["PR Lens", "coldtea-pr-lens"],
-  ["CodeRabbit", "coderabbitai"],
-];
-
-function checkConclusion(name, check) {
-  if (name !== "CodeRabbit" || check?.conclusion !== "success")
-    return check?.conclusion;
-  return check.output?.summary?.includes("Review completed")
-    ? "success"
-    : "unconfirmed";
-}
-
-function checkResults(head) {
-  const runs = pages(`commits/${head}/check-runs?per_page=100`)
-    .flatMap((page) => page.check_runs)
-    .sort((a, b) => b.id - a.id);
-  return expectedChecks.map(([name, app]) => {
-    const run = runs.find(
-      (check) => check.name === name && check.app.slug === app,
-    );
-    return {
-      name,
-      status: run?.status ?? "missing",
-      conclusion: checkConclusion(name, run),
-      url: run?.details_url,
-    };
-  });
-}
-
-function lensReview(comment, head) {
-  const marker = comment?.body.match(/<!-- pr-lens:state (\{[^\n]*\}) -->/);
-  if (!marker) return false;
-  const metadata = JSON.parse(marker[1]);
-  const review = (comment.body.split("**Review**")[1] ?? "").replaceAll(
-    /<[^>]+>/g,
-    "",
-  );
-  return (
-    metadata.headSha === head &&
-    !metadata.outdated &&
-    new RegExp(`reviewed[^a-f0-9\n]*${head.slice(0, 7)}[a-f0-9]*\\b`, "i").test(
-      review,
-    )
-  );
-}
-
 function collectReports(pr, head) {
   const sticky = list(`issues/${pr}/comments?per_page=100`)
     .filter((entry) => entry.user.login === lens)
@@ -130,19 +82,6 @@ export function inspect(prNumber, head, asset) {
       .update(JSON.stringify(reports))
       .digest("hex"),
   };
-}
-
-export function requestLens(pr, head, openedAt) {
-  const marker = resolve(state, `lens-request-${head}`);
-  if (Date.now() - openedAt < 5 * 60_000 || existsSync(marker)) return;
-  const previous = list(`issues/${pr}/comments?per_page=100`).some(
-    (comment) =>
-      comment.body === "@pr-lens draw" &&
-      Date.parse(comment.created_at) >= openedAt,
-  );
-  if (!previous)
-    gh("pr", "comment", String(pr), "-R", repo, "--body", "@pr-lens draw");
-  writeFileSync(marker, "requested\n");
 }
 
 export function saveReports(checks, head) {

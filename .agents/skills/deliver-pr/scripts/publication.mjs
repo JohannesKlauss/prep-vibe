@@ -50,6 +50,24 @@ function uploadPR({ pr, branch, issue, title, summary, risk, asset }) {
   gh(...args);
 }
 
+function ensurePublished({
+  existing,
+  branch,
+  issue,
+  title,
+  summary,
+  risk,
+  asset,
+}) {
+  const pr = existing && get(`pulls/${existing.number}`);
+  if (pr && pr.head.sha !== asset.head)
+    throw new Error("GitHub has not observed the pushed commit yet.");
+  if (pr && publishedEvidence(pr.body ?? "", asset)) return pr;
+  uploadPR({ pr, branch, issue, title, summary, risk, asset });
+  const updated = existing ?? findPR(branch);
+  return get(`pulls/${updated.number}`);
+}
+
 export function publish({ issue, head, base, title, summary, risk, asset }) {
   const { branch } = checkedCandidate(head, base);
   if (evidence(asset, head).hash !== asset.hash)
@@ -57,13 +75,15 @@ export function publish({ issue, head, base, title, summary, risk, asset }) {
   const existing = findPR(branch);
   assertIssue(existing, issue);
   pushCandidate(branch, head);
-  let pr = existing && get(`pulls/${existing.number}`);
-  if (pr && pr.head.sha !== head)
-    throw new Error("GitHub has not observed the pushed commit yet.");
-  if (!pr || !publishedEvidence(pr.body ?? "", asset)) {
-    uploadPR({ pr, branch, issue, title, summary, risk, asset });
-    pr = get(`pulls/${existing?.number ?? findPR(branch).number}`);
-  }
+  const pr = ensurePublished({
+    existing,
+    branch,
+    issue,
+    title,
+    summary,
+    risk,
+    asset,
+  });
   const link = publishedEvidence(pr.body ?? "", asset);
   if (!link || pr.head.sha !== head)
     throw new Error("The PR is missing its evidence or has a different head.");
