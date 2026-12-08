@@ -42,17 +42,29 @@ function crossedRule({ line, span, from }: LabelLine) {
   return hyphen < 0 ? [] : [span.fromUtf16 + hyphen];
 }
 
-function headingHashes({ line, span, from }: LabelLine) {
-  if (!/^[ \t]*#{1,6}[ \t]/.test(line)) return [];
-
+function closingHeadingHashes({ line, span, from }: LabelLine) {
   const closing = /[ \t](#+)[ \t]*$/.exec(line);
 
   if (!closing) return [];
 
   const first = from + closing.index + 1;
+
+  if (first === span.toUtf16 && first > span.fromUtf16) return [first];
+
   const at = Math.max(first, span.fromUtf16);
 
   return at < Math.min(span.toUtf16, first + closing[1].length) ? [at] : [];
+}
+
+function headingHashes(line: LabelLine) {
+  const opening = /^#{1,6}(?=[ \t])/.exec(line.line)?.[0];
+
+  if (!opening) return [];
+
+  const { from, span } = line;
+  const seam = span.fromUtf16;
+
+  return from < seam && seam < from + opening.length ? [seam] : closingHeadingHashes(line);
 }
 
 export function linkBlockEscapes({ text, span }: LabelPlacement) {
@@ -86,11 +98,14 @@ type BlockProtection = { kind: "escape" | "separate"; at: number };
 
 export function exposesIndentedCode({ text, span }: LabelPlacement): BlockProtection | undefined {
   const before = text.slice(lineStart({ text, span }), span.fromUtf16);
+  const indentation = /^[ \t]*$/.test(before) ? before : before.replace(containerPrefix, "");
   const label = text.slice(span.fromUtf16, span.toUtf16);
 
-  if (!/^ {0,3}$/.test(before) || !label.trim()) return;
+  if (!/^ {0,3}$/.test(indentation) || !label.trim()) return;
 
-  if (/^(?: {4}| {0,3}\t)/.test(before + label)) return { kind: "separate", at: span.fromUtf16 };
+  if (/^(?: {4}| {0,3}\t)/.test(indentation + label)) {
+    return { kind: "separate", at: span.fromUtf16 };
+  }
 }
 
 export function exposesBlockMarker({ text, span }: LabelPlacement): BlockProtection | undefined {
@@ -118,18 +133,31 @@ export function exposesBlockMarker({ text, span }: LabelPlacement): BlockProtect
   }
 }
 
+type EntitySeam = { text: string; start: number; seam: number };
+
+function entityCrosses({ text, start, seam }: EntitySeam) {
+  if (start < 0 || escapedAt({ text, at: start })) return false;
+
+  const entity = /^&(?:[a-z][a-z0-9]{1,31}|#(?:x[\da-f]{1,6}|\d{1,7}));/i.exec(text.slice(start));
+
+  return Boolean(entity && start + entity[0].length > seam);
+}
+
+export function exposesEntity({ text, span }: LabelPlacement): BlockProtection | undefined {
+  const at = span.fromUtf16;
+
+  if (at === 0) return;
+
+  const start = text.lastIndexOf("&", at - 1);
+
+  if (entityCrosses({ text, start, seam: at })) return { kind: "separate", at };
+}
+
 function joinedEntityEscapes({ text, span }: LabelPlacement) {
   const ampersand = text.slice(span.fromUtf16, span.toUtf16).lastIndexOf("&");
-
-  if (ampersand < 0) return [];
-
   const at = span.fromUtf16 + ampersand;
 
-  if (escapedAt({ text, at })) return [];
-
-  const entity = /^&(?:[a-z][a-z0-9]{1,31}|#(?:x[\da-f]{1,6}|\d{1,7}));/i.exec(text.slice(at));
-
-  return entity && at + entity[0].length > span.toUtf16 ? [at] : [];
+  return ampersand >= 0 && entityCrosses({ text, start: at, seam: span.toUtf16 }) ? [at] : [];
 }
 
 export type InlineMarkup = { span: SourceRange; ranges: SourceRange[]; delimiter: boolean };
