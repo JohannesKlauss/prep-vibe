@@ -24,6 +24,34 @@ export default defineConfig({
     ignorePatterns: ignores,
     jsPlugins: [{ name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" }],
     options: { typeAware: true, typeCheck: true },
+    overrides: [
+      {
+        files: [
+          "**/src/campaign/creation/note-creation.ts",
+          "**/src/campaign/deletion/note-deletion.ts",
+          "**/src/authoring/import/note-import-plan.ts",
+          "**/src/drafts/draft-batch.ts",
+          "**/src/drafts/conflict-review.ts",
+          "**/src/writing/note-tabs/tab-transitions.ts",
+          "**/src/workspace/workspace-protocol.ts",
+        ],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  regex: "^(svelte($|/)|@tauri-apps/)",
+                  allowTypeImports: true,
+                  message:
+                    "Keep domain decisions pure. Use the runtime dependency in the workflow or adapter.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
     rules: {
       "oxc/no-accumulating-spread": "error",
       "anti-slop/no-array-filter-map": "error",

@@ -6,6 +6,7 @@ import {
   notePath,
   workspaceHandle,
 } from "../../workspace/campaign-workspace";
+import { parsePfmSyntax } from "./pfm-syntax";
 import { pfmMarker } from "./note-protection";
 import {
   blockAnchor,
@@ -116,3 +117,24 @@ it("projects authored field labels and values within the directive body", async 
 function sourceAt(source: string, range: SourceRange) {
   return source.slice(range.fromUtf16, range.toUtf16);
 }
+
+it("rejects overlapping concealed spans before parsing and preserves UTF-16 offsets for valid spans", () => {
+  fc.assert(
+    fc.property(word, word, (secret, visible) => {
+      const prefix = secret + "\n";
+      const fromUtf16 = 0;
+      const toUtf16 = prefix.length;
+      const source = prefix + visible;
+
+      expect(parsePfmSyntax(source, [{ fromUtf16, toUtf16 }])).toBeSuccess((tree) => {
+        expect(tree.source).toBe(" ".repeat(secret.length) + "\n" + visible);
+      });
+      expect(
+        parsePfmSyntax(source, [
+          { fromUtf16, toUtf16 },
+          { fromUtf16: toUtf16 - 1, toUtf16 },
+        ]),
+      ).toBeFailure((error) => expect(error.reason).toBe("invalid-concealed-ranges"));
+    }),
+  );
+});

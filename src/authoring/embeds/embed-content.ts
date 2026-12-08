@@ -128,16 +128,17 @@ function sourceContent(
   };
 }
 
-export async function loadEmbed(
+type EmbedReadPlan = { path: NotePath; title: string; trail: readonly string[] };
+
+function planEmbedRead(
   reference: EmbedReference,
   host: NoteContext,
   trail: readonly string[],
-  read: ReadEmbedSource,
-): Promise<EmbedContent> {
+): Result.Result<EmbedReadPlan, Unavailable> {
   const link = resolveNoteLink(host, reference.destination);
 
   if (link.kind !== "campaign-note") {
-    return { kind: "unavailable", reason: "missing-note" };
+    return Result.fail({ kind: "unavailable", reason: "missing-note" });
   }
 
   const title = host.campaign.notes.find(({ path }) => path === link.path)?.title ?? link.path;
@@ -145,18 +146,33 @@ export async function loadEmbed(
   const identity = target.kind === "summary" ? link.path : `${link.path}#${target.anchor}`;
 
   if (trail.includes(identity)) {
-    return { kind: "unavailable", reason: "cycle", title };
+    return Result.fail({ kind: "unavailable", reason: "cycle", title });
   }
 
   if (trail.length >= 5) {
-    return { kind: "unavailable", reason: "depth", title };
+    return Result.fail({ kind: "unavailable", reason: "depth", title });
   }
 
+  return Result.succeed({ path: link.path, title, trail: [...trail, identity] });
+}
+
+export async function loadEmbed(
+  reference: EmbedReference,
+  host: NoteContext,
+  trail: readonly string[],
+  read: ReadEmbedSource,
+): Promise<EmbedContent> {
+  const plan = planEmbedRead(reference, host, trail);
+
+  if (Result.isFailure(plan)) return plan.error;
+
+  const { path, title, trail: nextTrail } = plan.value;
+
   try {
-    const source = await read(link.path, host);
+    const source = await read(path, host);
 
     return Result.isSuccess(source)
-      ? sourceContent(source.value, target, title, [...trail, identity])
+      ? sourceContent(source.value, reference.target, title, nextTrail)
       : { kind: "unavailable", reason: source.error, title };
   } catch {
     return { kind: "unavailable", reason: "read-failed", title };

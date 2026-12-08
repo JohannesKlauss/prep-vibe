@@ -2,6 +2,7 @@ import { Option } from "byenull";
 import type {
   NotePath,
   Revision,
+  Snapshot,
   TypedNoteEntry,
   WorkspaceHandle,
 } from "../../workspace/campaign-workspace";
@@ -12,6 +13,21 @@ export type SearchQuery = { text: string; words: readonly string[] };
 export type SearchSourceVersion =
   | { kind: "saved"; revision: Revision }
   | { kind: "draft"; sessionId: string; generation: number };
+
+export function openSearchVersion(
+  requested: SearchSourceVersion["kind"],
+  session: { snapshot: Pick<Snapshot, "revision" | "markdownLf">; preparedForImport: boolean },
+  draft: Extract<SearchSourceVersion, { kind: "draft" }>,
+  markdownLf: string,
+): SearchSourceVersion {
+  const saved =
+    requested === "saved" &&
+    draft.generation === 0 &&
+    !session.preparedForImport &&
+    markdownLf === session.snapshot.markdownLf;
+
+  return saved ? { kind: "saved", revision: session.snapshot.revision } : draft;
+}
 
 export type SearchSource = {
   note: TypedNoteEntry;

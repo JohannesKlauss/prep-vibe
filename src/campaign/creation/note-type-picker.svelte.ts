@@ -13,7 +13,7 @@ import NoteTypePopover from "./NoteTypePopover.svelte";
 import { caretPicker } from "../../writing/editor/caret-picker";
 import { isHistoryTransaction } from "../../writing/editor/editor-commands";
 import { noteContext } from "../../writing/editor/editor-pfm-state";
-import type { ActiveQuery } from "./general-note";
+import type { ActiveQuery } from "./note-creation";
 import type { NoteEntry } from "../../workspace/campaign-workspace";
 import type { NoteType } from "../notes/note-properties";
 import {

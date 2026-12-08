@@ -7,6 +7,7 @@ import {
   type DeleteReceipt,
   type DeleteRestoreError,
   type DeletionId,
+  type RestoreReceipt,
 } from "./note-deletion-contract";
 import { chooseUndo, type DeletionHistoryEntry } from "./writing-undo";
 
@@ -24,6 +25,19 @@ type RestorationHost = {
   onRestore(target: Snapshot, title: string): void;
   onDismiss(): void;
 };
+
+function restoredTarget(
+  path: Snapshot["path"],
+  receipt: RestoreReceipt,
+): Result.Result<Snapshot, DeleteRestoreError> {
+  return receipt.target.path === path
+    ? Result.succeed(receipt.target)
+    : Result.fail({
+        kind: "recovery-incomplete",
+        paths: [path],
+        message: "Prep Vibe couldn’t confirm the restoration. Check this note in Finder or Trash.",
+      });
+}
 
 export function writingRestoration(host: RestorationHost) {
   const history: Entry[] = [];
@@ -77,30 +91,22 @@ export function writingRestoration(host: RestorationHost) {
     const { target: path, deletionId } = entry.receipt;
     confirmation = { path, kind: "restoring" };
 
-    const result = await host.workspace().restoreNote({
-      workspace: campaign.workspace,
-      operationId: entry.operationId,
-      deletionId,
-      rewrites: [],
-    });
+    const result = await Result.pipe(
+      host.workspace().restoreNote({
+        workspace: campaign.workspace,
+        operationId: entry.operationId,
+        deletionId,
+        rewrites: [],
+      }),
+      Result.andThen((receipt) => restoredTarget(path, receipt)),
+    );
 
     if (Result.isFailure(result)) {
       confirmation = { path, kind: "error", error: result.error };
-    } else if (result.value.target.path !== path) {
-      confirmation = {
-        path,
-        kind: "error",
-        error: {
-          kind: "recovery-incomplete",
-          paths: [path],
-          message:
-            "Prep Vibe couldn’t confirm the restoration. Check this note in Finder or Trash.",
-        },
-      };
     } else {
       history.pop();
       confirmation = undefined;
-      host.onRestore(result.value.target, entry.title);
+      host.onRestore(result.value, entry.title);
       host.onDismiss();
     }
   }

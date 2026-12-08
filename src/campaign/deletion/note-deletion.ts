@@ -24,36 +24,46 @@ function roomParentExcerpt(markdownLf: string, fallback: string) {
     : fallback;
 }
 
-function noteReferences(
+function roomParentReference(
   source: Snapshot,
   campaign: Campaign,
   target: NotePath,
-): ReferenceOccurrence[] {
-  const { path, markdownLf } = source;
+): ReferenceOccurrence | undefined {
+  const room = campaign.notes.find((note) => note.path === source.path);
 
-  const occurrences = sourceReferences(markdownLf, { campaign, path }, target).map(
-    ({ kind, span }) => ({
-      source: path,
-      kind,
-      excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
-    }),
-  );
-
-  const room = campaign.notes.find((note) => note.path === path);
-
-  if (!room) return occurrences;
+  if (!room) return;
 
   const parent = resolveRoomParent(room, campaign);
 
-  if (parent.kind === "location" && parent.path === target) {
-    occurrences.unshift({
-      source: path,
-      kind: "room-parent",
-      excerpt: roomParentExcerpt(markdownLf, `parent: ${room.properties.parent}`),
-    });
-  }
+  if (parent.kind !== "location" || parent.path !== target) return;
 
-  return occurrences;
+  return {
+    source: source.path,
+    kind: "room-parent",
+    excerpt: roomParentExcerpt(source.markdownLf, `parent: ${room.properties.parent}`),
+  };
+}
+
+function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) {
+  const { path, markdownLf } = source;
+
+  return Result.pipe(
+    sourceReferences(markdownLf, { campaign, path }, target),
+    Result.mapError(() => path),
+    Result.map((references) => {
+      const occurrences: ReferenceOccurrence[] = references.map(({ kind, span }) => ({
+        source: path,
+        kind,
+        excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
+      }));
+
+      const parent = roomParentReference(source, campaign, target);
+
+      if (parent) occurrences.unshift(parent);
+
+      return occurrences;
+    }),
+  );
 }
 
 export function unreadableNotes(paths: readonly NotePath[]): DeleteRestoreError {
@@ -105,35 +115,62 @@ function catalogAtPreview(
   return Result.succeed({ ...campaign, notes });
 }
 
+function incomingReferences(catalog: Campaign, target: NotePath, sources: readonly Snapshot[]) {
+  const others = sources.filter(({ path }) => path !== target);
+
+  return Result.pipe(
+    Result.collect(others, (source) => noteReferences(source, catalog, target)),
+    Result.mapError(unreadableNotes),
+    Result.map((references) => references.flat()),
+  );
+}
+
+function observedVersions(sources: readonly Snapshot[]) {
+  return sources.map(({ path, revision }) => ({ path, revision }));
+}
+
 export function planNoteDeletion(
   campaign: Campaign,
   target: NotePath,
   sources: readonly Snapshot[],
 ): Result.Result<DeletionPreview, DeleteRestoreError> {
-  const catalog = catalogAtPreview(campaign, target, sources);
+  return Result.pipe(
+    catalogAtPreview(campaign, target, sources),
+    Result.andThen((catalog) => incomingReferences(catalog, target, sources)),
+    Result.map((occurrences) => ({
+      target,
+      occurrences,
+      observed: observedVersions(sources),
+      rewrites: [],
+    })),
+  );
+}
 
-  if (Result.isFailure(catalog)) return catalog;
+export function planDeletionCommit(
+  preview: Pick<DeletionPreview, "target" | "rewrites">,
+  approved: readonly Snapshot[],
+  current: readonly Snapshot[],
+) {
+  const remaining = new Map(current.map((snapshot) => [snapshot.path, snapshot]));
 
-  const unreadable: NotePath[] = [];
-  const occurrences: ReferenceOccurrence[] = [];
+  if (remaining.size !== current.length) return Result.fail(stalePreview([preview.target]));
 
-  for (const source of sources) {
-    if (source.path === target) continue;
+  const changed: NotePath[] = [];
 
-    try {
-      for (const occurrence of noteReferences(source, catalog.value, target))
-        occurrences.push(occurrence);
-    } catch {
-      unreadable.push(source.path);
-    }
+  for (const { path, revision, markdownLf } of approved) {
+    const source = remaining.get(path);
+    remaining.delete(path);
+
+    if (source?.revision !== revision || source.markdownLf !== markdownLf) changed.push(path);
   }
 
-  if (unreadable.length) return Result.fail(unreadableNotes(unreadable));
+  for (const path of remaining.keys()) changed.push(path);
 
-  return Result.succeed({
-    target,
-    occurrences,
-    observed: sources.map(({ path, revision }) => ({ path, revision })),
-    rewrites: [],
-  });
+  return changed.length
+    ? Result.fail(stalePreview(changed))
+    : Result.succeed({
+        target: preview.target,
+        observed: observedVersions(current),
+        rewrites: preview.rewrites,
+      });
 }

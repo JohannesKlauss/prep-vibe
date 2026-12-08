@@ -4,6 +4,7 @@ import { Option } from "byenull";
 import { SvelteMap } from "svelte/reactivity";
 import type {
   CampaignWorkspace,
+  DraftOpen,
   EditStep,
   NotePath,
   Revision,
@@ -11,11 +12,11 @@ import type {
   WorkspaceError,
 } from "../../workspace/campaign-workspace";
 import { NoteDraft } from "../../drafts/draft";
-import { planSourceAnchor, type AnchorError } from "../blocks/editor-blocks";
+import { currentSourcePassage, planBlockAnchor, type AnchorError } from "../blocks/editor-blocks";
 import { editorLineEndings, endingState } from "../../writing/editor/editor-line-endings";
 import { noteContext, pfmDocument } from "../../writing/editor/editor-pfm-state";
 import { embedSource, type EmbedSource, type ReadEmbedSource } from "./embed-content";
-import { type BlockAnchor, type BlockTarget } from "../blocks/pfm-blocks";
+import { newBlockAnchor, type BlockAnchor, type BlockTarget } from "../blocks/pfm-blocks";
 import type { NoteContext } from "../pfm/pfm";
 
 export type EmbedAnchorError = AnchorError | WorkspaceError;
@@ -42,21 +43,26 @@ async function anchorOpenSource(
   source: EmbedSource,
   target: BlockTarget,
 ): AnchorResult {
-  const clean = await opened.draft.flushResult();
+  return Result.pipe(
+    opened.draft.flushResult(),
+    Result.andThen(() => opened.editor.anchorEmbedTarget(source, target)),
+    Result.andThrough(() => opened.draft.flushResult()),
+  );
+}
 
-  if (Result.isFailure(clean)) {
-    return clean;
+function currentAnchorSnapshot(
+  opened: DraftOpen,
+  source: EmbedSource,
+): Result.Result<Snapshot, EmbedAnchorError> {
+  if (opened.kind === "needs-review") {
+    return Result.fail({ kind: "conflict", conflict: opened.conflict });
   }
 
-  const anchored = opened.editor.anchorEmbedTarget(source, target);
+  const { snapshot } = opened;
 
-  if (Result.isFailure(anchored)) {
-    return anchored;
-  }
-
-  const saved = await opened.draft.flushResult();
-
-  return Result.isSuccess(saved) ? anchored : saved;
+  return snapshot.revision === source.revision && snapshot.markdownLf === source.markdown
+    ? Result.succeed(snapshot)
+    : Result.fail("stale-source");
 }
 
 export function embedWorkspace(options: EmbedWorkspaceOptions) {
@@ -115,35 +121,23 @@ export function embedWorkspace(options: EmbedWorkspaceOptions) {
       return anchorOpenSource(opened, source, target);
     }
 
-    const ready = await workspace.openDraft(campaign.workspace, path);
+    function anchorCurrentSource(snapshot: Snapshot) {
+      // The note may have opened while its draft was being read.
+      const live = options.findSource(context);
 
-    if (Result.isFailure(ready)) {
-      return ready;
+      return live
+        ? anchorOpenSource(live, source, target)
+        : Result.pipe(
+            anchorSavedSource(workspace, snapshot, source, target),
+            Result.inspect(() => invalidate(path)),
+          );
     }
 
-    if (ready.value.kind === "needs-review") {
-      return Result.fail({ kind: "conflict", conflict: ready.value.conflict });
-    }
-
-    const { snapshot } = ready.value;
-
-    if (snapshot.revision !== source.revision || snapshot.markdownLf !== source.markdown) {
-      return Result.fail("stale-source");
-    }
-
-    const live = options.findSource(context);
-
-    if (live) {
-      return anchorOpenSource(live, source, target);
-    }
-
-    const saved = await anchorSavedSource(workspace, snapshot, source, target);
-
-    if (Result.isSuccess(saved)) {
-      invalidate(path);
-    }
-
-    return saved;
+    return Result.pipe(
+      workspace.openDraft(campaign.workspace, path),
+      Result.andThen((opened) => currentAnchorSnapshot(opened, source)),
+      Result.andThen(anchorCurrentSource),
+    );
   }
 
   async function ensureEmbedAnchor(source: EmbedSource, target: BlockTarget): AnchorResult {
@@ -203,7 +197,10 @@ async function anchorSavedSource(
     ],
   });
 
-  const planned = planSourceAnchor(state, source, target);
+  const planned = Result.pipe(
+    currentSourcePassage(state, source, target),
+    Result.andThen((current) => planBlockAnchor(state, current, newBlockAnchor())),
+  );
 
   if (Result.isFailure(planned)) {
     return planned;

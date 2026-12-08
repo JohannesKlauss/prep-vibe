@@ -143,8 +143,16 @@ function sameParent(current: RoomParent, parent: NotePath | undefined) {
   return current.kind === "unassigned" && parent === undefined;
 }
 
-function isAvailableParent(parent: NotePath | undefined, campaign: Campaign) {
-  return parent === undefined || findLocation(campaign.notes, parent) !== undefined;
+function selectRoomAndParent(campaign: Campaign, change: RoomParentChange) {
+  const room = campaign.notes.find((note) => note.path === change.room);
+
+  if (room?.properties.type !== "room") return Result.fail("not-room" as const);
+
+  const parent = Option.unwrap(undefined)(change.parent);
+
+  return parent === undefined || findLocation(campaign.notes, parent)
+    ? Result.succeed({ room, parent })
+    : Result.fail("not-location" as const);
 }
 
 export function planRoomParentChange(
@@ -152,25 +160,17 @@ export function planRoomParentChange(
   campaign: Campaign,
   change: RoomParentChange,
 ): Result.Result<RoomParentEdit, ParentError> {
-  const room = campaign.notes.find((note) => note.path === change.room);
-
-  if (room?.properties.type !== "room") return Result.fail("not-room");
-
-  const parent = Option.unwrap(undefined)(change.parent);
-
-  if (!isAvailableParent(parent, campaign)) return Result.fail("not-location");
-
-  const source = roomSource(markdownLf, room.properties);
-
-  if (Result.isFailure(source)) return source;
-
-  if (sameParent(resolveRoomParent(room, campaign), parent)) {
-    return Result.succeed({ changes: [], properties: room.properties });
-  }
-
-  return planParentProperty(
-    markdownLf,
-    source.value,
-    parent && relativeNoteDestination(room.path, parent),
+  return Result.pipe(
+    selectRoomAndParent(campaign, change),
+    Result.bind("source", ({ room }) => roomSource(markdownLf, room.properties)),
+    Result.andThen(({ room, parent, source }) =>
+      sameParent(resolveRoomParent(room, campaign), parent)
+        ? Result.succeed({ changes: [], properties: room.properties })
+        : planParentProperty(
+            markdownLf,
+            source,
+            parent && relativeNoteDestination(room.path, parent),
+          ),
+    ),
   );
 }

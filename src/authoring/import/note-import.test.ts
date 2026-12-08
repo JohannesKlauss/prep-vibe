@@ -9,6 +9,7 @@ import {
   type LineEnding,
 } from "../../workspace/campaign-workspace";
 import { prepareNote } from "./note-import";
+import { planNoteImport } from "./note-import-plan";
 import { pfmMarker } from "../pfm/note-protection";
 import { projectPfm } from "../pfm/pfm";
 
@@ -118,3 +119,46 @@ it.each(["pfm", "obsidian"] as const)(
     );
   },
 );
+
+it("plans replayable Obsidian edits around protected comments and literal HTML", () => {
+  const word = fc.string({ unit: fc.constantFrom("Ω", "船", "🧭", "e\u0301"), minLength: 1 });
+
+  fc.assert(
+    fc.property(word, word, (secret, visible) => {
+      const header = "---\ntitle: Relay\n---\n";
+      const comment = `%%prepVibeProtectedComment ${secret}%%`;
+      const html = `<b>**${secret}**</b>`;
+      const source = `${header}${comment} before ${html} after **${visible}**\n`;
+
+      expect(planNoteImport(source, "obsidian")).toBeSuccess((plan) => {
+        expect.assert(plan.kind === "prepare");
+        let replay = source;
+
+        for (const { from, to, insert } of [...plan.changes].reverse()) {
+          replay = replay.slice(0, from) + insert + replay.slice(to);
+        }
+
+        expect(replay).toBe(
+          `${header}${pfmMarker}\n\n${comment} before ${html} after *${visible}*\n`,
+        );
+      });
+    }),
+  );
+});
+
+it("rejects an Obsidian conversion that would exceed the replay diff limit", () => {
+  const snapshot = {
+    path: v.parse(notePath, "Notes/Import.md"),
+    revision: v.parse(revision, "a".repeat(64)),
+    markdownLf: "*".repeat(10_050),
+    lineEndings: [],
+  };
+
+  expect(prepareNote(snapshot, "obsidian")).toBeFailure((error) => {
+    expect(error).toMatchObject({
+      reason: "diff-limit",
+      message:
+        "Prep Vibe couldn’t convert this note. The file is still available in its original format.",
+    });
+  });
+});

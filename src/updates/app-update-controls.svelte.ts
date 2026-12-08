@@ -11,7 +11,7 @@ type UpdateHost = {
   revealInRail(): void;
   closeOverlay(): void;
   beginInstallation(): boolean;
-  flushForInstallation(): Promise<boolean>;
+  flushForInstallation(): Result.ResultAsync<void, { kind: "draft-blocked" }>;
   finishInstallation(): void;
 };
 
@@ -188,18 +188,15 @@ export function appUpdateControls(host: UpdateHost) {
     feedback = undefined;
 
     try {
-      if (!(await host.flushForInstallation())) {
-        host.closeOverlay();
-
-        return;
-      }
-
-      const installed = await app.install(id);
+      const installed = await Result.pipe(
+        host.flushForInstallation(),
+        Result.andThen(() => app.install(id)),
+      );
 
       if (Result.isSuccess(installed)) {
         stage = "restarting";
       } else {
-        handleInstallError(installed.error);
+        if (installed.error.kind !== "draft-blocked") handleInstallError(installed.error);
         host.closeOverlay();
       }
     } finally {

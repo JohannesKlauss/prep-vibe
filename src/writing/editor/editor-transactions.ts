@@ -19,9 +19,8 @@ import { isHistoryTransaction } from "./editor-commands";
 import { endingState, suppliedEndings } from "./editor-line-endings";
 import { blockedEdit } from "./editor-projection";
 import { noteContext, projectEditorChanges, touchesHiddenText } from "./editor-pfm-state";
-import type { ActiveQuery } from "../../campaign/creation/general-note";
+import { planLinkedNote, type ActiveQuery } from "../../campaign/creation/note-creation";
 import type { NoteType } from "../../campaign/notes/note-properties";
-import { planTypedNote } from "../../campaign/creation/typed-note";
 import {
   clearPicker,
   pickerMessage,
@@ -266,7 +265,7 @@ export function editorTransactions(
       return;
     }
 
-    const plan = planTypedNote({ path, markdownLf: start.sliceDoc() }, query, type, campaign);
+    const plan = planLinkedNote({ path, markdownLf: start.sliceDoc() }, query, type, campaign);
 
     if (Result.isFailure(plan)) {
       return;

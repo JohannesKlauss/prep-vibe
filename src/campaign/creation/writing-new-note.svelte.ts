@@ -77,22 +77,32 @@ export function writingNewNote(host: NewNoteHost) {
     host.onDismiss();
   }
 
-  async function persist(request: NewNoteRequest) {
-    if (!(await host.canSave())) {
-      return "The current note couldn’t be saved. Cancel to review it before creating another note.";
-    }
+  async function settleCurrentNote(): Result.ResultAsync<void, WorkspaceError> {
+    return (await host.canSave())
+      ? Result.succeed(undefined)
+      : Result.fail({
+          kind: "write-failed",
+          message:
+            "The current note couldn’t be saved. Cancel to review it before creating another note.",
+        });
+  }
 
-    const result = await host.workspace().createNote(request);
-
-    if (Result.isFailure(result)) return host.errorMessage(result.error);
-
-    host.onCreate(result.value, request);
+  async function openCreatedNote(snapshot: Snapshot, request: NewNoteRequest) {
+    host.onCreate(snapshot, request);
     open = false;
     restoreFocus = undefined;
     await tick();
     host.editor()?.focus("end");
+  }
 
-    return "";
+  async function persist(request: NewNoteRequest) {
+    const outcome = await Result.pipe(
+      settleCurrentNote(),
+      Result.andThen(() => host.workspace().createNote(request)),
+      Result.inspect((snapshot) => openCreatedNote(snapshot, request)),
+    );
+
+    return Result.isFailure(outcome) ? host.errorMessage(outcome.error) : "";
   }
 
   async function create(request: NewNoteRequest) {
