@@ -79,22 +79,20 @@ function includesEdit(
 function mapInverse(change: RangeEdit, base: Snapshot, current: Snapshot, unchanged: Unchanged[]) {
   const { fromUtf16: from, toUtf16: to } = change;
 
-  const candidates = unchanged
-    .filter((range) => includesEdit(range, change, base.markdownLf.length))
-    .flatMap(({ before, after, length }) => {
-      const contextFrom = Math.max(before, from - 48);
-      const contextTo = Math.min(before + length, to + 48);
-      const context = base.markdownLf.slice(contextFrom, contextTo);
-      const shift = after - before;
+  const aligned = unchanged.find((range) => includesEdit(range, change, base.markdownLf.length));
 
-      return uniquePosition(base.markdownLf, context, contextFrom) &&
-        uniquePosition(current.markdownLf, context, contextFrom + shift)
-        ? [shift]
-        : [];
-    });
+  if (!aligned) return;
 
-  if (candidates.length !== 1) return;
-  const shift = candidates[0];
+  const { before, after, length } = aligned;
+  const contextFrom = Math.max(before, from - 48);
+  const contextTo = Math.min(before + length, to + 48);
+  const context = base.markdownLf.slice(contextFrom, contextTo);
+  const shift = after - before;
+
+  if (!uniquePosition(base.markdownLf, context, contextFrom)) return;
+
+  if (!uniquePosition(current.markdownLf, context, contextFrom + shift)) return;
+
   const fromUtf16 = from + shift;
   const toUtf16 = to + shift;
 
@@ -110,8 +108,6 @@ function sameEndings(change: RangeEdit, base: Snapshot, current: Snapshot) {
 }
 
 function rebase({ snapshot, inverse }: CommittedRewrite, current: Snapshot) {
-  if (current.revision === snapshot.revision) return inverse;
-
   if (snapshot.markdownLf === current.markdownLf) {
     return inverse.every((change) => sameEndings(change, snapshot, current)) ? inverse : undefined;
   }

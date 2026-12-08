@@ -68,6 +68,8 @@ fn restore_keeps_a_file_created_after_preflight_and_retries_the_same_operation()
         error,
         DeleteRestoreError::Operation(DeleteFailure::RecoveryIncomplete { .. })
     ));
+    let other_campaign = restore_campaign(&another_window).unwrap().unwrap();
+    assert!(other_campaign.deletion_recovery.is_empty());
     let restored = restore_note(&fixture.store, request()).unwrap();
     assert_eq!(
         (&restored.target.path, &restored.target.revision),
@@ -1100,4 +1102,38 @@ fn preserves_an_external_write_at_the_source_exchange_boundary() {
     fixture.assert_target_intact();
     let reopened = restore_campaign(&fixture.store).unwrap().unwrap();
     assert!(reopened.deletion_recovery.is_empty());
+}
+
+#[test]
+fn rejects_a_rewrite_that_would_turn_literal_text_into_a_bom() {
+    let fixture = Fixture::new();
+    let source = fixture.root.join(SOURCE);
+    let note = "[\u{feff}](Target.md) x";
+    fs::write(&source, note).unwrap();
+    let mut request = fixture.request(Uuid::new_v4());
+    let base = &mut request.observed[1];
+    base.revision = Revision::of(note.as_bytes());
+    request.rewrites.push(NoteRewrite {
+        base: base.clone(),
+        changes: vec![RangeEdit {
+            from_utf16: 0,
+            to_utf16: 14,
+            insert_lf: "\u{feff}".into(),
+            line_endings: vec![],
+        }],
+    });
+
+    assert!(matches!(
+        delete_with(
+            &fixture.store,
+            request,
+            |_| panic!("Trash should not run after an unrepresentable source change"),
+            |_| Ok(()),
+        ),
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::InvalidRequest { .. }
+        ))
+    ));
+    assert_eq!(fs::read_to_string(source).unwrap(), note);
+    fixture.assert_target_intact();
 }

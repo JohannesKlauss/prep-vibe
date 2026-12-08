@@ -17,8 +17,11 @@ function roomParentExcerpt(markdownLf: string, fallback: string) {
   if (metadata?.format !== "yaml") return fallback;
 
   const yaml = readYamlProperties(metadata.header);
-  const parent = yaml?.get("parent", true);
-  const pair = yaml?.items.find(({ value }) => value === parent);
+
+  if (!yaml) return fallback;
+
+  const parent = yaml.get("parent", true);
+  const pair = yaml.items.find(({ value }) => value === parent);
 
   return pair?.value
     ? metadata.header.slice(pair.key.range[0], pair.value.range[1]).trim()
@@ -61,37 +64,38 @@ export function stalePreview(paths: readonly NotePath[]): DeleteRestoreError {
   };
 }
 
+function catalogWithCurrentProperties(
+  campaign: Campaign,
+  sources: ReadonlyMap<NotePath, Snapshot>,
+) {
+  const notes = campaign.notes.map((note) => {
+    const source = sources.get(note.path);
+
+    return source ? { ...note, properties: notePropertiesFromSnapshot(source) } : note;
+  });
+
+  return { ...campaign, notes };
+}
+
 function catalogAtPreview(
   campaign: Campaign,
   target: NotePath,
   sources: readonly Snapshot[],
 ): Result.Result<Campaign, DeleteRestoreError> {
-  const remaining = new Map(sources.map((source) => [source.path, source]));
+  const byPath = new Map(sources.map((source) => [source.path, source]));
+  const expected = new Set(campaign.notes.map(({ path }) => path));
 
-  if (remaining.size !== sources.length) return Result.fail(stalePreview([target]));
+  if (byPath.size !== sources.length) return Result.fail(stalePreview([target]));
 
-  const missing: NotePath[] = [];
-
-  const notes = campaign.notes.map((note) => {
-    const source = remaining.get(note.path);
-
-    if (!source) {
-      missing.push(note.path);
-
-      return note;
-    }
-
-    remaining.delete(note.path);
-
-    return { ...note, properties: notePropertiesFromSnapshot(source) };
-  });
+  const missing = [...expected].filter((path) => !byPath.has(path));
 
   if (missing.length) return Result.fail(unreadableNotes(missing));
 
-  if (remaining.size || !notes.some(({ path }) => path === target))
+  if (byPath.size !== expected.size || !expected.has(target)) {
     return Result.fail(stalePreview([target]));
+  }
 
-  return Result.succeed({ ...campaign, notes });
+  return Result.succeed(catalogWithCurrentProperties(campaign, byPath));
 }
 
 function sourceDeletion(campaign: Campaign, target: NotePath, source: Snapshot) {
@@ -101,10 +105,11 @@ function sourceDeletion(campaign: Campaign, target: NotePath, source: Snapshot) 
 
   const { occurrences, changes } = plan.value;
   const room = roomReference(source, campaign, target);
+  const allOccurrences = room ? [room, ...occurrences] : occurrences;
 
   return Result.succeed({
-    occurrences: room ? [room, ...occurrences] : occurrences,
-    blocked: !!room || occurrences.length !== changes.length,
+    occurrences: allOccurrences,
+    blocked: allOccurrences.length !== changes.length,
     rewrite: changes.length
       ? { base: { path: source.path, revision: source.revision }, changes }
       : undefined,

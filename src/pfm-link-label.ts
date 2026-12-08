@@ -93,15 +93,17 @@ function emphasisEdges(label: Label) {
   };
 }
 
+function marker(neighbor: string | undefined, atEmphasis: boolean) {
+  return atEmphasis && needsIntrawordMarker(neighbor) ? "|" : "";
+}
+
 function surroundEmphasis(placement: Placement, label: Label, escaped: string) {
   const { text, span } = placement;
   const preceding = text.slice(0, span.fromUtf16).match(/.$/su)?.[0];
   const following = text.slice(span.toUtf16).match(/^./su)?.[0];
   const { opens, closes } = emphasisEdges(label);
-  const left = opens && needsIntrawordMarker(preceding) ? "|" : "";
-  const right = closes && needsIntrawordMarker(following) ? "|" : "";
 
-  return left + escaped + right;
+  return marker(preceding, opens) + escaped + marker(following, closes);
 }
 
 export function serializeUnwrappedLabel(placement: Placement) {
