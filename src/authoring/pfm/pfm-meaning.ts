@@ -51,12 +51,16 @@ type Meaning = {
   unlinked: ReadonlySet<PfmLink>;
   omitted: ReadonlySet<number>;
   anchors: ReadonlyMap<number, BlockAnchor>;
+  tightList: boolean;
   textSource: SourceTextSource;
 };
 
 function syntaxChildren(tree: Cursor, meaning: Meaning, output: Syntax[]) {
-  walk(tree, (kind, cursor) => {
-    appendNode(cursor, kind, meaning, output);
+  walk(tree, (kind, cursor, parent) => {
+    const childMeaning =
+      parent.kind === "list" ? { ...meaning, tightList: parent.tightList } : meaning;
+
+    appendNode(cursor, kind, childMeaning, output);
 
     return false;
   });
@@ -161,6 +165,39 @@ function partsAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning) {
   });
 }
 
+const inlineListContent = new Set([
+  "code_span",
+  "directive_inline",
+  "emphasis",
+  "footnote_reference",
+  "image",
+  "link",
+  "strikethrough",
+  "strong_emphasis",
+  "subscript",
+  "superscript",
+]);
+
+function isInlineListContent(node: Syntax | undefined) {
+  return node && ("text" in node || inlineListContent.has(node.tag));
+}
+
+function listChildren(parts: readonly Syntax[][], tight: boolean) {
+  if (!tight) return parts.flat();
+
+  const children: Syntax[] = [];
+
+  for (const part of parts) {
+    if (isInlineListContent(children.at(-1)) && isInlineListContent(part[0])) {
+      children.push({ tag: "soft_break", extra: 0, attributes: undefined, children: [] });
+    }
+
+    children.push(...part);
+  }
+
+  return children;
+}
+
 function appendAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
   const parts = partsAroundEmbeds(cursor, kind, meaning);
 
@@ -172,7 +209,7 @@ function appendAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning, outp
       tag: kind,
       extra: cursor.extra,
       attributes: semanticAttributes(cursor, kind),
-      children: parts.flat(),
+      children: listChildren(parts, meaning.tightList),
     });
   } else {
     output.push(
@@ -254,6 +291,7 @@ export function meaningOf(
       unlinked: new Set(links),
       omitted: embedNodes(content, embeds),
       anchors: anchoredNodes(content, source),
+      tightList: false,
     },
     nodes,
   );

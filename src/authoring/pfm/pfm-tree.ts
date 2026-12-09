@@ -155,13 +155,16 @@ export function replaceRanges(source: string, replacements: readonly SourceRepla
   return result + source.slice(offset);
 }
 
-type PfmParent = { kind: string; start: number; end: number };
+type PfmParent = { kind: string; start: number; end: number; tightList: boolean };
 
 export function walk(
   cursor: Cursor,
   visit: (kind: string, cursor: Cursor, parent: PfmParent) => boolean,
+  containingListIsTight = false,
 ) {
-  const parent = { kind: kind_to_string(cursor.kind), start: cursor.start, end: cursor.end };
+  const kind = kind_to_string(cursor.kind);
+  const tightList = kind === "list" ? cursor.meta()?.tight === true : containingListIsTight;
+  const parent = { kind, tightList, start: cursor.start, end: cursor.end };
 
   if (!cursor.goto_first_child()) {
     return;
@@ -169,7 +172,7 @@ export function walk(
 
   do {
     if (visit(kind_to_string(cursor.kind), cursor, parent)) {
-      walk(cursor, visit);
+      walk(cursor, visit, tightList);
     }
   } while (cursor.goto_next_sibling());
 

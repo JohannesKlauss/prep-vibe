@@ -350,7 +350,7 @@ function removeListEmbedLines(document: UnlinkDocument, edits: readonly RangeEdi
   walk(document.content.tree, (kind, cursor, parent) => {
     if (kind === "list_item") keepListLeader(document, cursor, lines);
 
-    if (parent.kind !== "list_item") return true;
+    if (parent.kind !== "list_item" || !parent.tightList) return true;
 
     const edit = embedEditAt(cursor, lines);
 

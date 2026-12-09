@@ -170,6 +170,73 @@ test("reports a list item whose marker would become prose after removing its onl
   );
 });
 
+test.each([leaf, '<NoteEmbed destination="Gate.md" />'])(
+  "keeps a native soft break between surviving list item lines when removing %s",
+  (embed) => {
+    const { campaign, sources, target } = fixture({
+      "Gate.md": "Gate",
+      "Watch.md": `- A\n  ${embed}\n  B`,
+    });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+      expect(applyCleanup(sources[1], rewrites[0].changes)).toBe("- A\n  B");
+    });
+  },
+);
+
+test("preserves tight and loose list layouts in the same cleanup", async () => {
+  const tightItems = fc.constantFrom(
+    { source: `- Tight\n  ${leaf}\n- Sibling`, cleaned: "- Tight\n- Sibling" },
+    { source: `- Tight\n  ${leaf}\n  Continued`, cleaned: "- Tight\n  Continued" },
+    { source: `2. ${leaf}\n   Tight\n3. Sibling`, cleaned: "2. Tight\n3. Sibling" },
+  );
+
+  const looseItems = fc.constantFrom(
+    { source: `- Loose\n  ${leaf}\n\n- Sibling`, cleaned: "- Loose\n  \n\n- Sibling" },
+    {
+      source: `- Loose\n  ${leaf}\n  Continued\n\n- Sibling`,
+      cleaned: "- Loose\n  \n  Continued\n\n- Sibling",
+    },
+    { source: `- ${leaf}\n  Loose\n\n- Sibling`, cleaned: "- Loose\n\n- Sibling" },
+  );
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(
+        tightItems,
+        looseItems,
+        fc.boolean(),
+        fc.boolean(),
+        (tight, loose, quoteTight, quoteLoose) => {
+          const watch =
+            quoted(tight.source, quoteTight) + "\n\nBreak\n\n" + quoted(loose.source, quoteLoose);
+
+          const cleaned =
+            quoted(tight.cleaned, quoteTight) + "\n\nBreak\n\n" + quoted(loose.cleaned, quoteLoose);
+
+          const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+          expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(
+            ({ occurrences, rewrites }) => {
+              expect(occurrences).toHaveLength(2);
+              expect(applyCleanup(sources[1], rewrites[0].changes)).toBe(cleaned);
+            },
+          );
+        },
+      ),
+    ),
+  );
+});
+
+function quoted(markdown: string, enabled: boolean) {
+  return enabled
+    ? markdown
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n")
+    : markdown;
+}
+
 function applyCleanup(source: Snapshot, changes: readonly RangeEdit[]) {
   return applySourceEditStep(source, { changes })?.markdownLf;
 }
