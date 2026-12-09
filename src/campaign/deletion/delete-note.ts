@@ -191,15 +191,14 @@ function planCleanup(before: Snapshot, changes: CleanupEdit["changes"]) {
 
 type CleanupPlan = ReturnType<typeof planCleanup>;
 
+function incompleteCleanup(error: WorkspaceError, fallback: string) {
+  return { kind: "incomplete" as const, message: "message" in error ? error.message : fallback };
+}
+
 function cleanupError(error: WorkspaceError, plan: CleanupPlan) {
-  switch (error.kind) {
-    case "recovery-needed":
-      return { kind: "unconfirmed" as const, message: error.message, plan };
-    case "conflict":
-      return { kind: "incomplete" as const, message: error.message };
-    default:
-      return { kind: "incomplete" as const, message: "Prep Vibe couldn’t save a source note." };
-  }
+  return error.kind === "recovery-needed"
+    ? { kind: "unconfirmed" as const, message: error.message, plan }
+    : incompleteCleanup(error, "Prep Vibe couldn’t save a source note.");
 }
 
 function saveCleanup(
@@ -209,10 +208,7 @@ function saveCleanup(
 ) {
   return Result.pipe(
     workspace.openDraft(handle, path),
-    Result.mapError((error) => ({
-      kind: "incomplete" as const,
-      message: error.kind === "conflict" ? error.message : "Prep Vibe couldn’t open a source note.",
-    })),
+    Result.mapError((error) => incompleteCleanup(error, "Prep Vibe couldn’t open a source note.")),
     Result.andThen(({ snapshot: source }) => {
       const plan = planCleanup(source, changes);
 

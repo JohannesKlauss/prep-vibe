@@ -8,6 +8,7 @@ import {
   revision,
   workspaceHandle,
   type Campaign,
+  type LineEnding,
   type RangeEdit,
   type Snapshot,
 } from "../../workspace/campaign-workspace";
@@ -142,31 +143,44 @@ const uncertainty = {
 } as const;
 
 const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its recovery copy.";
+const writeFault = { kind: "write-failed", message: "Couldn’t write the note." } as const;
+const remainingSources = ["Other.md", "Last.md"];
+
+function deletionReceipt(target: Snapshot["path"]) {
+  return {
+    target,
+    deletionId: v.parse(deletionId, "f09d576e-ef81-4459-a824-28f148109ce4"),
+    rewrites: [] as const,
+  };
+}
 
 test.each([
-  { name: "Trash fails", trashFails: true, calls: [], cleaned: [], remaining: undefined },
+  { name: "Trash fails", trashFails: true, calls: [], cleaned: [] },
   {
     name: "cleanup fails",
     calls: ["Source.md", "Other.md"],
     cleaned: ["**First** Archive\n\n"],
-    remaining: ["Other.md", "Last.md"],
+    failure: { kind: "incomplete", paths: remainingSources, message: writeFault.message },
   },
   {
     name: "the workspace cannot confirm a cleanup save",
     calls: ["Source.md", "Other.md"],
     cleaned: ["**First** Archive\n\n"],
-    remaining: ["Other.md", "Last.md"],
     unconfirmed: true,
+    failure: {
+      kind: "incomplete",
+      paths: remainingSources,
+      message: "Prep Vibe confirmed that “Other.md” still has its original content.",
+    },
   },
   {
     name: "cleanup succeeds",
     calls: ["Source.md", "Other.md", "Last.md"],
     cleaned: ["**First** Archive\n\n", "Another", "Last"],
-    remaining: undefined,
   },
 ])(
   "deletes before saving backlink cleanup when $name",
-  async ({ trashFails, calls, cleaned, remaining, unconfirmed }) => {
+  async ({ trashFails, calls, cleaned, failure, unconfirmed }) => {
     const { campaign, target, sources } = fixture({
       "Target Note.md": "# Target",
       "Source.md":
@@ -175,21 +189,15 @@ test.each([
       "Last.md": "[Last](Target%20Note.md)",
     });
 
-    const receipt = {
-      target,
-      deletionId: v.parse(deletionId, "f09d576e-ef81-4459-a824-28f148109ce4"),
-      rewrites: [] as const,
-    };
-
-    const fault = { kind: "write-failed", message: "Couldn’t write the note." } as const;
+    const receipt = deletionReceipt(target);
 
     const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>(async () =>
-      trashFails ? Result.fail(fault) : Result.succeed(receipt),
+      trashFails ? Result.fail(writeFault) : Result.succeed(receipt),
     );
 
     const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async ({ path }) =>
-      remaining?.includes(path)
-        ? Result.fail(unconfirmed ? uncertainty : fault)
+      failure?.paths.includes(path)
+        ? Result.fail(unconfirmed ? uncertainty : writeFault)
         : Result.succeed({ revision: v.parse(revision, "b".repeat(64)), recoveryWarning }),
     );
 
@@ -217,7 +225,7 @@ test.each([
 
     if (trashFails) {
       expect(saveDraft).not.toHaveBeenCalled();
-      expect(result).toBeFailure((error) => expect(error).toEqual(fault));
+      expect(result).toBeFailure((error) => expect(error).toEqual(writeFault));
     } else {
       expect(deleteNote).toHaveBeenCalledBefore(saveDraft);
       expect(saveDraft.mock.calls.map(([request]) => request.path)).toEqual(calls);
@@ -227,16 +235,167 @@ test.each([
         expect(rewrites.map(({ recoveryWarning }) => recoveryWarning)).toEqual(
           cleaned.map(() => recoveryWarning),
         );
-        expect(cleanupFailure?.paths).toEqual(remaining);
-
-        if (unconfirmed) {
-          expect(cleanupFailure).toMatchObject({
-            kind: "incomplete",
-            message: "Prep Vibe confirmed that “Other.md” still has its original content.",
-          });
-        }
+        expect(cleanupFailure).toEqual(failure);
       });
     }
+  },
+);
+
+test("reports the workspace error when opening a cleanup source fails after Trash", async () => {
+  const { campaign, target, sources } = fixture({
+    "Gate.md": "Gate",
+    "Watch.md": "[Backlink](Gate.md)",
+    "Z.md": "[Later](Gate.md)",
+  });
+
+  const fault = {
+    kind: "recovery-needed",
+    message: "Prep Vibe couldn’t access its saved campaign state.",
+  } as const;
+
+  const receipt = deletionReceipt(target);
+
+  const openDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["openDraft"]>(async () =>
+    Result.fail(fault),
+  );
+
+  const readNote = vi.fn<ReturnType<DeletionHost["workspace"]>["readNote"]>(async (_handle, path) =>
+    Result.succeed(sources.find((source) => source.path === path)!),
+  );
+
+  const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>();
+
+  const host: DeletionHost = {
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+      readNote,
+      openDraft,
+      deleteNote: async () => Result.succeed(receipt),
+      saveDraft,
+    }),
+    draftsToSettle: () => [],
+    canSettle: () => true,
+    draftSource: () => undefined,
+  };
+
+  const approval = await approveDeletion(host, campaign, target);
+
+  readNote.mockClear();
+
+  const result = await commitNoteDeletion(host, approval);
+
+  expect(openDraft.mock.calls.map(([, path]) => path)).toEqual(["Watch.md"]);
+  expect(readNote).not.toHaveBeenCalled();
+  expect(saveDraft).not.toHaveBeenCalled();
+  expect(result).toBeSuccess(({ cleanupFailure, receipt: deleted, rewrites }) => {
+    expect(deleted).toEqual(receipt);
+    expect(rewrites).toEqual([]);
+    expect(cleanupFailure).toEqual({
+      kind: "incomplete",
+      message: fault.message,
+      paths: ["Watch.md", "Z.md"],
+    });
+  });
+});
+
+const cleanupObservations = [
+  { markdown: "planned", revised: true, mixed: "original", outcome: "interrupted" },
+  { markdown: "original", revised: false, mixed: "original", outcome: "incomplete" },
+  { markdown: "planned", revised: false, mixed: "original", outcome: "unconfirmed" },
+  { markdown: "planned", revised: true, mixed: "rotated", outcome: "unconfirmed" },
+  { markdown: "planned", revised: true, mixed: "truncated", outcome: "unconfirmed" },
+  { markdown: "original", revised: true, mixed: "original", outcome: "unconfirmed" },
+  { markdown: "original", revised: false, mixed: "rotated", outcome: "unconfirmed" },
+  { markdown: "other", revised: true, mixed: "original", outcome: "unconfirmed" },
+] as const;
+
+const cleanupLabels = fc.string({ unit: fc.constantFrom("A", "é", "山", "🌊"), minLength: 1 });
+
+const mixedEndings = fc.shuffledSubarray<LineEnding>(["lf", "crlf", "cr"], {
+  minLength: 3,
+  maxLength: 3,
+});
+
+test.each(cleanupObservations)(
+  "treats a $markdown snapshot with revised=$revised and $mixed endings as $outcome",
+  async ({ markdown, revised, mixed, outcome }) => {
+    await fc.assert(
+      fc.asyncProperty(cleanupLabels, mixedEndings, async (label, lineEndings) => {
+        const tail = "\nKeep\n\nTail";
+
+        const { campaign, target, sources } = fixture({
+          "Gate.md": "Gate",
+          "Watch.md": `[${label}](Gate.md)${tail}`,
+          "Z.md": "[Later](Gate.md)",
+        });
+
+        const original = { ...sources[1], lineEndings };
+
+        const texts = {
+          planned: label + tail,
+          original: original.markdownLf,
+          other: "Other" + tail,
+        };
+
+        const endings = {
+          original: lineEndings,
+          rotated: [lineEndings[1], lineEndings[2], lineEndings[0]],
+          truncated: lineEndings.slice(0, -1),
+        };
+
+        const observed = {
+          path: original.path,
+          revision: revised ? v.parse(revision, "b".repeat(64)) : original.revision,
+          markdownLf: texts[markdown],
+          lineEndings: endings[mixed],
+        };
+
+        const receipt = deletionReceipt(target);
+        const verificationReads: string[] = [];
+
+        const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async () =>
+          Result.fail(uncertainty),
+        );
+
+        const host: DeletionHost = {
+          workspace: () => ({
+            deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+            readNote: async (_handle, path) => {
+              if (saveDraft.mock.calls.length) {
+                verificationReads.push(path);
+
+                return Result.succeed(observed);
+              }
+
+              return Result.succeed(
+                path === original.path ? original : sources.find((source) => source.path === path)!,
+              );
+            },
+            openDraft: async () => Result.succeed({ kind: "ready", snapshot: original }),
+            deleteNote: async () => Result.succeed(receipt),
+            saveDraft,
+          }),
+          draftsToSettle: () => [],
+          canSettle: () => true,
+          draftSource: () => undefined,
+        };
+
+        const approval = await approveDeletion(host, campaign, target);
+        const result = await commitNoteDeletion(host, approval);
+        const saved = outcome === "interrupted";
+
+        expect(saveDraft.mock.calls.map(([request]) => request.path)).toEqual(["Watch.md"]);
+        expect(verificationReads).toEqual(["Watch.md"]);
+        expect(result).toBeSuccess(({ cleanupFailure, receipt: deleted, rewrites }) => {
+          expect(deleted).toEqual(receipt);
+          expect(rewrites.map(({ snapshot }) => snapshot)).toEqual(saved ? [observed] : []);
+          expect(cleanupFailure).toMatchObject({
+            kind: outcome,
+            paths: saved ? ["Z.md"] : ["Watch.md", "Z.md"],
+          });
+        });
+      }),
+    );
   },
 );
 
@@ -464,9 +623,13 @@ test.each([
 );
 
 test.each([
-  { source: "[ A](Gate.md) [B](Bridge.md)", cleaned: " A [B](Bridge.md)" },
-  { source: "[ ](Gate.md)\n\n[B](Bridge.md)", cleaned: " \n\n[B](Bridge.md)" },
-])("preserves paragraph-edge spaces in $source", ({ source, cleaned }) => {
+  { source: "[ A](Gate.md) [B](Bridge.md)", cleaned: " A [B](Bridge.md)", keepsBridge: true },
+  { source: "[ ](Gate.md)\n\n[B](Bridge.md)", cleaned: " \n\n[B](Bridge.md)", keepsBridge: true },
+  { source: "# [ A ](Gate.md)", cleaned: "#  A " },
+  { source: "# [A ](Gate.md)", cleaned: "# A " },
+  { source: "# [ A](Gate.md) [B](Bridge.md)", cleaned: "#  A [B](Bridge.md)", keepsBridge: true },
+  { source: "- [ A ](Gate.md)", cleaned: "-  A " },
+])("preserves authored block-edge spaces in $source", ({ source, cleaned, keepsBridge }) => {
   const { campaign, sources, target } = fixture({
     "Gate.md": "Gate",
     "Bridge.md": "Bridge",
@@ -474,7 +637,15 @@ test.each([
   });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(cleaned);
+    const actual = applyCleanup(source, rewrites[0].changes);
+    const context = { campaign, path: sources[2].path };
+
+    expect(actual).toBe(cleaned);
+    expect(projectPfm(actual, context).readBindings()).toBeSuccess((bindings) => {
+      expect(bindings.map(({ destination }) => destination)).toEqual(
+        keepsBridge ? ["Bridge.md"] : [],
+      );
+    });
   });
 });
 
@@ -698,6 +869,8 @@ test.each([
 test.each([
   { syntax: "a thematic break from a reference", source: "[----][ref]\n\n[ref]: Target.md" },
   { syntax: "a thematic break from an inline link", source: "[----](Target.md)" },
+  { syntax: "a list from an inline link", source: "[- A](Target.md)" },
+  { syntax: "a literal backslash from a hard break", source: "[A\\\n](Target.md)" },
   { syntax: "PFM subscript", source: "[~word][ref]~\n\n[ref]: Target.md" },
   { syntax: "an entity", source: "[&](Target.md)amp;" },
 ])("rejects an unlink that would create $syntax", ({ source }) => {

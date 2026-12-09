@@ -100,13 +100,15 @@ function referenceLayout(region: PfmRegion | undefined) {
   }
 }
 
-function trimParagraphStart(children: Syntax[]) {
-  const first = children[0];
+const leadingBlockSpace = new Set(["paragraph", "heading", "list_item"]);
 
-  if (first && "text" in first) {
-    first.text = first.text.replace(/^[ \t]+/, "");
+function trimTextEdge(children: Syntax[], index: number, whitespace: RegExp) {
+  const edge = children.at(index);
 
-    if (!first.text) children.shift();
+  if (edge && "text" in edge) {
+    edge.text = edge.text.replace(whitespace, "");
+
+    if (!edge.text) children.splice(index, 1);
   }
 }
 
@@ -115,7 +117,9 @@ function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output:
   const authored = rawContent.has(region?.kind ?? "");
   const children = bodyOf(cursor, meaning, authored);
 
-  if (kind === "paragraph") trimParagraphStart(children);
+  if (leadingBlockSpace.has(kind)) trimTextEdge(children, 0, /^[ \t]+/);
+
+  if (kind === "heading") trimTextEdge(children, -1, /[ \t]+$/);
 
   if (kind === "paragraph" && !children.length) return;
 

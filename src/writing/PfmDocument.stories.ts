@@ -259,6 +259,61 @@ export const UnconfirmedCleanupRetiresStaleEditor: Story = {
   },
 };
 
+const readerWorkspace = workspaceFor({
+  "Gate.md": "# Gate",
+  "Watch.md": "[Backlink](Gate.md)",
+});
+
+const cleanupWriteError = "Prep Vibe couldn’t write Watch.md.";
+
+export const ReaderLinksTrackDeleteAndRestoreAfterCleanupFailure: Story = {
+  args: {
+    workspace: {
+      ...readerWorkspace,
+      saveDraft: async () => Result.fail({ kind: "write-failed", message: cleanupWriteError }),
+    },
+  },
+  beforeEach: () => setViewport(1280),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Watch" }));
+    await userEvent.keyboard(readingShortcut());
+    const reader = within(await canvas.findByRole("article", { name: "Note preview" }));
+
+    await expect(reader.getByRole("link", { name: "Backlink" })).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+
+    canvas.getByRole("button", { name: "Gate" }).focus();
+    await userEvent.keyboard("{Backspace}");
+    const preview = within(await screen.findByRole("alertdialog", { name: "Delete Gate?" }));
+
+    await userEvent.click(preview.getByRole("button", { name: "Move to Trash" }));
+    const stopped = await screen.findByRole("alertdialog", { name: "Backlink cleanup stopped" });
+
+    await expect(stopped).toHaveTextContent(cleanupWriteError);
+    await userEvent.click(within(stopped).getByRole("button", { name: "Close" }));
+    await expect(reader.getByRole("link", { name: "Backlink" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    const mod = primaryModifier();
+
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    const restore = within(await screen.findByRole("alertdialog", { name: "Restore Gate.md?" }));
+
+    await userEvent.click(restore.getByRole("button", { name: "Restore" }));
+    await expect(await canvas.findByRole("button", { name: "Gate" })).toBeVisible();
+    const restoredLink = reader.getByRole("link", { name: "Backlink" });
+
+    await expect(restoredLink).toHaveAttribute("aria-disabled", "false");
+    await userEvent.keyboard(`{${mod}>}`);
+    await userEvent.click(restoredLink);
+    await userEvent.keyboard(`{/${mod}}`);
+    await expect(await canvas.findByRole("tab", { name: "Gate", selected: true })).toBeVisible();
+  },
+};
+
 export const NestedLinkKeyboardMatchesPointer: Story = {
   args: {
     workspace: workspaceFor({

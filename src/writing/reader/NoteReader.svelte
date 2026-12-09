@@ -14,7 +14,7 @@
   import ReaderListItem from "./ReaderListItem.svelte";
   import NoteTimeline from "./NoteTimeline.svelte";
   import NoteEmbed from "../../authoring/embeds/NoteEmbed.svelte";
-  import type { NoteContext, PfmDocument } from "../../authoring/pfm/pfm";
+  import { projectPfmInContext, type NoteContext, type PfmDocument } from "../../authoring/pfm/pfm";
   import type { EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
   import { searchPassageMarker } from "../../authoring/pfm/pfm-reading-plugin";
   import { readerContext } from "./reader-context";
@@ -70,7 +70,8 @@
   });
 
   let reader: HTMLElement;
-  const reading = $derived(document.readProjection());
+  const currentDocument = $derived(projectPfmInContext(document, context));
+  const reading = $derived(currentDocument.readProjection());
   const content = $derived(reading.content);
 
   const renderedJump = $derived(jumpFrom);
@@ -102,7 +103,7 @@
     return () => observer.disconnect();
   });
 
-  const hasTitle = $derived(content.kind === "pfm" && document.titleHeading !== undefined);
+  const hasTitle = $derived(content.kind === "pfm" && currentDocument.titleHeading !== undefined);
 
   function markHeadings(wrapTitle: boolean): ParsePlugin {
     return {

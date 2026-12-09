@@ -322,6 +322,7 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
 
   return {
     markdownLf,
+    context,
     protection,
     projection,
     titleHeading: leadingHeading(markdownLf, projection),
@@ -359,3 +360,13 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
 }
 
 export type PfmDocument = ReturnType<typeof projectPfm>;
+
+export function projectPfmInContext(document: PfmDocument, context: NoteContext) {
+  const previous = document.context;
+
+  return previous.campaign === context.campaign &&
+    previous.path === context.path &&
+    previous.title === context.title
+    ? document
+    : projectPfm(document.markdownLf, context);
+}
