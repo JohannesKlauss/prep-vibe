@@ -56,11 +56,11 @@ function region(cursor: Cursor, kind: string, context: NoteContext): PfmRegion |
     case "html_comment":
       return { kind: "comment", range: span };
     case "html":
-      return authoredBlock("component", span, readComponentSpan(cursor, context));
+    case "directive_leaf":
+      return authoredBlock("component", span, readComponentSpan(cursor, kind, context));
     case "directive_container":
       return authoredBlock("directive", span, readDirectiveSpan(cursor, kind));
     case "directive_inline":
-    case "directive_leaf":
       return { kind: "literal", range: span };
     default:
       return literalKinds.has(kind)

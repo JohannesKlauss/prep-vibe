@@ -69,7 +69,7 @@ export function renderPfmRegions(
 
     const region = exactRegion(span);
 
-    if (region?.kind === "component" && node.type === "html") {
+    if (region?.kind === "component") {
       renderComponent(node, region, labels.get(span.start));
 
       return;

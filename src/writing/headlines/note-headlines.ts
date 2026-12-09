@@ -22,6 +22,14 @@ function shortExcerpt(text: string) {
   return compactText(text).slice(0, 360);
 }
 
+function directiveTitle(passages: ReturnType<PfmDocument["readPassages"]>, block: SourceRange) {
+  return (
+    passages.find(
+      ({ range }) => range.fromUtf16 === block.fromUtf16 && range.toUtf16 === block.toUtf16,
+    )?.text ?? ""
+  );
+}
+
 function sourceExcerpt(document: PfmDocument, { fromUtf16: from, toUtf16: to }: SourceRange) {
   const passages = document.readPassages();
   let start = from;
@@ -36,11 +44,7 @@ function sourceExcerpt(document: PfmDocument, { fromUtf16: from, toUtf16: to }: 
 
     if (range.fromUtf16 >= start) {
       text.push(textInRange(passages, { fromUtf16: start, toUtf16: range.fromUtf16 }));
-      text.push(
-        "label" in block
-          ? block.label
-          : document.markdownLf.slice(block.title.fromUtf16, block.title.toUtf16),
-      );
+      text.push("label" in block ? block.label : directiveTitle(passages, range));
     }
 
     start = Math.min(range.toUtf16, to);

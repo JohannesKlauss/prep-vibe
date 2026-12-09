@@ -111,7 +111,7 @@ export const EditReadAndDeleteShareNativeLinks: Story = {
 const cleanupWorkspace = workspaceFor({
   "Gate.md": "# Gate",
   "A.md": "[A](Gate.md)",
-  "B.md": "[B](Gate.md)",
+  "B.md": "[B](Gate.md)\n\nEarlier",
   "C.md": "[C](Gate.md)",
 });
 
@@ -119,14 +119,17 @@ const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its
 const unconfirmedSave = "Prep Vibe couldn’t confirm the note save.";
 
 let droppedCleanupReply = false;
+let failVerificationRead = false;
+let gateTrashed = false;
 
 const cleanupSave = fn<CampaignWorkspace["saveDraft"]>(async (draft) => {
   const saved = await cleanupWorkspace.saveDraft(draft);
 
   if (Result.isFailure(saved)) return saved;
 
-  if (draft.path === "B.md" && !droppedCleanupReply) {
+  if (draft.path === "B.md" && gateTrashed && !droppedCleanupReply) {
     droppedCleanupReply = true;
+    failVerificationRead = true;
 
     return Result.fail({ kind: "recovery-needed", message: unconfirmedSave });
   }
@@ -135,13 +138,49 @@ const cleanupSave = fn<CampaignWorkspace["saveDraft"]>(async (draft) => {
 });
 
 export const CleanupReconcilesMountedSourceAfterReplyLoss: Story = {
-  args: { workspace: { ...cleanupWorkspace, saveDraft: cleanupSave } },
+  args: {
+    workspace: {
+      ...cleanupWorkspace,
+      saveDraft: cleanupSave,
+      async deleteNote(request) {
+        const result = await cleanupWorkspace.deleteNote(request);
+        gateTrashed = Result.isSuccess(result);
+
+        return result;
+      },
+      async readNote(handle, path) {
+        if (failVerificationRead && path === "B.md") {
+          failVerificationRead = false;
+
+          return Result.fail({
+            kind: "note-unavailable",
+            message: "Prep Vibe couldn’t read the note.",
+          });
+        }
+
+        return cleanupWorkspace.readNote(handle, path);
+      },
+    } satisfies CampaignWorkspace,
+  },
   beforeEach: () => setViewport(1280),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "B" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const mod = primaryModifier();
+    const end = mod === "Meta" ? "{Meta>}{ArrowDown}{/Meta}" : "{Control>}{End}{/Control}";
 
     await expect(within(editor).getByRole("link", { name: "B" })).toBeVisible();
+    editor.focus();
+    await userEvent.keyboard(`${end}X`);
+    const sourcePath = v.parse(notePath, "B.md");
+
+    await waitFor(async () => {
+      const current = await cleanupWorkspace.readNote(workspaceId, sourcePath);
+
+      await expect(Result.isSuccess(current) && current.value.markdownLf).toBe(
+        "[B](Gate.md)\n\nEarlierX",
+      );
+    });
 
     const gate = await canvas.findByRole("button", { name: "Gate" });
     gate.focus();
@@ -158,7 +197,11 @@ export const CleanupReconcilesMountedSourceAfterReplyLoss: Story = {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual(["C.md"]);
-    await expect(cleanupSave.mock.calls.map(([request]) => request.path)).toEqual(["A.md", "B.md"]);
+    await expect(cleanupSave.mock.calls.map(([request]) => request.path)).toEqual([
+      "B.md",
+      "A.md",
+      "B.md",
+    ]);
 
     await userEvent.click(within(stopped).getByRole("button", { name: "Close" }));
     await expect(await canvas.findByText(`A.md. ${recoveryWarning}`)).toBeVisible();
@@ -167,24 +210,30 @@ export const CleanupReconcilesMountedSourceAfterReplyLoss: Story = {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     editor.focus();
     await expect(editor).toHaveFocus();
-    await userEvent.keyboard("{End}X");
+    await userEvent.keyboard(`${end}Y`);
 
     await waitFor(async () => {
-      const current = await cleanupWorkspace.readNote(workspaceId, v.parse(notePath, "B.md"));
+      const current = await cleanupWorkspace.readNote(workspaceId, sourcePath);
 
-      await expect(Result.isSuccess(current) && current.value.markdownLf).toBe("BX");
+      await expect(Result.isSuccess(current) && current.value.markdownLf).toBe("B\n\nEarlierXY");
     });
 
-    const mod = primaryModifier();
-
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
-    await expect(within(editor).getByText("B", { selector: ".cm-line" })).toBeVisible();
+    await expect(within(editor).getByText("EarlierX", { exact: true })).toBeVisible();
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
     const restore = within(await screen.findByRole("alertdialog", { name: "Restore Gate.md?" }));
 
     await userEvent.click(restore.getByRole("button", { name: "Restore" }));
     await expect(await canvas.findByRole("button", { name: "Gate" })).toBeVisible();
     await expect(within(editor).queryByRole("link", { name: "B" })).toBeNull();
+    editor.focus();
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+
+    await waitFor(async () => {
+      const current = await cleanupWorkspace.readNote(workspaceId, sourcePath);
+
+      await expect(Result.isSuccess(current) && current.value.markdownLf).toBe("B\n\nEarlier");
+    });
   },
 };
 
@@ -195,13 +244,15 @@ function cleanupWithUnreadableSource() {
     "Z.md": "[Later](Gate.md)",
   });
 
-  let awaitingRead = false;
+  const failedReads = fn();
+  let unreadableAttempts = 0;
 
-  return {
+  const failingWorkspace = {
     ...workspace,
     async readNote(handle, path) {
-      if (awaitingRead && path === "Watch.md") {
-        awaitingRead = false;
+      if (unreadableAttempts && path === "Watch.md") {
+        unreadableAttempts -= 1;
+        failedReads(path);
 
         return Result.fail({
           kind: "note-unavailable",
@@ -215,7 +266,7 @@ function cleanupWithUnreadableSource() {
       const saved = await workspace.saveDraft(draft);
 
       if (Result.isSuccess(saved) && draft.path === "Watch.md") {
-        awaitingRead = true;
+        unreadableAttempts = 2;
 
         return Result.fail({ kind: "recovery-needed", message: unconfirmedSave });
       }
@@ -223,9 +274,11 @@ function cleanupWithUnreadableSource() {
       return saved;
     }),
   } satisfies CampaignWorkspace;
+
+  return { workspace: failingWorkspace, failedReads };
 }
 
-const unreadableCleanupWorkspace = cleanupWithUnreadableSource();
+const { workspace: unreadableCleanupWorkspace, failedReads } = cleanupWithUnreadableSource();
 
 export const UnconfirmedCleanupRetiresStaleEditor: Story = {
   args: { workspace: unreadableCleanupWorkspace },
@@ -243,7 +296,10 @@ export const UnconfirmedCleanupRetiresStaleEditor: Story = {
     const stopped = await screen.findByRole("alertdialog", { name: "Backlink cleanup stopped" });
 
     await expect(stopped).toHaveTextContent(unconfirmedSave);
-    await expect(stopped).toHaveTextContent("Reopen “Watch.md” to check its saved contents.");
+    await expect(stopped).toHaveTextContent(
+      "The saved contents of “Watch.md” could not be verified.",
+    );
+    await expect(failedReads.mock.calls).toEqual([["Watch.md"], ["Watch.md"]]);
     await expect(
       unreadableCleanupWorkspace.saveDraft.mock.calls.map(([request]) => request.path),
     ).toEqual(["Watch.md"]);

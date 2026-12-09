@@ -29,7 +29,7 @@ function cleanupMessage(failure: CleanupFailure) {
 
   switch (failure.kind) {
     case "unconfirmed":
-      return `${prefix} Reopen “${failure.attempted}” to check its saved contents.`;
+      return `${prefix} The saved contents of “${failure.attempted}” could not be verified.`;
     case "interrupted":
       return `${prefix} Cleanup stopped before saving the listed notes.`;
     default:

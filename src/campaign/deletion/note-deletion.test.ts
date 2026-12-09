@@ -124,6 +124,26 @@ test("plans one occurrence per authored reference across the complete catalog", 
   ]);
 });
 
+test("reports the previously authored native leaf embeds in the Delete preview", () => {
+  const embeds = [
+    '::NoteEmbed[Summary](destination="Gate.md")',
+    '::NoteEmbed[Block](destination="Gate.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
+    '::NpcStatBlock[Card](note="Gate.md")',
+  ];
+
+  const { campaign, sources, target } = fixture({
+    "Gate.md": "Gate",
+    "Watch.md": embeds.join("\n\n"),
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual(
+      embeds.map((excerpt) => ({ source: "Watch.md", kind: "embed", excerpt })),
+    );
+    expect(rewrites).toEqual([]);
+  });
+});
+
 test("refuses a preview when a catalog source is missing", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
@@ -396,6 +416,72 @@ test.each(cleanupObservations)(
         });
       }),
     );
+  },
+);
+
+test.each([
+  { ending: "crlf", outcome: "interrupted" },
+  { ending: "lf", outcome: "unconfirmed" },
+] as const)(
+  "verifies a dropped save reply against a persisted $ending ending",
+  async ({ ending, outcome }) => {
+    const { campaign, target, sources } = fixture({
+      "Gate.md": "Gate",
+      "Watch.md": "[Gate][ref]\n\n[ref]: Gate.md\n\nSurvivor",
+      "Z.md": "[Later](Gate.md)",
+    });
+
+    const original: Snapshot = { ...sources[1], lineEndings: ["lf", "cr", "lf", "lf"] };
+    const savedRevision = v.parse(revision, "b".repeat(64));
+    const receipt = deletionReceipt(target);
+
+    const saved = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async () =>
+      Result.fail(uncertainty),
+    );
+
+    const host: DeletionHost = {
+      workspace: () => ({
+        deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+        readNote: async (_handle, path) => {
+          if (path !== original.path) {
+            return Result.succeed(sources.find((source) => source.path === path)!);
+          }
+
+          return Result.succeed(
+            saved.mock.calls.length
+              ? {
+                  ...original,
+                  revision: savedRevision,
+                  markdownLf: "Gate\n\n\nSurvivor",
+                  lineEndings: ["lf", ending, "lf"],
+                }
+              : original,
+          );
+        },
+        openDraft: async () => Result.succeed({ kind: "ready", snapshot: original }),
+        deleteNote: async () => Result.succeed(receipt),
+        saveDraft: saved,
+      }),
+      draftsToSettle: () => [],
+      canSettle: () => true,
+      draftSource: () => undefined,
+    };
+
+    const approval = await approveDeletion(host, campaign, target);
+    const result = await commitNoteDeletion(host, approval);
+
+    expect(saved.mock.calls.map(([request]) => request.path)).toEqual(["Watch.md"]);
+    expect(applyCleanup(original.markdownLf, saved.mock.calls[0][0].steps[0].changes)).toBe(
+      "Gate\n\n\n\nSurvivor",
+    );
+    expect(result).toBeSuccess(({ cleanupFailure, rewrites }) => {
+      expect(cleanupFailure?.kind).toBe(outcome);
+      expect(rewrites.map(({ snapshot }) => snapshot)).toEqual(
+        outcome === "interrupted"
+          ? [{ ...original, revision: savedRevision, markdownLf: "Gate\n\n\n\nSurvivor" }]
+          : [],
+      );
+    });
   },
 );
 

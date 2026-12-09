@@ -1,6 +1,6 @@
 import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import { glassStationWorkspace } from "../../../test/glass-station-workspace";
 import {
   editorScroller,
@@ -218,41 +218,64 @@ export const ProtectedComments: Story = {
 export const CustomBlockTitlePunctuation: Story = {
   args: {
     workspace: noteWithMarkdown(
-      `${pfmMarker}\n\n# Arrival\n\nBefore.\n\n:::ReadAloud[---]\nPrivate body.\n:::\n\nAfter.\n`,
-    ),
-  },
-  beforeEach: () => setViewport(1080),
-  play: expectTitlesInBothModes("Signal at Glass Station", "Arrival", "Before. --- After."),
-};
-
-export const LinkedNoteTitles: Story = {
-  args: {
-    workspace: noteWithMarkdown(
       [
         pfmMarker,
-        "# Lore",
-        "Write the story behind this.",
-        [
-          '<NoteEmbed destination="../Rooms/The%20Relay%20Gallery.md" />',
-          '<NoteEmbed destination="../NPCs/Relay%20Custodian.md" />',
-        ].join("\n"),
-        "Ask what the crew checks.",
-        '<NoteEmbed destination="../Factions/Station%20Command.md" anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b" />',
-        "Continue.",
-        "Check H~2~O.",
+        "# Arrival",
+        "Before.",
+        ":::ReadAloud[---]\nPrivate body.\n:::",
+        ":::ReadAloud[Quiet **watch**<!-- hidden -->]\nPrivate body.\n:::",
+        "After.",
       ].join("\n\n"),
     ),
   },
+  beforeEach: () => setViewport(1080),
+  play: expectTitlesInBothModes(
+    "Signal at Glass Station",
+    "Arrival",
+    "Before. --- Quiet watch After.",
+  ),
+};
+
+const linkedTitlesWorkspace = noteWithMarkdown(
+  [
+    pfmMarker,
+    "# Lore",
+    "Write the story behind this.",
+    [
+      '::NoteEmbed[Summary](destination="../Rooms/The%20Relay%20Gallery.md")',
+      '<NoteEmbed destination="../NPCs/Relay%20Custodian.md" />',
+      '::NpcStatBlock[Mara](note="../NPCs/Relay%20Custodian.md")',
+    ].join("\n"),
+    "Ask what the crew checks.",
+    '::NoteEmbed[Block](destination="../Factions/Station%20Command.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
+    "Continue.",
+    "Check H~2~O.",
+  ].join("\n\n"),
+);
+
+const saveLinkedTitles = fn((draft: Parameters<typeof linkedTitlesWorkspace.saveDraft>[0]) =>
+  linkedTitlesWorkspace.saveDraft(draft),
+);
+
+export const LinkedNoteTitles: Story = {
+  args: { workspace: { ...linkedTitlesWorkspace, saveDraft: saveLinkedTitles } },
   beforeEach: () => setViewport(1080),
   play: async (context) => {
     await expectTitlesInBothModes(
       "Signal at Glass Station",
       "Lore",
-      "Write the story behind this. The Relay Gallery Relay Custodian Ask what the crew checks. Station Command Continue.",
+      "Write the story behind this. The Relay Gallery Relay Custodian Mara Ask what the crew checks. Station Command Continue.",
     )(context);
     const reader = within(await context.canvas.findByRole("article", { name: "Note preview" }));
 
     await expect(await reader.findByRole("heading", { name: "The Relay Gallery" })).toBeVisible();
+    await expect(reader.getByRole("complementary", { name: "NPC stat block" })).toHaveTextContent(
+      "Mara",
+    );
+    await expect(reader.getByRole("complementary", { name: "Linked block" })).toHaveTextContent(
+      "Station Command",
+    );
     await expect(await context.canvas.findByRole("tooltip")).toHaveTextContent("Check H2O.");
+    await expect(saveLinkedTitles).not.toHaveBeenCalled();
   },
 };

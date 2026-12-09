@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import type {
   Campaign,
   CampaignWorkspace,
+  LineEnding,
   NotePath,
   Snapshot,
   WorkspaceError,
@@ -230,12 +231,22 @@ function saveCleanup(
   );
 }
 
+const persistedEnding: Record<LineEnding, string> = { lf: "\n", crlf: "\r\n", cr: "\r" };
+
+function persistedText({ markdownLf, lineEndings }: SourceText) {
+  const lines = markdownLf.split("\n");
+
+  if (lineEndings.length !== lines.length - 1) return;
+
+  for (const [index, ending] of lineEndings.entries()) lines[index] += persistedEnding[ending];
+
+  return lines.join("");
+}
+
 function sameSource(actual: SourceText, expected: SourceText) {
-  return (
-    actual.markdownLf === expected.markdownLf &&
-    actual.lineEndings.length === expected.lineEndings.length &&
-    actual.lineEndings.every((ending, index) => ending === expected.lineEndings[index])
-  );
+  const persisted = persistedText(actual);
+
+  return persisted !== undefined && persisted === persistedText(expected);
 }
 
 function observedCleanup(plan: CleanupPlan, actual: Snapshot | undefined) {
@@ -247,9 +258,12 @@ function observedCleanup(plan: CleanupPlan, actual: Snapshot | undefined) {
     };
   }
 
-  return sameSource(actual, plan.planned)
-    ? { kind: "saved" as const, rewrite: { snapshot: actual, changes: plan.changes } }
-    : { kind: "unconfirmed" as const };
+  if (!sameSource(actual, plan.planned)) return { kind: "unconfirmed" as const };
+
+  // The native draft cache keeps the staged edit, even when disk decoding joins a CR and LF.
+  const snapshot = { ...actual, ...plan.planned };
+
+  return { kind: "saved" as const, rewrite: { snapshot, changes: plan.changes } };
 }
 
 type StoppedCleanup = Result.InferFailure<ReturnType<typeof saveCleanup>>;
@@ -285,7 +299,8 @@ async function reconcileStoppedCleanup(
   }
 
   const attempted = failure.plan.before.path;
-  const { snapshot } = await readSnapshot(workspace, handle, attempted);
+  const first = await readSnapshot(workspace, handle, attempted);
+  const snapshot = first.snapshot ?? (await readSnapshot(workspace, handle, attempted)).snapshot;
   const observed = observedCleanup(failure.plan, snapshot);
 
   if (observed.kind === "saved") {
