@@ -4,6 +4,7 @@ import * as v from "valibot";
 import { parseEmbedReference } from "../embeds/embed-reference";
 import { resolveNoteLink } from "../note-links/note-destination";
 import { range, type DirectiveSpan, type NoteContext } from "./pfm-tree";
+import { readComponentLine, type ComponentLine } from "./pfm-component-line";
 
 const componentName = v.picklist(["NoteEmbed", "NpcStatBlock"]);
 const componentArgs = v.record(v.string(), v.string());
@@ -25,15 +26,7 @@ type ComponentHeader = {
   label?: string;
 };
 
-function occupiesLine({ source, start, end }: Cursor) {
-  const before = source.lastIndexOf("\n", Math.max(0, start - 1));
-  const after = source.indexOf("\n", end);
-
-  return (
-    !source.slice(before + 1, start).trim() &&
-    !source.slice(end, after < 0 ? undefined : after).trim()
-  );
-}
+export type ComponentSpan = DirectiveSpan & { line?: ComponentLine };
 
 function componentValue(
   { name, args, label }: ComponentHeader,
@@ -62,7 +55,7 @@ function componentValue(
 function elementHeader(cursor: Cursor): ComponentHeader | undefined {
   const parsed = v.safeParse(componentElement, cursor.meta());
 
-  if (!parsed.success || !occupiesLine(cursor)) return;
+  if (!parsed.success) return;
 
   const { tag: name, attributes } = parsed.output;
 
@@ -86,16 +79,20 @@ export function readComponentSpan(
   cursor: Cursor,
   kind: "html" | "directive_leaf",
   context: NoteContext,
-): DirectiveSpan | undefined {
+): ComponentSpan | undefined {
   const header = kind === "html" ? elementHeader(cursor) : leafHeader(cursor);
   const value = header && componentValue(header, context);
 
   if (value) {
     const source = range(cursor.start, cursor.end);
+    const line = readComponentLine(cursor);
+
+    if (kind === "html" && !line) return;
 
     return {
       value,
       range: source,
+      line,
       opening: source,
       title: source,
       body: Option.none(),

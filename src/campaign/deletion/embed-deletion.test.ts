@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { expect, test } from "vite-plus/test";
+import { projectPfm } from "../../authoring/pfm/pfm";
 import { applySourceEditStep, persistedText, reopenedText } from "../../drafts/source-edits";
 import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import { deletionFixture as fixture } from "./deletion-fixture";
@@ -262,18 +263,64 @@ test("keeps literal inline content and unrelated embeds across a removed list bo
   );
 });
 
-test("keeps an unrelated legacy embed from becoming literal at an item leader", () => {
-  const other = '<NoteEmbed destination="Other.md" />';
-
-  const { campaign, sources, target } = fixture({
-    "Gate.md": "Gate",
-    "Other.md": "Other",
-    "Watch.md": `- ${leaf}\n  ${other}\n  After\n- Sibling`,
-  });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
-    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+test("keeps legacy embeds active across parsed list leaders", async () => {
+  const leaders = fc.constantFrom(
+    { opening: "- ", continuation: "  ", sibling: "- " },
+    { opening: "2. ", continuation: "   ", sibling: "3. " },
   );
+
+  const removed = fc.constantFrom(leaf, '<NoteEmbed destination="Gate.md" />');
+
+  const kept = fc.constantFrom(
+    '<NoteEmbed destination="Other.md" />',
+    '<NpcStatBlock label="Other" note="Other.md" />',
+  );
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(
+        leaders,
+        removed,
+        kept,
+        fc.boolean(),
+        ({ opening, continuation, sibling }, embed, other, quote) => {
+          const tail = `\n${continuation}After\n${sibling}Sibling`;
+          const watch = quoted(`${opening}${embed}\n${continuation}${other}${tail}`, quote);
+          const expected = quoted(`${opening}${other}${tail}`, quote);
+
+          const { campaign, sources, target } = fixture({
+            "Gate.md": "Gate",
+            "Other.md": "Other",
+            "Watch.md": watch,
+          });
+
+          expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(
+            ({ occurrences, rewrites }) => {
+              expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([embed]);
+              const cleaned = applyCleanup(sources[2], rewrites[0].changes);
+
+              expect(cleaned).toBe(expected);
+              const document = projectPfm(cleaned ?? "", { campaign, path: sources[2].path });
+
+              expect(document.referencesTo(sources[1].path)).toBeSuccess(({ embeds }) => {
+                expect(embeds).toHaveLength(1);
+              });
+            },
+          );
+        },
+      ),
+    ),
+  );
+});
+
+test.each(["- Before %s", "> %s after"])("keeps HTML in prose literal with %s", (layout) => {
+  const watch = layout.replace("%s", '<NoteEmbed destination="Gate.md" />');
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual([]);
+    expect(rewrites).toEqual([]);
+  });
 });
 
 function quoted(markdown: string, enabled: boolean) {

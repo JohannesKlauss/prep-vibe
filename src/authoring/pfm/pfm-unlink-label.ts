@@ -1,5 +1,6 @@
 import { Text } from "@codemirror/state";
 import type { Cursor } from "@mdsvex/parse/cursor";
+import { kind_to_string } from "@mdsvex/parse/utils";
 import { Result } from "@praha/byethrow";
 import type { NotePath, RangeEdit } from "../../workspace/campaign-workspace";
 import {
@@ -11,17 +12,8 @@ import {
 } from "../../drafts/source-edits";
 import { readPfmContent, type PfmContent } from "./pfm-content-regions";
 import { matchesPfmMeaning, meaningOf, type PfmMeaning } from "./pfm-meaning";
-import { wholeStandaloneLine } from "./note-protection";
-import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
-import {
-  intersects,
-  range,
-  readEmptyListMarker,
-  replaceRanges,
-  walk,
-  type NoteContext,
-  type SourceRange,
-} from "./pfm-tree";
+import { pfmReferencesTo, type PfmDefinition, type PfmEmbed, type PfmLink } from "./pfm-references";
+import { intersects, range, replaceRanges, type NoteContext, type SourceRange } from "./pfm-tree";
 
 function deleteRange(span: SourceRange): RangeEdit {
   return { ...span, insertLf: "", lineEndings: [] };
@@ -136,7 +128,7 @@ type DecodedDocument = {
   markdown: string;
   content: PfmContent;
   offset: ReturnType<typeof offsetsAfterReopen>;
-  embeds: readonly SourceRange[];
+  embeds: readonly PfmEmbed[];
 };
 
 function decodeOriginal(document: UnlinkDocument, request: UnlinkRequest) {
@@ -202,13 +194,14 @@ function reopenedLinks({ content, offset }: DecodedDocument, links: readonly Pfm
 
 function includesReopenedEmbeds(
   offset: DecodedDocument["offset"],
-  authored: readonly SourceRange[],
-  reopened: readonly SourceRange[],
+  authored: readonly PfmEmbed[],
+  reopened: readonly PfmEmbed[],
 ) {
-  return reopened.every((span) =>
+  return reopened.every(({ span: { range } }) =>
     authored.some(
-      ({ fromUtf16, toUtf16 }) =>
-        span.fromUtf16 === offset(fromUtf16) && span.toUtf16 === offset(toUtf16),
+      ({ span }) =>
+        range.fromUtf16 === offset(span.range.fromUtf16) &&
+        range.toUtf16 === offset(span.range.toUtf16),
     ),
   );
 }
@@ -257,16 +250,16 @@ function outsideProtection(document: UnlinkDocument, span: SourceRange) {
   return document.protectedRanges.every((hidden) => !intersects(hidden, span));
 }
 
-function unprotectedEmbeds(document: UnlinkDocument, embeds: readonly SourceRange[]) {
-  return embeds.every((embed) => outsideProtection(document, embed))
+function unprotectedEmbeds(document: UnlinkDocument, embeds: readonly PfmEmbed[]) {
+  return embeds.every(({ span }) => outsideProtection(document, span.range))
     ? Result.succeed()
     : Result.fail("unsafe-reference" as const);
 }
 
-function embedSeparators({ source, reopen }: UnlinkDocument, embeds: readonly SourceRange[]) {
+function preserveEmbedSeparator({ source, reopen }: UnlinkDocument) {
   const doc = Text.of(source.split("\n"));
 
-  return embeds.map((span): RangeEdit => {
+  function separator({ span: { range: span } }: PfmEmbed): RangeEdit {
     const consumesEnding = source[span.toUtf16 - 1] === "\n";
     const before = doc.lineAt(span.fromUtf16).number - 2;
     const last = doc.lineAt(span.toUtf16).number - 1 - Number(consumesEnding);
@@ -280,7 +273,9 @@ function embedSeparators({ source, reopen }: UnlinkDocument, embeds: readonly So
     const separator = joinsOnDisk ? expandedEnding : ending;
 
     return { ...span, insertLf: "\n", lineEndings: [separator] };
-  });
+  }
+
+  return separator;
 }
 
 type VerifyEdits = (edits: readonly RangeEdit[]) => boolean;
@@ -289,108 +284,121 @@ function emptyListLine(prefix: string) {
   return /^[ \t]*(?:>[ \t]*)*$/.test(prefix);
 }
 
-function embedEditAt(cursor: Cursor, lines: ReadonlyMap<number, RangeEdit>) {
-  const edit = lines.get(cursor.start);
+const listSeparators = new Set(["line_break", "soft_break"]);
 
-  return edit?.toUtf16 === cursor.end ? edit : undefined;
-}
-
-function itemOpening(item: Cursor, lines: ReadonlyMap<number, RangeEdit>) {
-  const root = item.index;
-  const embeds: RangeEdit[] = [];
+function itemOpening(tree: Cursor, item: number, embeds: ReadonlyMap<number, PfmEmbed>) {
+  const root = tree.index;
+  const opening: PfmEmbed[] = [];
   let following: number | undefined;
 
-  for (const index of item.children()) {
-    item.move_to(index);
-    const edit = embedEditAt(item, lines);
+  tree.move_to(item);
 
-    if (!edit) {
-      following = item.start;
+  for (const node of tree.children()) {
+    tree.move_to(node);
+
+    if (listSeparators.has(kind_to_string(tree.kind))) continue;
+
+    const embed = embeds.get(node);
+
+    if (!embed) {
+      following = tree.start;
       break;
     }
 
-    embeds.push(edit);
+    opening.push(embed);
   }
 
-  item.move_to(root);
+  tree.move_to(root);
 
-  return { embeds, following };
+  return { opening, following };
 }
 
-function listContinuationGaps(source: string, embeds: readonly RangeEdit[], following: number) {
-  return embeds.every(({ toUtf16 }, index) => {
-    const end = embeds[index + 1]?.fromUtf16 ?? following;
+function listContinuationGaps(source: string, embeds: readonly PfmEmbed[], following: number) {
+  return embeds.every(({ span }, index) => {
+    const end = embeds[index + 1]?.span.range.fromUtf16 ?? following;
 
-    return source.slice(toUtf16, end).split("\n").every(emptyListLine);
+    return source.slice(span.range.toUtf16, end).split("\n").every(emptyListLine);
   });
 }
 
-function keepListLeader(document: UnlinkDocument, item: Cursor, lines: Map<number, RangeEdit>) {
+function keepListLeader(
+  document: UnlinkDocument,
+  item: number,
+  embeds: ReadonlyMap<number, PfmEmbed>,
+) {
   const { source } = document;
-  const { embeds, following } = itemOpening(item, lines);
-  const first = embeds[0];
+  const { opening, following } = itemOpening(document.content.tree, item, embeds);
+  const first = opening[0];
 
   if (!first || following === undefined) return;
 
-  if (!readEmptyListMarker(source.slice(item.start, first.fromUtf16))) return;
+  if (!first.span.line?.list?.opensItem) return;
 
-  const removal = range(first.fromUtf16, following);
+  const removal = range(first.span.range.fromUtf16, following);
 
-  if (!listContinuationGaps(source, embeds, following) || !outsideProtection(document, removal))
-    return;
+  if (!outsideProtection(document, removal)) return;
 
-  for (const { fromUtf16 } of embeds) lines.delete(fromUtf16);
+  if (!listContinuationGaps(source, opening, following)) return;
 
-  lines.set(first.fromUtf16, deleteRange(removal));
+  return { opening, removal };
 }
 
-function removeListEmbedLines(document: UnlinkDocument, edits: readonly RangeEdit[]) {
-  const lines = new Map(edits.map((edit) => [edit.fromUtf16, edit]));
+function tightItemLine(document: UnlinkDocument, { span }: PfmEmbed) {
+  const line = span.line;
 
-  walk(document.content.tree, (kind, cursor, parent) => {
-    if (kind === "list_item") keepListLeader(document, cursor, lines);
+  if (!line?.list?.tight || line.list.opensItem) return;
 
-    if (parent.kind !== "list_item" || !parent.tightList) return true;
+  if (outsideProtection(document, line.range)) return deleteRange(line.range);
+}
 
-    const edit = embedEditAt(cursor, lines);
+function removeListEmbedLines(
+  document: UnlinkDocument,
+  embeds: readonly PfmEmbed[],
+  separator: (embed: PfmEmbed) => RangeEdit,
+) {
+  const byNode = new Map(embeds.map((embed) => [embed.node, embed]));
 
-    if (!edit) return true;
+  const lines = new Map(
+    embeds.map((embed) => [embed.node, tightItemLine(document, embed) ?? separator(embed)]),
+  );
 
-    const span = { from: edit.fromUtf16, to: edit.toUtf16 };
-    const expanded = wholeStandaloneLine(document.source, span, emptyListLine);
+  const items = new Set(
+    embeds.flatMap(({ span }) => (span.line?.list?.opensItem ? [span.line.list.item] : [])),
+  );
 
-    if (expanded === span) return false;
+  for (const item of items) {
+    const plan = keepListLeader(document, item, byNode);
 
-    const line = range(expanded.from, expanded.to);
+    if (!plan) continue;
 
-    if (outsideProtection(document, line)) lines.set(cursor.start, deleteRange(line));
+    for (const { node } of plan.opening) lines.delete(node);
 
-    return false;
-  });
+    lines.set(plan.opening[0].node, deleteRange(plan.removal));
+  }
 
   return [...lines.values()];
 }
 
 function requiredEdits(
   document: UnlinkDocument,
-  embeds: readonly SourceRange[],
+  embeds: readonly PfmEmbed[],
   wrappers: readonly RangeEdit[],
   verifies: VerifyEdits,
 ) {
-  const removal = orderedEdits([...wrappers, ...embeds.map(deleteRange)]);
+  const removal = orderedEdits([...wrappers, ...embeds.map(({ span }) => deleteRange(span.range))]);
 
   if (!removal.length || verifies(removal)) return Result.succeed(removal);
 
   if (!embeds.length) return Result.fail("unsafe-reference" as const);
 
-  const separators = embedSeparators(document, embeds);
-  const separated = orderedEdits([...wrappers, ...separators]);
+  const separator = preserveEmbedSeparator(document);
+  const separated = orderedEdits([...wrappers, ...embeds.map(separator)]);
 
   if (verifies(separated)) return Result.succeed(separated);
 
   const withoutEmbedLines = orderedEdits([
     ...wrappers,
-    ...removeListEmbedLines(document, separators),
+    ...removeListEmbedLines(document, embeds, separator),
   ]);
 
   return verifies(withoutEmbedLines)
@@ -444,7 +452,13 @@ function preserveBindings(
         verifiesEdits(editsFor(entries)),
       );
 
-      return { edits: editsFor(removedDefinitions), links, embeds, removedDefinitions, verifies };
+      return {
+        edits: editsFor(removedDefinitions),
+        links,
+        embeds: embeds.map(({ span }) => span.range),
+        removedDefinitions,
+        verifies,
+      };
     }),
   );
 }

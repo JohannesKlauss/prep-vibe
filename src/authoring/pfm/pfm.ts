@@ -345,7 +345,11 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
     referencesTo: (target: NotePath) =>
       Result.pipe(
         syntax,
-        Result.map((content) => pfmReferencesTo(content.regions, context, target)),
+        Result.map(({ regions }) => {
+          const { links, definitions, embeds } = pfmReferencesTo(regions, context, target);
+
+          return { links, definitions, embeds: embeds.map(({ span }) => span.range) };
+        }),
       ),
     planUnlinkTo: (
       target: NotePath,

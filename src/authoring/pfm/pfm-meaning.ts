@@ -3,8 +3,8 @@ import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import { collectBlockTargets, type BlockAnchor } from "../blocks/pfm-blocks";
 import type { PfmContent, PfmRegion } from "./pfm-content-regions";
-import type { PfmLink } from "./pfm-references";
-import { walk, type SourceRange } from "./pfm-tree";
+import type { PfmEmbed, PfmLink } from "./pfm-references";
+import { walk } from "./pfm-tree";
 
 type Syntax =
   | { text: string }
@@ -259,19 +259,6 @@ function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output:
   });
 }
 
-function embedNodes(content: PfmContent, embeds: readonly SourceRange[]) {
-  const removed = new Set(embeds);
-  const nodes = new Set<number>();
-
-  if (removed.size) {
-    for (const [index, region] of content.regions) {
-      if (region.kind === "component" && removed.has(region.block.range)) nodes.add(index);
-    }
-  }
-
-  return nodes;
-}
-
 function anchoredNodes(content: PfmContent, source: string) {
   if (!/<!-- prep-vibe:block /i.test(source)) return new Map<number, BlockAnchor>();
 
@@ -285,7 +272,7 @@ function anchoredNodes(content: PfmContent, source: string) {
 export function meaningOf(
   source: string,
   content: PfmContent,
-  { links = [], embeds = [] }: { links?: readonly PfmLink[]; embeds?: readonly SourceRange[] } = {},
+  { links = [], embeds = [] }: { links?: readonly PfmLink[]; embeds?: readonly PfmEmbed[] } = {},
 ): PfmMeaning {
   const nodes: Syntax[] = [];
   const textSource = new SourceTextSource(content.tree.source);
@@ -296,7 +283,7 @@ export function meaningOf(
       content,
       textSource,
       unlinked: new Set(links),
-      omitted: embedNodes(content, embeds),
+      omitted: new Set(embeds.map(({ node }) => node)),
       anchors: anchoredNodes(content, source),
       tightList: false,
     },
