@@ -53,6 +53,10 @@ export class NoteDraft {
     this.state = appendDraftEdit(this.state, step, this.preparation);
     this.preparation = undefined;
 
+    if (this.state.kind === "blocked" && this.state.error.kind === "conflict") {
+      void this.recover();
+    }
+
     if (this.state.kind === "ready" && this.timer === undefined) {
       this.timer = setTimeout(() => void this.flush(), saveDelayMs);
     }

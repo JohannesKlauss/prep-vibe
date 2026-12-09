@@ -157,16 +157,21 @@ function commitComposition(view: EditorView, staged: Composition) {
     return;
   }
 
+  const committed =
+    changes.length && !sameDocument
+      ? staged.start.update({
+          changes,
+          selection,
+          annotations: isolateHistory.of("full"),
+          userEvent: "input.type.compose.start",
+        })
+      : undefined;
+
   replaceEditorState(view, staged.start);
 
-  if (changes.length && !sameDocument) {
-    view.dispatch({
-      changes,
-      selection,
-      annotations: isolateHistory.of("full"),
-      userEvent: "input.type.compose.start",
-    });
-  }
+  if (committed) updateTransactions(view, [committed]);
+
+  return committed;
 }
 
 function recordCompositionTransaction(composition: Composition, tr: Transaction) {
@@ -372,7 +377,11 @@ export function editorTransactions(
       return;
     }
 
-    commitComposition(view, staged);
+    const committed = commitComposition(view, staged);
+
+    // Record input the editor accepted before settlement, even if saving is now blocked.
+    if (committed) trackTransaction(committed);
+
     finishCreation(view);
   }
 
