@@ -1,0 +1,133 @@
+import fc from "fast-check";
+import { expect, test } from "vite-plus/test";
+import { applySourceEditStep, persistedText, reopenedText } from "../../drafts/source-edits";
+import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
+import { deletionFixture as fixture } from "./deletion-fixture";
+import { planNoteDeletion } from "./note-deletion";
+
+test("removes complete PFM directives while keeping surrounding source", async () => {
+  const embeds = [
+    '::NoteEmbed[Summary](destination="Gate.md")',
+    '::NoteEmbed[Block](destination="Gate.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
+    '::NpcStatBlock[Card](note="Gate.md")',
+  ];
+
+  const prose = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
+  const kinds = fc.array(fc.constantFrom(...embeds), { minLength: 1 });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(kinds, prose, (directives, preserved) => {
+        const unrelated = '<NoteEmbed destination="Other.md" />';
+        const watch = [preserved, ...directives, unrelated, preserved].join("\n\n");
+
+        const { campaign, sources, target } = fixture({
+          "Gate.md": "Gate",
+          "Other.md": "Other",
+          "Watch.md": watch,
+        });
+
+        expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(
+          ({ occurrences, rewrites }) => {
+            expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(directives);
+            expect(rewrites).toHaveLength(1);
+            const remaining = preserved + "\n\n" + "\n".repeat(directives.length) + unrelated;
+            expect(applyCleanup(sources[2], rewrites[0].changes)).toBe(
+              remaining + "\n\n" + preserved,
+            );
+          },
+        );
+      }),
+    ),
+  );
+});
+
+test.each(['::NoteEmbed[Summary](destination="Gate.md")', '<NoteEmbed destination="Gate.md" />'])(
+  "preserves separate prose paragraphs when removing %s",
+  (embed) => {
+    const watch = `[**Before**](Gate.md)\n${embed}\nAfter`;
+    const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[**Before**](Gate.md)", embed]);
+      expect(applyCleanup(sources[1], rewrites[0].changes)).toBe("**Before**\n\nAfter");
+    });
+  },
+);
+
+test.each(['::NoteEmbed[Summary](destination="Gate.md")', '<NoteEmbed destination="Gate.md" />'])(
+  "keeps a CR and LF separate when deleting %s",
+  (embed) => {
+    const { campaign, sources, target } = fixture({
+      "Gate.md": "Gate",
+      "Watch.md": `Before\n${embed}\nAfter`,
+    });
+
+    const watch = { ...sources[1], lineEndings: ["cr", "lf"] as const };
+
+    expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeSuccess(({ rewrites }) => {
+      const rewritten = applySourceEditStep(watch, { changes: rewrites[0].changes });
+
+      expect(rewritten && persistedText(rewritten)).toBe("Before\r\r\nAfter");
+      expect(rewritten && reopenedText(rewritten)).toBe("Before\n\nAfter");
+    });
+  },
+);
+
+test("keeps a removed embed's passage anchor from binding to the next paragraph", () => {
+  const marker = "<!-- prep-vibe:block e61ac0d2-8b78-4fe6-8a11-38d81dca588b -->";
+  const watch = `${marker}\n::NoteEmbed[Summary](destination="Gate.md")\nSurviving prose\n`;
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(sources[1], rewrites[0].changes)).toBe(`${marker}\n\nSurviving prose\n`);
+  });
+});
+
+test.each([
+  {
+    context: "trailing line whitespace",
+    watch: 'Before\n<NoteEmbed destination="Gate.md" />  \nAfter',
+    cleaned: "Before\n  \nAfter",
+  },
+  {
+    context: "a tight list item",
+    watch: '- Before\n  <NoteEmbed destination="Gate.md" />',
+    cleaned: "- Before\n  ",
+  },
+])("deletes a standalone HTML embed with $context", ({ watch, cleaned }) => {
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(sources[1], rewrites[0].changes)).toBe(cleaned);
+  });
+});
+
+test.each([
+  '<NoteEmbed destination="Gate.md" />',
+  '<NoteEmbed destination="Gate.md" />  ',
+  '::NoteEmbed[Summary](destination="Gate.md")',
+])("keeps sibling items tight when removing %s", (embed) => {
+  const watch = `- Before\n  ${embed}\n- After`;
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(sources[1], rewrites[0].changes)).toBe("- Before\n- After");
+  });
+});
+
+test("keeps a tight list and separates prose in the same cleanup", () => {
+  const embed = '::NoteEmbed[Summary](destination="Gate.md")';
+  const watch = `- Before\n  ${embed}\n- After\n\nEarlier\n${embed}\nLater`;
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(sources[1], rewrites[0].changes)).toBe(
+      "- Before\n- After\n\nEarlier\n\nLater",
+    );
+  });
+});
+
+function applyCleanup(source: Snapshot, changes: readonly RangeEdit[]) {
+  return applySourceEditStep(source, { changes })?.markdownLf;
+}

@@ -10,8 +10,16 @@ import {
 } from "../../drafts/source-edits";
 import { readPfmContent, type PfmContent } from "./pfm-content-regions";
 import { meaningOf } from "./pfm-meaning";
+import { wholeStandaloneLine } from "./note-protection";
 import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
-import { intersects, range, replaceRanges, type NoteContext, type SourceRange } from "./pfm-tree";
+import {
+  intersects,
+  range,
+  replaceRanges,
+  walk,
+  type NoteContext,
+  type SourceRange,
+} from "./pfm-tree";
 
 function deleteRange(span: SourceRange): RangeEdit {
   return { ...span, insertLf: "", lineEndings: [] };
@@ -243,10 +251,12 @@ function validateWrappers(document: UnlinkDocument, links: readonly PfmLink[]) {
     : Result.fail("unsafe-reference" as const);
 }
 
+function outsideProtection(document: UnlinkDocument, span: SourceRange) {
+  return document.protectedRanges.every((hidden) => !intersects(hidden, span));
+}
+
 function unprotectedEmbeds(document: UnlinkDocument, embeds: readonly SourceRange[]) {
-  return embeds.every((embed) =>
-    document.protectedRanges.every((hidden) => !intersects(hidden, embed)),
-  )
+  return embeds.every((embed) => outsideProtection(document, embed))
     ? Result.succeed()
     : Result.fail("unsafe-reference" as const);
 }
@@ -273,6 +283,31 @@ function embedSeparators({ source, reopen }: UnlinkDocument, embeds: readonly So
 
 type VerifyEdits = (edits: readonly RangeEdit[]) => boolean;
 
+function removeListEmbedLines(document: UnlinkDocument, edits: readonly RangeEdit[]) {
+  const lines = new Map(edits.map((edit) => [edit.fromUtf16, edit]));
+
+  walk(document.content.tree, (_kind, cursor, parent) => {
+    if (parent.kind !== "list_item") return true;
+
+    const edit = lines.get(cursor.start);
+
+    if (edit?.toUtf16 !== cursor.end) return true;
+
+    const span = { from: edit.fromUtf16, to: edit.toUtf16 };
+    const expanded = wholeStandaloneLine(document.source, span);
+
+    if (expanded === span) return false;
+
+    const line = range(expanded.from, expanded.to);
+
+    if (outsideProtection(document, line)) lines.set(cursor.start, deleteRange(line));
+
+    return false;
+  });
+
+  return [...lines.values()];
+}
+
 function requiredEdits(
   document: UnlinkDocument,
   embeds: readonly SourceRange[],
@@ -285,9 +320,19 @@ function requiredEdits(
 
   if (!embeds.length) return Result.fail("unsafe-reference" as const);
 
-  const separated = orderedEdits([...wrappers, ...embedSeparators(document, embeds)]);
+  const separators = embedSeparators(document, embeds);
+  const separated = orderedEdits([...wrappers, ...separators]);
 
-  return verifies(separated) ? Result.succeed(separated) : Result.fail("unsafe-reference" as const);
+  if (verifies(separated)) return Result.succeed(separated);
+
+  const withoutEmbedLines = orderedEdits([
+    ...wrappers,
+    ...removeListEmbedLines(document, separators),
+  ]);
+
+  return verifies(withoutEmbedLines)
+    ? Result.succeed(withoutEmbedLines)
+    : Result.fail("unsafe-reference" as const);
 }
 
 function cleanupVerifier(
