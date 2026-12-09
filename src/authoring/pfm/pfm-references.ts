@@ -322,40 +322,40 @@ function referenceDefinitions(
   );
 }
 
-function readerReferenceLinks(source: string, context: NoteContext) {
+function readerReferenceRanges(source: string, { context, target }: BacklinkTarget) {
   return Result.pipe(
     referenceReader(source, context),
     Result.map((reader) => {
       if (reader.kind === "literal") return [];
 
-      const links: LocatedLink[] = [];
+      const ranges: SourceRange[] = [];
 
       walk(reader.tree, (kind, cursor) => {
-        if (literalNodes.has(kind)) return false;
+        if (kind !== "link" || rawLinkSyntax(cursor).form !== "reference") return true;
 
-        if (kind === "link") {
-          const syntax = rawLinkSyntax(cursor);
+        const parsed = v.safeParse(destinationMeta, cursor.meta());
 
-          if (syntax.form === "reference") {
-            const span = reader.toSource(range(cursor.start, cursor.end));
-            const label = reader.toSource(syntax.label);
-            const link = authoredLink(cursor, span, { ...syntax, label });
-
-            if (link) links.push(link);
-          }
+        if (parsed.success && reaches(context, parsed.output.href, target)) {
+          ranges.push(reader.toSource(range(cursor.start, cursor.end)));
         }
 
         return true;
       });
 
-      return links;
+      return ranges;
     }),
   );
 }
 
-function referenceRanges(occurrences: LocatedReference[]) {
-  return JSON.stringify(
-    orderedOccurrences(occurrences).map(({ span, label }) => ({ span, label })),
+function sameReferenceRanges(
+  authored: readonly LocatedReference[],
+  displayed: readonly SourceRange[],
+) {
+  const displayedEnds = new Map(displayed.map(({ fromUtf16, toUtf16 }) => [fromUtf16, toUtf16]));
+
+  return (
+    authored.length === displayed.length &&
+    authored.every(({ span }) => displayedEnds.get(span.fromUtf16) === span.toUtf16)
   );
 }
 
@@ -363,8 +363,9 @@ function verifiedReferenceLinks(
   source: string,
   raw: RawReferences,
   literal: readonly SourceRange[],
-  { context, target }: BacklinkTarget,
+  backlink: BacklinkTarget,
 ) {
+  const { context, target } = backlink;
   const reachesTarget = (href: string) => reaches(context, href, target);
   const explicit = raw.links.filter(({ form }) => form === "reference");
   const authored = locateLinks(explicit, literal, reachesTarget);
@@ -372,11 +373,9 @@ function verifiedReferenceLinks(
   if (!source.includes("[")) return Result.succeed(authored);
 
   return Result.pipe(
-    readerReferenceLinks(source, context),
-    Result.andThen((links) => {
-      const displayed = locateLinks(links, literal, reachesTarget);
-
-      if (referenceRanges(authored) !== referenceRanges(displayed)) {
+    readerReferenceRanges(source, backlink),
+    Result.andThen((displayed) => {
+      if (!sameReferenceRanges(authored, displayed)) {
         return Result.fail<ReaderBindingError>({ kind: "reader-binding-mismatch" });
       }
 

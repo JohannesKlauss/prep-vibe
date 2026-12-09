@@ -27,6 +27,7 @@ type UsagePlan = { edits: readonly RangeEdit[]; inlineVerified: boolean };
 function planUsages(
   source: Snapshot,
   references: readonly LocatedReference[],
+  context: NoteContext,
 ): Result.Result<UsagePlan, SourceReferenceError> {
   const explicit = references.filter(({ kind }) => kind === "reference-link");
 
@@ -35,11 +36,15 @@ function planUsages(
   const labels = (links: readonly LocatedReference[]) =>
     links.flatMap(({ span, label }) => (label ? [{ span, label }] : []));
 
-  const combined = unlinkLabelEdits(source, labels(references));
+  const combined = unlinkLabelEdits(
+    source,
+    labels(references),
+    explicit.length ? context : undefined,
+  );
 
   if (combined) return Result.succeed({ edits: combined, inlineVerified: true });
 
-  const referenceEdits = unlinkLabelEdits(source, labels(explicit));
+  const referenceEdits = unlinkLabelEdits(source, labels(explicit), context);
 
   if (explicit.length && !referenceEdits) return Result.fail(unsafeReference(source.path));
 
@@ -162,7 +167,7 @@ export function planReferenceLinks(
     ),
     Result.andThen((references) =>
       Result.pipe(
-        planUsages(source, references),
+        planUsages(source, references, context),
         Result.map((usages) => finishPlan(source, references, usages, context)),
       ),
     ),

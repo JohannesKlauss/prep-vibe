@@ -4,6 +4,7 @@ import type { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
+import * as v from "valibot";
 import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import { detectNoteFormat } from "./note-protection";
 import { referenceReader } from "./pfm-reference-reader";
@@ -22,6 +23,7 @@ type InlineBacklink = { span: SourceRange; label: SourceRange };
 
 const markdown = new MarkdownIt({ html: false, linkify: false });
 const referenceMarkdown = new MarkdownIt({ html: true, linkify: false });
+const fenceOffsets = v.object({ info_start: v.number(), info_end: v.number() });
 
 type NoteSource = Pick<Snapshot, "markdownLf">;
 
@@ -59,6 +61,12 @@ type SyntaxNode = {
   body: Syntax[];
 };
 
+type LabelContentOptions = {
+  unwrapLink?: (cursor: Cursor) => boolean;
+  ignored?: ReadonlySet<string>;
+  readMetadata?: (cursor: Cursor) => ReturnType<Cursor["meta"]>;
+};
+
 function appendText(output: Syntax[], value: SyntaxText) {
   const previous = output.at(-1);
 
@@ -68,8 +76,11 @@ function appendText(output: Syntax[], value: SyntaxText) {
 
 function labelContent(
   cursor: Cursor,
-  removedLinks: ReadonlySet<unknown>,
-  ignored: ReadonlySet<string>,
+  {
+    unwrapLink = () => false,
+    ignored = new Set<string>(),
+    readMetadata = (cursor) => cursor.meta(),
+  }: LabelContentOptions = {},
 ) {
   const text = new SourceTextSource(cursor.source);
 
@@ -83,7 +94,7 @@ function labelContent(
   }
 
   function readNode(output: Syntax[], kind: string) {
-    const metadata = cursor.meta();
+    const metadata = readMetadata(cursor);
 
     if (kind === "text") {
       appendText(output, { text: reader_text(cursor.buffer, text, cursor.index, undefined) });
@@ -91,7 +102,7 @@ function labelContent(
       return;
     }
 
-    if (kind === "link" && removedLinks.has(metadata?.href)) {
+    if (kind === "link" && unwrapLink(cursor)) {
       readChildren(output);
 
       return;
@@ -114,10 +125,9 @@ function labelContent(
 
 function pfmContent(source: NoteSource, proofLink?: ProofLink) {
   const cursor = readSyntax(source);
+  const unwrapLink = proofLink ? (node: Cursor) => node.meta()?.href === proofLink.href : undefined;
 
-  const removedLinks = new Set(proofLink ? [proofLink.href] : []);
-
-  return JSON.stringify(labelContent(cursor, removedLinks, new Set()));
+  return JSON.stringify(labelContent(cursor, { unwrapLink }));
 }
 
 type MarkdownNode = {
@@ -158,6 +168,26 @@ function rawBindings(syntax: Cursor) {
   return bindings;
 }
 
+function readerMetadata(cursor: Cursor): ReturnType<Cursor["meta"]> {
+  const metadata = cursor.meta();
+
+  if (!metadata) return;
+
+  const { info_start, info_end, "data-marker": taskOffset, ...attributes } = metadata;
+  const offsets = v.safeParse(fenceOffsets, { info_start, info_end });
+
+  const sourceInfo = offsets.success
+    ? cursor.source.slice(offsets.output.info_start, offsets.output.info_end)
+    : undefined;
+
+  // Fence info text and task availability stay meaningful when source offsets move.
+  return {
+    ...attributes,
+    info: attributes.info ?? sourceInfo,
+    "data-marker": v.is(v.number(), taskOffset) ? true : taskOffset,
+  };
+}
+
 export function referenceContent(source: NoteSource, context: NoteContext) {
   try {
     // The editor masks concealed source. Reading can instead omit that text.
@@ -171,7 +201,10 @@ export function referenceContent(source: NoteSource, context: NoteContext) {
     const displayed =
       reader.kind === "literal"
         ? reader.text
-        : labelContent(reader.tree, new Set(), new Set(["definition", "line_break"]));
+        : labelContent(reader.tree, {
+            ignored: new Set(["definition", "line_break"]),
+            readMetadata: readerMetadata,
+          });
 
     if (detectNoteFormat(source.markdownLf) === "marked-pfm") {
       return JSON.stringify([raw, displayed]);
@@ -252,9 +285,37 @@ function visiblyEquivalent(proof: UnlinkProof) {
   return expected.replaceAll("<p></p>", "").trim() === after.trim();
 }
 
+function readerTree(source: NoteSource, context: NoteContext) {
+  const read = referenceReader(source.markdownLf, context);
+
+  if (Result.isSuccess(read) && read.value.kind === "pfm") return read.value;
+}
+
+function readerPreservesLabels({ source, cleaned, links }: UnlinkProof, context: NoteContext) {
+  const before = readerTree(source, context);
+  const after = readerTree(cleaned, context);
+
+  if (!before || !after) return false;
+
+  const pending = new Map(links.map(({ span }) => [span.fromUtf16, span.toUtf16]));
+  const { toSource, tree } = before;
+
+  function unwrapLink(cursor: Cursor) {
+    const { fromUtf16, toUtf16 } = toSource(range(cursor.start, cursor.end));
+
+    return pending.get(fromUtf16) === toUtf16 && pending.delete(fromUtf16);
+  }
+
+  const expected = labelContent(tree, { unwrapLink, readMetadata: readerMetadata });
+  const afterContent = labelContent(after.tree, { readMetadata: readerMetadata });
+
+  return pending.size === 0 && JSON.stringify(expected) === JSON.stringify(afterContent);
+}
+
 export function unlinkLabelEdits(
   source: NoteSource,
   links: readonly InlineBacklink[],
+  readerContext?: NoteContext,
 ): RangeEdit[] | undefined {
   if (!links.length) return;
 
@@ -284,8 +345,13 @@ export function unlinkLabelEdits(
   if (cleaned === undefined) return;
 
   try {
-    if (visiblyEquivalent({ source, cleaned: { markdownLf: cleaned }, links }))
-      return edits.map((edit) => ({ ...edit, insertLf: "", lineEndings: [] }));
+    const proof = { source, cleaned: { markdownLf: cleaned }, links };
+
+    const verified = readerContext
+      ? readerPreservesLabels(proof, readerContext)
+      : visiblyEquivalent(proof);
+
+    if (verified) return edits.map((edit) => ({ ...edit, insertLf: "", lineEndings: [] }));
   } catch {
     // When the parser cannot confirm the effect, the confirmation requests manual removal.
   }
