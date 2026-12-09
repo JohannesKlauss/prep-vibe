@@ -209,6 +209,126 @@ test("cleans up a backlink after an already joined disk break", () => {
   );
 });
 
+test("refuses Delete when a cached draft hides a live backlink on disk", () => {
+  const cached = "> [a\n\n> b](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": cached });
+  const watch: Snapshot = { ...sources[1], lineEndings: ["cr", "lf"] };
+  const context = { campaign, path: watch.path };
+
+  expect(projectPfm(cached, context).readBindings()).toBeSuccess((bindings) => {
+    expect(bindings).toEqual([]);
+  });
+  expect(projectPfm("> [a\n> b](Gate.md)", context).readBindings()).toBeSuccess((bindings) => {
+    expect(bindings).toEqual([expect.objectContaining({ kind: "link", destination: "Gate.md" })]);
+  });
+  expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
+});
+
+type MixedCleanupEntry = { label: string; gap: LineEnding; image: boolean };
+
+const mixedCleanupEntry: fc.Arbitrary<MixedCleanupEntry> = fc.record({
+  label: fc.string({ unit: fc.constantFrom("🧭", "路", "é", "e\u0301"), minLength: 1 }),
+  gap: fc.constantFrom<LineEnding>("lf", "crlf", "cr"),
+  image: fc.boolean(),
+});
+
+const endingBytes = { lf: "\n", crlf: "\r\n", cr: "\r" };
+
+function mixedCleanupRows({ label, gap, image }: MixedCleanupEntry, index: number) {
+  const definition = `[gate-${index}]: Gate.md`;
+  const gateUse = `[**${label}**][gate-${index}]`;
+  const survivor = `${image ? "!" : ""}[Watch ${label}](Other.md)`;
+
+  return {
+    definition,
+    gateUse,
+    rows: [
+      { text: `> [${label}`, ending: "cr" },
+      { text: "", ending: "lf" },
+      { text: "> lookout](Other.md)", ending: "lf" },
+      { text: "", ending: gap },
+      { text: `${gateUse} ${survivor}`, cleaned: `**${label}** ${survivor}`, ending: "lf" },
+      { text: "", ending: gap },
+      { text: definition, cleaned: "", ending: "lf" },
+      { text: "", ending: "lf" },
+    ] satisfies { text: string; cleaned?: string; ending: LineEnding }[],
+  };
+}
+
+function expectBindings(
+  markdown: string,
+  context: Parameters<typeof projectPfm>[1],
+  expected: ReadonlyArray<readonly string[]>,
+) {
+  expect(projectPfm(markdown, context).readBindings()).toBeSuccess((bindings) => {
+    expect(bindings.map(({ kind, destination }) => [kind, destination])).toEqual(expected);
+  });
+}
+
+test("keeps authored edits and each view's known bindings across mixed endings", () => {
+  fc.assert(
+    fc.property(fc.array(mixedCleanupEntry, { minLength: 2, maxLength: 5 }), (entries) => {
+      const sections = entries.map(mixedCleanupRows);
+      const rows = sections.flatMap(({ rows }) => rows);
+      const source = rows.map(({ text }) => text + "\n").join("");
+
+      const { campaign, sources, target } = fixture({
+        "Gate.md": "Gate",
+        "Other.md": "Other",
+        "Watch.md": source,
+      });
+
+      const lineEndings = rows.map(({ ending }) => ending);
+      const watch = { ...sources[2], lineEndings };
+      const catalog = [sources[0], sources[1], watch];
+      const context = { campaign, path: watch.path };
+
+      const stagedBindings = entries.map(({ image }) => [image ? "image" : "link", "Other.md"]);
+
+      const reopenedBindings = stagedBindings.flatMap((survivor) => [
+        ["link", "Other.md"],
+        survivor,
+      ]);
+
+      expect(planNoteDeletion(campaign, target, catalog)).toBeSuccess(
+        ({ occurrences, rewrites }) => {
+          expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(
+            sections.flatMap(({ gateUse, definition }) => [gateUse, definition]),
+          );
+
+          const { changes } = rewrites[0];
+          const staged = applyCleanup(source, changes);
+          const expected = rows.map(({ text, cleaned }) => cleaned ?? text);
+
+          expect(staged).toBe(expected.join("\n") + "\n");
+          expect(
+            changes.every(
+              ({ fromUtf16, toUtf16 }) => !source.slice(fromUtf16, toUtf16).includes("\n"),
+            ),
+          ).toBe(true);
+
+          const saved = staged
+            .split("\n")
+            .map((line, index) => line + (endingBytes[lineEndings[index]] ?? ""))
+            .join("");
+
+          expect(saved).toBe(
+            rows.map(({ ending }, index) => expected[index] + endingBytes[ending]).join(""),
+          );
+          expectBindings(staged, context, stagedBindings);
+          expectBindings(saved.replace(/\r\n?/g, "\n"), context, reopenedBindings);
+        },
+      );
+
+      expect(planNoteDeletion(campaign, sources[1].path, catalog)).toBeFailure((error) =>
+        expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+      );
+    }),
+  );
+});
+
 test("uses the pending draft endings for the read-only Delete preview", async () => {
   const source = "[Gate](Gate.md)\n\n> [a\n[ref]: Gate.md\n> b](Other.md)";
 
@@ -737,6 +857,10 @@ test("keeps Delete unavailable and reports every source with an unsafe reference
     "Target.md": "Target",
     "North.md": "[----][ref]\n\n[ref]: Target.md",
     "South.md": "[&][ref]amp;\n\n[ref]: Target.md",
+    "West.md": "[\uFEFF](Target.md)[ref]: Other.md\n\n[Other][ref]",
+    "East.md": "[\uFEFF](Target.md)[ref]: Other.md\n\n![Other][ref]",
+    "Tower.md": "[\uFEFF# abc](Target.md)",
+    "Other.md": "Other",
   });
 
   const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
@@ -758,7 +882,10 @@ test("keeps Delete unavailable and reports every source with an unsafe reference
   };
 
   expect(await prepareDeletion(host, campaign, target)).toBeFailure((error) =>
-    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["North.md", "South.md"] }),
+    expect(error).toMatchObject({
+      kind: "unsafe-reference",
+      paths: ["North.md", "South.md", "West.md", "East.md", "Tower.md"],
+    }),
   );
   expect(deleteNote).not.toHaveBeenCalled();
   expect(openDraft).not.toHaveBeenCalled();

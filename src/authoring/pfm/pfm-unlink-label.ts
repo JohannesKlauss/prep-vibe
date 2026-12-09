@@ -1,15 +1,10 @@
 import { Text } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
-import type { LineEnding, RangeEdit } from "../../workspace/campaign-workspace";
-import {
-  applyEndings,
-  offsetsAfterReopen,
-  reopenedText,
-  type SourceText,
-} from "../../drafts/source-edits";
+import type { LineEnding, NotePath, RangeEdit } from "../../workspace/campaign-workspace";
+import { applyEndings, offsetsAfterReopen, reopenedText } from "../../drafts/source-edits";
 import { readPfmContent, type PfmContent } from "./pfm-content-regions";
 import { meaningOf } from "./pfm-meaning";
-import type { PfmDefinition, PfmLink } from "./pfm-references";
+import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
 import { intersects, range, replaceRanges, type NoteContext, type SourceRange } from "./pfm-tree";
 
 function deleteRange(span: SourceRange): RangeEdit {
@@ -38,14 +33,17 @@ function matchesMeaning(markdown: string, context: NoteContext, expected: string
 type UnlinkedMeaning = { staged: string; reopened: string };
 
 function preservesReopenedMeaning(
-  { source, context, lineEndings }: UnlinkDocument,
+  { source, context, reopen }: UnlinkDocument,
   changed: string,
   edits: readonly RangeEdit[],
   expected: UnlinkedMeaning,
 ) {
-  if (!lineEndings) return true;
+  if (!reopen) return true;
 
-  const endings = applyEndings(lineEndings, Text.of(source.split("\n")), { changes: edits });
+  const endings = applyEndings(reopen.lineEndings, Text.of(source.split("\n")), {
+    changes: edits,
+  });
+
   const reopened = reopenedText({ markdownLf: changed, lineEndings: endings });
 
   if (reopened === undefined) return false;
@@ -53,6 +51,11 @@ function preservesReopenedMeaning(
   if (reopened === changed && expected.reopened === expected.staged) return true;
 
   return matchesMeaning(reopened, context, expected.reopened);
+}
+
+function exposesByteOrderMark(source: string, changed: string) {
+  // The byte-order mark belongs to the native file and is absent from the draft snapshot.
+  return changed.startsWith("\uFEFF") && !source.startsWith("\uFEFF");
 }
 
 function compareEdit(
@@ -65,8 +68,9 @@ function compareEdit(
     edits.map((span) => ({ span, replace: () => span.insertLf })),
   );
 
+  if (changed === undefined || exposesByteOrderMark(document.source, changed)) return false;
+
   return (
-    changed !== undefined &&
     matchesMeaning(changed, document.context, expected.staged) &&
     preservesReopenedMeaning(document, changed, edits, expected)
   );
@@ -112,13 +116,45 @@ function removableDefinitions(
   return accepted;
 }
 
+export type UnlinkReopen = { lineEndings: readonly LineEnding[]; target: NotePath };
+
 export type UnlinkDocument = {
   source: string;
   content: PfmContent;
   context: NoteContext;
   protectedRanges: readonly SourceRange[];
-  lineEndings?: readonly LineEnding[];
+  reopen?: UnlinkReopen;
 };
+
+type DecodedDocument = {
+  markdown: string;
+  content: PfmContent;
+  offset: ReturnType<typeof offsetsAfterReopen>;
+};
+
+function decodeOriginal(document: UnlinkDocument, linkCount: number) {
+  const { source, context, reopen } = document;
+
+  if (!reopen?.lineEndings.includes("cr")) return Result.succeed(undefined);
+
+  const authored = { markdownLf: source, lineEndings: reopen.lineEndings };
+  const markdown = reopenedText(authored);
+
+  if (markdown === source) return Result.succeed(undefined);
+
+  if (markdown === undefined) return Result.fail("unsafe-reference" as const);
+
+  return Result.pipe(
+    readPfmContent(markdown, context),
+    Result.map((content) => ({ markdown, content, offset: offsetsAfterReopen(authored) })),
+    Result.andThrough((decoded) =>
+      agreesOnTarget(document, decoded, linkCount)
+        ? Result.succeed()
+        : Result.fail("unsafe-reference" as const),
+    ),
+    Result.mapError(() => "unsafe-reference" as const),
+  );
+}
 
 function linksByOpening(content: PfmContent) {
   const byStart = new Map<number, PfmLink>();
@@ -136,8 +172,7 @@ function matchesReopenedLink(match: PfmLink, link: PfmLink, end: number) {
   return match.label && match.range.toUtf16 === end && sameDestination;
 }
 
-function reopenedLinks(content: PfmContent, authored: SourceText, links: readonly PfmLink[]) {
-  const offset = offsetsAfterReopen(authored);
+function reopenedLinks({ content, offset }: DecodedDocument, links: readonly PfmLink[]) {
   const byStart = linksByOpening(content);
   const matches: PfmLink[] = [];
 
@@ -152,28 +187,48 @@ function reopenedLinks(content: PfmContent, authored: SourceText, links: readonl
   return matches;
 }
 
+function includesReopenedEmbeds(
+  decoded: DecodedDocument,
+  authored: readonly SourceRange[],
+  reopened: readonly SourceRange[],
+) {
+  const { offset } = decoded;
+
+  return reopened.every((span) =>
+    authored.some(
+      ({ fromUtf16, toUtf16 }) =>
+        span.fromUtf16 === offset(fromUtf16) && span.toUtf16 === offset(toUtf16),
+    ),
+  );
+}
+
+function agreesOnTarget(document: UnlinkDocument, decoded: DecodedDocument, linkCount: number) {
+  const { context, content, reopen } = document;
+
+  if (!reopen) return true;
+
+  const { target } = reopen;
+  const actual = pfmReferencesTo(decoded.content.regions, context, target);
+  const authored = pfmReferencesTo(content.regions, context, target);
+
+  return (
+    actual.links.length === linkCount &&
+    includesReopenedEmbeds(decoded, authored.embeds, actual.embeds)
+  );
+}
+
 function unlinkedMeaning(
-  { source, content, context, lineEndings }: UnlinkDocument,
+  document: UnlinkDocument,
   links: readonly PfmLink[],
+  decoded: DecodedDocument | undefined,
 ): UnlinkedMeaning | undefined {
-  const staged = meaningOf(source, content, links);
+  const staged = meaningOf(document.source, document.content, links);
 
-  if (!lineEndings) return { staged, reopened: staged };
+  if (!decoded) return { staged, reopened: staged };
 
-  const authored = { markdownLf: source, lineEndings };
-  const reopened = reopenedText(authored);
+  const matches = reopenedLinks(decoded, links);
 
-  if (reopened === undefined) return;
-
-  if (reopened === source) return { staged, reopened: staged };
-
-  const parsed = readPfmContent(reopened, context);
-
-  if (Result.isFailure(parsed)) return;
-
-  const matches = reopenedLinks(parsed.value, authored, links);
-
-  if (matches) return { staged, reopened: meaningOf(reopened, parsed.value, matches) };
+  if (matches) return { staged, reopened: meaningOf(decoded.markdown, decoded.content, matches) };
 }
 
 function definitionCandidates(document: UnlinkDocument, definitions: readonly PfmDefinition[]) {
@@ -204,6 +259,7 @@ function preserveBindings(
   document: UnlinkDocument,
   { links, definitions }: UnlinkRequest,
   wrappers: readonly RangeEdit[],
+  decoded: DecodedDocument | undefined,
 ) {
   const candidates = definitionCandidates(document, definitions);
   const unchanged = { edits: [], removedDefinitions: [] };
@@ -216,7 +272,7 @@ function preserveBindings(
     return orderedEdits([...wrappers, ...entries.map(({ range }) => deleteRange(range))]);
   }
 
-  const expected = unlinkedMeaning(document, links);
+  const expected = unlinkedMeaning(document, links, decoded);
 
   if (!expected) {
     return wrappers.length ? Result.fail("unsafe-reference" as const) : Result.succeed(unchanged);
@@ -238,6 +294,11 @@ export function planUnlink(
 ): Result.Result<PfmUnlinkPlan, "unsafe-reference"> {
   return Result.pipe(
     validateWrappers(document, request.links),
-    Result.andThen((wrappers) => preserveBindings(document, request, wrappers)),
+    Result.andThen((wrappers) =>
+      Result.pipe(
+        decodeOriginal(document, request.links.length),
+        Result.andThen((decoded) => preserveBindings(document, request, wrappers, decoded)),
+      ),
+    ),
   );
 }
