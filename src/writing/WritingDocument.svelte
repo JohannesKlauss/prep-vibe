@@ -20,11 +20,6 @@
     linkedNote,
     openLinkedTab,
     openFolder,
-    formatChoice,
-    importError,
-    closing,
-    settlingTab,
-    chooseFormat,
     tabs,
     tabSessions,
     editorSessions,
@@ -78,35 +73,6 @@
       </button>
     </div>
   {:else}
-    {#if formatChoice}
-      <section class="document" aria-labelledby={`${id}-note-format`}>
-        <h1
-          id={`${id}-note-format`}
-          bind:this={() => null, (element) => (screen.formatHeading = element ?? undefined)}
-          tabindex="-1"
-        >
-          Choose note format
-        </h1>
-        <p>{campaign.notes.find((note) => note.path === formatChoice?.snapshot.path)?.title}</p>
-        {#if importError}
-          <p role="alert">{importError}</p>
-        {/if}
-        <button
-          type="button"
-          disabled={opening || closing || settlingTab}
-          onclick={() => chooseFormat("pfm")}
-        >
-          Open as PFM
-        </button>
-        <button
-          type="button"
-          disabled={opening || closing || settlingTab}
-          onclick={() => chooseFormat("obsidian")}
-        >
-          Import Obsidian Markdown
-        </button>
-      </section>
-    {/if}
     {#each tabs as tab (tab.id)}
       {#if !tabSessions.find(tab.path)}
         <div
@@ -118,7 +84,7 @@
       {/if}
     {/each}
     {#each editorSessions as opened (opened)}
-      {@const active = opened === session && !formatChoice}
+      {@const active = opened === session}
       {@const tab = tabs.find((item) => item.path === opened.snapshot.path)}
       {@const reading = opened.view.reading}
       {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}
@@ -135,16 +101,6 @@
         aria-labelledby={tab ? `${id}-tab-${tab.id}` : undefined}
         aria-describedby={description}
       >
-        {#if opened.importNotices.length}
-          <details class="document import-notices">
-            <summary>Import notes</summary>
-            <ul>
-              {#each opened.importNotices as notice}
-                <li>{notice}</li>
-              {/each}
-            </ul>
-          </details>
-        {/if}
         <div
           class="note-body"
           data-note-type={typeLabel}
@@ -229,7 +185,7 @@
         {/if}
       </div>
     {/each}
-    {#if !session && !formatChoice}
+    {#if !session}
       {#if emptyCampaign}
         <section class="empty-campaign" aria-labelledby={`${id}-empty-campaign`}>
           <span class="empty-icon" aria-hidden="true">
@@ -375,10 +331,6 @@
 
   .note-preview:focus {
     outline: none;
-  }
-
-  .import-notices {
-    padding-block: 12px;
   }
 
   .empty {

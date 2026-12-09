@@ -13,7 +13,7 @@
 
 :::
 
-::NpcStatBlock[Mara](note="../NPCs/Relay%20Custodian.md")
+<NpcStatBlock label="Mara" note="../NPCs/Relay%20Custodian.md" />
 
 :::Callout[Relay hazard](kind="warning")
 

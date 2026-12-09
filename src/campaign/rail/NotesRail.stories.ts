@@ -22,7 +22,7 @@ export const GroupedNotes: Story = {
       "Rooms",
       "Sessions",
     ]);
-    const first = canvas.getByRole("button", { name: "Portability Exercise" });
+    const first = canvas.getByRole("button", { name: "Dispatch Notes" });
     first.focus();
     await userEvent.keyboard("{End}{Enter}");
     await expect(args.onSelect).toHaveBeenCalledWith("Sessions/Signal Under Glass.md");

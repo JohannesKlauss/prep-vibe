@@ -24,14 +24,7 @@ export type NoteVersion = { path: NotePath; revision: Revision };
 export type ReferenceOccurrence = {
   source: NotePath;
   excerpt: string;
-  kind:
-    | "inline-link"
-    | "reference-link"
-    | "format-sensitive-link"
-    | "link"
-    | "embed"
-    | "room-parent"
-    | "reference-definition";
+  kind: "inline-link" | "reference-link" | "embed" | "room-parent" | "reference-definition";
 };
 
 export type DeletionPreview = {
@@ -48,7 +41,11 @@ export type DeleteNoteRequest = {
   rewrites: readonly [];
 };
 
-export type CommittedRewrite = { snapshot: Snapshot; changes: readonly RangeEdit[] };
+export type CommittedRewrite = {
+  snapshot: Snapshot;
+  changes: readonly RangeEdit[];
+  recoveryWarning?: string;
+};
 
 export type DeleteReceipt = {
   deletionId: DeletionId;
@@ -56,10 +53,16 @@ export type DeleteReceipt = {
   rewrites: readonly [];
 };
 
+type AffectedCleanup = { paths: readonly NotePath[]; message: string };
+
+export type CleanupFailure =
+  | (AffectedCleanup & { kind: "incomplete" | "interrupted" })
+  | (AffectedCleanup & { kind: "unconfirmed"; attempted: NotePath });
+
 export type CompletedDeletion = {
   receipt: DeleteReceipt;
   rewrites: readonly CommittedRewrite[];
-  cleanupFailure?: { paths: readonly NotePath[]; message: string };
+  cleanupFailure?: CleanupFailure;
 };
 
 export type RestoreNoteRequest = {

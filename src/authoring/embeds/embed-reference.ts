@@ -36,6 +36,6 @@ export function parseEmbedReference(
 
 export function serializeEmbedReference({ destination, target }: EmbedReference) {
   return target.kind === "summary"
-    ? `::NoteEmbed[Summary](destination="${destination}")`
-    : `::NoteEmbed[Block](destination="${destination}", anchor="${target.anchor}")`;
+    ? `<NoteEmbed destination="${destination}" />`
+    : `<NoteEmbed destination="${destination}" anchor="${target.anchor}" />`;
 }

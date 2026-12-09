@@ -297,6 +297,121 @@ fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
 }
 
 #[test]
+fn note_reads_keep_the_saved_offsets_for_successive_backlink_edits() {
+    let (area, root) = temporary_campaign("Campaign");
+    let file = root.join("Watch.md");
+    let path = NotePath("Watch.md".into());
+    fs::write(
+        &file,
+        b"[Gate][ref]\n\r[ref]: Gate.md\n\nBefore [Other](Other.md) after.",
+    )
+    .unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let read = || read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
+    let remove = |from_utf16, to_utf16| RangeEdit {
+        from_utf16,
+        to_utf16,
+        insert_lf: String::new(),
+        line_endings: vec![],
+    };
+    let save = |base, changes| {
+        save_draft(
+            &store,
+            DraftChanges {
+                workspace: campaign.workspace.clone(),
+                path: path.clone(),
+                base,
+                steps: vec![EditStep { changes }],
+            },
+        )
+        .unwrap()
+    };
+
+    let first = save(
+        read().revision,
+        vec![remove(0, 1), remove(5, 11), remove(13, 27)],
+    );
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        b"Gate\n\r\n\nBefore [Other](Other.md) after."
+    );
+
+    let preview = read();
+    assert_eq!(preview.revision, first.revision);
+    let next = u32::try_from(preview.markdown_lf.find("[Other]").unwrap()).unwrap();
+    save(
+        preview.revision,
+        vec![remove(next, next + 1), remove(next + 6, next + 17)],
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"Gate\n\r\n\nBefore Other after.");
+    assert_eq!(
+        preview.markdown_lf,
+        "Gate\n\n\n\nBefore [Other](Other.md) after."
+    );
+    assert_eq!(
+        preview.line_endings,
+        [
+            LineEnding::Lf,
+            LineEnding::Cr,
+            LineEnding::Lf,
+            LineEnding::Lf
+        ]
+    );
+}
+
+#[test]
+fn snapshots_distinguish_the_saved_bom_from_authored_text_at_byte_zero() {
+    for (marker, has_bom) in [("", false), ("\u{feff}", true)] {
+        let (area, root) = temporary_campaign("Campaign");
+        let file = root.join("Watch.md");
+        let path = NotePath("Watch.md".into());
+        let authored = "\u{feff}[ref]: Gate.md\r\n\r[Gate][ref]";
+        fs::write(&file, format!("{marker}x{authored}")).unwrap();
+        let store = WorkspaceStore::new(area.path().join("last.json"));
+        let campaign = open_campaign(&store, root).unwrap();
+        let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+        assert_eq!(serde_json::to_value(&base).unwrap()["hasBom"], has_bom);
+
+        let saved = save_draft(
+            &store,
+            DraftChanges {
+                workspace: campaign.workspace.clone(),
+                path: path.clone(),
+                base: base.revision,
+                steps: vec![EditStep {
+                    changes: vec![RangeEdit {
+                        from_utf16: 0,
+                        to_utf16: 1,
+                        insert_lf: String::new(),
+                        line_endings: vec![],
+                    }],
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            format!("{marker}{authored}").as_bytes()
+        );
+        let cached = read_note(&store, campaign.workspace, path.clone()).unwrap();
+        assert_eq!(cached.revision, saved.revision);
+        assert_eq!(serde_json::to_value(&cached).unwrap()["hasBom"], has_bom);
+        assert_eq!(cached.markdown_lf, "\u{feff}[ref]: Gate.md\n\n[Gate][ref]");
+
+        let fresh = WorkspaceStore::new(area.path().join("last.json"));
+        let restored = restore_campaign(&fresh).unwrap().unwrap();
+        let reopened = editable_snapshot(&fresh, restored.workspace, path);
+        assert_eq!(reopened.revision, saved.revision);
+        assert_eq!(serde_json::to_value(&reopened).unwrap()["hasBom"], true);
+        assert_eq!(
+            reopened.markdown_lf,
+            format!("{marker}[ref]: Gate.md\n\n[Gate][ref]")
+        );
+    }
+}
+
+#[test]
 fn a_recovered_draft_conflict_reports_the_copy_and_keeps_both_files() {
     let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");

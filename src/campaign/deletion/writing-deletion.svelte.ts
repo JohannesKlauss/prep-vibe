@@ -1,6 +1,10 @@
 import { Result } from "@praha/byethrow";
 import type { Campaign, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
-import type { CompletedDeletion, DeleteRestoreError } from "./note-deletion-contract";
+import type {
+  CleanupFailure,
+  CompletedDeletion,
+  DeleteRestoreError,
+} from "./note-deletion-contract";
 import {
   commitNoteDeletion,
   prepareDeletion,
@@ -19,6 +23,19 @@ type Host = DeletionHost & {
   onStart(): void;
   onDelete(deletion: CompletedDeletion, note: TypedNoteEntry): void;
 };
+
+function cleanupMessage(failure: CleanupFailure) {
+  const prefix = `The note was moved to Trash. ${failure.message}`;
+
+  switch (failure.kind) {
+    case "unconfirmed":
+      return `${prefix} The saved contents of “${failure.attempted}” could not be verified.`;
+    case "interrupted":
+      return `${prefix} Cleanup stopped before saving the listed notes.`;
+    default:
+      return `${prefix} Backlinks still need to be removed from these notes.`;
+  }
+}
 
 export function writingDeletion(host: Host) {
   let confirmation = $state.raw<Confirmation>();
@@ -73,7 +90,7 @@ export function writingDeletion(host: Host) {
     if (failure) {
       reportError(dialog.note, {
         kind: "cleanup-failed",
-        message: `The note was moved to Trash. ${failure.message} Backlinks still need to be removed from these notes.`,
+        message: cleanupMessage(failure),
         paths: failure.paths,
       });
     } else confirmation = undefined;

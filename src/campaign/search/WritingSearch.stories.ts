@@ -141,7 +141,7 @@ let releaseRestore: () => void;
 
 export const DismissDuringTabRestore: Story = {
   args: {
-    initialTabLayout: { active: restoringPath, tabs: [{ path: restoringPath, format: "pfm" }] },
+    initialTabLayout: { active: restoringPath, tabs: [{ path: restoringPath }] },
     workspace: {
       ...restoringWorkspace,
       async openDraft(handle: WorkspaceHandle, path: NotePath) {

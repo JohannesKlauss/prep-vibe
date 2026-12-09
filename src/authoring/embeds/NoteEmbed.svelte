@@ -6,7 +6,11 @@
   import { embedUnavailableMessages, loadEmbed } from "./embed-content";
   import { noteTypeLabel } from "../../campaign/notes/note-properties";
 
-  let { destination, anchor }: { destination: string; anchor?: string } = $props();
+  let {
+    destination,
+    anchor,
+    previewLabel,
+  }: { destination: string; anchor?: string; previewLabel?: string } = $props();
 
   const context = getContext<ReaderContext>(readerContext);
   const caption = $derived(anchor ? "Linked block" : "Summary");
@@ -23,7 +27,12 @@
   );
 </script>
 
-<aside class="note-rich note-embed" aria-label={caption}>
+<aside
+  class="note-rich note-embed"
+  aria-label={caption}
+  data-note-block
+  data-note-block-label={previewLabel}
+>
   {#await content}
     <p class="embed-status" role="status">Loading linked note…</p>
   {:then result}

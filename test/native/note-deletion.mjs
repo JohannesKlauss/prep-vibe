@@ -65,13 +65,13 @@ export function registerNoteDeletionSuite() {
         "",
         "[First](../Locations/Target.md#spot) [Second](../Locations/Target.md)",
         "",
-        "[Ref][target] and [target]",
+        "[Ref][target] and [target][]",
         "",
         "[target]: ../Locations/Target.md",
         "",
-        '::NoteEmbed[Summary](destination="../Locations/Target.md")',
+        '<NoteEmbed destination="../Locations/Target.md" />',
         "",
-        '::NpcStatBlock[Card](note="../Locations/Target.md")',
+        '<NpcStatBlock label="Card" note="../Locations/Target.md" />',
       ].join("\n");
 
       const files = {
@@ -110,13 +110,14 @@ export function registerNoteDeletionSuite() {
         await expect(sheet.$$("h3")).toBeElementsArrayOfSize(2);
         await expect(sheet).toHaveText(expect.stringContaining("Notes/Source.md"));
         await expect(sheet).toHaveText(expect.stringContaining("Rooms/Source.md"));
-        await expect(sheet.$$("code")).toBeElementsArrayOfSize(7);
+        await expect(sheet.$$("code")).toBeElementsArrayOfSize(8);
 
         for (const excerpt of [
           "[First]",
           "[Second]",
           "[Ref][target]",
-          "[target]",
+          "[target][]",
+          "[target]:",
           "NoteEmbed",
           "NpcStatBlock",
           "parent:",
@@ -244,8 +245,9 @@ export function registerNoteDeletionSuite() {
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
     it("cleans up inline backlinks and restores only the file", cleanUpAndRestoreBacklinks);
     it("cleans up Markdown references and preserves source writing on restore", cleanUpReferences);
+    it("keeps mixed line endings across successive backlink cleanups", cleanUpSuccessiveTargets);
     it(
-      "keeps reading mode aligned when cleanup is the first save of an imported note",
+      "keeps reading mode aligned when cleanup is the first save of an unmarked note",
       cleanUpWhileReading,
     );
     it(
@@ -402,13 +404,13 @@ function surveyLogFixture() {
   const target = `Survey log ${randomUUID().slice(0, 8)}.md`;
   const destination = encodeURIComponent(target);
   const first = `[**Radio log**](${destination}#signal)`;
-  const second = `[brack[et]](${destination})`;
+  const second = `[brack\\[et\\]](${destination})`;
   const third = `[Field report](${destination})`;
   const fourth = `[Archive copy](${destination})`;
   const literal = `\`[Literal](${destination})\``;
   const targetBytes = "\uFEFF# Survey log\r\n\r## Signal\n\nFrequency 29";
   const before = `${pfmHeader}# North tower\r\n\r\n${first} and ${second}.\r\n\r${literal}\n\nFollow-up`;
-  const cleaned = `${pfmHeader}# North tower\r\n\r\n**Radio log** and brack[et].\r\n\r${literal}\n\nFollow-up`;
+  const cleaned = `${pfmHeader}# North tower\r\n\r\n**Radio log** and brack\\[et\\].\r\n\r${literal}\n\nFollow-up`;
 
   const { fixture, root } = fixtureWithNotes({
     [target]: targetBytes,
@@ -438,6 +440,53 @@ async function previewBacklinks(client, target, expected) {
   expect(previews.sort()).toEqual(expected.sort());
 
   return { sheet, move };
+}
+
+async function cleanUpSuccessiveTargets() {
+  const suffix = randomUUID().slice(0, 8);
+  const gate = `Gate ${suffix}.md`;
+  const other = `Other ${suffix}.md`;
+  const gateLink = "[Gate][ref]";
+  const definition = `[ref]: ${encodeURIComponent(gate)}`;
+  const otherLink = `[Other](${encodeURIComponent(other)})`;
+  const original = `${gateLink}\n\r${definition}\n\nBefore ${otherLink} after.`;
+
+  const { fixture, root } = fixtureWithNotes({
+    [gate]: "# Gate",
+    [other]: "# Other",
+    "Watch.md": original,
+  });
+
+  const watch = join(root, "Watch.md");
+  const firstCleanup = `Gate\n\r\n\nBefore ${otherLink} after.`;
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+
+    const first = await previewBacklinks(client, gate, [gateLink, definition]);
+
+    expect(readFileSync(watch, "utf8")).toBe(original);
+    await first.move.click();
+    await expect(first.sheet).not.toBeDisplayed();
+    expect(readFileSync(watch, "utf8")).toBe(firstCleanup);
+
+    const second = await previewBacklinks(client, other, [otherLink]);
+
+    expect(readFileSync(watch, "utf8")).toBe(firstCleanup);
+    await second.move.click();
+    await expect(second.sheet).not.toBeDisplayed();
+    expect(readFileSync(watch, "utf8")).toBe("Gate\n\r\n\nBefore Other after.");
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+
+    for (const target of [gate, other]) rmSync(join(homedir(), ".Trash", target), { force: true });
+
+    rmSync(fixture, { recursive: true, force: true });
+  }
 }
 
 async function cleanUpAndRestoreBacklinks() {
@@ -533,11 +582,11 @@ function harborReferenceFixture() {
   const targetBytes = "\uFEFF# Harbor archive\r\n\rOriginal log\n";
   const full = "[**Survey log**][ARCHIVE]";
   const collapsed = "[archive][]";
-  const inline = `[Shift[log]](${destination})`;
+  const inline = `[Shift\\[log\\]](${destination})`;
   const shared = "[Chart notes][chart]";
   const stale = `[archive]: <${destination}#log> "Harbor log"`;
   const shadowed = `[ROUTE]: ${destination}`;
-  const header = `${pfmHeader}# Harbor watch\r\n\r\n`;
+  const header = "\uFEFF# Harbor watch\r\n\r\n";
   const surviving = "![Chart][CHART] and [Route details][route]";
 
   const definitions = [
@@ -548,13 +597,31 @@ function harborReferenceFixture() {
     "[route]: Bridge.md",
     shadowed,
     '[unrelated]: <Bridge.md> "Keep this title"',
+    `[ref]: ${destination}`,
   ];
 
-  const footer = `\r\n\r\n\`[Literal][archive]\`\r\n\r\nWatch`;
-  const body = `${full}, ${collapsed}, ${inline}, ${shared}.\r\n\r\n`;
-  const cleanedBody = "**Survey log**, archive, Shift[log], Chart notes.\r\n\r\n";
+  const unresolved = "[Gate][r%%hidden%%ef]";
+
+  const footer = [
+    "",
+    "",
+    unresolved,
+    "",
+    ":::Unsupported[Literal region]",
+    "",
+    shared,
+    "",
+    ":::",
+    "",
+    "`[Literal][archive]`",
+    "",
+    "Watch",
+  ].join("\r\n");
+
+  const body = `:::ReadAloud[Harbor briefing]\r\n\r\n${full}, ${collapsed}, ${inline}, ${shared}.\r\n\r\n:::\r\n\r\n`;
+  const cleanedBody = `:::ReadAloud[Harbor briefing]\r\n\r\n**Survey log**, archive, Shift\\[log\\], Chart notes.\r\n\r\n:::\r\n\r\n`;
   const source = `${header}${body}${surviving}\r\n\r\n${definitions.join("\r\n")}${footer}`;
-  const cleanedDefinitions = ["", ...definitions.slice(1, 5), "", definitions[6]].join("\r\n");
+  const cleanedDefinitions = ["", ...definitions.slice(1, 5), "", definitions[6], ""].join("\r\n");
   const cleaned = `${header}${cleanedBody}${surviving}\r\n\r\n${cleanedDefinitions}${footer}`;
 
   const { fixture, root } = fixtureWithNotes({
@@ -568,8 +635,9 @@ function harborReferenceFixture() {
     root,
     target,
     targetBytes,
+    original: source,
     cleaned,
-    previews: [full, collapsed, inline, shared, stale, shadowed],
+    previews: [full, collapsed, inline, shared, stale, shadowed, definitions[7]],
   };
 }
 
@@ -580,7 +648,9 @@ async function expectHarborBindings(client) {
 }
 
 async function cleanUpReferences() {
-  const { fixture, root, target, targetBytes, cleaned, previews } = harborReferenceFixture();
+  const { fixture, root, target, targetBytes, original, cleaned, previews } =
+    harborReferenceFixture();
+
   const harbor = 'button[data-rail-note="Harbor watch.md"]';
   const source = join(root, "Harbor watch.md");
   const targetPath = join(root, target);
@@ -592,9 +662,28 @@ async function cleanUpReferences() {
     const { client } = app;
     await openCampaign(client);
     await client.$(harbor).click();
-    await client.$(activeEditor).waitForDisplayed();
+    const editor = client.$(activeEditor);
+    await editor.waitForDisplayed();
+    await expect(editor).toHaveText(expect.stringContaining("[Gate][r%%hidden%%ef]"));
+    await expect(editor.$$("[data-note-path]")).toBeElementsArrayOfSize(5);
+    expect(readFileSync(source).equals(Buffer.from(original))).toBe(true);
+
     await toggleReading(client);
     await expectHarborBindings(client);
+    const reader = client.$('[aria-label="Note preview"]');
+    await expect(reader).toHaveText(expect.stringContaining("[Gate][r%%hidden%%ef]"));
+    await expect(reader.$$("[data-note-path]")).toBeElementsArrayOfSize(5);
+
+    await client.execute(() =>
+      window.__TAURI_INTERNALS__.invoke("emit_test_go_command", { command: "search-notes" }),
+    );
+    const search = client.$('input[role="combobox"][aria-label="Search Notes"]');
+    await search.waitForDisplayed();
+    await search.setValue("hidden");
+    await expect(client.$('[role="group"][aria-label="content"]')).toHaveText(
+      expect.stringContaining("[Gate][r%%hidden%%ef]"),
+    );
+    await client.keys(Key.Escape);
 
     const { sheet, move } = await previewBacklinks(client, target, previews);
     captureTestArtifact("reference-backlink-confirmation.png");
@@ -604,7 +693,9 @@ async function cleanUpReferences() {
     expect(readFileSync(trashed).equals(Buffer.from(targetBytes))).toBe(true);
     expect(readFileSync(source).equals(Buffer.from(cleaned))).toBe(true);
     await expectHarborBindings(client);
-    await expect(client.$('[aria-label="Note preview"]').$("strong=Survey log")).toBeDisplayed();
+    await expect(reader.$("strong=Survey log")).toBeDisplayed();
+    await expect(reader).toHaveText(expect.stringContaining("[Gate][r%%hidden%%ef]"));
+    captureTestArtifact("native-pfm-cleanup.png");
 
     await toggleReading(client);
     await selectLines("Watch", 5, { client });
@@ -689,7 +780,6 @@ async function cleanUpWhileReading() {
     const { client } = app;
     await openCampaign(client);
     await client.$('button[data-rail-note="Journal.md"]').click();
-    await client.$("button=Open as PFM").click();
     await client.$(activeEditor).waitForDisplayed();
     await toggleReading(client);
     const task = client.$('[aria-label="Note preview"] .note-task-checkbox');
@@ -700,10 +790,10 @@ async function cleanUpWhileReading() {
     const sheet = client.$(dialog);
     await sheet.$("button=Move to Trash").click();
     await expect(sheet).not.toBeDisplayed();
-    expect(readFileSync(journal, "utf8")).toBe(`${pfmHeader}Map\n\n- [ ] Check the radio`);
+    expect(readFileSync(journal, "utf8")).toBe("Map\n\n- [ ] Check the radio");
     await task.click();
 
-    const expected = `${pfmHeader}Map\n\n- [x] Check the radio`;
+    const expected = "Map\n\n- [x] Check the radio";
     await client.waitUntil(() => readFileSync(journal, "utf8") === expected);
     await expect(task).toBeSelected();
   } finally {

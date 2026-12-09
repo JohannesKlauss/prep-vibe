@@ -3,7 +3,6 @@ import type { NoteContext } from "../authoring/pfm/pfm";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import type { EditorGoState } from "./editor/note-editor";
 import { NoteDraft, type DraftStatus } from "../drafts/draft";
-import { type NoteFormat } from "../authoring/import/note-import";
 import { type OpenMode, type TabLayout } from "./note-tabs/tab-transitions";
 import type { AppUpdate } from "../updates/tauri-update";
 import {
@@ -18,7 +17,6 @@ import type { mountNoteEditor } from "./editor/note-editor";
 export type NoteIntent = {
   mode: OpenMode;
   preserveGoReturn?: boolean;
-  preferredFormat?: NoteFormat;
   excerpt?: RankedExcerpt;
 };
 
@@ -37,10 +35,7 @@ export type SessionPresentation = {
 
 export type EditingSession = {
   snapshot: Snapshot;
-  format: NoteFormat;
   draft: NoteDraft;
-  preparedForImport: boolean;
-  importNotices: readonly string[];
   view: SessionPresentation;
 };
 

@@ -14,16 +14,16 @@ The GM is the only user for the first iteration. The first milestone serves thei
 
 ## Product purpose
 
-Prep Vibe is a local workspace for writing and using a linked campaign. The first milestone succeeds when the GM can open an existing folder, draft a scene, move between related notes with the keyboard, return to the exact writing position, and keep editing the same files in Obsidian.
+Prep Vibe is a local workspace for writing and using a linked campaign. The first milestone succeeds when the GM can open an existing folder, draft a scene, move between related notes with the keyboard, return to the exact writing position, and reopen the same files in Prep Vibe.
 
 ## Operating context
 
-The campaign folder contains ordinary Markdown files and is the source of truth. The GM writes in a continuous formatted canvas, can switch to full Markdown source, and navigates the folder through a notes rail or quick lookup. Session notes contain scene prep. Linked NPC and Location notes hold reusable material.
+The campaign folder contains Prep Vibe’s PFM notes and is the source of truth. Prep Vibe is the sole writer for its managed files. The GM writes in a continuous formatted canvas, can switch to full Markdown source, and navigates the folder through a notes rail or quick lookup. Session notes contain scene prep. Linked NPC and Location notes hold reusable material.
 
 ## Capabilities and constraints
 
 - Writing, lookup, linking, and reopening work offline.
-- The editor follows existing relative Markdown links and Obsidian wikilinks. New links use relative Markdown paths.
+- Every managed Markdown file uses the pinned native mdsvex grammar. The editor and reader resolve relative Markdown links against the campaign, and structural edits use the same interpretation.
 - Note templates create editable Markdown for NPC, Location, and General notes.
 - Autosave retains edits for retry if a write fails. A conflicting external edit requires a choice between the two versions.
 - The first milestone covers writing, linking, and contextual previews. System-aware sheets, Codex assistance, printing, and post-session workflows are later milestones.

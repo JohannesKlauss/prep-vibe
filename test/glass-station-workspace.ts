@@ -11,14 +11,15 @@ import {
   type OpenOutcome,
 } from "../src/workspace/campaign-workspace";
 import { deletionId, type DeletionId } from "../src/campaign/deletion/note-deletion-contract";
-import { leadingTitle } from "../src/campaign/notes/note-document";
+import { projectPfm } from "../src/authoring/pfm/pfm";
+import { textInRange } from "../src/authoring/pfm/pfm-text";
 import { notePropertiesFromSnapshot } from "../src/campaign/notes/note-properties";
 import { pfmMarker } from "../src/authoring/pfm/note-protection";
 import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
 import catalog from "./fixtures/glass-station/Notes/Block catalog.md?raw";
 import fallbacks from "./fixtures/glass-station/Notes/Block source fallbacks.md?raw";
 import custodian from "./fixtures/glass-station/NPCs/Relay Custodian.md?raw";
-import portability from "./fixtures/glass-station/Notes/Portability Exercise.md?raw";
+import dispatchNotes from "./fixtures/glass-station/Notes/Dispatch Notes.md?raw";
 import gallery from "./fixtures/glass-station/Rooms/The Relay Gallery.md?raw";
 import location from "./fixtures/glass-station/Rooms/Glass Station and the outlying relay platforms.md?raw";
 import session from "./fixtures/glass-station/Sessions/Signal at Glass Station.md?raw";
@@ -27,7 +28,7 @@ import pfmScene from "./fixtures/glass-station/Sessions/Signal Under Glass.md?ra
 const notes = new Map([
   ["Factions/Station Command.md", stationCommand],
   ["NPCs/Relay Custodian.md", `${pfmMarker}\n\n${custodian}`],
-  ["Notes/Portability Exercise.md", portability],
+  ["Notes/Dispatch Notes.md", dispatchNotes],
   ["Notes/Block catalog.md", catalog],
   ["Notes/Block source fallbacks.md", fallbacks],
   ["Rooms/The Relay Gallery.md", `${pfmMarker}\n\n${gallery}`],
@@ -37,14 +38,26 @@ const notes = new Map([
 ]);
 
 function campaignFrom(documents: ReadonlyMap<string, string>): Campaign {
-  return {
+  const context = {
     workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
     createDirectories: defaultCreateDirectories,
-    notes: Array.from(documents, ([filename, markdownLf]) => ({
-      path: v.parse(notePath, filename),
-      title: leadingTitle(markdownLf) ?? filename.slice(filename.lastIndexOf("/") + 1, -3),
-      properties: notePropertiesFromSnapshot({ markdownLf }),
-    })),
+    notes: [],
+  };
+
+  return {
+    ...context,
+    notes: Array.from(documents, ([filename, markdownLf]) => {
+      const path = v.parse(notePath, filename);
+      const document = projectPfm(markdownLf, { campaign: context, path });
+      const heading = document.titleHeading;
+      const title = heading && textInRange(document.readPassages(), heading.range);
+
+      return {
+        path,
+        title: title || filename.slice(filename.lastIndexOf("/") + 1, -3),
+        properties: notePropertiesFromSnapshot({ markdownLf }),
+      };
+    }),
   };
 }
 

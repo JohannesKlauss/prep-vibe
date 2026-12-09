@@ -19,7 +19,7 @@ export type WritingInputHost = {
   readonly canNavigate: () => boolean;
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
   readonly session: EditingSession | undefined;
-  readonly state: Pick<WritingScreenState, "campaign" | "formatChoice" | "commandHeld" | "closing">;
+  readonly state: Pick<WritingScreenState, "campaign" | "commandHeld" | "closing">;
   readonly openNote: (
     path: NotePath,
     mode?: OpenMode,
@@ -35,7 +35,6 @@ export type WritingInputHost = {
   readonly activateNoteTab: (tab: TabId) => void;
   readonly closeNoteTab: (id: TabId, retry?: boolean) => Promise<void>;
   readonly overlayVisible: boolean;
-  readonly dismissFormat: () => void;
   readonly newNote: ReturnType<typeof writingNewNote>;
   readonly closeRail: () => void;
   readonly reading: ReturnType<typeof writingReading<EditingSession>>;
@@ -103,12 +102,6 @@ export function writingInput(host: WritingInputHost) {
     event.stopPropagation();
   }
 
-  function canDismissFormat() {
-    const formatVisible = host.state.formatChoice && !host.overlayVisible;
-
-    return formatVisible && host.canNavigate();
-  }
-
   const shortcuts = {
     get isMac() {
       return host.isMac;
@@ -124,9 +117,6 @@ export function writingInput(host: WritingInputHost) {
     },
     activateTab: (tab: TabId) => host.activateNoteTab(tab),
     closeTab: (tab: TabId) => void host.closeNoteTab(tab),
-    dismissFormat() {
-      if (canDismissFormat()) host.dismissFormat();
-    },
     closeOverlay() {
       if (host.overlayVisible && !host.newNote.open) host.closeRail();
     },
@@ -168,7 +158,7 @@ export function writingInput(host: WritingInputHost) {
   function requestUndo() {
     if (!host.canNavigate()) return;
 
-    if (host.search.open || host.state.formatChoice) return;
+    if (host.search.open) return;
 
     if (host.editor?.isComposing() || host.editor?.isCreating()) return;
 
@@ -192,10 +182,9 @@ export function writingInput(host: WritingInputHost) {
 
   function editorMenuBlocked() {
     const { state, overlayVisible, readingDocument, reviewingDraft, noteMutationActive } = host;
-    const documentObscured = state.formatChoice || overlayVisible;
     const modalAction = reviewingDraft || noteMutationActive;
 
-    return state.closing || readingDocument || documentObscured || modalAction;
+    return state.closing || readingDocument || overlayVisible || modalAction;
   }
 
   function applyEditorMenuAction(action: EditorMenuAction) {

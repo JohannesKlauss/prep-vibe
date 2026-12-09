@@ -16,10 +16,7 @@ import type { EditingSession } from "./writing-screen-types";
 export type WritingTabsHost = {
   readonly tabSessions: TabSessions<EditingSession>;
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
-  readonly state: Pick<
-    WritingScreenState,
-    "settlingSession" | "tabFailure" | "formatChoice" | "noteRequest"
-  >;
+  readonly state: Pick<WritingScreenState, "settlingSession" | "tabFailure" | "noteRequest">;
   readonly canNavigate: () => boolean;
   readonly session: EditingSession | undefined;
   readonly activeTab: NoteTab | undefined;
@@ -91,8 +88,6 @@ export function writingTabs(host: WritingTabsHost) {
   }
 
   function showAfterClosingActiveTab() {
-    host.state.formatChoice = undefined;
-
     if (!host.activeTab && !host.compact) host.rail.open = true;
   }
 
@@ -104,11 +99,7 @@ export function writingTabs(host: WritingTabsHost) {
     }
 
     if (!host.tabSessions.find(opened.path)) {
-      if (host.state.formatChoice?.snapshot.path === opened.path) {
-        void host.focusNote();
-      } else {
-        void host.openNote(opened.path);
-      }
+      void host.openNote(opened.path);
 
       return;
     }
@@ -125,7 +116,7 @@ export function writingTabs(host: WritingTabsHost) {
   }
 
   function needsOpening() {
-    return !host.session && !host.state.formatChoice;
+    return !host.session;
   }
 
   async function focusActiveTab(focus = true) {

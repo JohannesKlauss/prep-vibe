@@ -3,8 +3,6 @@ import type { Cursor } from "@mdsvex/parse/cursor";
 import { Option } from "byenull";
 import * as v from "valibot";
 import { readReferenceBody } from "./pfm-fields";
-import { resolveNoteLink } from "../note-links/note-destination";
-import { parseEmbedReference } from "../embeds/embed-reference";
 import {
   range,
   walk,
@@ -12,14 +10,7 @@ import {
   type Directive,
   type DirectiveSpan,
   type SourceRange,
-  type NoteContext,
 } from "./pfm-tree";
-
-export const directiveKinds = new Set([
-  "directive_container",
-  "directive_leaf",
-  "directive_inline",
-]);
 
 const headerSchema = v.object({
   name: v.string(),
@@ -158,46 +149,16 @@ function readContainerValue(
   }
 }
 
-function readNpcLeaf(header: DirectiveHeader, context: NoteContext): Directive | undefined {
-  const { name, label, args } = header;
-
-  return name === "NpcStatBlock" && args.note && Object.keys(args).length === 1
-    ? { kind: "npc-stat-block", label, note: resolveNoteLink(context, args.note) }
-    : undefined;
-}
-
-function readLeaf(header: DirectiveHeader, context: NoteContext): Directive | undefined {
-  if (header.name === "NoteEmbed") {
-    const embed = parseEmbedReference(header.label, header.args);
-
-    return embed && { kind: "note-embed", label: header.label, embed };
-  }
-
-  return readNpcLeaf(header, context);
-}
-
-export function readDirectiveSpan(
-  cursor: Cursor,
-  kind: string,
-  context: NoteContext,
-): DirectiveSpan | undefined {
+export function readDirectiveSpan(cursor: Cursor, kind: string): DirectiveSpan | undefined {
   const header = directiveHeader(cursor);
 
-  if (!header || kind === "directive_inline") {
+  if (!header || kind !== "directive_container") {
     return undefined;
   }
 
   const outer = range(cursor.start, cursor.end);
   const opening = range(cursor.start, openingEnd(cursor));
   const title = range(cursor.value_start, cursor.value_end);
-
-  if (kind === "directive_leaf") {
-    const value = readLeaf(header, context);
-
-    return value
-      ? { value, range: outer, opening, title, body: Option.none(), closing: Option.none() }
-      : undefined;
-  }
 
   const contents = containerRanges(cursor, opening.toUtf16);
 

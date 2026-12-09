@@ -61,7 +61,7 @@ function rootTarget(
   const start = lineStart(cursor.source, cursor.start);
   const span = range(start, cursor.end);
 
-  if (directive) {
+  if (directive?.range.toUtf16 === cursor.end) {
     return {
       kind: "directive",
       range: span,

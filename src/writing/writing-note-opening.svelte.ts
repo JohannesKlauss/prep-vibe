@@ -1,14 +1,12 @@
 import type { WritingScreenState } from "./writing-screen-state.svelte";
 import { writingRoomParent } from "../campaign/room-parents/writing-room-parent.svelte";
 import { notePropertiesFromSnapshot, type NoteProperties } from "../campaign/notes/note-properties";
-import { Result } from "@praha/byethrow";
 import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation } from "./navigation/go-navigation";
 import { NoteDraft, type DraftStatus } from "../drafts/draft";
-import { detectNoteFormat, prepareNote, type NoteFormat } from "../authoring/import/note-import";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
 import {
   loadNoteSelection,
@@ -46,8 +44,6 @@ export type WritingNoteOpeningHost = {
   readonly state: Pick<
     WritingScreenState,
     | "campaign"
-    | "formatChoice"
-    | "importError"
     | "noteError"
     | "blockedMessage"
     | "createError"
@@ -86,8 +82,6 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     if (opened)
       host.reconcileProperties(opened.snapshot.path, notePropertiesFromSnapshot(opened.snapshot));
     host.embeds.refresh();
-    host.state.formatChoice = undefined;
-    host.state.importError = "";
     host.state.noteError = "";
     host.state.blockedMessage = "";
     host.state.createError = "";
@@ -96,21 +90,8 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     return true;
   }
 
-  function mountSnapshot(
-    opened: Snapshot,
-    format: NoteFormat,
-    transition: TabTransition,
-    warning = "",
-  ) {
+  function mountSnapshot(opened: Snapshot, transition: TabTransition, warning = "") {
     if (!host.state.campaign) {
-      return false;
-    }
-
-    const prepared = prepareNote(opened, format);
-
-    if (Result.isFailure(prepared)) {
-      host.state.importError = prepared.error.message;
-
       return false;
     }
 
@@ -121,18 +102,14 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     });
 
     const mounted: EditingSession = {
-      snapshot: prepared.value.snapshot,
-      format,
+      snapshot: opened,
       draft: new NoteDraft(
         host.workspace,
         host.state.campaign.workspace,
         opened.path,
         opened.revision,
         (status) => host.handleSaveStatus(opened.path, mounted, status),
-        prepared.value.preparation,
       ),
-      preparedForImport: !!prepared.value.preparation,
-      importNotices: prepared.value.notices,
       view,
     };
 
@@ -156,8 +133,6 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
       };
 
       if (!(await host.settleTab(transition.retiring, retryOpen, placement.retry ?? false))) {
-        host.state.formatChoice = undefined;
-
         return;
       }
     }
@@ -175,8 +150,8 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     host.search.jumpTo(intent.excerpt);
   }
 
-  function mountOpening(pending: NoteOpening, format: NoteFormat, transition: TabTransition) {
-    if (!mountSnapshot(pending.snapshot, format, transition, pending.warning)) return false;
+  function mountOpening(pending: NoteOpening, transition: TabTransition) {
+    if (!mountSnapshot(pending.snapshot, transition, pending.warning)) return false;
 
     clearReturnFor(pending);
 
@@ -187,66 +162,18 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     if (intent.mode === "replace" && !intent.preserveGoReturn) host.goNavigation.clearReturn();
   }
 
-  async function promptForFormat(pending: NoteOpening, focus: boolean) {
-    host.state.formatChoice = pending;
-    host.state.importError = "";
-
-    if (focus) await host.focusNote();
-  }
-
-  function defaultFormat(pending: NoteOpening) {
-    return detectNoteFormat(pending.snapshot.markdownLf) === "marked-pfm"
-      ? "pfm"
-      : pending.preferredFormat;
-  }
-
-  async function finishOpen(pending: NoteOpening, format?: NoteFormat) {
-    const focusOnOpen = pending.focusOnOpen ?? true;
-    const chosen = format ?? defaultFormat(pending);
-
-    if (!chosen) return promptForFormat(pending, focusOnOpen);
-
-    const preserveRailFocus = pending.preserveRailFocus && !format;
-
+  async function finishOpen(pending: NoteOpening) {
     await placeNote(
       pending.snapshot.path,
       pending,
-      (transition) => mountOpening(pending, chosen, transition),
-      { focus: (focusOnOpen && !preserveRailFocus) || !!format },
+      (transition) => mountOpening(pending, transition),
+      { focus: (pending.focusOnOpen ?? true) && !pending.preserveRailFocus },
     );
-  }
-
-  async function chooseFormat(format: NoteFormat) {
-    if (!host.state.formatChoice || !host.canNavigate()) {
-      return;
-    }
-
-    host.state.noteRequest += 1;
-    await finishOpen(host.state.formatChoice, format);
-  }
-
-  function removeUnopenedTab() {
-    const tab = host.activeTab;
-    const pending = host.state.formatChoice;
-
-    if (host.session || !tab) return;
-
-    if (tab.path !== pending?.snapshot.path) return;
-
-    const removal = host.tabSessions.planClose(tab.id);
-
-    if (removal) host.tabSessions.commit(removal);
-  }
-
-  function dismissFormat() {
-    removeUnopenedTab();
-    host.state.formatChoice = undefined;
-    void host.focusActiveTab();
   }
 
   function selectMountedTab(tab: NoteTab, mode: OpenMode) {
     const reselecting = mode === "replace" && tab.id === host.activeTab?.id;
-    const obscured = Boolean(host.overlayVisible || host.state.formatChoice);
+    const obscured = host.overlayVisible;
 
     if (reselecting && !obscured) {
       host.state.noteRequest += 1;
@@ -298,7 +225,6 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     const intent: NoteIntent = {
       mode,
       preserveGoReturn: !!tab,
-      preferredFormat: tab?.format,
       excerpt: selection.excerpt,
     };
 
@@ -391,5 +317,5 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     }
   }
 
-  return { openNote, showNote, finishOpen, dismissFormat, mountSnapshot, chooseFormat };
+  return { openNote, showNote, finishOpen, mountSnapshot };
 }

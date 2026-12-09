@@ -11,7 +11,8 @@ import {
 import { planLinkedNote, parseNoteTitle } from "./note-creation";
 import { noteTypeOptions, presentNoteTypes } from "./typed-note";
 import { noteStarter } from "./note-starter";
-import { leadingTitle } from "../notes/note-document";
+import { projectPfm } from "../../authoring/pfm/pfm";
+import { textInRange } from "../../authoring/pfm/pfm-text";
 import { notePropertiesFromSnapshot, noteType } from "../notes/note-properties";
 
 const campaign: Campaign = {
@@ -234,7 +235,15 @@ test("starter Markdown round-trips the chosen title and note type", () => {
       const title = v.parse(noteTitle, `Relay ${name} #2`);
       const starter = noteStarter(type, title);
 
-      expect(leadingTitle(starter.initialMarkdownLf)).toBe(title);
+      const document = projectPfm(starter.initialMarkdownLf, {
+        campaign: { ...campaign, notes: [] },
+        path: v.parse(notePath, "Draft.md"),
+      });
+
+      const heading = document.titleHeading;
+      expect(heading && textInRange(document.readPassages(), heading.range)).toBe(
+        title.replace(/\s+/gu, " "),
+      );
       expect(notePropertiesFromSnapshot({ markdownLf: starter.initialMarkdownLf }).type).toBe(type);
     }),
   );

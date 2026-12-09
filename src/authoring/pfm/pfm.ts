@@ -1,16 +1,21 @@
 import { Result } from "@praha/byethrow";
-import { literalKinds, parsePfmSyntax, PfmSourceError } from "./pfm-syntax";
+import type { NotePath } from "../../workspace/campaign-workspace";
+import { planUnlink, type PfmUnlinkPlan, type UnlinkReopen } from "./pfm-unlink-label";
+import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
+import type { PfmSourceError } from "./pfm-syntax";
+import { readPfmContent, type PfmContent, type PfmRegion } from "./pfm-content-regions";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import { collectBlockTargets } from "../blocks/pfm-blocks";
-import { directiveKinds, readDirectiveSpan } from "./pfm-directives";
 import { blockPreview } from "../embeds/pfm-embed-preview";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
 import { protectPfm } from "./pfm-protection";
+import { pfmPassages, type PfmPassage } from "./pfm-text";
 import { prepareReading } from "./pfm-reading";
 import {
   intersects,
   range,
   walk,
+  type InlineSpan,
   type NoteContext,
   type PfmProjection,
   type SourceRange,
@@ -28,8 +33,6 @@ export type { BuiltInBlockKind, PlainBlockKind, RichBlockKind } from "../blocks/
 export { readAuthoredDirective } from "./pfm-directives";
 
 export { resolveNoteLink, type NoteLink } from "../note-links/note-destination";
-
-export { rawHtmlRanges } from "./pfm-tree";
 
 export type {
   AuthoredDirective,
@@ -89,26 +92,6 @@ function emptyProjection(): CollectedProjection {
     verbatim: [],
     escapes: [],
   };
-}
-
-function visitDirective(
-  projection: CollectedProjection,
-  cursor: Cursor,
-  kind: string,
-  context: NoteContext,
-) {
-  const directive = readDirectiveSpan(cursor, kind, context);
-
-  if (directive) {
-    projection.directives.push(directive);
-    projection.blockPreviews.push(blockPreview(directive, context));
-
-    return;
-  }
-
-  const newline = cursor.source.indexOf("\n", cursor.start);
-  const end = newline < 0 ? cursor.end : Math.min(newline, cursor.end);
-  projection.literal.push(range(cursor.start, end));
 }
 
 function taskMarker(cursor: Cursor, start: number): TaskMarker | undefined {
@@ -171,22 +154,38 @@ function collectUnstyledRange(projection: CollectedProjection, cursor: Cursor, k
   }
 }
 
-function collectProjection(tree: Cursor, context: NoteContext) {
+function projectRegion(
+  projection: CollectedProjection,
+  region: PfmRegion | undefined,
+  context: NoteContext,
+) {
+  switch (region?.kind) {
+    case "literal":
+      projection.literal.push(region.range);
+
+      return false;
+    case "component":
+    case "directive":
+      projection.directives.push(region.block);
+      projection.blockPreviews.push(blockPreview(region.block, context));
+
+      return region.kind === "directive";
+    case "image":
+    case "comment":
+      return false;
+    default:
+      return true;
+  }
+}
+
+function collectProjection({ tree, regions }: PfmContent, context: NoteContext) {
   const projection = emptyProjection();
   const listParents = new Map<number, number | null>();
 
   walk(tree, (kind, cursor, parent) => {
-    if (literalKinds.has(kind)) {
-      projection.literal.push(nodeRange(cursor));
+    const region = regions.get(cursor.index);
 
-      return false;
-    }
-
-    if (directiveKinds.has(kind)) {
-      visitDirective(projection, cursor, kind, context);
-
-      return true;
-    }
+    if (!projectRegion(projection, region, context)) return false;
 
     collectUnstyledRange(projection, cursor, kind);
 
@@ -196,44 +195,35 @@ function collectProjection(tree: Cursor, context: NoteContext) {
 
     const listFrom = parent.kind === "list" ? parent.start : undefined;
     visitBlock(projection.blocks, cursor, kind, listFrom, listParents.get(parent.start) ?? null);
-    const span = visibleInline(cursor, kind, context, parent.end);
 
-    if (span) {
-      projection.inline.push(span);
-    }
+    const span = visibleInline(cursor, kind, parent.end, region);
 
-    return true;
+    if (span) projection.inline.push(span);
+
+    return region?.kind !== "field-label";
   });
 
   return projection;
 }
 
-function projectionFromSyntax(
-  tree: Cursor,
-  markdownLf: string,
-  context: NoteContext,
-  protectedRanges: readonly SourceRange[],
-): PfmProjection {
-  const projection = collectProjection(tree, context);
-  const passages = collectBlockTargets(tree, markdownLf, projection.directives);
+function inlineConflicts(span: InlineSpan, hidden: SourceRange) {
+  const withinLabel =
+    span.content.fromUtf16 <= hidden.fromUtf16 && hidden.toUtf16 <= span.content.toUtf16;
+
+  return !(span.kind === "link" && withinLabel) && intersects(span.range, hidden);
+}
+
+function projectionFromSyntax(syntax: PfmContent, markdownLf: string, context: NoteContext) {
+  const projection = collectProjection(syntax, context);
+  const passages = collectBlockTargets(syntax.tree, markdownLf, projection.directives);
   const markers = passages.markers.map(({ range }) => range);
 
-  const protectedWithAnchors = markers.length
-    ? [...protectedRanges, ...markers].sort((a, b) => a.fromUtf16 - b.fromUtf16)
-    : protectedRanges;
+  const comments = [...syntax.regions.values()].flatMap((region) =>
+    region.kind === "comment" ? [region.range] : [],
+  );
 
-  const markerStarts = new Set(markers.map(({ fromUtf16 }) => fromUtf16));
-
-  const literal = projection.literal.filter(({ fromUtf16, toUtf16 }) => {
-    const start = markdownLf.lastIndexOf("\n", fromUtf16 - 1) + 1;
-
-    return (
-      !markerStarts.has(start) ||
-      !/^<!-- prep-vibe:block /i.test(markdownLf.slice(fromUtf16, toUtf16))
-    );
-  });
-
-  const hidden = [...literal, ...protectedWithAnchors];
+  const protection = protectPfm(markdownLf, comments, markers);
+  const hidden = [...projection.literal, ...protection.ranges];
 
   // A separator must be present in the authored source. Masked comments also produce spaces.
   const blocks = projection.blocks.filter(
@@ -242,41 +232,19 @@ function projectionFromSyntax(
       /[ \t]/.test(markdownLf.charAt(block.range.fromUtf16 + block.level)),
   );
 
-  return {
+  const projected: PfmProjection = {
     ...projection,
     passages,
     blocks,
-    literal,
-    inline: visibleRanges(projection.inline, hidden, (span) => span.range),
+    inline: projection.inline.filter(
+      (span) => !hidden.some((range) => inlineConflicts(span, range)),
+    ),
     escapes: visibleRanges(projection.escapes, projection.literal, (span) => span),
-    protected: protectedWithAnchors,
+    protected: protection.ranges,
     failed: false,
   };
-}
 
-function analyzeProjection(
-  markdownLf: string,
-  context: NoteContext,
-  protectedRanges: readonly SourceRange[],
-): PfmProjection {
-  const projection = Result.pipe(
-    parsePfmSyntax(markdownLf, protectedRanges),
-    Result.andThen((tree) =>
-      Result.try({
-        try: () => projectionFromSyntax(tree, markdownLf, context, protectedRanges),
-        catch: (cause) => new PfmSourceError({ reason: "unreadable-source", cause }),
-      }),
-    ),
-  );
-
-  if (Result.isSuccess(projection)) return projection.value;
-
-  return {
-    ...emptyProjection(),
-    passages: { targets: [], markers: [] },
-    protected: protectedRanges,
-    failed: true,
-  };
+  return { projection: projected, protection };
 }
 
 function leadingHeading(source: string, projection: PfmProjection) {
@@ -301,21 +269,104 @@ function leadingHeading(source: string, projection: PfmProjection) {
   return source.slice(visibleStart, start).trim() ? undefined : heading;
 }
 
-export function projectPfm(markdownLf: string, context: NoteContext) {
-  const base = protectPfm(markdownLf);
-  const projection = analyzeProjection(markdownLf, context, base.ranges);
-  const anchorRanges = projection.passages.markers.map(({ range }) => range);
-  const protection = anchorRanges.length ? protectPfm(markdownLf, anchorRanges, base.ranges) : base;
+function failedProjection(markdownLf: string) {
+  const protection = protectPfm(markdownLf, [], []);
 
-  const readProjection = () => prepareReading(markdownLf, projection, context, anchorRanges);
+  const projection: PfmProjection = {
+    ...emptyProjection(),
+    passages: { targets: [], markers: [] },
+    protected: protection.ranges,
+    failed: true,
+  };
+
+  return { projection, protection };
+}
+
+export function projectPfm(markdownLf: string, context: NoteContext) {
+  const syntax = readPfmContent(markdownLf, context);
+
+  const { projection, protection } = Result.isSuccess(syntax)
+    ? projectionFromSyntax(syntax.value, markdownLf, context)
+    : failedProjection(markdownLf);
+
+  const readProjection = () => prepareReading(markdownLf, syntax, projection, context);
+
+  const title =
+    context.title ?? context.campaign.notes.find((note) => note.path === context.path)?.title;
+
+  let passages: readonly PfmPassage[] | undefined;
+
+  function readPassages() {
+    if (passages) return passages;
+
+    if (Result.isSuccess(syntax)) {
+      passages = pfmPassages(markdownLf, syntax.value, title);
+
+      return passages;
+    }
+
+    const { content } = readProjection();
+    passages =
+      content.kind === "literal"
+        ? [...content.text.matchAll(/[^\n]+/g)].flatMap((match) => {
+            const [line] = match;
+            const index = match.index;
+            const text = line.trim();
+
+            return text ? [{ text, range: range(index, index + line.length) }] : [];
+          })
+        : [];
+
+    return passages;
+  }
+
+  const unlinkSource = { source: markdownLf, context, protectedRanges: protection.ranges };
 
   return {
+    markdownLf,
+    context,
     protection,
     projection,
     titleHeading: leadingHeading(markdownLf, projection),
     read: () => readProjection().content,
     readProjection,
+    readPassages,
+    readBindings: () =>
+      Result.pipe(
+        syntax,
+        Result.map(({ regions }) =>
+          [...regions.values()].filter(
+            (region) => region.kind === "link" || region.kind === "image",
+          ),
+        ),
+      ),
+    referencesTo: (target: NotePath) =>
+      Result.pipe(
+        syntax,
+        Result.map((content) => pfmReferencesTo(content.regions, context, target)),
+      ),
+    planUnlink: (
+      links: readonly PfmLink[],
+      definitions: readonly PfmDefinition[] = [],
+      reopen?: UnlinkReopen,
+    ): Result.Result<PfmUnlinkPlan, PfmSourceError | "unsafe-reference"> =>
+      Result.pipe(
+        syntax,
+        Result.andThen((content) =>
+          planUnlink({ ...unlinkSource, content, reopen }, { links, definitions }),
+        ),
+      ),
   } as const;
 }
 
 export type PfmDocument = ReturnType<typeof projectPfm>;
+
+export function projectPfmInContext(document: PfmDocument, context: NoteContext) {
+  const previous = document.context;
+
+  return previous.campaign === context.campaign &&
+    previous.path === context.path &&
+    previous.title === context.title
+    ? document
+    : projectPfm(document.markdownLf, context);
+}

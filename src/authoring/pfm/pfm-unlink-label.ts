@@ -1,516 +1,322 @@
-import { reader_text, SourceTextSource } from "@mdsvex/parse";
-import { ChangeSet, Text } from "@codemirror/state";
+import { Text } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
-import type { Cursor } from "@mdsvex/parse/cursor";
-import { kind_to_string } from "@mdsvex/parse/utils";
-import MarkdownIt from "markdown-it";
-import type Token from "markdown-it/lib/token.mjs";
-import * as v from "valibot";
-import type { NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
-import { importObsidian, importedObsidianSpans } from "../import/obsidian-source-spans";
-import { resolveNoteLink } from "../note-links/note-destination";
-import { detectNoteFormat } from "./note-protection";
-import { referenceReader } from "./pfm-reference-reader";
-import { parsePfmSyntax } from "./pfm-syntax";
-import { protectPfm } from "./pfm-protection";
+import type { NotePath, RangeEdit } from "../../workspace/campaign-workspace";
 import {
-  intersects,
-  range,
-  replaceRanges,
-  type NoteContext,
-  type SourceRange,
-  walk,
-} from "./pfm-tree";
+  applyEndings,
+  mayDecodeDifferently,
+  offsetsAfterReopen,
+  reopenedText,
+  type SourceText,
+} from "../../drafts/source-edits";
+import { readPfmContent, type PfmContent } from "./pfm-content-regions";
+import { meaningOf } from "./pfm-meaning";
+import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
+import { intersects, range, replaceRanges, type NoteContext, type SourceRange } from "./pfm-tree";
 
-export type EditableBacklink = {
-  span: SourceRange;
-  label: SourceRange;
-  kind: "inline" | "reference";
-};
-
-const markdown = new MarkdownIt({ html: false, linkify: false });
-const referenceMarkdown = new MarkdownIt({ html: true, linkify: false });
-const fenceOffsets = v.object({ info_start: v.number(), info_end: v.number() });
-const hiddenReferenceNodes = new Set(["definition", "line_break"]);
-
-type NoteSource = Pick<Snapshot, "markdownLf">;
-
-type UnlinkProof = { source: NoteSource; cleaned: NoteSource; links: readonly EditableBacklink[] };
-
-type ProofLink = { href: string; markedPfm: boolean };
-
-function visibleSource({ markdownLf }: NoteSource): NoteSource {
-  const ranges = protectPfm(markdownLf).ranges;
-
-  const visible = replaceRanges(
-    markdownLf,
-    ranges.map((span) => ({ span, replace: () => "" })),
-  );
-
-  return { markdownLf: visible ?? markdownLf };
+function deleteRange(span: SourceRange): RangeEdit {
+  return { ...span, insertLf: "", lineEndings: [] };
 }
 
-function readSyntax({ markdownLf }: NoteSource) {
-  const parsed = parsePfmSyntax(markdownLf, protectPfm(markdownLf).ranges);
-
-  if (Result.isSuccess(parsed)) return parsed.value;
-
-  throw parsed.error;
+function orderedEdits(edits: RangeEdit[]) {
+  return edits.sort((a, b) => a.fromUtf16 - b.fromUtf16);
 }
 
-type SyntaxText = { text: string };
-
-type Syntax = SyntaxText | SyntaxNode;
-
-type SyntaxNode = {
-  kind: number;
-  extra: number;
-  metadata: ReturnType<Cursor["meta"]>;
-  body: Syntax[];
-};
-
-type LabelContentOptions = {
-  unwrapLink?: (cursor: Cursor) => boolean;
-  ignored?: ReadonlySet<string>;
-  readMetadata?: (cursor: Cursor) => ReturnType<Cursor["meta"]>;
-};
-
-function appendText(output: Syntax[], value: SyntaxText) {
-  const previous = output.at(-1);
-
-  if (previous && "text" in previous) previous.text += value.text;
-  else if (value.text) output.push(value);
+function wrapperEdits({ range: outer, label }: PfmLink): RangeEdit[] {
+  return label
+    ? [
+        deleteRange(range(outer.fromUtf16, label.fromUtf16)),
+        deleteRange(range(label.toUtf16, outer.toUtf16)),
+      ]
+    : [];
 }
 
-function labelContent(
-  cursor: Cursor,
-  {
-    unwrapLink = () => false,
-    ignored = new Set<string>(),
-    readMetadata = (cursor) => cursor.meta(),
-  }: LabelContentOptions = {},
+function matchesMeaning(markdown: string, context: NoteContext, expected: string) {
+  const after = readPfmContent(markdown, context);
+
+  return Result.isSuccess(after) && meaningOf(markdown, after.value) === expected;
+}
+
+type UnlinkedMeaning = { staged: string; reopened: string };
+
+function preservesReopenedMeaning(
+  { source, context, reopen }: UnlinkDocument,
+  changed: string,
+  edits: readonly RangeEdit[],
+  expected: UnlinkedMeaning,
 ) {
-  const text = new SourceTextSource(cursor.source);
+  if (!reopen) return true;
 
-  function readChildren(output: Syntax[]) {
-    for (const index of cursor.children()) {
-      cursor.move_to(index);
-      const kind = kind_to_string(cursor.kind);
-
-      if (!ignored.has(kind)) readNode(output, kind);
-    }
-  }
-
-  function readNode(output: Syntax[], kind: string) {
-    const metadata = readMetadata(cursor);
-
-    if (kind === "text") {
-      appendText(output, { text: reader_text(cursor.buffer, text, cursor.index, undefined) });
-
-      return;
-    }
-
-    if (kind === "link" && unwrapLink(cursor)) {
-      readChildren(output);
-
-      return;
-    }
-
-    const node: SyntaxNode = { kind: cursor.kind, extra: cursor.extra, metadata, body: [] };
-    const raw = cursor.text();
-    readChildren(node.body);
-
-    if (!node.body.length) appendText(node.body, { text: raw });
-
-    if (kind !== "paragraph" || node.body.length) output.push(node);
-  }
-
-  const output: Syntax[] = [];
-  readChildren(output);
-
-  return output;
-}
-
-function pfmContent(source: NoteSource, proofLink?: ProofLink) {
-  const cursor = readSyntax(source);
-  const unwrapLink = proofLink ? (node: Cursor) => node.meta()?.href === proofLink.href : undefined;
-
-  return JSON.stringify(labelContent(cursor, { unwrapLink, readMetadata: readerMetadata }));
-}
-
-type MarkdownNode = {
-  type: string;
-  attrs: Token["attrs"];
-  content: string;
-  hidden: boolean;
-  children?: MarkdownNode[];
-};
-
-function markdownContent(tokens: readonly Token[]): MarkdownNode[] {
-  return tokens.map(({ type, attrs, content, hidden, children }) => ({
-    type,
-    attrs,
-    content,
-    hidden,
-    children: children ? markdownContent(children) : undefined,
-  }));
-}
-
-type RawBinding = {
-  kind: "link" | "image";
-  label: string;
-  destination: ReturnType<Cursor["meta"]>;
-};
-
-function rawBindings(syntax: Cursor) {
-  const bindings: RawBinding[] = [];
-
-  walk(syntax, (kind, cursor) => {
-    if (kind === "link" || kind === "image") {
-      bindings.push({ kind, label: cursor.text(), destination: cursor.meta() });
-    }
-
-    return true;
+  const endings = applyEndings(reopen.lineEndings, Text.of(source.split("\n")), {
+    changes: edits,
   });
 
-  return bindings;
-}
-
-function readerMetadata(cursor: Cursor): ReturnType<Cursor["meta"]> {
-  const metadata = cursor.meta();
-
-  if (!metadata) return;
-
-  const { info_start, info_end, "data-marker": taskOffset, ...attributes } = metadata;
-  const offsets = v.safeParse(fenceOffsets, { info_start, info_end });
-
-  const sourceInfo = offsets.success
-    ? cursor.source.slice(offsets.output.info_start, offsets.output.info_end)
-    : undefined;
-
-  // Fence info text and task availability stay meaningful when source offsets move.
-  return {
-    ...attributes,
-    info: attributes.info ?? sourceInfo,
-    "data-marker": v.is(v.number(), taskOffset) ? true : taskOffset,
-  };
-}
-
-export function referenceContent(source: NoteSource, context: NoteContext) {
-  try {
-    // The editor masks concealed source. Reading can instead omit that text.
-    const raw = rawBindings(readSyntax(source));
-    const reading = referenceReader(source.markdownLf, context);
-
-    if (Result.isFailure(reading)) return;
-
-    const reader = reading.value;
-
-    const displayed =
-      reader.kind === "literal"
-        ? reader.text
-        : labelContent(reader.tree, {
-            ignored: hiddenReferenceNodes,
-            readMetadata: readerMetadata,
-          });
-
-    if (detectNoteFormat(source.markdownLf) === "marked-pfm") {
-      return JSON.stringify([raw, displayed]);
-    }
-
-    // Include child bindings in image labels, which are flattened to text in rendered HTML.
-    const markdown = referenceMarkdown.parse(visibleSource(source).markdownLf, {});
-    const commonMark = markdownContent(markdown);
-    const imported = importObsidian(source.markdownLf);
-
-    if (imported === undefined) return;
-
-    const afterImport = readerLabelProof({ markdownLf: imported }, [], context);
-
-    if (!afterImport) return;
-
-    return JSON.stringify([raw, displayed, commonMark, afterImport.content]);
-  } catch {
-    // Keep definitions when the source cannot prove the surviving bindings.
-  }
-}
-
-function proofLinkEdits({ span, label }: EditableBacklink, href: string, escapeLabel: boolean) {
-  const close = { span: range(label.toUtf16, span.toUtf16), replace: () => "](" + href + ")" };
-
-  if (!escapeLabel) return [close];
-
-  // CommonMark accepts nested bracket labels that the PFM parser may leave literal.
-  return [{ span: label, replace: (text: string) => text.replace(/(?<!\\)[[\]]/g, "\\$&") }, close];
-}
-
-function taggedSource({ source, links }: UnlinkProof, { href, markedPfm }: ProofLink) {
-  const { markdownLf } = source;
-  const parsedLinks = new Set<number>();
-
-  if (markedPfm)
-    walk(readSyntax(source), (kind, cursor) => {
-      if (kind === "link") parsedLinks.add(cursor.start);
-
-      return true;
-    });
-
-  const edits = links
-    .flatMap((link) =>
-      proofLinkEdits(link, href, markedPfm && !parsedLinks.has(link.span.fromUtf16)),
-    )
-    .sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
-
-  return replaceRanges(markdownLf, edits);
-}
-
-function visiblyEquivalent(proof: UnlinkProof) {
-  const { source, cleaned } = proof;
-  const markedPfm = detectNoteFormat(source.markdownLf) === "marked-pfm";
-
-  const reflect = markedPfm
-    ? pfmContent
-    : ({ markdownLf }: NoteSource) => markdown.render(markdownLf);
-
-  const before = reflect(visibleSource(source));
-  const after = reflect(visibleSource(cleaned));
-  const occupied = [source.markdownLf, before, after].join("\n");
-
-  const taken = new Set(
-    Array.from(occupied.matchAll(/\/prep-vibe-unlink-label-\d+-/g), ([href]) => href),
-  );
-
-  let suffix = 0;
-
-  while (taken.has(`/prep-vibe-unlink-label-${suffix}-`)) suffix++;
-
-  const proofLink = { href: `/prep-vibe-unlink-label-${suffix}-`, markedPfm };
-  const tagged = taggedSource(proof, proofLink);
-
-  if (tagged === undefined) return false;
-
-  const visible = visibleSource({ markdownLf: tagged });
-
-  if (markedPfm) return pfmContent(visible, proofLink) === after;
-
-  const anchor = new RegExp('<a href="' + proofLink.href + '">([\\s\\S]*?)</a>', "g");
-  const expected = markdown.render(visible.markdownLf).replace(anchor, "$1");
-
-  return expected.replaceAll("<p></p>", "").trim() === after.trim();
-}
-
-function readerLabelProof(source: NoteSource, spans: readonly SourceRange[], context: NoteContext) {
-  const read = referenceReader(source.markdownLf, context);
-
-  if (Result.isFailure(read) || read.value.kind !== "pfm") return;
-
-  const pending = new Map(
-    spans.map((span, index) => [span.fromUtf16, { end: span.toUtf16, index }]),
-  );
-
-  const bindings: (ReturnType<Cursor["meta"]> | undefined)[] = [];
-  const { toSource, tree } = read.value;
-
-  function unwrapLink(cursor: Cursor) {
-    const { fromUtf16, toUtf16 } = toSource(range(cursor.start, cursor.end));
-    const planned = pending.get(fromUtf16);
-
-    if (planned?.end !== toUtf16) return false;
-
-    bindings[planned.index] = readerMetadata(cursor);
-
-    return pending.delete(fromUtf16);
-  }
-
-  const content = labelContent(tree, {
-    unwrapLink,
-    ignored: hiddenReferenceNodes,
-    readMetadata: readerMetadata,
+  const reopened = reopenedText({
+    markdownLf: changed,
+    lineEndings: endings,
+    hasBom: reopen.hasBom,
   });
 
-  return {
-    content: JSON.stringify(content),
-    bindings,
-    unmatched: [...pending.keys()],
-  };
+  if (reopened === undefined) return false;
+
+  if (reopened === changed && expected.reopened === expected.staged) return true;
+
+  return matchesMeaning(reopened, context, expected.reopened);
 }
 
-function moveSpan({ fromUtf16, toUtf16 }: SourceRange, changes: ChangeSet) {
-  return range(changes.mapPos(fromUtf16, 1), changes.mapPos(toUtf16, -1));
-}
-
-function importedLinkReaches(
-  binding: ReturnType<Cursor["meta"]> | undefined,
-  context: NoteContext,
-  target: NotePath,
+function exposesByteOrderMarkWithoutProvenance(
+  { source, reopen }: UnlinkDocument,
+  changed: string,
 ) {
-  if (!v.is(v.string(), binding?.href)) return false;
+  if (reopen) return false;
 
-  const link = resolveNoteLink(context, binding.href);
-
-  return link.kind === "campaign-note" && link.path === target;
+  return changed.startsWith("\uFEFF") && !source.startsWith("\uFEFF");
 }
 
-function verifiesObsidianLabels(
-  { source, cleaned, links }: UnlinkProof,
-  context: NoteContext,
-  target: NotePath,
+function compareEdit(
+  document: UnlinkDocument,
+  edits: readonly RangeEdit[],
+  expected: UnlinkedMeaning,
 ) {
-  const before = importObsidian(source.markdownLf);
-  const after = importObsidian(cleaned.markdownLf);
-
-  if (before === undefined || after === undefined) return false;
-
-  const spans = importedObsidianSpans(
-    source.markdownLf,
-    before,
-    links.map(({ span }) => span),
+  const changed = replaceRanges(
+    document.source,
+    edits.map((span) => ({ span, replace: () => span.insertLf })),
   );
 
-  if (!spans) return false;
-
-  const original = readerLabelProof({ markdownLf: before }, spans, context);
-  const updated = readerLabelProof({ markdownLf: after }, [], context);
-
-  return (
-    !!original &&
-    !original.unmatched.length &&
-    original.content === updated?.content &&
-    original.bindings.every((binding) => importedLinkReaches(binding, context, target))
-  );
-}
-
-function linkDelimiters(links: readonly EditableBacklink[]) {
-  return links
-    .flatMap(({ span, label }) => [
-      range(span.fromUtf16, label.fromUtf16),
-      range(label.toUtf16, span.toUtf16),
-    ])
-    .sort((a, b) => a.fromUtf16 - b.fromUtf16);
-}
-
-function inlineContext({ source, links }: UnlinkProof, literalInline: readonly EditableBacklink[]) {
-  const { markdownLf } = source;
-  const removed = new Set(literalInline);
-  const original = links.flatMap((link) => (removed.has(link) ? [] : [link.span]));
-
-  const changes = ChangeSet.of(
-    linkDelimiters(literalInline).map(({ fromUtf16: from, toUtf16: to }) => ({ from, to })),
-    markdownLf.length,
-  );
-
-  return {
-    original,
-    source: { markdownLf: changes.apply(Text.of(markdownLf.split("\n"))).toString() },
-    shifted: original.map((span) => moveSpan(span, changes)),
-  };
-}
-
-function composedReaderProof(
-  proof: UnlinkProof,
-  context: NoteContext,
-  cleaned: string,
-  literalInline: readonly EditableBacklink[],
-) {
-  // The legacy parser can approve bracket labels that the reader shows as literal inline syntax.
-  const inline = inlineContext(proof, literalInline);
-
-  if (detectNoteFormat(inline.source.markdownLf) !== detectNoteFormat(proof.source.markdownLf)) {
+  if (changed === undefined || exposesByteOrderMarkWithoutProvenance(document, changed))
     return false;
-  }
-
-  const original = readerLabelProof(proof.source, inline.original, context);
-  const intermediate = readerLabelProof(inline.source, inline.shifted, context);
 
   return (
-    intermediate?.content === cleaned &&
-    intermediate.unmatched.length === 0 &&
-    original !== undefined &&
-    original.unmatched.length === 0 &&
-    JSON.stringify(original.bindings) === JSON.stringify(intermediate.bindings)
+    matchesMeaning(changed, document.context, expected.staged) &&
+    preservesReopenedMeaning(document, changed, edits, expected)
   );
 }
 
-function verifiesReaderLabels(proof: UnlinkProof, context: NoteContext, legacyVerified: boolean) {
-  const cleaned = readerLabelProof(proof.cleaned, [], context);
-
-  if (!cleaned) return false;
-
-  const direct = readerLabelProof(
-    proof.source,
-    proof.links.map(({ span }) => span),
-    context,
-  );
-
-  if (!direct) return false;
-
-  if (!direct.unmatched.length) return direct.content === cleaned.content;
-
-  const unmatched = new Set(direct.unmatched);
-
-  const literalInline = proof.links.filter(
-    ({ kind, span }) => kind === "inline" && unmatched.has(span.fromUtf16),
-  );
-
-  if (literalInline.length !== unmatched.size) return false;
-
-  return (
-    (legacyVerified || visiblyEquivalent(proof)) &&
-    composedReaderProof(proof, context, cleaned.content, literalInline)
+function safeWrappers(
+  source: string,
+  edits: readonly RangeEdit[],
+  protectedRanges: readonly SourceRange[],
+) {
+  return edits.every(
+    (edit) =>
+      !source.slice(edit.fromUtf16, edit.toUtf16).includes("\n") &&
+      protectedRanges.every((hidden) => !intersects(hidden, edit)),
   );
 }
 
-function verifiesReferenceLabels(proof: UnlinkProof, context: NoteContext, target: NotePath) {
-  if (detectNoteFormat(proof.source.markdownLf) === "marked-pfm") {
-    return verifiesReaderLabels(proof, context, false);
+export type PfmUnlinkPlan = {
+  edits: readonly RangeEdit[];
+  removedDefinitions: readonly PfmDefinition[];
+};
+
+type UnlinkRequest = {
+  links: readonly PfmLink[];
+  definitions: readonly PfmDefinition[];
+};
+
+function removableDefinitions(
+  definitions: readonly PfmDefinition[],
+  preservesMeaning: (entries: readonly PfmDefinition[]) => boolean,
+) {
+  if (!definitions.length || preservesMeaning(definitions)) return definitions;
+
+  const accepted: PfmDefinition[] = [];
+
+  // Keep the earliest effective definition when duplicates have the same meaning.
+  for (const definition of [...definitions].reverse()) {
+    accepted.push(definition);
+
+    if (!preservesMeaning(accepted)) accepted.pop();
   }
 
-  return (
-    visiblyEquivalent(proof) &&
-    verifiesReaderLabels(proof, context, true) &&
-    verifiesObsidianLabels(proof, context, target)
+  return accepted;
+}
+
+export type UnlinkReopen = Pick<SourceText, "lineEndings" | "hasBom"> & { target: NotePath };
+
+export type UnlinkDocument = {
+  source: string;
+  content: PfmContent;
+  context: NoteContext;
+  protectedRanges: readonly SourceRange[];
+  reopen?: UnlinkReopen;
+};
+
+type DecodedDocument = {
+  markdown: string;
+  content: PfmContent;
+  offset: ReturnType<typeof offsetsAfterReopen>;
+};
+
+function decodeOriginal(document: UnlinkDocument, linkCount: number) {
+  const { source, context, reopen } = document;
+
+  if (!reopen) return Result.succeed(undefined);
+
+  const authored = { markdownLf: source, lineEndings: reopen.lineEndings, hasBom: reopen.hasBom };
+
+  if (!mayDecodeDifferently(authored)) return Result.succeed(undefined);
+
+  const markdown = reopenedText(authored);
+
+  if (markdown === source) return Result.succeed(undefined);
+
+  if (markdown === undefined) return Result.fail("unsafe-reference" as const);
+
+  return Result.pipe(
+    readPfmContent(markdown, context),
+    Result.map((content) => ({ markdown, content, offset: offsetsAfterReopen(authored) })),
+    Result.andThrough((decoded) =>
+      agreesOnTarget(document, decoded, linkCount)
+        ? Result.succeed()
+        : Result.fail("unsafe-reference" as const),
+    ),
+    Result.mapError(() => "unsafe-reference" as const),
   );
 }
 
-export function unlinkLabelEdits(
-  source: NoteSource,
-  links: readonly EditableBacklink[],
-  context: NoteContext,
-  target: NotePath,
-): RangeEdit[] | undefined {
-  if (!links.length) return;
+function linksByOpening(content: PfmContent) {
+  const byStart = new Map<number, PfmLink>();
 
-  const edits = linkDelimiters(links);
+  for (const region of content.regions.values()) {
+    if (region.kind === "link") byStart.set(region.range.fromUtf16, region);
+  }
 
-  const { ranges: protectedRanges } = protectPfm(source.markdownLf);
+  return byStart;
+}
 
-  if (
-    edits.some(
-      (edit) =>
-        source.markdownLf.slice(edit.fromUtf16, edit.toUtf16).includes("\n") ||
-        protectedRanges.some((protectedRange) => intersects(edit, protectedRange)),
-    )
-  )
-    return;
+function matchesReopenedLink(match: PfmLink, link: PfmLink, end: number) {
+  const sameDestination = match.form === link.form && match.destination === link.destination;
 
-  const cleaned = replaceRanges(
-    source.markdownLf,
-    edits.map((span) => ({ span, replace: () => "" })),
+  return match.label && match.range.toUtf16 === end && sameDestination;
+}
+
+function reopenedLinks({ content, offset }: DecodedDocument, links: readonly PfmLink[]) {
+  const byStart = linksByOpening(content);
+  const matches: PfmLink[] = [];
+
+  for (const link of links) {
+    const match = byStart.get(offset(link.range.fromUtf16));
+
+    if (!match || !matchesReopenedLink(match, link, offset(link.range.toUtf16))) return;
+
+    matches.push(match);
+  }
+
+  return matches;
+}
+
+function includesReopenedEmbeds(
+  decoded: DecodedDocument,
+  authored: readonly SourceRange[],
+  reopened: readonly SourceRange[],
+) {
+  const { offset } = decoded;
+
+  return reopened.every((span) =>
+    authored.some(
+      ({ fromUtf16, toUtf16 }) =>
+        span.fromUtf16 === offset(fromUtf16) && span.toUtf16 === offset(toUtf16),
+    ),
   );
+}
 
-  if (cleaned === undefined || detectNoteFormat(cleaned) !== detectNoteFormat(source.markdownLf)) {
-    return;
+function agreesOnTarget(document: UnlinkDocument, decoded: DecodedDocument, linkCount: number) {
+  const { context, content, reopen } = document;
+
+  if (!reopen) return true;
+
+  const { target } = reopen;
+  const actual = pfmReferencesTo(decoded.content.regions, context, target);
+  const authored = pfmReferencesTo(content.regions, context, target);
+
+  return (
+    actual.links.length === linkCount &&
+    includesReopenedEmbeds(decoded, authored.embeds, actual.embeds)
+  );
+}
+
+function unlinkedMeaning(
+  document: UnlinkDocument,
+  links: readonly PfmLink[],
+  decoded: DecodedDocument | undefined,
+): UnlinkedMeaning | undefined {
+  const staged = meaningOf(document.source, document.content, links);
+
+  if (!decoded) return { staged, reopened: staged };
+
+  const matches = reopenedLinks(decoded, links);
+
+  if (matches) return { staged, reopened: meaningOf(decoded.markdown, decoded.content, matches) };
+}
+
+function definitionCandidates(document: UnlinkDocument, definitions: readonly PfmDefinition[]) {
+  const authored = new Set(document.content.regions.values());
+
+  return definitions.filter(
+    (definition) =>
+      authored.has(definition) &&
+      document.protectedRanges.every((hidden) => !intersects(hidden, definition.range)),
+  );
+}
+
+function validateWrappers(document: UnlinkDocument, links: readonly PfmLink[]) {
+  const authored = new Set(document.content.regions.values());
+
+  if (links.some((link) => !link.label || !authored.has(link))) {
+    return Result.fail("unsafe-reference" as const);
   }
 
-  try {
-    const proof = { source, cleaned: { markdownLf: cleaned }, links };
+  const edits = orderedEdits(links.flatMap(wrapperEdits));
 
-    const verified = links.some(({ kind }) => kind === "reference")
-      ? verifiesReferenceLabels(proof, context, target)
-      : visiblyEquivalent(proof);
+  return safeWrappers(document.source, edits, document.protectedRanges)
+    ? Result.succeed(edits)
+    : Result.fail("unsafe-reference" as const);
+}
 
-    if (verified) return edits.map((edit) => ({ ...edit, insertLf: "", lineEndings: [] }));
-  } catch {
-    // When the parser cannot confirm the effect, the confirmation requests manual removal.
+function preserveBindings(
+  document: UnlinkDocument,
+  { links, definitions }: UnlinkRequest,
+  wrappers: readonly RangeEdit[],
+  decoded: DecodedDocument | undefined,
+) {
+  const candidates = definitionCandidates(document, definitions);
+  const unchanged = { edits: [], removedDefinitions: [] };
+
+  if (!wrappers.length && !candidates.length) {
+    return Result.succeed(unchanged);
   }
+
+  function editsFor(entries: readonly PfmDefinition[]) {
+    return orderedEdits([...wrappers, ...entries.map(({ range }) => deleteRange(range))]);
+  }
+
+  const expected = unlinkedMeaning(document, links, decoded);
+
+  if (!expected) {
+    return wrappers.length ? Result.fail("unsafe-reference" as const) : Result.succeed(unchanged);
+  }
+
+  const preservesMeaning = (entries: readonly PfmDefinition[]) =>
+    compareEdit(document, editsFor(entries), expected);
+
+  if (wrappers.length && !preservesMeaning([])) return Result.fail("unsafe-reference" as const);
+
+  const removedDefinitions = removableDefinitions(candidates, preservesMeaning);
+
+  return Result.succeed({ edits: editsFor(removedDefinitions), removedDefinitions });
+}
+
+export function planUnlink(
+  document: UnlinkDocument,
+  request: UnlinkRequest,
+): Result.Result<PfmUnlinkPlan, "unsafe-reference"> {
+  return Result.pipe(
+    validateWrappers(document, request.links),
+    Result.andThen((wrappers) =>
+      Result.pipe(
+        decodeOriginal(document, request.links.length),
+        Result.andThen((decoded) => preserveBindings(document, request, wrappers, decoded)),
+      ),
+    ),
+  );
 }

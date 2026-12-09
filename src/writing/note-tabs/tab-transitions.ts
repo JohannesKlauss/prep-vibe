@@ -1,8 +1,7 @@
 import * as v from "valibot";
 import type { NoteEntry, NotePath } from "../../workspace/campaign-workspace";
-import type { NoteFormat } from "../../authoring/import/note-import";
 
-export type SavedTab = { path: NotePath; format?: NoteFormat };
+export type SavedTab = { path: NotePath };
 
 export type TabLayout = { tabs: readonly SavedTab[]; active?: NotePath };
 
@@ -90,17 +89,6 @@ export function planClose(
 export function commitTabLayout(
   current: TabState,
   transition: TabTransition,
-  opened?: SavedTab,
 ): TabState | undefined {
-  if (current !== transition.before) return undefined;
-  const next = transition.next;
-
-  if (!opened) return next;
-
-  return {
-    ...next,
-    tabs: next.tabs.map((tab) =>
-      tab.path === opened.path ? { ...tab, format: opened.format } : tab,
-    ),
-  };
+  return current === transition.before ? transition.next : undefined;
 }

@@ -7,7 +7,6 @@ type ShortcutHost = {
   readonly activeTab?: TabId;
   activateTab(tab: TabId): void;
   closeTab(tab: TabId): void;
-  dismissFormat(): void;
   closeOverlay(): void;
   showNewNote: () => void;
   toggleReading: () => void;
@@ -77,7 +76,6 @@ export function handleWritingShortcut(host: ShortcutHost, event: KeyboardEvent) 
   if (readingShortcut(event, host.isMac)) return runShortcut(event, host.toggleReading);
 
   if (event.key === "Escape") {
-    host.dismissFormat();
     host.closeOverlay();
   }
 

@@ -46,9 +46,7 @@ export function registerNoteTypeSuite() {
       }
 
       for (const [name, header] of Object.entries(legacyHeaders)) {
-        for (const format of ["PFM", "Obsidian"]) {
-          writeFileSync(join(rooms, `${name} ${format}.md`), `${header}Old body`);
-        }
+        writeFileSync(join(rooms, `${name}.md`), `${header}Old body`);
       }
 
       app = await launchFixture(fixture);
@@ -111,36 +109,21 @@ export function registerNoteTypeSuite() {
       await expect(client.$(".note-reader h1")).toHaveText("Glass NPC");
     });
 
-    it("opens legacy metadata as General and preserves it when saving in either format", async () => {
+    it("opens legacy metadata as General and preserves it when saving", async () => {
       const { client } = app;
 
-      for (const [name, header] of Object.entries(legacyHeaders)) {
-        for (const [format, choice] of [
-          ["PFM", "Open as PFM"],
-          ["Obsidian", "Import Obsidian Markdown"],
-        ]) {
-          const title = `${name} ${format}`;
-          const note = join(rooms, `${title}.md`);
-          await client.$(`button=${title}`).click();
-          await client.$(`button=${choice}`).click();
-          await expect(client.$(".editor-session:not([inert]) .note-body")).toHaveAttribute(
-            "data-note-type",
-            null,
-          );
-          await selectLines("Old body", 0, { client });
-          await client.keys("X");
-          await client.waitUntil(
-            () => {
-              const saved = readFileSync(note);
-
-              return (
-                saved.subarray(0, Buffer.byteLength(header)).equals(Buffer.from(header)) &&
-                saved.includes("XOld body")
-              );
-            },
-            { timeoutMsg: `Expected a saved ${title} note with its original metadata` },
-          );
-        }
+      for (const [title, header] of Object.entries(legacyHeaders)) {
+        const note = join(rooms, `${title}.md`);
+        await client.$(`button=${title}`).click();
+        await expect(client.$(".editor-session:not([inert]) .note-body")).toHaveAttribute(
+          "data-note-type",
+          null,
+        );
+        await selectLines("Old body", 0, { client });
+        await client.keys("X");
+        await client.waitUntil(() => readFileSync(note).equals(Buffer.from(`${header}XOld body`)), {
+          timeoutMsg: `Expected a saved ${title} note with its original metadata`,
+        });
       }
     });
   });

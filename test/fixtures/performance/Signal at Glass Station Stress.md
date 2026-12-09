@@ -8,11 +8,11 @@ The relay repeats a status report from a sealed gallery. Ask each character what
 
 The dock lights return in pairs. The custodian greets the crew over a speaker but does not open the gallery door.
 
-[[NPCs/Relay Custodian]]
+[Relay Custodian](../NPCs/Relay%20Custodian.md)
 
 ## Explore the Gallery
 
-[[Rooms/The Relay Gallery]]
+[The Relay Gallery](../Rooms/The%20Relay%20Gallery.md)
 
 Ask what the crew checks before they touch the relay. The gallery’s clock is slow, but the recording anticipates their arrival.
 

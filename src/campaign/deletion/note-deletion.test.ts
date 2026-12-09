@@ -1,50 +1,22 @@
 import { Result } from "@praha/byethrow";
-import { parse_markdown_svelte } from "@mdsvex/parse";
-import { Cursor } from "@mdsvex/parse/cursor";
 import fc from "fast-check";
 import { expect, test, vi } from "vite-plus/test";
 import * as v from "valibot";
 import {
-  defaultCreateDirectories,
   notePath,
   revision,
-  workspaceHandle,
   type Campaign,
+  type LineEnding,
   type RangeEdit,
   type Snapshot,
 } from "../../workspace/campaign-workspace";
 import { planNoteDeletion } from "./note-deletion";
 import { commitNoteDeletion, prepareDeletion, type DeletionHost } from "./delete-note";
 import { deletionId } from "./note-deletion-contract";
-import { notePropertiesFromSnapshot } from "../notes/note-properties";
+import { deletionFixture as fixture } from "./deletion-fixture";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
 import { projectPfm } from "../../authoring/pfm/pfm";
-import { walk } from "../../authoring/pfm/pfm-tree";
-import { prepareNote } from "../../authoring/import/note-import";
-
-function fixture(files: Record<string, string>) {
-  const sources: Snapshot[] = Object.entries(files).map(([path, markdownLf]) => ({
-    path: v.parse(notePath, path),
-    revision: v.parse(revision, "a".repeat(64)),
-    markdownLf,
-    lineEndings: markdownLf
-      .split("\n")
-      .slice(1)
-      .map(() => "lf"),
-  }));
-
-  const campaign: Campaign = {
-    workspace: v.parse(workspaceHandle, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
-    notes: sources.map((source) => ({
-      path: source.path,
-      title: "Same title",
-      properties: notePropertiesFromSnapshot(source),
-    })),
-    createDirectories: defaultCreateDirectories,
-  };
-
-  return { campaign, sources, target: sources[0].path };
-}
+import { projectSearchPassages } from "../search/search-note-passages";
 
 async function approveDeletion(host: DeletionHost, campaign: Campaign, target: Snapshot["path"]) {
   const reviewed = await prepareDeletion(host, campaign, target);
@@ -66,9 +38,9 @@ test("plans one occurrence per authored reference across the complete catalog", 
       "",
       '[dest]: <../Locations/Target.md> "title"',
       "",
-      '::NoteEmbed[Summary](destination="../Locations/Target.md")',
+      '<NoteEmbed destination="../Locations/Target.md" />',
       "",
-      '::NpcStatBlock[Card](note="../Locations/Target.md")',
+      '<NpcStatBlock label="Card" note="../Locations/Target.md" />',
       "",
       "`[Code](../Locations/Target.md)` [[dest]] ![[dest]] [[Locations/Target]]",
       "",
@@ -97,19 +69,347 @@ test("plans one occurrence per authored reference across the complete catalog", 
     { source: "Notes/Source.md", kind: "inline-link", excerpt: "[Second](../Locations/Target.md)" },
     { source: "Notes/Source.md", kind: "reference-link", excerpt: "[Full][dest]" },
     { source: "Notes/Source.md", kind: "reference-link", excerpt: "[dest][]" },
-    { source: "Notes/Source.md", kind: "link", excerpt: "[dest]" },
     {
       source: "Notes/Source.md",
-      kind: "embed",
-      excerpt: '::NoteEmbed[Summary](destination="../Locations/Target.md")',
+      kind: "reference-definition",
+      excerpt: '[dest]: <../Locations/Target.md> "title"',
     },
     {
       source: "Notes/Source.md",
       kind: "embed",
-      excerpt: '::NpcStatBlock[Card](note="../Locations/Target.md")',
+      excerpt: '<NoteEmbed destination="../Locations/Target.md" />',
+    },
+    {
+      source: "Notes/Source.md",
+      kind: "embed",
+      excerpt: '<NpcStatBlock label="Card" note="../Locations/Target.md" />',
+    },
+    {
+      source: "Notes/Source.md",
+      kind: "inline-link",
+      excerpt: "[Tilde fence](../Locations/Target.md)",
+    },
+    {
+      source: "Notes/Source.md",
+      kind: "inline-link",
+      excerpt: "[Indented code](../Locations/Target.md)",
     },
     { source: "Rooms/Source.md", kind: "room-parent", excerpt: "parent: ../Locations/Target.md" },
   ]);
+});
+
+test("reports the previously authored native leaf embeds in the Delete preview", () => {
+  const embeds = [
+    '::NoteEmbed[Summary](destination="Gate.md")',
+    '::NoteEmbed[Block](destination="Gate.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
+    '::NpcStatBlock[Card](note="Gate.md")',
+  ];
+
+  const { campaign, sources, target } = fixture({
+    "Gate.md": "Gate",
+    "Watch.md": embeds.join("\n\n"),
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual(
+      embeds.map((excerpt) => ({ source: "Watch.md", kind: "embed", excerpt })),
+    );
+    expect(rewrites).toEqual([]);
+  });
+});
+
+test.each([
+  { opener: "[", binding: "link" },
+  { opener: "![", binding: "image" },
+] as const)(
+  "retains an unused definition if disk reopening would activate an authored $binding",
+  ({ opener, binding }) => {
+    const source = `> ${opener}a\n[ref]: Gate.md\n> b](Other.md)`;
+
+    const { campaign, sources, target } = fixture({
+      "Gate.md": "Gate",
+      "Other.md": "Other",
+      "Watch.md": source,
+    });
+
+    const path = sources[2].path;
+    const watch: Snapshot = { ...sources[2], lineEndings: ["cr", "lf"] };
+    const context = { campaign, path };
+
+    expect(projectPfm(source, context).readBindings()).toBeSuccess((bindings) => {
+      expect(bindings).toEqual([]);
+    });
+    expect(projectPfm(`> ${opener}a\n> b](Other.md)`, context).readBindings()).toBeSuccess(
+      (bindings) => {
+        expect(bindings).toEqual([
+          expect.objectContaining({ kind: binding, destination: "Other.md" }),
+        ]);
+      },
+    );
+    expect(planNoteDeletion(campaign, target, [...sources.slice(0, 2), watch])).toBeSuccess(
+      ({ occurrences, rewrites }) => {
+        expect(occurrences).toEqual([]);
+        expect(rewrites).toEqual([]);
+      },
+    );
+  },
+);
+
+test("refuses an empty backlink unwrap that would merge two quotes on reopen", () => {
+  const source = "> # A\n[](Gate.md)\n> # B";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": source });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(source, rewrites[0].changes)).toBe("> # A\n\n> # B");
+  });
+
+  const mixed: Snapshot = { ...sources[1], lineEndings: ["cr", "lf"] };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], mixed])).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
+});
+
+test("cleans up a backlink after an already joined disk break", () => {
+  const source = "Earlier 🛰\n\nText\n\n[Gate](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": source });
+  const mixed: Snapshot = { ...sources[1], lineEndings: ["cr", "lf", "lf", "lf"] };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], mixed])).toBeSuccess(
+    ({ occurrences, rewrites }) => {
+      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Gate](Gate.md)"]);
+      expect(applyCleanup(source, rewrites[0].changes)).toBe("Earlier 🛰\n\nText\n\nGate");
+    },
+  );
+});
+
+test("refuses Delete when a cached draft hides a live backlink on disk", () => {
+  const cached = "> [a\n\n> b](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": cached });
+  const watch: Snapshot = { ...sources[1], lineEndings: ["cr", "lf"] };
+  const context = { campaign, path: watch.path };
+
+  expect(projectPfm(cached, context).readBindings()).toBeSuccess((bindings) => {
+    expect(bindings).toEqual([]);
+  });
+  expect(projectPfm("> [a\n> b](Gate.md)", context).readBindings()).toBeSuccess((bindings) => {
+    expect(bindings).toEqual([expect.objectContaining({ kind: "link", destination: "Gate.md" })]);
+  });
+  expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
+});
+
+test.each([
+  { name: "BOM-less", hasBom: false, allowed: false },
+  { name: "BOM-prefixed", hasBom: true, allowed: true },
+  { name: "unknown provenance", hasBom: undefined, allowed: false },
+])("checks a saved leading marker before Delete for $name notes", async ({ hasBom, allowed }) => {
+  const cached = "\uFEFF[ref]: Gate.md\n\n[Gate][ref]";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": cached });
+  const watch: Snapshot = { ...sources[1], hasBom };
+  const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
+  const openDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["openDraft"]>();
+  const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>();
+
+  const host: DeletionHost = {
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed([target, watch.path]),
+      readNote: async (_handle, path) => Result.succeed(path === watch.path ? watch : sources[0]),
+      openDraft,
+      deleteNote,
+      saveDraft,
+    }),
+    draftSource: () => undefined,
+    draftsToSettle: () => [],
+    canSettle: () => true,
+  };
+
+  const review = await prepareDeletion(host, campaign, target);
+
+  if (allowed) {
+    expect(review).toBeSuccess(({ occurrences, approval }) => {
+      expect(occurrences).toEqual([]);
+      expect(approval).toBeDefined();
+    });
+  } else {
+    expect(review).toBeFailure((error) =>
+      expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+    );
+  }
+
+  expect(openDraft).not.toHaveBeenCalled();
+  expect(deleteNote).not.toHaveBeenCalled();
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
+test("keeps a selected link's offsets after a literal leading marker and joined disk break", () => {
+  const cached = "\uFEFFEarlier 🛰\n\n[Gate](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": cached });
+  const watch: Snapshot = { ...sources[1], lineEndings: ["cr", "lf"], hasBom: false };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(cached, rewrites[0].changes)).toBe("\uFEFFEarlier 🛰\n\nGate");
+  });
+});
+
+test("keeps an authored leading marker behind an existing file BOM", () => {
+  const source = "[\uFEFF# abc](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": source });
+  const watch: Snapshot = { ...sources[1], hasBom: true };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(source, rewrites[0].changes)).toBe("\uFEFF# abc");
+  });
+});
+
+type MixedCleanupEntry = { label: string; gap: LineEnding; image: boolean };
+
+const mixedCleanupEntry: fc.Arbitrary<MixedCleanupEntry> = fc.record({
+  label: fc.string({ unit: fc.constantFrom("🧭", "路", "é", "e\u0301"), minLength: 1 }),
+  gap: fc.constantFrom<LineEnding>("lf", "crlf", "cr"),
+  image: fc.boolean(),
+});
+
+const endingBytes = { lf: "\n", crlf: "\r\n", cr: "\r" };
+
+function mixedCleanupRows({ label, gap, image }: MixedCleanupEntry, index: number) {
+  const definition = `[gate-${index}]: Gate.md`;
+  const gateUse = `[**${label}**][gate-${index}]`;
+  const survivor = `${image ? "!" : ""}[Watch ${label}](Other.md)`;
+
+  return {
+    definition,
+    gateUse,
+    rows: [
+      { text: `> [${label}`, ending: "cr" },
+      { text: "", ending: "lf" },
+      { text: "> lookout](Other.md)", ending: "lf" },
+      { text: "", ending: gap },
+      { text: `${gateUse} ${survivor}`, cleaned: `**${label}** ${survivor}`, ending: "lf" },
+      { text: "", ending: gap },
+      { text: definition, cleaned: "", ending: "lf" },
+      { text: "", ending: "lf" },
+    ] satisfies { text: string; cleaned?: string; ending: LineEnding }[],
+  };
+}
+
+function expectBindings(
+  markdown: string,
+  context: Parameters<typeof projectPfm>[1],
+  expected: ReadonlyArray<readonly string[]>,
+) {
+  expect(projectPfm(markdown, context).readBindings()).toBeSuccess((bindings) => {
+    expect(bindings.map(({ kind, destination }) => [kind, destination])).toEqual(expected);
+  });
+}
+
+test("keeps authored edits and each view's known bindings across mixed endings", () => {
+  fc.assert(
+    fc.property(fc.array(mixedCleanupEntry, { minLength: 2, maxLength: 5 }), (entries) => {
+      const sections = entries.map(mixedCleanupRows);
+      const rows = sections.flatMap(({ rows }) => rows);
+      const source = rows.map(({ text }) => text + "\n").join("");
+
+      const { campaign, sources, target } = fixture({
+        "Gate.md": "Gate",
+        "Other.md": "Other",
+        "Watch.md": source,
+      });
+
+      const lineEndings = rows.map(({ ending }) => ending);
+      const watch = { ...sources[2], lineEndings };
+      const catalog = [sources[0], sources[1], watch];
+      const context = { campaign, path: watch.path };
+
+      const stagedBindings = entries.map(({ image }) => [image ? "image" : "link", "Other.md"]);
+
+      const reopenedBindings = stagedBindings.flatMap((survivor) => [
+        ["link", "Other.md"],
+        survivor,
+      ]);
+
+      expect(planNoteDeletion(campaign, target, catalog)).toBeSuccess(
+        ({ occurrences, rewrites }) => {
+          expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(
+            sections.flatMap(({ gateUse, definition }) => [gateUse, definition]),
+          );
+
+          const { changes } = rewrites[0];
+          const staged = applyCleanup(source, changes);
+          const expected = rows.map(({ text, cleaned }) => cleaned ?? text);
+
+          expect(staged).toBe(expected.join("\n") + "\n");
+          expect(
+            changes.every(
+              ({ fromUtf16, toUtf16 }) => !source.slice(fromUtf16, toUtf16).includes("\n"),
+            ),
+          ).toBe(true);
+
+          const saved = staged
+            .split("\n")
+            .map((line, index) => line + (endingBytes[lineEndings[index]] ?? ""))
+            .join("");
+
+          expect(saved).toBe(
+            rows.map(({ ending }, index) => expected[index] + endingBytes[ending]).join(""),
+          );
+          expectBindings(staged, context, stagedBindings);
+          expectBindings(saved.replace(/\r\n?/g, "\n"), context, reopenedBindings);
+        },
+      );
+
+      expect(planNoteDeletion(campaign, sources[1].path, catalog)).toBeFailure((error) =>
+        expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+      );
+    }),
+  );
+});
+
+test("uses the pending draft endings for the read-only Delete preview", async () => {
+  const source = "[Gate](Gate.md)\n\n> [a\n[ref]: Gate.md\n> b](Other.md)";
+
+  const { campaign, sources, target } = fixture({
+    "Gate.md": "Gate",
+    "Other.md": "Other",
+    "Watch.md": source,
+  });
+
+  const persisted = sources[2];
+  const openDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["openDraft"]>();
+  const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
+  const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>();
+
+  const host: DeletionHost = {
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+      readNote: async (_handle, path) =>
+        Result.succeed(sources.find((source) => source.path === path)!),
+      openDraft,
+      deleteNote,
+      saveDraft,
+    }),
+    draftSource: (path) =>
+      path === persisted.path
+        ? {
+            draft: { savedRevision: persisted.revision },
+            markdownLf: source,
+            lineEndings: ["lf", "lf", "cr", "lf"],
+          }
+        : undefined,
+    draftsToSettle: () => [],
+    canSettle: () => true,
+  };
+
+  expect(await prepareDeletion(host, campaign, target)).toBeSuccess(({ occurrences, approval }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Gate](Gate.md)"]);
+    expect(applyCleanup(source, approval!.preview.rewrites[0].changes)).toBe(
+      "Gate\n\n> [a\n[ref]: Gate.md\n> b](Other.md)",
+    );
+  });
+  expect(openDraft).not.toHaveBeenCalled();
+  expect(deleteNote).not.toHaveBeenCalled();
+  expect(saveDraft).not.toHaveBeenCalled();
 });
 
 test("refuses a preview when a catalog source is missing", () => {
@@ -125,23 +425,50 @@ test("refuses a preview when a catalog source is missing", () => {
   });
 });
 
+const uncertainty = {
+  kind: "recovery-needed",
+  message: "Prep Vibe couldn’t confirm the note save.",
+} as const;
+
+const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its recovery copy.";
+const writeFault = { kind: "write-failed", message: "Couldn’t write the note." } as const;
+const remainingSources = ["Other.md", "Last.md"];
+
+function deletionReceipt(target: Snapshot["path"]) {
+  return {
+    target,
+    deletionId: v.parse(deletionId, "f09d576e-ef81-4459-a824-28f148109ce4"),
+    rewrites: [] as const,
+  };
+}
+
 test.each([
-  { name: "Trash fails", trashFails: true, calls: [], cleaned: [], remaining: undefined },
+  { name: "Trash fails", trashFails: true, calls: [], cleaned: [] },
   {
     name: "cleanup fails",
     calls: ["Source.md", "Other.md"],
     cleaned: ["**First** Archive\n\n"],
-    remaining: ["Other.md", "Last.md"],
+    failure: { kind: "incomplete", paths: remainingSources, message: writeFault.message },
+  },
+  {
+    name: "the workspace cannot confirm a cleanup save",
+    calls: ["Source.md", "Other.md"],
+    cleaned: ["**First** Archive\n\n"],
+    unconfirmed: true,
+    failure: {
+      kind: "incomplete",
+      paths: remainingSources,
+      message: "Prep Vibe confirmed that “Other.md” still has its original content.",
+    },
   },
   {
     name: "cleanup succeeds",
     calls: ["Source.md", "Other.md", "Last.md"],
     cleaned: ["**First** Archive\n\n", "Another", "Last"],
-    remaining: undefined,
   },
 ])(
   "deletes before saving backlink cleanup when $name",
-  async ({ trashFails, calls, cleaned, remaining }) => {
+  async ({ trashFails, calls, cleaned, failure, unconfirmed }) => {
     const { campaign, target, sources } = fixture({
       "Target Note.md": "# Target",
       "Source.md":
@@ -150,22 +477,16 @@ test.each([
       "Last.md": "[Last](Target%20Note.md)",
     });
 
-    const receipt = {
-      target,
-      deletionId: v.parse(deletionId, "f09d576e-ef81-4459-a824-28f148109ce4"),
-      rewrites: [] as const,
-    };
-
-    const fault = { kind: "write-failed", message: "Couldn’t write the note." } as const;
+    const receipt = deletionReceipt(target);
 
     const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>(async () =>
-      trashFails ? Result.fail(fault) : Result.succeed(receipt),
+      trashFails ? Result.fail(writeFault) : Result.succeed(receipt),
     );
 
     const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async ({ path }) =>
-      remaining?.includes(path)
-        ? Result.fail(fault)
-        : Result.succeed({ revision: v.parse(revision, "b".repeat(64)) }),
+      failure?.paths.includes(path)
+        ? Result.fail(unconfirmed ? uncertainty : writeFault)
+        : Result.succeed({ revision: v.parse(revision, "b".repeat(64)), recoveryWarning }),
     );
 
     const host: DeletionHost = {
@@ -192,16 +513,243 @@ test.each([
 
     if (trashFails) {
       expect(saveDraft).not.toHaveBeenCalled();
-      expect(result).toBeFailure((error) => expect(error).toEqual(fault));
+      expect(result).toBeFailure((error) => expect(error).toEqual(writeFault));
     } else {
       expect(deleteNote).toHaveBeenCalledBefore(saveDraft);
       expect(saveDraft.mock.calls.map(([request]) => request.path)).toEqual(calls);
       expect(result).toBeSuccess(({ receipt: deleted, rewrites, cleanupFailure }) => {
         expect(deleted).toEqual(receipt);
         expect(rewrites.map(({ snapshot }) => snapshot.markdownLf)).toEqual(cleaned);
-        expect(cleanupFailure?.paths).toEqual(remaining);
+        expect(rewrites.map(({ recoveryWarning }) => recoveryWarning)).toEqual(
+          cleaned.map(() => recoveryWarning),
+        );
+        expect(cleanupFailure).toEqual(failure);
       });
     }
+  },
+);
+
+test("reports the workspace error when opening a cleanup source fails after Trash", async () => {
+  const { campaign, target, sources } = fixture({
+    "Gate.md": "Gate",
+    "Watch.md": "[Backlink](Gate.md)",
+    "Z.md": "[Later](Gate.md)",
+  });
+
+  const fault = {
+    kind: "recovery-needed",
+    message: "Prep Vibe couldn’t access its saved campaign state.",
+  } as const;
+
+  const receipt = deletionReceipt(target);
+
+  const openDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["openDraft"]>(async () =>
+    Result.fail(fault),
+  );
+
+  const readNote = vi.fn<ReturnType<DeletionHost["workspace"]>["readNote"]>(async (_handle, path) =>
+    Result.succeed(sources.find((source) => source.path === path)!),
+  );
+
+  const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>();
+
+  const host: DeletionHost = {
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+      readNote,
+      openDraft,
+      deleteNote: async () => Result.succeed(receipt),
+      saveDraft,
+    }),
+    draftsToSettle: () => [],
+    canSettle: () => true,
+    draftSource: () => undefined,
+  };
+
+  const approval = await approveDeletion(host, campaign, target);
+
+  readNote.mockClear();
+
+  const result = await commitNoteDeletion(host, approval);
+
+  expect(openDraft.mock.calls.map(([, path]) => path)).toEqual(["Watch.md"]);
+  expect(readNote).not.toHaveBeenCalled();
+  expect(saveDraft).not.toHaveBeenCalled();
+  expect(result).toBeSuccess(({ cleanupFailure, receipt: deleted, rewrites }) => {
+    expect(deleted).toEqual(receipt);
+    expect(rewrites).toEqual([]);
+    expect(cleanupFailure).toEqual({
+      kind: "incomplete",
+      message: fault.message,
+      paths: ["Watch.md", "Z.md"],
+    });
+  });
+});
+
+const cleanupObservations = [
+  { markdown: "planned", revised: true, mixed: "original", outcome: "interrupted" },
+  { markdown: "original", revised: false, mixed: "original", outcome: "incomplete" },
+  { markdown: "planned", revised: false, mixed: "original", outcome: "unconfirmed" },
+  { markdown: "planned", revised: true, mixed: "rotated", outcome: "unconfirmed" },
+  { markdown: "planned", revised: true, mixed: "truncated", outcome: "unconfirmed" },
+  { markdown: "original", revised: true, mixed: "original", outcome: "unconfirmed" },
+  { markdown: "original", revised: false, mixed: "rotated", outcome: "unconfirmed" },
+  { markdown: "other", revised: true, mixed: "original", outcome: "unconfirmed" },
+] as const;
+
+const cleanupLabels = fc.string({ unit: fc.constantFrom("A", "é", "山", "🌊"), minLength: 1 });
+
+const mixedEndings = fc.shuffledSubarray<LineEnding>(["lf", "crlf", "cr"], {
+  minLength: 3,
+  maxLength: 3,
+});
+
+test.each(cleanupObservations)(
+  "treats a $markdown snapshot with revised=$revised and $mixed endings as $outcome",
+  async ({ markdown, revised, mixed, outcome }) => {
+    await fc.assert(
+      fc.asyncProperty(cleanupLabels, mixedEndings, async (label, lineEndings) => {
+        const tail = "\nKeep\n\nTail";
+
+        const { campaign, target, sources } = fixture({
+          "Gate.md": "Gate",
+          "Watch.md": `[${label}](Gate.md)${tail}`,
+          "Z.md": "[Later](Gate.md)",
+        });
+
+        const original = { ...sources[1], lineEndings };
+
+        const texts = {
+          planned: label + tail,
+          original: original.markdownLf,
+          other: "Other" + tail,
+        };
+
+        const endings = {
+          original: lineEndings,
+          rotated: [lineEndings[1], lineEndings[2], lineEndings[0]],
+          truncated: lineEndings.slice(0, -1),
+        };
+
+        const observed = {
+          path: original.path,
+          revision: revised ? v.parse(revision, "b".repeat(64)) : original.revision,
+          markdownLf: texts[markdown],
+          lineEndings: endings[mixed],
+        };
+
+        const receipt = deletionReceipt(target);
+        const verificationReads: string[] = [];
+
+        const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async () =>
+          Result.fail(uncertainty),
+        );
+
+        const host: DeletionHost = {
+          workspace: () => ({
+            deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+            readNote: async (_handle, path) => {
+              if (saveDraft.mock.calls.length) {
+                verificationReads.push(path);
+
+                return Result.succeed(observed);
+              }
+
+              return Result.succeed(
+                path === original.path ? original : sources.find((source) => source.path === path)!,
+              );
+            },
+            openDraft: async () => Result.succeed({ kind: "ready", snapshot: original }),
+            deleteNote: async () => Result.succeed(receipt),
+            saveDraft,
+          }),
+          draftsToSettle: () => [],
+          canSettle: () => true,
+          draftSource: () => undefined,
+        };
+
+        const approval = await approveDeletion(host, campaign, target);
+        const result = await commitNoteDeletion(host, approval);
+        const saved = outcome === "interrupted";
+
+        expect(saveDraft.mock.calls.map(([request]) => request.path)).toEqual(["Watch.md"]);
+        expect(verificationReads).toEqual(["Watch.md"]);
+        expect(result).toBeSuccess(({ cleanupFailure, receipt: deleted, rewrites }) => {
+          expect(deleted).toEqual(receipt);
+          expect(rewrites.map(({ snapshot }) => snapshot)).toEqual(saved ? [observed] : []);
+          expect(cleanupFailure).toMatchObject({
+            kind: outcome,
+            paths: saved ? ["Z.md"] : ["Watch.md", "Z.md"],
+          });
+        });
+      }),
+    );
+  },
+);
+
+test.each([
+  { ending: "crlf", outcome: "interrupted" },
+  { ending: "lf", outcome: "unconfirmed" },
+] as const)(
+  "verifies a dropped save reply against a persisted $ending ending",
+  async ({ ending, outcome }) => {
+    const { campaign, target, sources } = fixture({
+      "Gate.md": "Gate",
+      "Watch.md": "[Gate][ref]\n\n[ref]: Gate.md\n\nSurvivor",
+      "Z.md": "[Later](Gate.md)",
+    });
+
+    const original: Snapshot = { ...sources[1], lineEndings: ["lf", "cr", "lf", "lf"] };
+    const savedRevision = v.parse(revision, "b".repeat(64));
+    const receipt = deletionReceipt(target);
+
+    const saved = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async () =>
+      Result.fail(uncertainty),
+    );
+
+    const host: DeletionHost = {
+      workspace: () => ({
+        deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+        readNote: async (_handle, path) => {
+          if (path !== original.path) {
+            return Result.succeed(sources.find((source) => source.path === path)!);
+          }
+
+          return Result.succeed(
+            saved.mock.calls.length
+              ? {
+                  ...original,
+                  revision: savedRevision,
+                  markdownLf: "Gate\n\n\nSurvivor",
+                  lineEndings: ["lf", ending, "lf"],
+                }
+              : original,
+          );
+        },
+        openDraft: async () => Result.succeed({ kind: "ready", snapshot: original }),
+        deleteNote: async () => Result.succeed(receipt),
+        saveDraft: saved,
+      }),
+      draftsToSettle: () => [],
+      canSettle: () => true,
+      draftSource: () => undefined,
+    };
+
+    const approval = await approveDeletion(host, campaign, target);
+    const result = await commitNoteDeletion(host, approval);
+
+    expect(saved.mock.calls.map(([request]) => request.path)).toEqual(["Watch.md"]);
+    expect(applyCleanup(original.markdownLf, saved.mock.calls[0][0].steps[0].changes)).toBe(
+      "Gate\n\n\n\nSurvivor",
+    );
+    expect(result).toBeSuccess(({ cleanupFailure, rewrites }) => {
+      expect(cleanupFailure?.kind).toBe(outcome);
+      expect(rewrites.map(({ snapshot }) => snapshot)).toEqual(
+        outcome === "interrupted"
+          ? [{ ...original, revision: savedRevision, markdownLf: "Gate\n\n\n\nSurvivor" }]
+          : [],
+      );
+    });
   },
 );
 
@@ -292,21 +840,19 @@ test(
   },
 );
 
-test("cleans up links inside image alt text at their authored positions", () => {
+test("treats a link-shaped image description as structured text", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
     "Source.md": "Log entry: rain and high tide. ![Alt [Inner](Target.md)](photo.png)",
   });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Inner](Target.md)"]);
-    expect(applyCleanup(sources[1].markdownLf, rewrites[0].changes)).toBe(
-      "Log entry: rain and high tide. ![Alt Inner](photo.png)",
-    );
+    expect(occurrences).toEqual([]);
+    expect(rewrites).toEqual([]);
   });
 });
 
-test("keeps a definition that binds a surviving shortcut inside an image label", () => {
+test("cleans up a definition unused by native image description syntax", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
     "Other.md": "Other",
@@ -314,8 +860,10 @@ test("keeps a definition that binds a surviving shortcut inside an image label",
   });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual([{ source: "Source.md", kind: "link", excerpt: "[Archive]" }]);
-    expect(rewrites).toEqual([]);
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[archive]: Target.md"]);
+    expect(applyCleanup(sources[2].markdownLf, rewrites[0].changes)).toContain(
+      "![Caption [Archive]](map.png)",
+    );
   });
 });
 
@@ -346,6 +894,10 @@ test("keeps Delete unavailable and reports every source with an unsafe reference
     "Target.md": "Target",
     "North.md": "[----][ref]\n\n[ref]: Target.md",
     "South.md": "[&][ref]amp;\n\n[ref]: Target.md",
+    "West.md": "[\uFEFF](Target.md)[ref]: Other.md\n\n[Other][ref]",
+    "East.md": "[\uFEFF](Target.md)[ref]: Other.md\n\n![Other][ref]",
+    "Tower.md": "[\uFEFF# abc](Target.md)",
+    "Other.md": "Other",
   });
 
   const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
@@ -367,7 +919,10 @@ test("keeps Delete unavailable and reports every source with an unsafe reference
   };
 
   expect(await prepareDeletion(host, campaign, target)).toBeFailure((error) =>
-    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["North.md", "South.md"] }),
+    expect(error).toMatchObject({
+      kind: "unsafe-reference",
+      paths: ["North.md", "South.md", "West.md", "East.md", "Tower.md"],
+    }),
   );
   expect(deleteNote).not.toHaveBeenCalled();
   expect(openDraft).not.toHaveBeenCalled();
@@ -428,91 +983,89 @@ test.each([
   },
 );
 
-test("keeps a reference that Obsidian import binds to another note after decoding its destination", () => {
+test.each([
+  { source: "[ A](Gate.md) [B](Bridge.md)", cleaned: " A [B](Bridge.md)", keepsBridge: true },
+  { source: "[ ](Gate.md)\n\n[B](Bridge.md)", cleaned: " \n\n[B](Bridge.md)", keepsBridge: true },
+  { source: "# [ A ](Gate.md)", cleaned: "#  A " },
+  { source: "# [A ](Gate.md)", cleaned: "# A " },
+  { source: "# [ A](Gate.md) [B](Bridge.md)", cleaned: "#  A [B](Bridge.md)", keepsBridge: true },
+  { source: "- [ A ](Gate.md)", cleaned: "-  A " },
+])("preserves authored block-edge spaces in $source", ({ source, cleaned, keepsBridge }) => {
   const { campaign, sources, target } = fixture({
-    "A&amp;.md": "Literal",
-    "A&.md": "Decoded",
-    "Source.md": "[Label][log]\n\n[log]: A&amp;.md",
+    "Gate.md": "Gate",
+    "Bridge.md": "Bridge",
+    "Watch.md": source,
   });
 
-  expect(prepareNote(sources[2], "obsidian")).toBeSuccess(({ snapshot }) => {
-    const projection = projectPfm(snapshot.markdownLf, { campaign, path: snapshot.path });
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    const actual = applyCleanup(source, rewrites[0].changes);
+    const context = { campaign, path: sources[2].path };
 
-    expect(projection.projection.inline).toEqual([
-      expect.objectContaining({ target: expect.objectContaining({ path: "A&.md" }) }),
-    ]);
+    expect(actual).toBe(cleaned);
+    expect(projectPfm(actual, context).readBindings()).toBeSuccess((bindings) => {
+      expect(bindings.map(({ destination }) => destination)).toEqual(
+        keepsBridge ? ["Bridge.md"] : [],
+      );
+    });
   });
+});
+
+test("preserves authored field key syntax while cleaning up the editable value", () => {
+  const source = ":::InfoBox[T]\n\n- *[A][ref]:* [B][ref]\n\n:::\n\n[ref]: Gate.md";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Source.md": source });
+  const document = projectPfm(source, { campaign, path: sources[1].path });
+
+  expect(document.readPassages().map(({ text }) => text)).toEqual(["T", "[A][ref]: B"]);
+  expect(document.projection.inline.filter(({ kind }) => kind === "link")).toHaveLength(1);
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[B][ref]", "[ref]: Gate.md"]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(
+      ":::InfoBox[T]\n\n- *[A][ref]:* B\n\n:::\n\n",
+    );
+  });
+});
+
+test("rejects an unlink that would change a custom block from prose to fields", () => {
+  const source = ":::InfoBox[T]\n\n- *[A:](Gate.md)* b\n\n:::";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Source.md": source });
+
   expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
     expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
   );
 });
 
-test("keeps an unmarked reference bound to a web destination when another label folds the same way", () => {
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": "[Keep me][ss]\n\n[ß]: Target.md\n[ss]: https://example.com",
-  });
+test("keeps a native reference label containing percent characters unresolved in every view", () => {
+  const source = `[Gate][r%%hidden%%ef]
 
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual([]);
-    expect(rewrites).toEqual([]);
-  });
-});
-
-test.each(["[Keep me][ss]\n\n[ß]: Target.md", "[x][ss]\n\n<div>\n[ß]: Target.md"])(
-  "leaves unbound raw link markup and its source bytes as authored in %j",
-  (source) => {
-    const { campaign, sources, target } = fixture({
-      "Target.md": "Target",
-      "Source.md": source,
-    });
-
-    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-      expect(occurrences).toEqual([]);
-      expect(rewrites).toEqual([]);
-    });
-  },
-);
-
-test.each([
-  {
-    label: "a reader-only link to the target",
-    body: "[Read me][r%%hidden%%ef]\n\n[ref]: Target.md",
-    readerTarget: "Target.md",
-  },
-  {
-    label: "a reader link to a different note",
-    body: "[Keep me][ref]\n\n[r%%hidden%%ef]: Other.md\n[ref]: Target.md",
-    readerTarget: "Other.md",
-  },
-  {
-    label: "a live reader link inside a CommonMark tilde fence",
-    body: "~~~md\n\n[Literal][ref]\n\n[ref]: Target.md\n\n~~~",
-    readerTarget: "Target.md",
-  },
-])("reports an unsafe reference for $label", ({ body, readerTarget }) => {
-  const source = `${pfmMarker}\n${body}`;
+[ref]: Target.md`;
 
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
-    "Other.md": "Other",
     "Source.md": source,
   });
 
-  const context = { campaign, path: sources[2].path };
-  const reading = projectPfm(source, context).read();
+  const note = campaign.notes[1];
+  const context = { campaign, path: note.path };
+  const document = projectPfm(source, context);
+  const reading = document.read();
 
-  if (reading.kind !== "pfm") throw new Error("Expected the note to have a PFM reader projection.");
-
-  expect(projectPfm(reading.safeSource, context).projection.inline).toEqual([
-    expect.objectContaining({
-      kind: "link",
-      target: expect.objectContaining({ kind: "campaign-note", path: readerTarget }),
-    }),
-  ]);
-  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
-    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
-  );
+  expect(document.projection.inline).toEqual([]);
+  expect(reading).toMatchObject({ kind: "pfm", safeSource: source });
+  expect(
+    projectSearchPassages(
+      {
+        note,
+        document,
+        markdownLf: source,
+        version: { kind: "saved", revision: sources[1].revision },
+      },
+      context,
+    ).map(({ text }) => text),
+  ).toEqual(["[Gate][r%%hidden%%ef]"]);
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.every(({ kind }) => kind === "reference-definition")).toBe(true);
+    expect(applyCleanup(source, rewrites[0]?.changes ?? [])).toContain("[Gate][r%%hidden%%ef]");
+  });
 });
 
 test.each(["\n", "\n\n"])(
@@ -675,27 +1228,16 @@ test.each([
 });
 
 test.each([
-  { syntax: "a thematic break", source: "[----][ref]\n\n[ref]: Target.md" },
+  { syntax: "a thematic break from a reference", source: "[----][ref]\n\n[ref]: Target.md" },
+  { syntax: "a thematic break from an inline link", source: "[----](Target.md)" },
+  { syntax: "a list from an inline link", source: "[- A](Target.md)" },
+  { syntax: "a literal backslash from a hard break", source: "[A\\\n](Target.md)" },
   { syntax: "PFM subscript", source: "[~word][ref]~\n\n[ref]: Target.md" },
-  { syntax: "an Obsidian code fence", source: "[~][ref]~~\ninside\n\n[ref]: Target.md" },
-])(
-  "keeps Delete unavailable when an unmarked reference label would become $syntax",
-  ({ source }) => {
-    const { campaign, sources, target } = fixture({
-      "Target.md": "Target",
-      "Source.md": source,
-    });
-
-    expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
-      expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
-    );
-  },
-);
-
-test("keeps Delete unavailable for an unmarked indented use with a live PFM binding", () => {
+  { syntax: "an entity", source: "[&](Target.md)amp;" },
+])("rejects an unlink that would create $syntax", ({ source }) => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
-    "Source.md": "    [Label][ref]\n\n[ref]: Target.md",
+    "Source.md": source,
   });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
@@ -703,196 +1245,8 @@ test("keeps Delete unavailable for an unmarked indented use with a live PFM bind
   );
 });
 
-test.each([
-  {
-    name: "a bracketed label creates a callout",
-    authored: "[[!NOTE][ref]]",
-    label: "[!NOTE]",
-    importBefore: "\n> Body",
-    importAfter: "\n:::note\nBody\n:::",
-  },
-  {
-    name: "an escaped bracketed label creates a callout",
-    authored: "[\\[!NOTE\\]][ref]",
-    label: "\\[!NOTE\\]",
-    importBefore: "\n> Body",
-    importAfter: "\n:::note\nBody\n:::",
-  },
-  {
-    name: "a callout label moves from body to title",
-    authored: "[!NOTE] [Label][ref]",
-    label: "[!NOTE] Label",
-    importBefore: "\n:::note\n[Label][ref]\n\nBody\n:::",
-    importAfter: "\n:::note[Label]\nBody\n:::",
-  },
-])(
-  "blocks cleanup when $name in Obsidian import",
-  ({ authored, label, importBefore, importAfter }) => {
-    const definition = "\n\n[ref]: Target.md";
-    const source = `> ${authored}\n> Body${definition}`;
-
-    const { campaign, sources, target } = fixture({
-      "Target.md": "Target",
-      "Source.md": source,
-    });
-
-    expect(prepareNote(sources[1], "obsidian")).toBeSuccess(({ snapshot }) => {
-      expect(snapshot.markdownLf).toContain(importBefore);
-    });
-
-    const hypotheticalCleanup = { ...sources[1], markdownLf: `> ${label}\n> Body${definition}` };
-
-    expect(prepareNote(hypotheticalCleanup, "obsidian")).toBeSuccess(({ snapshot }) => {
-      expect(snapshot.markdownLf).toContain(importAfter);
-    });
-
-    expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
-      expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
-    );
-  },
-);
-
-test.each([
-  {
-    name: "unwrapping changes a neighboring URL destination",
-    authored: "https://example.com/[path][ref]",
-    cleaned: "https://example.com/path",
-    definition: "\n\n[ref]: Target.md",
-    importBefore: "<https://example.com/[path>",
-    importAfter: "<https://example.com/path>",
-  },
-  {
-    name: "unwrapping turns a URL label into a live link",
-    authored: "[https://example.com][ref]",
-    cleaned: "https://example.com",
-    definition: "\n\n[ref]: Target.md",
-    importBefore: "[https://example.com][ref]",
-    importAfter: "<https://example.com>",
-  },
-  {
-    name: "unwrapping turns an email label into a live link",
-    authored: "[someone@example.com][ref]",
-    cleaned: "someone@example.com",
-    definition: "\n\n[ref]: Target.md",
-    importBefore: "[someone@example.com][ref]",
-    importAfter: "[someone@example.com](mailto:someone@example.com)",
-  },
-  {
-    name: "unwrapping removes literal brackets",
-    authored: "[Nice][ref]",
-    cleaned: "Nice",
-    definition: "\n\n:::Callout[Heads up]\n[ref]: Target.md\n\nStay alert.\n:::",
-    importBefore: "\\[Nice\\]\\[ref\\]",
-    importAfter: "\nNice\n",
-  },
-  {
-    name: "an outer inline link and nested reference change literal text",
-    authored: "[Outer ![alt [Inner][ref]](map.png)](Target.md)",
-    cleaned: "Outer ![alt Inner](map.png)",
-    definition: "\n\n[ref]: Target.md",
-    importBefore: "\\[Outer ![alt Inner](map.png)\\](Target.md)",
-    importAfter: "\nOuter ![alt Inner](map.png)\n",
-  },
-  {
-    name: "nested references change literal text",
-    authored: "[Outer ![alt [Inner][ref]](map.png)][ref]",
-    cleaned: "Outer ![alt Inner](map.png)",
-    definition: "\n\n[ref]: Target.md",
-    importBefore: "\\[Outer ![alt Inner](map.png)\\][ref][]",
-    importAfter: "\nOuter ![alt Inner](map.png)\n",
-  },
-])(
-  "blocks cleanup when $name in Obsidian import",
-  ({ authored, cleaned, definition, importBefore, importAfter }) => {
-    const { campaign, sources, target } = fixture({
-      "Target.md": "Target",
-      "Source.md": authored + definition,
-    });
-
-    expect(prepareNote(sources[1], "obsidian")).toBeSuccess(({ snapshot }) => {
-      expect(snapshot.markdownLf).toContain(importBefore);
-    });
-    expect(
-      prepareNote({ ...sources[1], markdownLf: cleaned + definition }, "obsidian"),
-    ).toBeSuccess(({ snapshot }) => expect(snapshot.markdownLf).toContain(importAfter));
-
-    expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
-      expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
-    );
-  },
-);
-
-test.each([
-  {
-    name: "ordinary quote",
-    source: "> [Archive][ref]\n> body\n\n> [!NOTE]\n> stable\n\n[ref]: Target.md",
-    cleaned: "> Archive\n> body\n\n> [!NOTE]\n> stable\n\n",
-  },
-  {
-    name: "callout body",
-    source: "> [!NOTE]\n> [Archive][ref]\n\n[ref]: Target.md",
-    cleaned: "> [!NOTE]\n> Archive\n\n",
-  },
-  {
-    name: "callout body with a hidden definition",
-    source: [
-      "> [!NOTE]",
-      "> [Archive][ref]",
-      ">",
-      "> [ref]: Target.md",
-      ">",
-      "> Body",
-      "",
-      "[Other][o]",
-      "",
-      "[o]: Other.md",
-    ].join("\n"),
-    cleaned: "> [!NOTE]\n> Archive\n>\n> \n>\n> Body\n\n[Other][o]\n\n[o]: Other.md",
-  },
-])("preserves the Obsidian import structure for $name", ({ source, cleaned }) => {
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": source,
-  });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
-      "[Archive][ref]",
-      "[ref]: Target.md",
-    ]);
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(cleaned);
-  });
-});
-
-test("keeps the format choice when an empty backlink precedes a dormant marker", () => {
-  const backlink = "[](Target.md)";
-  const body = `\n\n${pfmMarker}\n\n[[Other]]\n\n[ref]: Target.md`;
-
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": backlink + body,
-    "Other.md": "Other",
-  });
-
-  expect(prepareNote(sources[1], "obsidian")).toBeSuccess(({ preparation }) => {
-    expect(preparation).toBeDefined();
-  });
-  expect(prepareNote({ ...sources[1], markdownLf: body }, "obsidian")).toBeSuccess(
-    ({ preparation }) => expect(preparation).toBeUndefined(),
-  );
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual([
-      { source: "Source.md", kind: "format-sensitive-link", excerpt: backlink },
-      { source: "Source.md", kind: "reference-definition", excerpt: "[ref]: Target.md" },
-    ]);
-    expect(applyCleanup(sources[1].markdownLf, rewrites[0].changes)).toBe(
-      backlink + body.replace("[ref]: Target.md", ""),
-    );
-  });
-});
-
 test.each(["", `${pfmMarker}\n`])(
-  "composes a reference rewrite with a nested bracket inline label after header %j",
+  "leaves unsupported nested brackets alone when unwrapping a neighbor after header %j",
   (header) => {
     const inline = "[brack[et]](Target.md)";
     const reference = "[Archive][ref]";
@@ -905,23 +1259,47 @@ test.each(["", `${pfmMarker}\n`])(
 
     expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
       expect(occurrences.map(({ kind, excerpt }) => ({ kind, excerpt }))).toEqual([
-        { kind: "inline-link", excerpt: inline },
         { kind: "reference-link", excerpt: reference },
         { kind: "reference-definition", excerpt: "[ref]: Target.md" },
       ]);
-      expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}brack[et] Archive\n\n`);
+      expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}${inline} Archive\n\n`);
     });
   },
 );
 
-test.each(["Target.md", "Other.md"])(
-  "rewrites an outer PFM inline backlink with inner destination %s",
-  (innerTarget) => {
-    const header = `${pfmMarker}\n`;
-    const inner = "[Inner][other]";
-    const innerDefinition = `[other]: ${innerTarget}`;
-    const outer = `[Outer ![alt ${inner}](map.png)](Target.md)`;
-    const source = `${header}${outer}\n\n${innerDefinition}`;
+test.each([
+  {
+    label: "marked inline with the target in its image description",
+    marked: true,
+    suffix: "(Target.md)",
+    innerTarget: "Target.md",
+  },
+  {
+    label: "marked inline with another destination in its image description",
+    marked: true,
+    suffix: "(Target.md)",
+    innerTarget: "Other.md",
+  },
+  {
+    label: "unmarked inline with another destination in its image description",
+    marked: false,
+    suffix: "(Target.md)",
+    innerTarget: "Other.md",
+  },
+  {
+    label: "marked reference with a shared definition",
+    marked: true,
+    suffix: "[ref]",
+    innerTarget: "Target.md",
+  },
+])(
+  "preserves nested image text and bindings while unlinking a $label",
+  ({ marked, suffix, innerTarget }) => {
+    const header = marked ? `${pfmMarker}\n` : "";
+    const inner = "Outer ![alt [Inner][ref]](map.png)";
+    const outer = `[${inner}]${suffix}`;
+    const definition = `[ref]: ${innerTarget}`;
+    const source = `${header}${outer}\n\n${definition}`;
 
     const { campaign, sources, target } = fixture({
       "Target.md": "Target",
@@ -930,104 +1308,11 @@ test.each(["Target.md", "Other.md"])(
     });
 
     expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-      const shared = innerTarget === target;
-      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(
-        shared ? [outer, inner, innerDefinition] : [outer],
-      );
-      expect(applyCleanup(source, rewrites[0].changes)).toBe(
-        shared
-          ? `${header}Outer ![alt Inner](map.png)\n\n`
-          : `${header}Outer ![alt ${inner}](map.png)\n\n${innerDefinition}`,
-      );
+      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([outer]);
+      expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}${inner}\n\n${definition}`);
     });
   },
 );
-
-test("rewrites an unmarked outer inline backlink when its nested reference survives", () => {
-  const outer = "[Outer ![alt [Inner][other]](map.png)](Target.md)";
-  const definition = "[other]: Other.md";
-  const source = `${outer}\n\n${definition}`;
-
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": source,
-    "Other.md": "Other",
-  });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([outer]);
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(
-      `Outer ![alt [Inner][other]](map.png)\n\n${definition}`,
-    );
-  });
-});
-
-test.each([
-  {
-    name: "unmarked duplicate keys",
-    header: "",
-    image: "![alt][ss]",
-    definitions: "[ß]: Other.md\n[ss]: Target.md",
-  },
-  {
-    name: "unmarked displayed PFM key",
-    header: "",
-    image: "![alt][s%%hidden%%s]",
-    definitions: "[s s]: Other.md\n[ß]: Other.md\n[ss]: Target.md",
-  },
-  {
-    name: "concealed raw label",
-    header: `${pfmMarker}\n`,
-    image: "![alt][s%%hidden%%s]",
-    definitions: "[s s]: Target.md\n[ss]: Other.md",
-  },
-  {
-    name: "concealed displayed label",
-    header: `${pfmMarker}\n`,
-    image: "![alt][s%%hidden%%s]",
-    definitions: "[s s]: Other.md\n[ss]: Target.md",
-  },
-])("preserves image reference bindings with $name", ({ header, image, definitions }) => {
-  const source = `${header}[Clean up][gone] and ${image}\n\n${definitions}\n[gone]: Target.md`;
-
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Other.md": "Other",
-    "Source.md": source,
-  });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
-      "[Clean up][gone]",
-      "[gone]: Target.md",
-    ]);
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(
-      `${header}Clean up and ${image}\n\n${definitions}\n`,
-    );
-  });
-});
-
-test("unwraps nested PFM references with disjoint delimiters", () => {
-  const outer = "[Outer ![alt [Inner][ref]](map.png)][ref]";
-  const header = `${pfmMarker}\n`;
-  const source = `${header}${outer}\n\n[ref]: Target.md`;
-
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": source,
-  });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
-      outer,
-      "[Inner][ref]",
-      "[ref]: Target.md",
-    ]);
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(
-      `${header}Outer ![alt Inner](map.png)\n\n`,
-    );
-  });
-});
 
 test.each([
   {
@@ -1075,38 +1360,6 @@ test.each([
   });
 });
 
-test.each([
-  {
-    name: "inline link",
-    use: "[Guide](Target.md)",
-    definition: "",
-  },
-  {
-    name: "full reference",
-    use: "[Guide][log]",
-    definition: "\n[log]: Target.md",
-  },
-])(
-  "rewrites a marked $name inside an image label in a surviving reference",
-  ({ use, definition }) => {
-    const source = `${pfmMarker}\n[Chart ![Sketch ${use}](map.png)][keep]\n\n[keep]: Other.md${definition}`;
-
-    const { campaign, sources, target } = fixture({
-      "Target.md": "Target",
-      "Other.md": "Other",
-      "Source.md": source,
-    });
-
-    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(
-        definition ? [use, definition.trim()] : [use],
-      );
-      const cleaned = `${pfmMarker}\n[Chart ![Sketch Guide](map.png)][keep]\n\n[keep]: Other.md`;
-      expect(applyCleanup(source, rewrites[0].changes)).toBe(definition ? cleaned + "\n" : cleaned);
-    });
-  },
-);
-
 test("retains nested PFM emphasis and unrelated link destinations", () => {
   const source = pfmMarker + "\n[Other](/prep\\-vibe-unlink-label-0-) *[**word**](Target.md)*";
   const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
@@ -1118,64 +1371,10 @@ test("retains nested PFM emphasis and unrelated link destinations", () => {
   });
 });
 
-test.each([
-  ["[----](Target.md)", "[----](Target.md)"],
-  ["[&](Target.md)amp;", "[&](Target.md)"],
-  [pfmMarker + "\n[_word_](Target.md)<!--x-->abc", "[_word_](Target.md)"],
-  [pfmMarker + "\n`before`[`inside`](Target.md)", "[`inside`](Target.md)"],
-  ["[Label](Target.md <!--comment-->)", "[Label](Target.md <!--comment-->)"],
-  ["[Label](Target.md %% private %%)", "[Label](Target.md %% private %%)"],
-])(
-  "requests manual removal when unwrapping would change visible or protected text in %s",
-  (source, excerpt) => {
-    const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
-
-    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-      expect(occurrences).toEqual([
-        { source: "Source.md", kind: "format-sensitive-link", excerpt },
-      ]);
-      expect(rewrites).toEqual([]);
-    });
-  },
-);
-
-test.each([
-  {
-    name: "preserves unbound raw markup alongside a CommonMark-only definition",
-    rawDefinition: "",
-    excerpts: ["[Shortcut]"],
-  },
-  {
-    name: "preserves the effective raw binding when it has a different destination",
-    rawDefinition: "[ref]: Another.md",
-    excerpts: ["[Shortcut]"],
-  },
-])("$name", ({ rawDefinition, excerpts }) => {
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": [
-      "[Missing][undefined] [Reference][ref] [Shortcut]",
-      "",
-      "> [ref]:",
-      "> ./Target&#46;md",
-      "",
-      "[Shortcut]: Target.md",
-      "",
-      rawDefinition,
-    ].join("\n"),
-  });
-
-  const result = planNoteDeletion(campaign, target, sources);
-  expect(
-    Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
-  ).toEqual(excerpts);
-});
-
 test("preserves live references after protected inline comments", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
-    "Source.md":
-      '<!-- private --> [Target](Target.md)\n\n%% private %% ::NoteEmbed[Summary](destination="Target.md")',
+    "Source.md": '<!-- private --> [Target](Target.md)\n\n<NoteEmbed destination="Target.md" />',
   });
 
   const result = planNoteDeletion(campaign, target, sources);
@@ -1184,69 +1383,6 @@ test("preserves live references after protected inline comments", () => {
     "embed",
   ]);
 });
-
-test("maps multiline links in quotes and lists back to authored excerpts", () => {
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": [
-      "> See [first]( ",
-      "> Target.md).",
-      "",
-      "> > - See [🗺️ nested](",
-      "> >   Target.md) and [second](Target.md).",
-      "",
-      "> `[literal](",
-      "> Target.md)`",
-      "",
-      "> ```md",
-      "> [fenced](",
-      "> Target.md)",
-      "> ```",
-    ].join("\n"),
-  });
-
-  const result = planNoteDeletion(campaign, target, sources);
-  expect(
-    Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
-  ).toEqual(["[first]( \n> Target.md)", "[🗺️ nested](\n> >   Target.md)", "[second](Target.md)"]);
-});
-
-test.each([
-  {
-    path: "A&amp;.md",
-    excerpts: ["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"],
-    cleaned: `${pfmMarker}\n[Inline](A&amp;.md) Reference\n\n`,
-  },
-  {
-    path: "A&.md",
-    excerpts: ["[Inline](A&amp;.md)"],
-    cleaned: undefined,
-  },
-])(
-  "preserves ambiguous inline destinations while planning raw references for $path",
-  ({ path, excerpts, cleaned }) => {
-    const { campaign, sources } = fixture({
-      "A&amp;.md": "Literal entity",
-      "A&.md": "Decoded entity",
-      "Source.md": `${pfmMarker}\n[Inline](A&amp;.md) [Reference][label]\n\n[label]: A&amp;.md`,
-    });
-
-    const result = planNoteDeletion(campaign, v.parse(notePath, path), sources);
-
-    expect(result).toBeSuccess(({ occurrences, rewrites }) => {
-      expect(occurrences[0].kind).toBe("link");
-      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(excerpts);
-
-      if (cleaned === undefined) {
-        expect(rewrites).toEqual([]);
-
-        return;
-      }
-
-      expect(applyCleanup(sources[2].markdownLf, rewrites[0].changes)).toBe(cleaned);
-    });
-  },
-);
 
 test("removes an unused definition when its raw destination is the target", () => {
   const { campaign, sources, target } = fixture({
@@ -1258,51 +1394,6 @@ test("removes an unused definition when its raw destination is the target", () =
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
     expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[label]: A&amp;.md"]);
     expect(applyCleanup(sources[2].markdownLf, rewrites[0].changes)).toBe("");
-  });
-});
-
-test("rechecks a definition when another duplicate becomes removable in PFM", () => {
-  const source = [
-    pfmMarker,
-    "![a][a] ![d][d] [Archive][f]",
-    "",
-    "[a]: Target.md",
-    "[a]: Target.md#section",
-    "[a]: %%keep%% Target.md",
-    "[d]: Target.md",
-    "[f]: Target.md",
-  ].join("\n");
-
-  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
-      "[Archive][f]",
-      "[a]: Target.md",
-      "[a]: Target.md#section",
-      "[f]: Target.md",
-    ]);
-
-    const updated = applyCleanup(source, rewrites[0].changes);
-    expect(updated).toBe(
-      `${pfmMarker}\n![a][a] ![d][d] Archive\n\n\n\n[a]: %%keep%% Target.md\n[d]: Target.md\n`,
-    );
-
-    const reading = projectPfm(updated, { campaign, path: sources[1].path }).read();
-
-    if (reading.kind !== "pfm")
-      throw new Error("Expected the note to have a PFM reader projection.");
-
-    const parsed = parse_markdown_svelte(reading.safeSource);
-    const images: unknown[] = [];
-
-    walk(new Cursor(parsed.nodes, parsed.source), (kind, cursor) => {
-      if (kind === "image") images.push(cursor.meta()?.src);
-
-      return true;
-    });
-
-    expect(images).toEqual(["Target.md", "Target.md"]);
   });
 });
 

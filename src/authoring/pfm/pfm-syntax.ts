@@ -1,4 +1,4 @@
-import { parse_markdown_svelte, type ParseOptions } from "@mdsvex/parse";
+import { parse_markdown_svelte } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -14,7 +14,7 @@ export class PfmSourceError extends ErrorFactory({
 }) {}
 
 // These nodes can represent source syntax whose default runtime rendering is
-// inappropriate for campaign notes. A second parse checks the reader's input.
+// inappropriate for campaign notes. Their authored source is rendered as text.
 export const literalKinds = new Set([
   "html",
   "html_comment",
@@ -43,18 +43,14 @@ export function maskConcealedSource(markdownLf: string, protectedRanges: readonl
 }
 
 const parseMaskedSource = Result.fn({
-  try: (markdown: string, options?: ParseOptions) => parse_markdown_svelte(markdown, options),
+  try: parse_markdown_svelte,
   catch: (cause) => new PfmSourceError({ reason: "unreadable-source", cause }),
 });
 
-export function parsePfmSyntax(
-  markdownLf: string,
-  protectedRanges: readonly SourceRange[],
-  options?: ParseOptions,
-) {
+export function parsePfmSyntax(markdownLf: string, protectedRanges: readonly SourceRange[]) {
   return Result.pipe(
     maskConcealedSource(markdownLf, protectedRanges),
-    Result.andThen((source) => parseMaskedSource(source, options)),
+    Result.andThen(parseMaskedSource),
     Result.andThen(({ nodes, source, errors }) =>
       errors.size
         ? Result.fail(new PfmSourceError({ reason: "unreadable-source", cause: errors }))

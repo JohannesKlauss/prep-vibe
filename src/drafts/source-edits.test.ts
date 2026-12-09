@@ -1,7 +1,12 @@
 import fc from "fast-check";
 import { expect, it } from "vitest";
 import type { LineEnding } from "../workspace/campaign-workspace";
-import { stageSourceChanges } from "./source-edits";
+import {
+  offsetsAfterReopen,
+  persistedText,
+  reopenedText,
+  stageSourceChanges,
+} from "./source-edits";
 
 it("exports whole Unicode characters when a browser edit changes just the low surrogate", async () => {
   const character = fc
@@ -71,4 +76,17 @@ it("uses LF when splitting a note with no line endings", () => {
   const staged = stageSourceChanges(source, { from: 2, insert: "\n" });
 
   expect(staged.lineEndings).toEqual(["lf"]);
+});
+
+it.each([
+  { hasBom: false, marker: "" },
+  { hasBom: true, marker: "\uFEFF" },
+])("preserves source bytes and reopened offsets with hasBom=$hasBom", ({ hasBom, marker }) => {
+  const source = { markdownLf: "x\uFEFFfirst\n\n🧭", lineEndings: ["cr", "lf"] as const, hasBom };
+  const staged = stageSourceChanges(source, { from: 0, to: 1, insert: "" });
+  const reopened = `${marker}first\n🧭`;
+
+  expect(persistedText(staged)).toBe(`${marker}\uFEFFfirst\r\n🧭`);
+  expect(reopenedText(staged)).toBe(reopened);
+  expect(offsetsAfterReopen(staged)(staged.markdownLf.indexOf("🧭"))).toBe(reopened.indexOf("🧭"));
 });

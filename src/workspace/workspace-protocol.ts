@@ -132,6 +132,7 @@ const snapshot = v.pipe(
     revision,
     markdownLf: normalizedMarkdown,
     lineEndings: v.array(lineEnding),
+    hasBom: v.optional(v.boolean()),
   }),
   v.check(
     ({ markdownLf, lineEndings }) => markdownLf.split("\n").length - 1 === lineEndings.length,

@@ -1,5 +1,6 @@
 import { Result } from "@praha/byethrow";
 import type { Campaign, NotePath, Snapshot } from "../../workspace/campaign-workspace";
+import { mayDecodeDifferently, reopenedText } from "../../drafts/source-edits";
 import type {
   DeletionPreview,
   DeleteRestoreError,
@@ -25,7 +26,7 @@ function roomParentExcerpt(markdownLf: string, fallback: string) {
 }
 
 function roomParentReference(
-  source: Snapshot,
+  source: Pick<Snapshot, "path" | "markdownLf">,
   campaign: Campaign,
   target: NotePath,
 ): ReferenceOccurrence | undefined {
@@ -44,11 +45,34 @@ function roomParentReference(
   };
 }
 
-function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) {
+type ReopenedCatalog = { campaign: Campaign; markdown: ReadonlyMap<NotePath, string> };
+
+function roomParentInEitherView(
+  source: Snapshot,
+  campaign: Campaign,
+  target: NotePath,
+  reopened?: ReopenedCatalog,
+) {
+  const staged = roomParentReference(source, campaign, target);
+
+  if (staged || !reopened) return staged;
+
+  const { path } = source;
+  const markdownLf = reopened.markdown.get(path) ?? source.markdownLf;
+
+  return roomParentReference({ path, markdownLf }, reopened.campaign, target);
+}
+
+function noteReferences(
+  source: Snapshot,
+  campaign: Campaign,
+  target: NotePath,
+  reopened?: ReopenedCatalog,
+) {
   return Result.pipe(
     planReferenceLinks(campaign, target, source),
     Result.map(({ occurrences, changes }) => {
-      const parent = roomParentReference(source, campaign, target);
+      const parent = roomParentInEitherView(source, campaign, target, reopened);
 
       return {
         occurrences: parent ? [parent, ...occurrences] : occurrences,
@@ -140,11 +164,47 @@ function catalogAtPreview(
   return Result.succeed({ ...campaign, notes });
 }
 
-function incomingReferences(catalog: Campaign, target: NotePath, sources: readonly Snapshot[]) {
+function catalogAfterReopening(
+  staged: Campaign,
+  sources: readonly Snapshot[],
+): Result.Result<ReopenedCatalog | undefined, DeleteRestoreError> {
+  const markdown = new Map<NotePath, string>();
+  const unverified: SourceReferenceError[] = [];
+
+  for (const source of sources) {
+    if (!mayDecodeDifferently(source)) continue;
+
+    const reopened = reopenedText(source);
+
+    if (reopened === undefined) unverified.push({ kind: "unsafe-reference", path: source.path });
+    else if (reopened !== source.markdownLf) markdown.set(source.path, reopened);
+  }
+
+  if (unverified.length) return Result.fail(reportSourceFailures(unverified));
+
+  if (!markdown.size) return Result.succeed(undefined);
+
+  const notes = staged.notes.map((note) => {
+    const markdownLf = markdown.get(note.path);
+
+    return markdownLf === undefined
+      ? note
+      : { ...note, properties: notePropertiesFromSnapshot({ markdownLf }) };
+  });
+
+  return Result.succeed({ campaign: { ...staged, notes }, markdown });
+}
+
+function incomingReferences(
+  catalog: Campaign,
+  target: NotePath,
+  sources: readonly Snapshot[],
+  reopened?: ReopenedCatalog,
+) {
   const others = sources.filter(({ path }) => path !== target);
 
   return Result.pipe(
-    Result.collect(others, (source) => noteReferences(source, catalog, target)),
+    Result.collect(others, (source) => noteReferences(source, catalog, target, reopened)),
     Result.mapError(reportSourceFailures),
   );
 }
@@ -156,7 +216,12 @@ export function planNoteDeletion(
 ): Result.Result<DeletionPreview, DeleteRestoreError> {
   return Result.pipe(
     catalogAtPreview(campaign, target, sources),
-    Result.andThen((catalog) => incomingReferences(catalog, target, sources)),
+    Result.andThen((catalog) =>
+      Result.pipe(
+        catalogAfterReopening(catalog, sources),
+        Result.andThen((reopened) => incomingReferences(catalog, target, sources, reopened)),
+      ),
+    ),
     Result.map((references) => ({
       target,
       occurrences: references.flatMap(({ occurrences }) => occurrences),

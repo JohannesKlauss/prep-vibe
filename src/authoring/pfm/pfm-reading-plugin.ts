@@ -1,11 +1,11 @@
 import type { NodeHandler, ParsePlugin } from "@mdsvex/parse";
 import { searchableReadingBlocks } from "./pfm-tree";
+import { literalKinds } from "./pfm-syntax";
 import type { RichBlockKind } from "../blocks/pfm-block-catalog";
 
 type ParseNode = Parameters<NodeHandler["parse"]>[0];
 
 type ReadingDecoration =
-  | { kind: "embed-preview"; label: string }
   | { kind: "task"; markerFrom: number }
   | { kind: "fields"; layout: "stat-sheet" | "info-box"; count: number }
   | { kind: "heading"; layout: RichBlockKind; repeatsTitle: boolean };
@@ -58,21 +58,8 @@ export function readingPlugin(decorations: ReadonlyMap<number, ReadingDecoration
   }
 
   return {
-    directive_leaf: {
-      parse(node) {
-        const preview = at(node);
-
-        if (preview?.kind === "embed-preview") {
-          return () =>
-            node
-              .wrap_from("html", {
-                tag: "div",
-                attributes: { "data-note-block": "", "data-note-block-label": preview.label },
-              })
-              .close();
-        }
-      },
-    },
+    name: "prep-vibe-reader-decorations",
+    sequential: true,
     list_item: {
       parse(node) {
         const task = at(node);
@@ -138,6 +125,7 @@ export function searchPassageMarker(offset: number): ParsePlugin {
   return {
     name: "prep-vibe-search-passage",
     ...Object.fromEntries(searchableReadingBlocks.map((kind) => [kind, { parse: mark }])),
+    ...Object.fromEntries([...literalKinds].map((kind) => [kind, { parse: wrap }])),
     code_fence: { parse: wrap },
     directive_container: { parse: wrap },
     directive_leaf: { parse: wrap },

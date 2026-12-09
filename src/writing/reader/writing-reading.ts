@@ -20,7 +20,6 @@ type ReadingHost<Session extends ReadingSession> = {
   editor(session: Session): ReadingEditor | undefined;
   canEdit(session: Session): boolean;
   canSwitch(): boolean;
-  formatPending(): boolean;
   readonly isMac: boolean;
   report(message: string): void;
   focusNote(): Promise<void>;
@@ -148,7 +147,7 @@ export function writingReading<Session extends ReadingSession>(host: ReadingHost
 
     const session = host.session();
 
-    if (session?.snapshot.path !== path || host.formatPending()) return;
+    if (session?.snapshot.path !== path) return;
 
     session.view.reading = host.editor(session)?.readDocument();
     await tick();
