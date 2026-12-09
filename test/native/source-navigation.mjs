@@ -67,7 +67,7 @@ function sourceFixture() {
   writeFileSync(join(root, "Missing.md"), `${pfmHeader}# Missing\n\nAn unrelated note.`);
   writeFileSync(
     join(root, "Duplicate.md"),
-    `${pfmHeader}# Duplicate\n\n${marker(duplicateAnchor)}\nOne.\n\n${marker(duplicateAnchor)}\nTwo.`,
+    `${pfmHeader}# Duplicate\n\n${marker(duplicateAnchor)}\nOne.\n\n${marker(duplicateAnchor)}\n- Two.`,
   );
   writeFileSync(join(root, "Dispatch.md"), `${pfmHeader}# Dispatch\n\nThe terminal buzzes.`);
 

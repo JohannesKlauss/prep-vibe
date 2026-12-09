@@ -217,7 +217,7 @@ function inlineConflicts(span: InlineSpan, hidden: SourceRange) {
 function projectionFromSyntax(syntax: PfmContent, markdownLf: string, context: NoteContext) {
   const projection = collectProjection(syntax, context);
   const passages = collectBlockTargets(syntax.tree, markdownLf, projection.directives);
-  const markers = passages.markers.map(({ range }) => range);
+  const markers = passages.protectedMarkers.map(({ range }) => range);
 
   const comments = [...syntax.regions.values()].flatMap((region) =>
     region.kind === "comment" ? [region.range] : [],
@@ -275,7 +275,7 @@ function failedProjection(markdownLf: string) {
 
   const projection: PfmProjection = {
     ...emptyProjection(),
-    passages: { targets: [], markers: [] },
+    passages: { targets: [], markers: [], protectedMarkers: [] },
     protected: protection.ranges,
     failed: true,
   };
