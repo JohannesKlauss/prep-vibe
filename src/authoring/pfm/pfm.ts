@@ -275,7 +275,7 @@ function failedProjection(markdownLf: string) {
 
   const projection: PfmProjection = {
     ...emptyProjection(),
-    passages: { targets: [], markers: [], protectedMarkers: [] },
+    passages: { targets: [], markers: [], protectedMarkers: [], anchorsByNode: new Map() },
     protected: protection.ranges,
     failed: true,
   };

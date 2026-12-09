@@ -126,21 +126,41 @@ test.each([
     before: "---\n{type: room, # preserve room type\n ",
     after: " false: true}\n---\n\nWatch.",
   },
-])("preserves unrelated flow YAML when clearing a Room's $key", ({ key, before, after }) => {
-  const authored = before + key + " ../Gate.md," + after;
+  {
+    key: "parent:",
+    before: "---\n{type: room, # preserve room type\n ",
+    beforeComma: "\n # preserve next field\n ",
+    after: " keep: true}\n---\n\nWatch.",
+  },
+])(
+  "preserves unrelated flow YAML when clearing a Room's $key",
+  ({ key, before, beforeComma = "", after }) => {
+    const authored = before + key + " ../Gate.md" + beforeComma + "," + after;
 
+    const { campaign, sources, target } = deletionFixture({
+      "Gate.md": "---\ntype: location\n---",
+      "Rooms/Watch.md": authored,
+    });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+      const changes = rewrites[0].changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
+        from: fromUtf16,
+        to: toUtf16,
+        insert: insertLf,
+      }));
+
+      expect(stageSourceChanges(sources[1], changes).markdownLf).toBe(before + beforeComma + after);
+    });
+  },
+);
+
+test("blocks Room parent cleanup when it would change a neighboring YAML scalar", () => {
   const { campaign, sources, target } = deletionFixture({
     "Gate.md": "---\ntype: location\n---",
-    "Rooms/Watch.md": authored,
+    "Watch.md": "---\ntype: room\nkeep: |+\n  a\nparent: Gate.md\n\nother: true\n---\n",
   });
 
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
-    const changes = rewrites[0].changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
-      from: fromUtf16,
-      to: toUtf16,
-      insert: insertLf,
-    }));
-
-    expect(stageSourceChanges(sources[1], changes).markdownLf).toBe(before + after);
-  });
+  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
 });

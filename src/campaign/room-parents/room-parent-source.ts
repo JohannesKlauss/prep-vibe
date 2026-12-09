@@ -150,7 +150,7 @@ class ExistingParent {
     };
   }
 
-  private removeFlowPair(): PropertyEdit {
+  private removeFlowPair(): PropertyEdit[] {
     const { pair, tokens } = this.syntax;
     const from = parentKeyStart(this.syntax);
     const end = this.#range[1];
@@ -158,22 +158,24 @@ class ExistingParent {
 
     const precedingComment = tokens.start.some((token) => token.type === "comment");
 
-    if (precedingComma && !precedingComment) return { from: precedingComma.offset, to: end };
+    if (precedingComma && !precedingComment) return [{ from: precedingComma.offset, to: end }];
 
     const items = this.source.yaml.items;
     const following = items[items.indexOf(pair) + 1];
     const comma = following?.srcToken?.start.find((token) => token.type === "comma");
 
-    return { from, to: comma ? comma.offset + 1 : end };
+    const property = { from, to: end };
+
+    return comma ? [property, { from: comma.offset, to: comma.offset + 1 }] : [property];
   }
 
-  remove(): PropertyEdit {
+  remove(): PropertyEdit[] {
     if (this.#flow) return this.removeFlowPair();
 
     const start = parentKeyStart(this.syntax);
     const from = start === 0 ? 0 : this.source.header.lastIndexOf("\n", start - 1) + 1;
 
-    return { from, to: this.pairEnd };
+    return [{ from, to: this.pairEnd }];
   }
 }
 
@@ -190,12 +192,13 @@ function parentScalar(destination: MarkdownDestination) {
   return destination.startsWith("%") ? JSON.stringify(destination) : destination;
 }
 
-export function parentPropertyEdit(source: YamlSource, destination?: MarkdownDestination) {
+export function parentPropertyEdits(source: YamlSource, destination?: MarkdownDestination) {
   const pair = source.yaml.items.find(({ key }) => isScalar(key) && key.value === "parent");
 
-  if (!pair) return destination && addParent(source, parentScalar(destination));
+  if (!destination) return pair && existingParent(source, pair)?.remove();
 
-  const property = existingParent(source, pair);
+  const value = parentScalar(destination);
+  const edit = pair ? existingParent(source, pair)?.replace(value) : addParent(source, value);
 
-  return destination ? property?.replace(parentScalar(destination)) : property?.remove();
+  return edit && [edit];
 }

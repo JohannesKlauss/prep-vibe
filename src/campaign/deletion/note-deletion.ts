@@ -21,6 +21,7 @@ import {
   type NoteProperties,
 } from "../notes/note-properties";
 import { planRoomParentChange, resolveRoomParent } from "../room-parents/room-parent";
+import { preservesRoomMetadata } from "../room-parents/room-parent-metadata";
 import { planPfmReferenceCleanup, type SourceReferenceError } from "./reference-link-plan";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
@@ -108,13 +109,21 @@ function planRoomParentCleanup(
     : Result.fail(unsafeReference(source.path));
 }
 
-function verifiesRoomCleanup(source: SourceText, properties: NoteProperties) {
-  const markdownLf = reopenedText(source);
+function verifiesRoomCleanup(
+  source: SourceText,
+  rewritten: SourceText,
+  properties: NoteProperties,
+) {
+  const before = reopenedText(source);
+  const markdownLf = reopenedText(rewritten);
+
+  if (before === undefined || markdownLf === undefined) return false;
+
+  if (!sameNoteProperties(notePropertiesFromSnapshot(rewritten), properties)) return false;
 
   return (
-    markdownLf !== undefined &&
-    sameNoteProperties(notePropertiesFromSnapshot(source), properties) &&
-    sameNoteProperties(notePropertiesFromSnapshot({ markdownLf }), properties)
+    sameNoteProperties(notePropertiesFromSnapshot({ markdownLf }), properties) &&
+    preservesRoomMetadata(before, markdownLf)
   );
 }
 
@@ -137,7 +146,7 @@ function planLinkedContent(
 
       if (!rewritten || !pfm.verifies(rewritten)) return Result.fail(unsafeReference(source.path));
 
-      if (!verifiesRoomCleanup(rewritten, room.properties))
+      if (!verifiesRoomCleanup(source, rewritten, room.properties))
         return Result.fail(unsafeReference(source.path));
 
       return Result.succeed({ occurrences: [room.occurrence, ...pfm.occurrences], changes });

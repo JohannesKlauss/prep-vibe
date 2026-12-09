@@ -24,7 +24,8 @@ import {
   relativeNoteDestination,
   resolveNoteLink,
 } from "../../authoring/note-links/note-destination";
-import { parentPropertyEdit } from "./room-parent-source";
+import { parentPropertyEdits } from "./room-parent-source";
+import { preservesRoomMetadata } from "./room-parent-metadata";
 
 export type RoomParent =
   | { kind: "unassigned" }
@@ -120,20 +121,26 @@ function planParentProperty(
   source: RoomSource,
   destination?: MarkdownDestination,
 ): Result.Result<RoomParentEdit, ParentError> {
-  const edit = parentPropertyEdit(source, destination);
+  const edits = parentPropertyEdits(source, destination);
 
-  if (!edit) return Result.fail("metadata-unavailable");
+  if (!edits) return Result.fail("metadata-unavailable");
 
-  const from = source.start + edit.from;
-  const to = source.start + (edit.to ?? edit.from);
-  const insert = edit.insert ?? "";
+  const changes = edits.map(({ from, to = from, insert = "" }) => ({
+    from: source.start + from,
+    to: source.start + to,
+    insert,
+  }));
 
-  const updated = notePropertiesFromSnapshot({
-    markdownLf: markdownLf.slice(0, from) + insert + markdownLf.slice(to),
-  });
+  const rewritten = changes.reduceRight(
+    (text, { from, to, insert }) => text.slice(0, from) + insert + text.slice(to),
+    markdownLf,
+  );
 
-  return sameNoteProperties(updated, { type: "room", parent: destination })
-    ? Result.succeed({ changes: [{ from, to, insert }], properties: updated })
+  const updated = notePropertiesFromSnapshot({ markdownLf: rewritten });
+
+  return sameNoteProperties(updated, { type: "room", parent: destination }) &&
+    preservesRoomMetadata(markdownLf, rewritten)
+    ? Result.succeed({ changes, properties: updated })
     : Result.fail("metadata-unavailable");
 }
 

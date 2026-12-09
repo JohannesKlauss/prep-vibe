@@ -1,6 +1,7 @@
 import { reader_text, SourceTextSource } from "@mdsvex/parse";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
+import { collectBlockTargets, type BlockAnchor } from "../blocks/pfm-blocks";
 import type { PfmContent, PfmRegion } from "./pfm-content-regions";
 import type { PfmLink } from "./pfm-references";
 import { walk, type SourceRange } from "./pfm-tree";
@@ -13,6 +14,7 @@ type Syntax =
       attributes: ReturnType<Cursor["meta"]>;
       children: Syntax[];
       layout?: "empty" | "fields" | "markdown";
+      anchor?: BlockAnchor;
     };
 
 function appendText(output: Syntax[], text: string) {
@@ -48,6 +50,7 @@ type Meaning = {
   content: PfmContent;
   unlinked: ReadonlySet<PfmLink>;
   omitted: ReadonlySet<number>;
+  anchors: ReadonlyMap<number, BlockAnchor>;
   textSource: SourceTextSource;
 };
 
@@ -118,8 +121,22 @@ function softBreak(node: Syntax | undefined) {
   return node && "tag" in node && node.tag === "soft_break";
 }
 
-function paragraphsAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning) {
-  if (kind !== "paragraph" || !meaning.omitted.size) return;
+const wrapInlineBlocks = new Set(["paragraph", "list_item"]);
+
+function stripEmbedLineBreaks(part: Syntax[]) {
+  trimTextEdge(part, 0, /^[ \t]+/);
+
+  if (softBreak(part[0])) part.shift();
+
+  if (softBreak(part.at(-1))) part.pop();
+
+  trimTextEdge(part, 0, /^[ \t]+/);
+
+  return part;
+}
+
+function partsAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning) {
+  if (!wrapInlineBlocks.has(kind) || !meaning.omitted.size) return;
 
   let children: Syntax[] = [];
   const parts: Syntax[][] = [children];
@@ -137,29 +154,43 @@ function paragraphsAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning) 
 
   if (parts.length === 1) return;
 
-  return parts.flatMap((part): Syntax[] => {
-    const body = part.slice(
-      Number(!!softBreak(part[0])),
-      part.length - Number(!!softBreak(part.at(-1))),
-    );
+  return parts.flatMap((part) => {
+    const remaining = stripEmbedLineBreaks(part);
 
-    trimTextEdge(body, 0, /^[ \t]+/);
-
-    return body.length
-      ? [{ tag: "paragraph", extra: cursor.extra, attributes: undefined, children: body }]
-      : [];
+    return remaining.length ? [remaining] : [];
   });
 }
 
-function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
-  // The parser places line-backed HTML components inside paragraphs even though PFM displays them as blocks.
-  const paragraphs = paragraphsAroundEmbeds(cursor, kind, meaning);
+function appendAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
+  const parts = partsAroundEmbeds(cursor, kind, meaning);
 
-  if (paragraphs) {
+  if (!parts) return false;
+
+  const paragraphs = parts.map((children, index): Syntax => ({
+    tag: "paragraph",
+    extra: 0,
+    attributes: undefined,
+    children,
+    anchor: index === 0 ? meaning.anchors.get(cursor.index) : undefined,
+  }));
+
+  if (kind === "list_item") {
+    output.push({
+      tag: kind,
+      extra: cursor.extra,
+      attributes: semanticAttributes(cursor, kind),
+      children: parts.length === 1 ? parts[0] : paragraphs,
+    });
+  } else {
     output.push(...paragraphs);
-
-    return;
   }
+
+  return true;
+}
+
+function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
+  // The parser places line-backed HTML components inside text containers even though PFM displays them as blocks.
+  if (appendAroundEmbeds(cursor, kind, meaning, output)) return;
 
   const region = meaning.content.regions.get(cursor.index);
   const authored = rawContent.has(region?.kind ?? "");
@@ -179,6 +210,7 @@ function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output:
     attributes,
     children,
     layout: referenceLayout(region),
+    anchor: meaning.anchors.get(cursor.index),
   });
 }
 
@@ -195,6 +227,16 @@ function embedNodes(content: PfmContent, embeds: readonly SourceRange[]) {
   return nodes;
 }
 
+function anchoredNodes(content: PfmContent, source: string) {
+  if (!/<!-- prep-vibe:block /i.test(source)) return new Map<number, BlockAnchor>();
+
+  const directives = [...content.regions.values()].flatMap((region) =>
+    "block" in region ? [region.block] : [],
+  );
+
+  return collectBlockTargets(content.tree, source, directives).anchorsByNode;
+}
+
 export function meaningOf(
   source: string,
   content: PfmContent,
@@ -204,7 +246,14 @@ export function meaningOf(
   const textSource = new SourceTextSource(content.tree.source);
   syntaxChildren(
     content.tree,
-    { source, content, textSource, unlinked: new Set(links), omitted: embedNodes(content, embeds) },
+    {
+      source,
+      content,
+      textSource,
+      unlinked: new Set(links),
+      omitted: embedNodes(content, embeds),
+      anchors: anchoredNodes(content, source),
+    },
     nodes,
   );
 

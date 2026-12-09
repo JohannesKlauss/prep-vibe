@@ -90,7 +90,10 @@ export type BlockIndex = {
   readonly targets: readonly BlockTarget[];
   readonly markers: readonly Marker[];
   readonly protectedMarkers: readonly Marker[];
+  readonly anchorsByNode: ReadonlyMap<number, BlockAnchor>;
 };
+
+type AttachedAnchors = { protectedMarkers: Marker[]; anchorsByNode: Map<number, BlockAnchor> };
 
 type Section = { target: BlockTarget; level: number };
 
@@ -103,7 +106,7 @@ export function collectBlockTargets(
 ): BlockIndex {
   const targets: BlockTarget[] = [];
   const markers: Marker[] = [];
-  const protectedMarkers: Marker[] = [];
+  const anchors: AttachedAnchors = { protectedMarkers: [], anchorsByNode: new Map() };
 
   const directivesAt = new Map(
     directives.map((directive) => [directive.range.fromUtf16, directive]),
@@ -126,7 +129,7 @@ export function collectBlockTargets(
     const target = rootTarget(cursor, kind, directivesAt.get(cursor.start));
     const marker = kind === "html_comment" ? standaloneAnchor(cursor, source) : undefined;
 
-    recordProtectedMarker(protectedMarkers, previous, cursor, { target, marker });
+    recordProtectedMarker(anchors, previous, cursor, { target, marker });
 
     if (target) {
       recordSection(sections, target, cursor.extra, sectionEnd);
@@ -143,7 +146,7 @@ export function collectBlockTargets(
   }
 
   if (previous) {
-    protectedMarkers.push(previous);
+    anchors.protectedMarkers.push(previous);
   }
 
   for (const section of sections) {
@@ -152,11 +155,11 @@ export function collectBlockTargets(
 
   cursor.move_to(root);
 
-  return { targets, markers, protectedMarkers };
+  return { targets, markers, ...anchors };
 }
 
 function recordProtectedMarker(
-  markers: Marker[],
+  { protectedMarkers, anchorsByNode }: AttachedAnchors,
   marker: Marker | undefined,
   cursor: Cursor,
   { marker: nextMarker, target }: PassageNode,
@@ -168,14 +171,15 @@ function recordProtectedMarker(
   const nextStart = lineStart(cursor.source, cursor.start);
 
   if (nextMarker || marker.range.toUtf16 !== nextStart) {
-    markers.push(marker);
+    protectedMarkers.push(marker);
 
     return;
   }
 
   if (target) {
     target.anchor = Option.some(marker.anchor);
-    markers.push(marker);
+    anchorsByNode.set(cursor.index, marker.anchor);
+    protectedMarkers.push(marker);
   }
 }
 

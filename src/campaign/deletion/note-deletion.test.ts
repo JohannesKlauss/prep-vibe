@@ -166,6 +166,35 @@ test.each(['::NoteEmbed[Summary](destination="Gate.md")', '<NoteEmbed destinatio
   },
 );
 
+test("keeps a removed embed's passage anchor from binding to the next paragraph", () => {
+  const marker = "<!-- prep-vibe:block e61ac0d2-8b78-4fe6-8a11-38d81dca588b -->";
+  const watch = `${marker}\n::NoteEmbed[Summary](destination="Gate.md")\nSurviving prose\n`;
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(watch, rewrites[0].changes)).toBe(`${marker}\n\nSurviving prose\n`);
+  });
+});
+
+test.each([
+  {
+    context: "trailing line whitespace",
+    watch: 'Before\n<NoteEmbed destination="Gate.md" />  \nAfter',
+    cleaned: "Before\n  \nAfter",
+  },
+  {
+    context: "a tight list item",
+    watch: '- Before\n  <NoteEmbed destination="Gate.md" />',
+    cleaned: "- Before\n  ",
+  },
+])("deletes a standalone HTML embed with $context", ({ watch, cleaned }) => {
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(watch, rewrites[0].changes)).toBe(cleaned);
+  });
+});
+
 test.each([
   { opener: "[", binding: "link" },
   { opener: "![", binding: "image" },
