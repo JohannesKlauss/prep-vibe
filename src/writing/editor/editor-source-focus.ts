@@ -8,6 +8,8 @@ export function focusSourceTarget(editor: EditorView, target: BlockTarget): bool
   const source = readPfmDocument(editor.state);
   const position = sourceFocusPosition(source, target);
 
+  if (position === undefined) return false;
+
   if (source.protection.blocksEdit(range(position, position), true)) return false;
 
   editor.dispatch({

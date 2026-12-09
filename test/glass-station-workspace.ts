@@ -74,6 +74,7 @@ export function roomParentsWorkspace(): CampaignWorkspace {
 }
 
 const sourceNavigationAnchor = "6A92BCA9-6395-46E7-9E1D-33212C6EBC23";
+const referenceNavigationAnchor = "6a92bca9-6395-46e7-9e1d-33212c6ebc24";
 
 export function sourceNavigationWorkspace(): CampaignWorkspace {
   const sources = new Map(notes);
@@ -84,9 +85,17 @@ export function sourceNavigationWorkspace(): CampaignWorkspace {
 
   const source = gallery
     .replace(heading, `${marker}\n${heading}`)
-    .replace(clue, ["```text", clue, "```"].join("\n"));
+    .replace(clue, ["> ```text", "> " + clue, "> ```"].join("\n"));
 
-  sources.set("Rooms/The Relay Gallery.md", `${pfmMarker}\n\n${source}`);
+  sources.set(
+    "Rooms/The Relay Gallery.md",
+    [
+      pfmMarker,
+      source,
+      `<!-- prep-vibe:block ${referenceNavigationAnchor} -->\n[Station Command][]`,
+      "[Station Command]: <../Factions/Station%20Command.md>",
+    ].join("\n\n"),
+  );
   sources.set(
     "Sessions/Signal at Glass Station.md",
     [
@@ -94,6 +103,7 @@ export function sourceNavigationWorkspace(): CampaignWorkspace {
       session,
       `<NoteEmbed destination="${destination}" anchor="${sourceNavigationAnchor}" />`,
       `[Read the access log](${destination}#${sourceNavigationAnchor})`,
+      `[Read the relay reference](${destination}#${referenceNavigationAnchor})`,
     ].join("\n\n"),
   );
 

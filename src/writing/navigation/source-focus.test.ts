@@ -12,13 +12,14 @@ import { tabId } from "../note-tabs/tab-transitions";
 import { resolveSourceFocus, sourceFocusPosition } from "./source-focus";
 
 const path = v.parse(notePath, "Notes/The Relay Gallery.md");
+const other = v.parse(notePath, "Notes/Other.md");
 const tab = v.parse(tabId, "6a92bca9-6395-46e7-9e1d-33212c6ebc23");
 
 const context = {
   path,
   campaign: {
     workspace: v.parse(workspaceHandle, tab),
-    notes: [],
+    notes: [{ path: other, title: "Other", properties: { type: "general" as const } }],
     createDirectories: defaultCreateDirectories,
   },
 };
@@ -48,7 +49,12 @@ it("uses the current block body after a move and rejects duplicate anchors", () 
 
 it("keeps block syntax intact when typing into the focused body", () => {
   const sectionBodies = [
-    { source: "```text\nClue\n```", expected: "```text\nNewClue\n```" },
+    { source: "> ```text\n> Clue\n> ```", expected: "> ```text\n> ClueNew\n> ```" },
+    { source: "```text\nClue\n```", expected: "```text\nClueNew\n```" },
+    { source: "- ```text\n  Clue\n  ```", expected: "- ```text\n  ClueNew\n  ```" },
+    { source: "- ```text\n\n  Clue\n  ```", expected: "- ```text\n\n  ClueNew\n  ```" },
+    { source: "```text\n\n```", expected: "```text\nNew\n```" },
+    { source: "  ```text\n\n  ```", expected: "  ```text\nNew\n  ```" },
     { source: "- [ ] Clue", expected: "- [ ] NewClue" },
     { source: "| Clue | Time |\n| --- | --- |", expected: "| NewClue | Time |\n| --- | --- |" },
     {
@@ -56,6 +62,10 @@ it("keeps block syntax intact when typing into the focused body", () => {
       expected: ":::Callout[Alert](kind=warning)\n\nNewClue\n\n:::",
     },
     { source: ":::Custom[Alert]\n\nClue\n\n:::", expected: ":::Custom[Alert]\n\nNewClue\n\n:::" },
+    {
+      source: ":::StatSheet[Relay]\n\n- *Hits:* 7\n\n:::",
+      expected: ":::StatSheet[Relay]\n\n- *Hits:* New7\n\n:::",
+    },
     { source: "\\*Clue", expected: "\\*NewClue" },
   ];
 
@@ -75,6 +85,9 @@ it("keeps block syntax intact when typing into the focused body", () => {
           (target) =>
             expect(target).toBeSome((block) => {
               const position = sourceFocusPosition(source, block);
+
+              expect(position).toBeDefined();
+
               const typed = markdown.slice(0, position) + "New" + markdown.slice(position);
 
               expect(typed).toBe(prefix + body.expected);
@@ -82,5 +95,63 @@ it("keeps block syntax intact when typing into the focused body", () => {
         );
       },
     ),
+  );
+});
+
+it("keeps identity-bearing links intact and avoids bare heading markers", () => {
+  const references = [
+    { source: "[c][]\n\n[c]: Other.md", link: "[c][]" },
+    { source: "[c][alias]\n\n[alias]: Other.md", link: "[c][alias]" },
+    { source: "[c]\n\n[c]: Other.md", link: "[c]" },
+    { source: "<https://example.test>", link: "<https://example.test>" },
+  ];
+
+  fc.assert(
+    fc.property(fc.uuid(), fc.constantFrom(...references), (id, reference) => {
+      const anchor = v.parse(blockAnchor, id);
+      const marker = serializeBlockAnchor(anchor);
+      const prefix = `# Source\n\n${marker}\n`;
+      const intent = { tab, path, anchor, requestId: 1 };
+      const markdown = prefix + reference.source;
+      const source = projectPfm(markdown, context);
+
+      expect(resolveSourceFocus(source, intent)).toBeSuccess((target) =>
+        expect(target).toBeSome((block) => {
+          const position = sourceFocusPosition(source, block);
+
+          expect(position).toBe(prefix.length);
+
+          const edited = projectPfm(
+            markdown.slice(0, position) + "New" + markdown.slice(position),
+            context,
+          );
+
+          expect(edited.markdownLf).toContain("New" + reference.link);
+          expect(source.readBindings()).toBeSuccess((before) =>
+            expect(edited.readBindings()).toBeSuccess((after) =>
+              expect(after.map(({ destination }) => destination)).toEqual(
+                before.map(({ destination }) => destination),
+              ),
+            ),
+          );
+        }),
+      );
+
+      const heading = projectPfm(prefix + "##", context);
+
+      expect(resolveSourceFocus(heading, intent)).toBeSuccess((target) =>
+        expect(target).toBeSome((block) =>
+          expect(sourceFocusPosition(heading, block)).toBeUndefined(),
+        ),
+      );
+
+      const editable = projectPfm(prefix + "## ", context);
+
+      expect(resolveSourceFocus(editable, intent)).toBeSuccess((target) =>
+        expect(target).toBeSome((block) =>
+          expect(sourceFocusPosition(editable, block)).toBe(editable.markdownLf.length),
+        ),
+      );
+    }),
   );
 });

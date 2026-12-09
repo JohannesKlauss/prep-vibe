@@ -103,11 +103,18 @@ async function openSource(client, label, scope = activeEditor) {
   await client.execute((selector) => {
     document.querySelector(selector)?.scrollIntoView({ block: "nearest" });
   }, selector);
+  await expect(client.$(selector)).toBeDisplayedInViewport();
   await client.$(selector).click();
 }
 
+function expectActiveTab(client, title) {
+  return client.waitUntil(async () => (await client.$(selectedTab).getText()) === title, {
+    timeoutMsg: `Expected active tab: ${title}`,
+  });
+}
+
 async function expectSource(client, title, text) {
-  await expect(client.$(selectedTab)).toHaveText(title);
+  await expectActiveTab(client, title);
   const editor = client.$(activeEditor);
   await client.waitUntil(() => editor.isFocused());
   await expect(editor.$(`.cm-line=${text}`)).toBeDisplayedInViewport();
@@ -223,7 +230,7 @@ export function registerSourceNavigationSuite() {
           ["Duplicate", "More than one passage uses this anchor in the source note."],
         ]) {
           await openSource(client, title);
-          await expect(client.$(selectedTab)).toHaveText(title);
+          await expectActiveTab(client, title);
           await expect(client.$(`[role="status"]=${notice}`)).toBeDisplayed();
           expect(await client.$(activeEditor).isFocused()).toBe(false);
           captureTestArtifact(`linked-source-${title.toLowerCase()}.png`);
@@ -232,7 +239,7 @@ export function registerSourceNavigationSuite() {
 
         await toggleReading(client);
         await openSource(client, "Relay Custodian", '.note-preview [aria-label="Summary"]');
-        await expect(client.$(selectedTab)).toHaveText("Relay Custodian");
+        await expectActiveTab(client, "Relay Custodian");
         await client.waitUntil(() => client.$(activeEditor).isFocused());
       } finally {
         await stopFixture(app);
@@ -250,7 +257,7 @@ export function registerSourceNavigationSuite() {
         const { client } = app;
         await openSession(client);
         await commandClick(client, `${activeEditor} [data-note-path="Dispatch.md"]`);
-        await expect(client.$(selectedTab)).toHaveText("Dispatch");
+        await expectActiveTab(client, "Dispatch");
         await client.keys([Key.Command, "1"]);
         await selectLines(handoff, handoff.length, { client });
         await client.keys(" Ready.");
@@ -268,14 +275,14 @@ export function registerSourceNavigationSuite() {
         expect(departure.scroll).toBeGreaterThan(0);
 
         await client.keys([Key.Command, "2"]);
-        await expect(client.$(selectedTab)).toHaveText("Dispatch");
+        await expectActiveTab(client, "Dispatch");
         unlinkSync(pause);
         await client.waitUntil(() => client.execute(() => window.sourceDraftReturned));
-        await expect(client.$(selectedTab)).toHaveText("Dispatch");
+        await expectActiveTab(client, "Dispatch");
         expect(await client.$(activeEditor).isFocused()).toBe(true);
 
         await client.keys([Key.Command, "1"]);
-        await expect(client.$(selectedTab)).toHaveText(sessionTitle);
+        await expectActiveTab(client, sessionTitle);
         const after = await editorPosition(client);
         expect(after.line).toBe(before.line);
         expect(after.offset).toBe(before.offset);

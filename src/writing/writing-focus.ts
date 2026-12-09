@@ -106,7 +106,11 @@ export function writingFocus(host: WritingFocusHost) {
 
     if (Option.isNone(target.value)) return unavailableSource(session, "missing-block");
 
-    return { kind: editor.focusSourceTarget(target.value.value) ? "focused" : "superseded" };
+    if (editor.focusSourceTarget(target.value.value)) return { kind: "focused" };
+
+    host.state.documentPane.focus({ preventScroll: true });
+
+    return { kind: "superseded" };
   }
 
   function focusReadySource(

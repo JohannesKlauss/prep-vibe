@@ -45,11 +45,26 @@ function directiveBodyPosition(source: PfmDocument, target: BlockTarget) {
 }
 
 export function sourceFocusPosition(source: PfmDocument, target: BlockTarget) {
-  if (target.kind === "directive") {
-    return directiveBodyPosition(source, target) ?? target.focusFromUtf16;
+  switch (target.kind) {
+    case "directive":
+      return directiveBodyPosition(source, target) ?? target.focusFromUtf16;
+    case "paragraph":
+      return source.editableTextStart(target.range) ?? target.focusFromUtf16;
+    case "section":
+      return (
+        sectionBodyPosition(source, target) ??
+        source.editableTextStart(target.range) ??
+        emptyHeadingPosition(source, target)
+      );
   }
+}
 
-  const body = target.kind === "section" ? sectionBodyPosition(source, target) : undefined;
+function emptyHeadingPosition(source: PfmDocument, target: BlockTarget) {
+  // Only headings with an authored separator between the marker and content
+  // are projected as editable. Typing next to a bare ## would remove the heading.
+  const heading = source.projection.blocks.find(
+    (block) => block.kind === "heading" && block.content.fromUtf16 === target.focusFromUtf16,
+  );
 
-  return body ?? source.editableTextStart(target.range) ?? target.focusFromUtf16;
+  return heading && target.focusFromUtf16;
 }
