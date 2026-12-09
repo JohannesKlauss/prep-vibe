@@ -5,14 +5,8 @@ import { fencePosition } from "./pfm-fence-position";
 import { escapedTextStart } from "./pfm-inline";
 import { intersects, range, walk, type SourceRange } from "./pfm-tree";
 
-const nonEditableRegions = new Set([
-  "comment",
-  "component",
-  "definition",
-  "field-label",
-  "label",
-  "literal",
-]);
+const nonEditableRegions = new Set(["comment", "component", "definition", "field-label", "label"]);
+const delimitedLiterals = new Set(["html", "mustache", "footnote_reference"]);
 
 function plainTextPosition(cursor: Cursor) {
   const first = cursor.source.slice(cursor.start, cursor.end).search(/\S/u);
@@ -23,19 +17,19 @@ function plainTextPosition(cursor: Cursor) {
   return cursor.start + first + Number(escapedTextStart(cursor));
 }
 
-function startsBeforeInlineToken(region: PfmRegion | undefined) {
+function startsBeforeToken(cursor: Cursor, kind: string, region: PfmRegion | undefined) {
   switch (region?.kind) {
     case "image":
       return true;
     case "link":
-      return region.form !== "inline";
+      return region.form !== "inline" || cursor.value_start === cursor.value_end;
     default:
-      return false;
+      return delimitedLiterals.has(kind);
   }
 }
 
 function textPosition(cursor: Cursor, kind: string, region: PfmRegion | undefined) {
-  if (startsBeforeInlineToken(region)) return cursor.start;
+  if (startsBeforeToken(cursor, kind, region)) return cursor.start;
 
   switch (kind) {
     case "text":
@@ -48,10 +42,11 @@ function textPosition(cursor: Cursor, kind: string, region: PfmRegion | undefine
 }
 
 function containsEditableText(kind: string, region: PfmRegion | undefined) {
-  // Parsed custom containers also have a Markdown body, even if displayed literally.
-  if (kind === "directive_container") return true;
-
   if (kind === "directive_label") return false;
+
+  // Parsed custom containers have a Markdown body, even if displayed literally.
+  if (region?.kind === "literal")
+    return kind === "directive_container" || delimitedLiterals.has(kind);
 
   return !region || !nonEditableRegions.has(region.kind);
 }

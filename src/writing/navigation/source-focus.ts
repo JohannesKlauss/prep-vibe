@@ -30,26 +30,28 @@ function sectionBodyPosition(source: PfmDocument, target: BlockTarget) {
   if (newline >= 0) return source.editableTextStart(range(newline + 1, target.range.toUtf16));
 }
 
-function directiveBodyPosition(source: PfmDocument, target: BlockTarget) {
+function directivePosition(source: PfmDocument, target: BlockTarget) {
   const directive = source.projection.directives.find(
     ({ title }) => title.fromUtf16 === target.focusFromUtf16,
   );
 
-  if (directive && Option.isSome(directive.body)) {
-    const field = structuredFields(directive.value)?.rows[0]?.value;
+  // Component directives store their whole wrapper as the title span.
+  if (!directive || Option.isNone(directive.body)) return undefined;
 
-    return field
-      ? (source.editableTextStart(field) ?? field.fromUtf16)
-      : source.editableTextStart(directive.body.value);
-  }
+  const field = structuredFields(directive.value)?.rows[0]?.value;
+  const fieldPosition = field && source.editableTextStart(field);
+
+  return (
+    fieldPosition ?? source.editableTextStart(directive.body.value) ?? directive.title.fromUtf16
+  );
 }
 
 export function sourceFocusPosition(source: PfmDocument, target: BlockTarget) {
   switch (target.kind) {
     case "directive":
-      return directiveBodyPosition(source, target) ?? target.focusFromUtf16;
+      return directivePosition(source, target);
     case "paragraph":
-      return source.editableTextStart(target.range) ?? target.focusFromUtf16;
+      return source.editableTextStart(target.range);
     case "section":
       return (
         sectionBodyPosition(source, target) ??

@@ -1,4 +1,6 @@
+import { Result } from "@praha/byethrow";
 import type { WritingScreenState } from "./writing-screen-state.svelte";
+import type { TabSettlementError } from "./writing-tabs";
 import { writingRoomParent } from "../campaign/room-parents/writing-room-parent.svelte";
 import { notePropertiesFromSnapshot, type NoteProperties } from "../campaign/notes/note-properties";
 import { embedWorkspace } from "../authoring/embeds/embed-workspace";
@@ -62,7 +64,7 @@ export type WritingNoteOpeningHost = {
     retry: () => void,
     retrySave: boolean,
     sourceRequest?: number,
-  ) => Promise<boolean>;
+  ) => Result.ResultAsync<void, TabSettlementError>;
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
   readonly session: EditingSession | undefined;
   readonly focusNote: () => Promise<void>;
@@ -140,21 +142,28 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
           () => void placeNote(path, intent, mount, { ...placement, retry: true }),
         );
 
-      if (
-        !(await host.settleTab(
-          transition.retiring,
-          retryOpen,
-          placement.retry ?? false,
-          intent.source?.requestId,
-        ))
-      ) {
-        return;
-      }
+      const settled = await host.settleTab(
+        transition.retiring,
+        retryOpen,
+        placement.retry ?? false,
+        intent.source?.requestId,
+      );
+
+      if (Result.isFailure(settled)) return sourceRetirementFailure(intent, settled.error);
     }
 
     if (!canMountNote(intent) || !mount(transition)) return;
 
     return focusPlacedNote(intent, placement.focus);
+  }
+
+  function sourceRetirementFailure(
+    intent: NoteIntent,
+    error: TabSettlementError,
+  ): SourceFocusOutcome | undefined {
+    if (!intent.source || !sourceRequestCurrent(intent)) return;
+
+    if (error !== "busy") return { kind: "failed", error };
   }
 
   function retryPlacement(intent: NoteIntent, retry: () => void) {

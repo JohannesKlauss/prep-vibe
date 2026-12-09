@@ -174,3 +174,62 @@ it("keeps identity-bearing links intact and avoids bare heading markers", () => 
     }),
   );
 });
+
+it("opens bodyless components without putting the caret on their wrapper", () => {
+  const component = fc.constantFrom(
+    '<NoteEmbed destination="Other.md" />',
+    '<NpcStatBlock label="Guard" note="Other.md" />',
+  );
+
+  fc.assert(
+    fc.property(fc.uuid(), component, (id, opening) => {
+      const anchor = v.parse(blockAnchor, id);
+      const marker = serializeBlockAnchor(anchor);
+      const source = projectPfm(`# Source\n\n${marker}\n${opening}`, context);
+
+      expect(resolveSourceFocus(source, { tab, path, anchor, requestId: 1 })).toBeSuccess(
+        (target) =>
+          expect(target).toBeSome((block) =>
+            expect(sourceFocusPosition(source, block)).toBeUndefined(),
+          ),
+      );
+    }),
+  );
+});
+
+it("places the caret before editable literal body tokens and leaves protected comments alone", () => {
+  const literals = [
+    { source: "<strong>Clue</strong>", expected: "New<strong>Clue</strong>" },
+    { source: "{clue}", expected: "New{clue}" },
+    { source: "[](Other.md)", expected: "New[](Other.md)" },
+  ];
+
+  fc.assert(
+    fc.property(fc.uuid(), fc.constantFrom(...literals), (id, body) => {
+      const anchor = v.parse(blockAnchor, id);
+      const marker = serializeBlockAnchor(anchor);
+      const prefix = `# Source\n\n${marker}\n:::ReadAloud[Scene]\n\n`;
+      const suffix = "\n\n:::";
+      const markdown = prefix + body.source + suffix;
+      const source = projectPfm(markdown, context);
+      const intent = { tab, path, anchor, requestId: 1 };
+
+      expect(resolveSourceFocus(source, intent)).toBeSuccess((target) =>
+        expect(target).toBeSome((block) => {
+          const position = sourceFocusPosition(source, block);
+          const typed = markdown.slice(0, position) + "New" + markdown.slice(position);
+
+          expect(typed).toBe(prefix + body.expected + suffix);
+        }),
+      );
+
+      const protectedBody = projectPfm(prefix + "<!-- hidden -->" + suffix, context);
+
+      expect(resolveSourceFocus(protectedBody, intent)).toBeSuccess((target) =>
+        expect(target).toBeSome((block) =>
+          expect(sourceFocusPosition(protectedBody, block)).toBe(prefix.indexOf("Scene")),
+        ),
+      );
+    }),
+  );
+});

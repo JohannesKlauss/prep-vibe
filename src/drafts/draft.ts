@@ -145,9 +145,17 @@ export class NoteDraft {
   }
 
   async saveOrRecover(retry = false) {
+    return Result.isSuccess(await this.saveOrRecoverResult(retry));
+  }
+
+  async saveOrRecoverResult(retry = false): Result.ResultAsync<void, WorkspaceError> {
     if (retry) await this.retry();
 
-    return (await this.flush()) || (await this.recoverBeforeClose()) === "can-close";
+    const saved = await this.flushResult();
+
+    if (Result.isSuccess(saved)) return saved;
+
+    return (await this.recoverBeforeClose()) === "can-close" ? Result.succeed(undefined) : saved;
   }
 
   async recoverBeforeClose(): Promise<"can-close" | "keep-open"> {

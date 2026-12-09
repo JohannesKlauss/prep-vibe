@@ -1,3 +1,4 @@
+import { Result } from "@praha/byethrow";
 import type { WritingScreenState } from "./writing-screen-state.svelte";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
@@ -7,11 +8,13 @@ import {
   type TabId,
   type TabTransition,
 } from "./note-tabs/tab-transitions";
-import { type NotePath } from "../workspace/campaign-workspace";
+import { type NotePath, type WorkspaceError } from "../workspace/campaign-workspace";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
 
 import type { EditingSession } from "./writing-screen-types";
+
+export type TabSettlementError = WorkspaceError | "busy";
 
 export type WritingTabsHost = {
   readonly tabSessions: TabSessions<EditingSession>;
@@ -40,25 +43,25 @@ export function writingTabs(host: WritingTabsHost) {
     retry: () => void,
     retrySave: boolean,
     sourceRequest?: number,
-  ) {
+  ): Result.ResultAsync<void, TabSettlementError> {
     const opened = host.tabSessions.find(tab.path);
 
     if (!host.canLeave(opened)) {
-      return false;
+      return Result.fail("busy");
     }
 
     if (!opened) {
-      return true;
+      return Result.succeed(undefined);
     }
 
     host.state.settlingSession = opened;
 
     try {
-      const safe = await opened.draft.saveOrRecover(retrySave);
+      const settled = await opened.draft.saveOrRecoverResult(retrySave);
 
-      if (!safe) reportTabFailure(tab.path, retry, sourceRequest);
+      if (Result.isFailure(settled)) reportTabFailure(tab.path, retry, sourceRequest);
 
-      return safe;
+      return settled;
     } finally {
       host.state.settlingSession = undefined;
     }
@@ -85,7 +88,11 @@ export function writingTabs(host: WritingTabsHost) {
     host.state.tabFailure = undefined;
     const wasActive = host.activeTab?.id === id;
 
-    if (!(await settleTab(transition.retiring, () => void closeNoteTab(id, true), retry))) {
+    if (
+      Result.isFailure(
+        await settleTab(transition.retiring, () => void closeNoteTab(id, true), retry),
+      )
+    ) {
       return;
     }
 
