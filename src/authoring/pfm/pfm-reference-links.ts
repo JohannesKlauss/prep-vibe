@@ -16,9 +16,7 @@ type LinkDefinition = { href: string; title: string };
 
 export type LinkDefinitions = Readonly<Record<string, LinkDefinition>>;
 
-type LocatedDefinition = { key: string; value: LinkDefinition; span: SourceRange };
-
-type BlockScan = { definitions: LocatedDefinition[]; references: Record<string, LinkDefinition> };
+type BlockScan = { definitions: SourceRange[]; references: Record<string, LinkDefinition> };
 
 type InlineScan = {
   links: LocatedLink[];
@@ -131,10 +129,12 @@ markdown.block.ruler.at("reference", (state, start, end, silent) => {
   scan.references = {};
   const recognized = reference(state, start, end, false);
 
-  for (const [key, value] of Object.entries(scan.references)) {
+  if (recognized) {
     const span = range(state.bMarks[start] + state.tShift[start], state.eMarks[state.line - 1]);
-    scan.definitions.push({ key, value, span });
+    scan.definitions.push(span);
+  }
 
+  for (const [key, value] of Object.entries(scan.references)) {
     if (!Object.hasOwn(previous, key)) previous[key] = value;
   }
 
@@ -143,22 +143,21 @@ markdown.block.ruler.at("reference", (state, start, end, silent) => {
   return recognized;
 });
 
-function codeBlockRanges(source: string, tokens: readonly Token[], offsets: readonly number[]) {
-  const literals: SourceRange[] = [];
-  const fences: SourceRange[] = [];
+function literalBlockRanges(source: string, tokens: readonly Token[], offsets: readonly number[]) {
+  const code: SourceRange[] = [];
+  const literal: SourceRange[] = [];
 
   for (const { type, map } of tokens) {
     if (!map) continue;
 
-    if (type !== "fence" && type !== "code_block") continue;
-
     const span = range(offsets[map[0]], offsets[map[1]] ?? source.length);
-    literals.push(span);
 
-    if (type === "fence") fences.push(span);
+    if (type === "fence" || type === "code_block") code.push(span);
+
+    if (type === "fence" || type === "html_block") literal.push(span);
   }
 
-  return { code: literals, fences };
+  return { code, literal };
 }
 
 function locateInlineLines(
@@ -231,13 +230,10 @@ export function markdownBlocks(source: string) {
 
   return {
     definitions: scan.definitions,
-    ...codeBlockRanges(source, tokens, offsets),
+    references: scan.references,
+    ...literalBlockRanges(source, tokens, offsets),
     multiline,
   };
-}
-
-export function referenceKey(label: string) {
-  return markdown.utils.normalizeReference(label);
 }
 
 export function markdownHref(destination: string) {

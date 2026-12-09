@@ -437,6 +437,75 @@ test("keeps an unmarked reference bound to a web destination when another label 
   });
 });
 
+test.each(["[Keep me][ss]\n\n[ß]: Target.md", "[x][ss]\n\n<div>\n[ß]: Target.md"])(
+  "leaves unbound raw link markup and its source bytes as authored in %j",
+  (source) => {
+    const { campaign, sources, target } = fixture({
+      "Target.md": "Target",
+      "Source.md": source,
+    });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences).toEqual([]);
+      expect(rewrites).toEqual([]);
+    });
+  },
+);
+
+test.each([
+  {
+    label: "a reader-only link to the target",
+    body: "[Read me][r%%hidden%%ef]\n\n[ref]: Target.md",
+    readerTarget: "Target.md",
+  },
+  {
+    label: "a reader link to a different note",
+    body: "[Keep me][ref]\n\n[r%%hidden%%ef]: Other.md\n[ref]: Target.md",
+    readerTarget: "Other.md",
+  },
+])("blocks cleanup when concealment reveals $label", ({ body, readerTarget }) => {
+  const source = `${pfmMarker}\n${body}`;
+
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Other.md": "Other",
+    "Source.md": source,
+  });
+
+  const context = { campaign, path: sources[2].path };
+  const reading = projectPfm(source, context).read();
+
+  if (reading.kind !== "pfm") throw new Error("Expected the note to have a PFM reader projection.");
+
+  expect(projectPfm(reading.safeSource, context).projection.inline).toEqual([
+    expect.objectContaining({
+      kind: "link",
+      target: expect.objectContaining({ kind: "campaign-note", path: readerTarget }),
+    }),
+  ]);
+  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
+  );
+});
+
+test("cleans up a reference after a concealed line when the reader and raw binding agree", () => {
+  const header = `${pfmMarker}\n<!-- Private note -->\n`;
+  const source = `${header}[**Label**][ref]\n\n[ref]: Target.md`;
+
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": source,
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
+      "[**Label**][ref]",
+      "[ref]: Target.md",
+    ]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}**Label**\n\n`);
+  });
+});
+
 test.each([
   {
     name: "unmarked duplicate keys",
@@ -618,9 +687,9 @@ test.each([
 
 test.each([
   {
-    name: "uses the CommonMark binding where the raw parser has no binding",
+    name: "preserves unbound raw markup alongside a CommonMark-only definition",
     rawDefinition: "",
-    excerpts: ["[Reference][ref]", "[Shortcut]", "[ref]:\n> ./Target&#46;md"],
+    excerpts: ["[Shortcut]"],
   },
   {
     name: "preserves the effective raw binding when it has a different destination",

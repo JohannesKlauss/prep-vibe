@@ -6,9 +6,17 @@ import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import { detectNoteFormat } from "./note-protection";
+import { referenceReader } from "./pfm-reference-reader";
 import { parsePfmSyntax } from "./pfm-syntax";
 import { protectPfm } from "./pfm-protection";
-import { intersects, range, replaceRanges, type SourceRange, walk } from "./pfm-tree";
+import {
+  intersects,
+  range,
+  replaceRanges,
+  type NoteContext,
+  type SourceRange,
+  walk,
+} from "./pfm-tree";
 
 type InlineBacklink = { span: SourceRange; label: SourceRange };
 
@@ -32,11 +40,8 @@ function visibleSource({ markdownLf }: NoteSource): NoteSource {
   return { markdownLf: visible ?? markdownLf };
 }
 
-function readSyntax(
-  { markdownLf }: NoteSource,
-  concealed: readonly SourceRange[] = protectPfm(markdownLf).ranges,
-) {
-  const parsed = parsePfmSyntax(markdownLf, concealed);
+function readSyntax({ markdownLf }: NoteSource) {
+  const parsed = parsePfmSyntax(markdownLf, protectPfm(markdownLf).ranges);
 
   if (Result.isSuccess(parsed)) return parsed.value;
 
@@ -153,25 +158,31 @@ function rawBindings(syntax: Cursor) {
   return bindings;
 }
 
-export function referenceContent(source: NoteSource) {
-  const visible = visibleSource(source);
-
+export function referenceContent(source: NoteSource, context: NoteContext) {
   try {
     // The editor masks concealed source. Reading can instead omit that text.
-    const masked = readSyntax(source);
-    const raw = rawBindings(masked);
-    const displayed = visible.markdownLf === source.markdownLf ? masked : readSyntax(visible, []);
+    const raw = rawBindings(readSyntax(source));
+    const reading = referenceReader(source.markdownLf, context);
+
+    if (Result.isFailure(reading)) return;
+
+    const reader = reading.value;
+
+    const displayed =
+      reader.kind === "literal"
+        ? reader.text
+        : labelContent(reader.tree, new Set(), new Set(["definition", "line_break"]));
 
     if (detectNoteFormat(source.markdownLf) === "marked-pfm") {
-      const content = labelContent(displayed, new Set(), new Set(["definition", "line_break"]));
-
-      return JSON.stringify([raw, content]);
+      return JSON.stringify([raw, displayed]);
     }
 
     // Include child bindings in image labels, which are flattened to text in rendered HTML.
-    const commonMark = markdownContent(referenceMarkdown.parse(visible.markdownLf, {}));
+    const commonMark = markdownContent(
+      referenceMarkdown.parse(visibleSource(source).markdownLf, {}),
+    );
 
-    return JSON.stringify([raw, rawBindings(displayed), commonMark]);
+    return JSON.stringify([raw, displayed, commonMark]);
   } catch {
     // Keep definitions when the source cannot prove the surviving bindings.
   }

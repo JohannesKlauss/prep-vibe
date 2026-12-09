@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import { referenceContent, unlinkLabelEdits } from "../../authoring/pfm/pfm-unlink-label";
 import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import type { PfmSourceError } from "../../authoring/pfm/pfm-syntax";
-import { intersects, replaceRanges } from "../../authoring/pfm/pfm-tree";
+import { intersects, replaceRanges, type NoteContext } from "../../authoring/pfm/pfm-tree";
 import { protectPfm } from "../../authoring/pfm/pfm-protection";
 import type { Campaign, NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import type { ReferenceOccurrence } from "./note-deletion-contract";
@@ -82,6 +82,7 @@ function planDefinitions(
   source: Snapshot,
   definitions: readonly LocatedReference[],
   usageEdits: readonly RangeEdit[],
+  context: NoteContext,
 ) {
   if (!definitions.length) return [];
 
@@ -99,14 +100,16 @@ function planDefinitions(
   if (afterUsages === undefined) return [];
 
   // Remaining links and images may depend on the first effective definition.
-  const baseline = referenceContent({ markdownLf: afterUsages });
+  const baseline = referenceContent({ markdownLf: afterUsages }, context);
 
   if (baseline === undefined) return [];
 
   function preservesBindings(definitions: readonly LocatedReference[]) {
     const markdown = applyEdits(markdownLf, usageEdits.concat(definitions.map(removeDefinition)));
 
-    return markdown !== undefined && referenceContent({ markdownLf: markdown }) === baseline;
+    return (
+      markdown !== undefined && referenceContent({ markdownLf: markdown }, context) === baseline
+    );
   }
 
   return removableDefinitions(candidates, preservesBindings);
@@ -127,9 +130,10 @@ function finishPlan(
   source: Snapshot,
   references: readonly LocatedReference[],
   { edits, inlineVerified }: UsagePlan,
+  context: NoteContext,
 ): ReferenceLinkChanges {
   const definitions = references.filter(({ kind }) => kind === "reference-definition");
-  const stale = new Set(planDefinitions(source, definitions, edits));
+  const stale = new Set(planDefinitions(source, definitions, edits, context));
 
   const changes = sortedEdits([...edits, ...Array.from(stale, removeDefinition)]);
 
@@ -147,17 +151,19 @@ export function planReferenceLinks(
   target: NotePath,
   source: Snapshot,
 ): Result.Result<ReferenceLinkChanges, SourceReferenceError> {
+  const context = { campaign, path: source.path };
+
   return Result.pipe(
-    sourceReferences(source.markdownLf, { campaign, path: source.path }, target),
-    Result.mapError((cause): SourceReferenceError => ({
-      kind: "unreadable-notes",
-      path: source.path,
-      cause,
-    })),
+    sourceReferences(source.markdownLf, context, target),
+    Result.mapError((cause): SourceReferenceError =>
+      "kind" in cause
+        ? unsafeReference(source.path)
+        : { kind: "unreadable-notes", path: source.path, cause },
+    ),
     Result.andThen((references) =>
       Result.pipe(
         planUsages(source, references),
-        Result.map((usages) => finishPlan(source, references, usages)),
+        Result.map((usages) => finishPlan(source, references, usages, context)),
       ),
     ),
   );
