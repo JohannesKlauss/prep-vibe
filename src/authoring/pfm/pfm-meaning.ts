@@ -114,7 +114,53 @@ function trimTextEdge(children: Syntax[], index: number, whitespace: RegExp) {
   }
 }
 
+function softBreak(node: Syntax | undefined) {
+  return node && "tag" in node && node.tag === "soft_break";
+}
+
+function paragraphsAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning) {
+  if (kind !== "paragraph" || !meaning.omitted.size) return;
+
+  let children: Syntax[] = [];
+  const parts: Syntax[][] = [children];
+
+  walk(cursor, (kind, child) => {
+    if (meaning.omitted.has(child.index)) {
+      children = [];
+      parts.push(children);
+    } else {
+      appendNode(child, kind, meaning, children);
+    }
+
+    return false;
+  });
+
+  if (parts.length === 1) return;
+
+  return parts.flatMap((part): Syntax[] => {
+    const body = part.slice(
+      Number(!!softBreak(part[0])),
+      part.length - Number(!!softBreak(part.at(-1))),
+    );
+
+    trimTextEdge(body, 0, /^[ \t]+/);
+
+    return body.length
+      ? [{ tag: "paragraph", extra: cursor.extra, attributes: undefined, children: body }]
+      : [];
+  });
+}
+
 function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
+  // The parser places line-backed HTML components inside paragraphs even though PFM displays them as blocks.
+  const paragraphs = paragraphsAroundEmbeds(cursor, kind, meaning);
+
+  if (paragraphs) {
+    output.push(...paragraphs);
+
+    return;
+  }
+
   const region = meaning.content.regions.get(cursor.index);
   const authored = rawContent.has(region?.kind ?? "");
   const children = bodyOf(cursor, meaning, authored);

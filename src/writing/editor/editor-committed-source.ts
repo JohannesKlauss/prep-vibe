@@ -1,7 +1,7 @@
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { CommittedRewrite } from "../../campaign/deletion/note-deletion-contract";
-import { endingState } from "./editor-line-endings";
+import { endingState, suppliedEndings } from "./editor-line-endings";
 
 export function updateCommittedSource(view: EditorView, { snapshot, changes }: CommittedRewrite) {
   const state = view.state;
@@ -14,7 +14,10 @@ export function updateCommittedSource(view: EditorView, { snapshot, changes }: C
       to,
       insert,
     })),
-    annotations: Transaction.addToHistory.of(false),
+    annotations: [
+      Transaction.addToHistory.of(false),
+      suppliedEndings.of(changes.flatMap(({ lineEndings }) => lineEndings)),
+    ],
     filter: false,
   });
 

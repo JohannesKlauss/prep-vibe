@@ -110,10 +110,24 @@ test.each([
   expect(deleteNote).not.toHaveBeenCalled();
 });
 
-test("keeps the surrounding comments in flow YAML when clearing a Room parent", () => {
-  const before = "---\n{type: room, # preserve room type\n ";
-  const after = " # preserve the key\n keep: true}\n---\n\nWatch.";
-  const authored = before + "parent: ../Gate.md," + after;
+test.each([
+  {
+    key: "parent:",
+    before: "---\n{type: room, # preserve room type\n ",
+    after: " # preserve the key\n keep: true}\n---\n\nWatch.",
+  },
+  {
+    key: "? !!str parent :",
+    before: "---\n{",
+    after: " false: true, type: room}\n---\n\nWatch.",
+  },
+  {
+    key: "? !!str &association parent :",
+    before: "---\n{type: room, # preserve room type\n ",
+    after: " false: true}\n---\n\nWatch.",
+  },
+])("preserves unrelated flow YAML when clearing a Room's $key", ({ key, before, after }) => {
+  const authored = before + key + " ../Gate.md," + after;
 
   const { campaign, sources, target } = deletionFixture({
     "Gate.md": "---\ntype: location\n---",

@@ -77,6 +77,14 @@ function parentSyntax(pair: YamlPair) {
 
 type ParentSyntax = NonNullable<ReturnType<typeof parentSyntax>>;
 
+const keyModifiers = new Set(["explicit-key-ind", "tag", "anchor"]);
+
+function parentKeyStart({ pair, tokens }: ParentSyntax) {
+  const modifier = tokens.start.find((token) => keyModifiers.has(token.type));
+
+  return modifier?.offset ?? pair.key.range[0];
+}
+
 class ExistingParent {
   readonly #afterColon;
   readonly #range;
@@ -144,7 +152,7 @@ class ExistingParent {
 
   private removeFlowPair(): PropertyEdit {
     const { pair, tokens } = this.syntax;
-    const from = pair.key.range[0];
+    const from = parentKeyStart(this.syntax);
     const end = this.#range[1];
     const precedingComma = tokens.start.find((token) => token.type === "comma");
 
@@ -162,9 +170,7 @@ class ExistingParent {
   remove(): PropertyEdit {
     if (this.#flow) return this.removeFlowPair();
 
-    const { pair, tokens } = this.syntax;
-    const explicitKey = tokens.start.find((token) => token.type === "explicit-key-ind");
-    const start = explicitKey?.offset ?? pair.key.range[0];
+    const start = parentKeyStart(this.syntax);
     const from = start === 0 ? 0 : this.source.header.lastIndexOf("\n", start - 1) + 1;
 
     return { from, to: this.pairEnd };

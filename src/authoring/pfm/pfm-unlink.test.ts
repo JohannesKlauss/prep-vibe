@@ -137,8 +137,7 @@ function checkUnlinkCommands(
 
   for (const target of commands) {
     const document = projectPfm(source, context);
-    const { links, definitions } = read(document.referencesTo(target));
-    const { edits, removedDefinitions } = read(document.planUnlink({ links, definitions }));
+    const { edits, removedDefinitions } = read(document.planUnlinkTo(target));
 
     const removedSource = removedDefinitions
       .map(({ range }) => source.slice(range.fromUtf16, range.toUtf16))
@@ -178,8 +177,7 @@ it("preserves known bindings and removes only unused definitions across unlink c
 it("preserves a definition shared by a full reference and an image", () => {
   const source = "[North **Gate**][map] ![Plan][map]\n\n[map]: Gate.md\n[map]: Bridge.md";
   const document = projectPfm(source, context);
-  const { links, definitions } = read(document.referencesTo(gate));
-  const { edits } = read(document.planUnlink({ links, definitions }));
+  const { edits } = read(document.planUnlinkTo(gate));
 
   expect(applyEdits(source, edits)).toBe(
     "North **Gate** ![Plan][map]\n\n[map]: Gate.md\n[map]: Bridge.md",
@@ -189,10 +187,9 @@ it("preserves a definition shared by a full reference and an image", () => {
 it("allows draft text but refuses an unlink that would create a thematic break", () => {
   const source = "[----](Gate.md)\n\n:::ReadAloud[Unfinished]\n[";
   const document = projectPfm(source, context);
-  const { links } = read(document.referencesTo(gate));
 
   expect(document.markdownLf).toBe(source);
-  expect(document.planUnlink({ links })).toBeFailure((error) =>
+  expect(document.planUnlinkTo(gate)).toBeFailure((error) =>
     expect(error).toBe("unsafe-reference"),
   );
 });
@@ -228,22 +225,22 @@ it("keeps literal definitions out of live native reference bindings", () => {
     ":::Unsupported[Literal] [Gate][map] [map]: Bridge.md :::",
   ]);
 
-  const { edits } = read(document.planUnlink({ links: publicLinks.links }));
-  expect(applyEdits(source, edits)).toBe(source.replace("[Gate][map]", "Gate"));
+  const { edits } = read(document.planUnlinkTo(gate));
+  expect(applyEdits(source, edits)).toBe(
+    source.replace("[Gate][map]", "Gate").replace("[map]: Gate.md", ""),
+  );
 });
 
 it("removes a shadowing duplicate before unlinking the effective label", () => {
   const original = "[**Ω**][slot] ![Plan Ω][slot]\n\n[slot]: Gate.md\n[slot]: Bridge.md";
   const first = projectPfm(original, context);
-  const duplicate = read(first.referencesTo(bridge));
-  const duplicateEdit = read(first.planUnlink(duplicate));
+  const duplicateEdit = read(first.planUnlinkTo(bridge));
   const corrected = applyEdits(original, duplicateEdit.edits);
 
   expect(corrected).toBe("[**Ω**][slot] ![Plan Ω][slot]\n\n[slot]: Gate.md\n");
 
   const second = projectPfm(corrected, context);
-  const reference = read(second.referencesTo(gate));
-  const change = read(second.planUnlink(reference));
+  const change = read(second.planUnlinkTo(gate));
 
   expect(applyEdits(corrected, change.edits)).toBe("**Ω** ![Plan Ω][slot]\n\n[slot]: Gate.md\n");
 });
@@ -251,8 +248,21 @@ it("removes a shadowing duplicate before unlinking the effective label", () => {
 it("keeps the original effective definition when a later duplicate has the same destination", () => {
   const source = "[Gate][map] ![Plan][map]\n\n[map]: Gate.md\n[MAP]: Gate.md";
   const document = projectPfm(source, context);
-  const { links, definitions } = read(document.referencesTo(gate));
-  const { edits } = read(document.planUnlink({ links, definitions }));
+  const { edits } = read(document.planUnlinkTo(gate));
 
   expect(applyEdits(source, edits)).toBe("Gate ![Plan][map]\n\n[map]: Gate.md\n");
+});
+
+it("removes embeds resolved to the requested target and preserves other directives", () => {
+  const bridgeEmbed = '<NpcStatBlock label="Bridge" note="Bridge.md" />';
+  const gateEmbed = '<NoteEmbed destination="Gate.md" />';
+  const source = `${bridgeEmbed}\n\n${gateEmbed}`;
+  const document = projectPfm(source, context);
+
+  expect(read(document.referencesTo(bridge)).embeds).toHaveLength(1);
+
+  const { edits, embeds } = read(document.planUnlinkTo(gate));
+
+  expect(embeds).toHaveLength(1);
+  expect(applyEdits(source, edits)).toBe(`${bridgeEmbed}\n\n`);
 });

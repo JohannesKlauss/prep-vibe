@@ -1,7 +1,13 @@
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
-import type { Campaign, NotePath, Snapshot } from "../../workspace/campaign-workspace";
-import { mayDecodeDifferently, reopenedText, stageSourceChanges } from "../../drafts/source-edits";
+import type { Campaign, NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
+import {
+  applySourceEditStep,
+  mayDecodeDifferently,
+  reopenedText,
+  stageSourceChanges,
+  type SourceText,
+} from "../../drafts/source-edits";
 import type {
   DeletionPreview,
   DeleteRestoreError,
@@ -12,9 +18,10 @@ import {
   notePropertiesFromSnapshot,
   readYamlProperties,
   sameNoteProperties,
+  type NoteProperties,
 } from "../notes/note-properties";
 import { planRoomParentChange, resolveRoomParent } from "../room-parents/room-parent";
-import { planReferenceLinks, type SourceReferenceError } from "./reference-link-plan";
+import { planPfmReferenceCleanup, type SourceReferenceError } from "./reference-link-plan";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -68,42 +75,74 @@ function roomParentInEitherView(
   return roomParentReference({ path, markdownLf }, reopened.campaign, target);
 }
 
-function noteReferences(
+type LinkedContentChanges = {
+  occurrences: readonly ReferenceOccurrence[];
+  changes: readonly RangeEdit[];
+};
+
+function unsafeReference(path: NotePath): SourceReferenceError {
+  return { kind: "unsafe-reference", path };
+}
+
+function planRoomParentCleanup(
   source: Snapshot,
   campaign: Campaign,
   target: NotePath,
   reopened?: ReopenedCatalog,
 ) {
-  const parent = roomParentInEitherView(source, campaign, target, reopened);
-  const propertyEdits = parent && planRoomParentRemoval(source, campaign);
+  const occurrence = roomParentInEitherView(source, campaign, target, reopened);
 
-  if (parent && !propertyEdits)
-    return Result.fail<SourceReferenceError>({ kind: "unsafe-reference", path: source.path });
+  if (!occurrence) return Result.succeed(undefined);
 
-  return Result.pipe(
-    planReferenceLinks(campaign, target, source, propertyEdits),
-    Result.map(({ occurrences, changes }) => ({
-      occurrences: parent ? [parent, ...occurrences] : occurrences,
-      rewrite: changes.length ? { path: source.path, changes } : undefined,
-    })),
-  );
-}
-
-function planRoomParentRemoval(source: Snapshot, campaign: Campaign) {
   const plan = planRoomParentChange(source.markdownLf, campaign, {
     room: source.path,
     parent: Option.none(),
   });
 
-  if (Result.isFailure(plan)) return;
+  if (Result.isFailure(plan)) return Result.fail(unsafeReference(source.path));
 
-  const staged = stageSourceChanges(source, plan.value.changes);
-  const markdownLf = reopenedText(staged);
+  const { step } = stageSourceChanges(source, plan.value.changes);
 
-  if (markdownLf === undefined) return;
+  return step
+    ? Result.succeed({ occurrence, changes: step.changes, properties: plan.value.properties })
+    : Result.fail(unsafeReference(source.path));
+}
 
-  if (sameNoteProperties(notePropertiesFromSnapshot({ markdownLf }), plan.value.properties))
-    return staged.step?.changes;
+function verifiesRoomCleanup(source: SourceText, properties: NoteProperties) {
+  const markdownLf = reopenedText(source);
+
+  return (
+    markdownLf !== undefined &&
+    sameNoteProperties(notePropertiesFromSnapshot(source), properties) &&
+    sameNoteProperties(notePropertiesFromSnapshot({ markdownLf }), properties)
+  );
+}
+
+function planLinkedContent(
+  source: Snapshot,
+  campaign: Campaign,
+  target: NotePath,
+  reopened?: ReopenedCatalog,
+): Result.Result<LinkedContentChanges, SourceReferenceError> {
+  return Result.pipe(
+    Result.sequence({
+      pfm: planPfmReferenceCleanup(campaign, target, source),
+      room: planRoomParentCleanup(source, campaign, target, reopened),
+    }),
+    Result.andThen(({ pfm, room }) => {
+      if (!room) return Result.succeed({ occurrences: pfm.occurrences, changes: pfm.changes });
+
+      const changes = [...room.changes, ...pfm.changes].sort((a, b) => a.fromUtf16 - b.fromUtf16);
+      const rewritten = applySourceEditStep(source, { changes });
+
+      if (!rewritten || !pfm.verifies(rewritten)) return Result.fail(unsafeReference(source.path));
+
+      if (!verifiesRoomCleanup(rewritten, room.properties))
+        return Result.fail(unsafeReference(source.path));
+
+      return Result.succeed({ occurrences: [room.occurrence, ...pfm.occurrences], changes });
+    }),
+  );
 }
 
 export function unreadableNotes(
@@ -228,7 +267,15 @@ function incomingReferences(
   const others = sources.filter(({ path }) => path !== target);
 
   return Result.pipe(
-    Result.collect(others, (source) => noteReferences(source, catalog, target, reopened)),
+    Result.collect(others, (source) =>
+      Result.pipe(
+        planLinkedContent(source, catalog, target, reopened),
+        Result.map(({ occurrences, changes }) => ({
+          occurrences,
+          rewrite: changes.length ? { path: source.path, changes } : undefined,
+        })),
+      ),
+    ),
     Result.mapError(reportSourceFailures),
   );
 }

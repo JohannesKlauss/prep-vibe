@@ -17,6 +17,7 @@ import { deletionFixture as fixture } from "./deletion-fixture";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
 import { projectPfm } from "../../authoring/pfm/pfm";
 import { projectSearchPassages } from "../search/search-note-passages";
+import { applySourceEditStep, persistedText, reopenedText } from "../../drafts/source-edits";
 
 async function approveDeletion(host: DeletionHost, campaign: Campaign, target: Snapshot["path"]) {
   const reviewed = await prepareDeletion(host, campaign, target);
@@ -132,6 +133,38 @@ test("removes complete PFM directives while keeping surrounding source", async (
     ),
   );
 });
+
+test.each(['::NoteEmbed[Summary](destination="Gate.md")', '<NoteEmbed destination="Gate.md" />'])(
+  "preserves separate prose paragraphs when removing %s",
+  (embed) => {
+    const watch = `[**Before**](Gate.md)\n${embed}\nAfter`;
+    const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[**Before**](Gate.md)", embed]);
+      expect(applyCleanup(watch, rewrites[0].changes)).toBe("**Before**\n\nAfter");
+    });
+  },
+);
+
+test.each(['::NoteEmbed[Summary](destination="Gate.md")', '<NoteEmbed destination="Gate.md" />'])(
+  "keeps a CR and LF separate when deleting %s",
+  (embed) => {
+    const { campaign, sources, target } = fixture({
+      "Gate.md": "Gate",
+      "Watch.md": `Before\n${embed}\nAfter`,
+    });
+
+    const watch = { ...sources[1], lineEndings: ["cr", "lf"] as const };
+
+    expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeSuccess(({ rewrites }) => {
+      const rewritten = applySourceEditStep(watch, { changes: rewrites[0].changes });
+
+      expect(rewritten && persistedText(rewritten)).toBe("Before\r\r\nAfter");
+      expect(rewritten && reopenedText(rewritten)).toBe("Before\n\nAfter");
+    });
+  },
+);
 
 test.each([
   { opener: "[", binding: "link" },
