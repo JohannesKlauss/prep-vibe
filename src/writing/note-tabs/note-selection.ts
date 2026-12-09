@@ -4,14 +4,14 @@ import type { OpenMode } from "./tab-transitions";
 
 export type SelectionAvailability = "current" | "blocked" | "superseded";
 
-type SelectionHost = {
+type SelectionHost<Outcome> = {
   availability(): SelectionAvailability;
   canLeave(): boolean;
   read(): Result.ResultAsync<DraftOpen, WorkspaceError>;
   flush(): Promise<boolean>;
   blocked(): void;
-  show(opened?: DraftOpen): Promise<void>;
-  report(error: WorkspaceError): Promise<void>;
+  show(opened?: DraftOpen): Promise<Outcome>;
+  report(error: WorkspaceError): Promise<Outcome>;
 };
 
 type SelectionPlan = { readDraft: boolean; flushDraft: boolean };
@@ -24,7 +24,7 @@ export function planNoteSelection(
   return { readDraft: !mounted, flushDraft: mode === "replace" && !tabbed };
 }
 
-async function showAfterFlush(host: SelectionHost, opened?: DraftOpen) {
+async function showAfterFlush<Outcome>(host: SelectionHost<Outcome>, opened?: DraftOpen) {
   const saved = await host.flush();
   const availability = host.availability();
 
@@ -35,7 +35,10 @@ async function showAfterFlush(host: SelectionHost, opened?: DraftOpen) {
   host.blocked();
 }
 
-export async function loadNoteSelection(plan: SelectionPlan, host: SelectionHost) {
+export async function loadNoteSelection<Outcome>(
+  plan: SelectionPlan,
+  host: SelectionHost<Outcome>,
+) {
   const opened = plan.readDraft ? await host.read() : Result.succeed(undefined);
 
   if (host.availability() !== "current" || !host.canLeave()) return;

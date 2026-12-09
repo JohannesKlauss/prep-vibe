@@ -7,6 +7,15 @@ import { tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import { type NoteTab, type OpenMode } from "./note-tabs/tab-transitions";
 import { type NotePath } from "../workspace/campaign-workspace";
+import type { SourceTarget } from "../authoring/note-links/source-target";
+import { embedUnavailableMessages } from "../authoring/embeds/embed-content";
+import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
+import {
+  resolveSourceFocus,
+  type SourceFocus,
+  type SourceFocusOutcome,
+} from "./navigation/source-focus";
 
 import type { EditingSession, Editor } from "./writing-screen-types";
 
@@ -14,12 +23,14 @@ export type WritingFocusHost = {
   readonly activeTab: NoteTab | undefined;
   readonly state: Pick<
     WritingScreenState,
-    "opening" | "closing" | "documentPane" | "readerJump" | "campaign"
+    "opening" | "closing" | "documentPane" | "readerJump" | "campaign" | "noteRequest"
   >;
   readonly focusInOverlay: boolean;
   readonly readingDocument: EditingSession["view"]["reading"];
   readonly reading: ReturnType<typeof writingReading<EditingSession>>;
   readonly editor: Editor | undefined;
+  readonly session: EditingSession | undefined;
+  readonly canEditNote: (session: EditingSession) => boolean;
   readonly editors: SvelteMap<EditingSession, Editor>;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
   readonly openNote: (
@@ -59,6 +70,89 @@ export function writingFocus(host: WritingFocusHost) {
     }
   }
 
+  function activeSource(path: NotePath, requestId: number) {
+    if (host.state.noteRequest !== requestId || !canFocusDocument()) return undefined;
+
+    const { activeTab: tab, session } = host;
+
+    return tab?.path === path && session ? { tab, session } : undefined;
+  }
+
+  function unavailableSource(
+    session: EditingSession,
+    reason: "missing-block" | "ambiguous-block",
+  ): SourceFocusOutcome {
+    session.view.sourceNotice =
+      reason === "missing-block"
+        ? embedUnavailableMessages["missing-block"]
+        : embedUnavailableMessages.ambiguous;
+    host.state.documentPane.focus({ preventScroll: true });
+
+    return { kind: reason };
+  }
+
+  function focusBlock(
+    session: EditingSession,
+    editor: Editor,
+    intent: SourceFocus,
+  ): SourceFocusOutcome {
+    const source = editor.readDocument();
+
+    if (!source) return { kind: "superseded" };
+
+    const target = resolveSourceFocus(source, intent);
+
+    if (Result.isFailure(target)) return unavailableSource(session, target.error);
+
+    if (Option.isNone(target.value)) return unavailableSource(session, "missing-block");
+
+    return { kind: editor.focusSourceTarget(target.value.value) ? "focused" : "superseded" };
+  }
+
+  function focusReadySource(
+    session: EditingSession,
+    editor: Editor,
+    target: SourceTarget,
+    request: { tab: NoteTab["id"]; requestId: number },
+  ): SourceFocusOutcome {
+    session.view.sourceNotice = undefined;
+
+    if (target.kind === "note") {
+      editor.focus();
+
+      return { kind: "focused" };
+    }
+
+    if (host.canEditNote(session)) {
+      return focusBlock(session, editor, { ...request, path: target.path, anchor: target.anchor });
+    }
+
+    const status = session.view.status;
+
+    return status.kind === "failed"
+      ? { kind: "failed", error: status.error }
+      : { kind: "superseded" };
+  }
+
+  async function focusSource(target: SourceTarget, requestId: number): Promise<SourceFocusOutcome> {
+    const before = activeSource(target.path, requestId);
+
+    if (!before) return { kind: "superseded" };
+
+    before.session.view.reading = undefined;
+    await tick();
+    const after = activeSource(target.path, requestId);
+    const { editor } = host;
+
+    if (after?.tab.id !== before.tab.id) return { kind: "superseded" };
+
+    if (after.session !== before.session) return { kind: "superseded" };
+
+    return editor
+      ? focusReadySource(after.session, editor, target, { tab: after.tab.id, requestId })
+      : { kind: "superseded" };
+  }
+
   function scrollToPassage(opened: EditingSession, range: SourceRange) {
     const mounted = host.editors.get(opened);
 
@@ -94,5 +188,12 @@ export function writingFocus(host: WritingFocusHost) {
     );
   }
 
-  return { focusNote, scrollToPassage, openSearchResult, readingJump, finishReadingJump };
+  return {
+    focusNote,
+    focusSource,
+    scrollToPassage,
+    openSearchResult,
+    readingJump,
+    finishReadingJump,
+  };
 }

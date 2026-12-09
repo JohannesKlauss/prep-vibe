@@ -281,7 +281,15 @@ async fn open_draft(
     path: NotePath,
 ) -> Outcome<DraftOpen> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
-    run_workspace(move || workspace::open_draft(&store, workspace, path)).await
+    run_workspace(move || {
+        let opened = workspace::open_draft(&store, workspace, path)?;
+
+        #[cfg(feature = "native-test")]
+        pause_native_test_at("pause-open", "open-paused")?;
+
+        Ok(opened)
+    })
+    .await
 }
 
 #[tauri::command]

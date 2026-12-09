@@ -121,7 +121,10 @@ export function renderPfmRegions(
 
     const { target } = region;
 
-    if (target.kind === "campaign-note") node.attrs["data-note-path"] = target.path;
+    if (target.kind === "campaign-note") {
+      node.attrs["data-note-path"] = target.path;
+      node.attrs["data-note-fragment"] = target.fragment;
+    }
   }
 
   return {

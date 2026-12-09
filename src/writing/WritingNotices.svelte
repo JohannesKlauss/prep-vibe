@@ -9,6 +9,7 @@
     campaign,
     folderError,
     noteError,
+    sourceNotice,
     blockedMessage,
     retainedReturnText,
     tabFailure,
@@ -65,7 +66,7 @@
       {/if}
     </div>
   {/if}
-  {#if campaign && (folderError || noteError || blockedMessage || retainedReturnText || tabFailure || blockedUpdate)}
+  {#if campaign && (folderError || noteError || sourceNotice || blockedMessage || retainedReturnText || tabFailure || blockedUpdate)}
     <div class="notices">
       {#if folderError}
         <div class="notice">
@@ -77,6 +78,9 @@
       {/if}
       {#if noteError}
         <p class="notice" role="alert">{noteError}</p>
+      {/if}
+      {#if sourceNotice}
+        <p class="notice" role="status">{sourceNotice}</p>
       {/if}
       {#if tabFailure}
         {@const failure = tabFailure}

@@ -5,6 +5,8 @@ import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import type { NavigationError } from "./navigation/go-command";
+import type { SourceTarget } from "../authoring/note-links/source-target";
+import type { SourceFocusOutcome } from "./navigation/source-focus";
 import { GoNavigation } from "./navigation/go-navigation";
 import { NoteDraft, type DraftStatus } from "../drafts/draft";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
@@ -26,6 +28,7 @@ import {
   type DraftOpen,
   type NotePath,
   type Snapshot,
+  type WorkspaceError,
 } from "../workspace/campaign-workspace";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
@@ -58,6 +61,7 @@ export type WritingNoteOpeningHost = {
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
   readonly session: EditingSession | undefined;
   readonly focusNote: () => Promise<void>;
+  readonly focusSource: (target: SourceTarget, requestId: number) => Promise<SourceFocusOutcome>;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
   readonly goNavigation: GoNavigation<EditingSession>;
   readonly activeTab: NoteTab | undefined;
@@ -125,29 +129,46 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     const transition = host.tabSessions.planOpen(path, intent.mode);
 
     if (intent.mode === "append" && transition.retiring) {
-      const retryOpen = () => {
-        if (host.canNavigate()) {
-          host.state.noteRequest += 1;
-          void placeNote(path, intent, mount, { ...placement, retry: true });
-        }
-      };
+      const retryOpen = () =>
+        retryPlacement(
+          intent,
+          () => void placeNote(path, intent, mount, { ...placement, retry: true }),
+        );
 
       if (!(await host.settleTab(transition.retiring, retryOpen, placement.retry ?? false))) {
         return;
       }
     }
 
-    if (!host.canLeave(host.session) || !mount(transition)) {
-      return;
-    }
+    if (!canMountNote(intent) || !mount(transition)) return;
 
-    if (!placement.focus) {
-      return;
-    }
+    return focusPlacedNote(intent, placement.focus);
+  }
+
+  function retryPlacement(intent: NoteIntent, retry: () => void) {
+    if (!host.canNavigate() || !sourceRequestCurrent(intent)) return;
+
+    if (!intent.source) host.state.noteRequest += 1;
+
+    retry();
+  }
+
+  function canMountNote(intent: NoteIntent) {
+    return sourceRequestCurrent(intent) && host.canLeave(host.session);
+  }
+
+  async function focusPlacedNote(intent: NoteIntent, focus: boolean) {
+    if (intent.source) return host.focusSource(intent.source.target, intent.source.requestId);
+
+    if (!focus) return;
 
     await host.focusNote();
 
     host.search.jumpTo(intent.excerpt);
+  }
+
+  function sourceRequestCurrent(intent: NoteIntent) {
+    return !intent.source || intent.source.requestId === host.state.noteRequest;
   }
 
   function mountOpening(pending: NoteOpening, transition: TabTransition) {
@@ -163,7 +184,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
   }
 
   async function finishOpen(pending: NoteOpening) {
-    await placeNote(
+    return placeNote(
       pending.snapshot.path,
       pending,
       (transition) => mountOpening(pending, transition),
@@ -191,6 +212,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     tab?: NoteTab;
     wasOverlay: boolean;
     excerpt?: RankedExcerpt;
+    source?: NoteIntent["source"];
   };
 
   function selectionAvailability(selection: Selection): SelectionAvailability {
@@ -199,11 +221,14 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     return host.canNavigate() ? "current" : "blocked";
   }
 
-  async function showSelectionError(error: NavigationError, selection: Selection) {
+  async function showSelectionError(
+    error: WorkspaceError,
+    selection: Selection,
+  ): Promise<SourceFocusOutcome> {
     if (selection.tab && error.kind === "note-unavailable") {
       await host.recoverUnavailableTab(selection.tab, selection.focus);
 
-      return;
+      return { kind: "failed", error };
     }
 
     host.state.noteError = host.errorMessage(error);
@@ -212,6 +237,8 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
       host.rail.open = false;
       await host.focusNote();
     }
+
+    return { kind: "failed", error };
   }
 
   async function showSelectedDraft(opened: DraftOpen | undefined, selection: Selection) {
@@ -226,22 +253,23 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
       mode,
       preserveGoReturn: !!tab,
       excerpt: selection.excerpt,
+      source: selection.source,
     };
 
     if (opened) {
-      await finishOpen({
+      return finishOpen({
         ...intent,
         snapshot: opened.snapshot,
         preserveRailFocus: mode === "replace" && !wasOverlay && !tab,
         focusOnOpen: focus,
       });
-    } else {
-      await showSelectedSession(path, intent);
     }
+
+    return showSelectedSession(path, intent);
   }
 
   async function showSelectedSession(path: NotePath, intent: NoteIntent) {
-    await placeNote(
+    return placeNote(
       path,
       intent,
       (transition) => {
@@ -273,23 +301,31 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     });
   }
 
-  async function openNote(
-    path: NotePath,
-    mode: OpenMode = "replace",
-    focus = true,
-    excerpt?: RankedExcerpt,
-  ) {
-    if (!host.state.campaign || !host.canNavigate()) return;
+  function canOpenSelection(path: NotePath, mounted: boolean) {
+    return (
+      host.canNavigate() &&
+      host.parentChooser.canOpenNote(path, mounted) &&
+      host.canLeave(host.session)
+    );
+  }
 
-    const mounted = host.tabSessions.find(path);
+  type OpenSelection = {
+    mode: OpenMode;
+    focus: boolean;
+    excerpt?: RankedExcerpt;
+    target?: SourceTarget;
+  };
 
-    if (!host.parentChooser.canOpenNote(path, !!mounted)) return;
+  async function openSelection(path: NotePath, options: OpenSelection) {
+    const campaign = host.state.campaign;
+    const mounted = !!host.tabSessions.find(path);
 
-    if (!host.canLeave(host.session)) return;
+    if (!campaign || !canOpenSelection(path, mounted)) return;
 
+    const { mode, focus, excerpt, target } = options;
     const tab = host.tabs.find((item) => item.path === path);
 
-    const tabToActivate = excerpt ? undefined : tab;
+    const tabToActivate = excerpt || target ? undefined : tab;
 
     if (tabToActivate && mounted) {
       selectMountedTab(tabToActivate, mode);
@@ -300,22 +336,42 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     host.state.tabFailure = undefined;
     host.state.noteTransitions += 1;
 
-    const selection = {
-      request: ++host.state.noteRequest,
+    const request = ++host.state.noteRequest;
+
+    const selection: Selection = {
+      request,
       path,
       mode,
       focus,
       tab,
       wasOverlay: host.overlayVisible,
       excerpt,
+      source: target && { target, requestId: request },
     };
 
     try {
-      await loadSelection(host.state.campaign, selection);
+      return await loadSelection(campaign, selection);
     } finally {
       host.state.noteTransitions -= 1;
     }
   }
 
-  return { openNote, showNote, finishOpen, mountSnapshot };
+  async function openNote(
+    path: NotePath,
+    mode: OpenMode = "replace",
+    focus = true,
+    excerpt?: RankedExcerpt,
+  ) {
+    await openSelection(path, { mode, focus, excerpt });
+  }
+
+  async function openEmbedSource(target: SourceTarget): Promise<SourceFocusOutcome> {
+    return (
+      (await openSelection(target.path, { mode: "append", focus: true, target })) ?? {
+        kind: "superseded",
+      }
+    );
+  }
+
+  return { openNote, openEmbedSource, showNote, finishOpen, mountSnapshot };
 }

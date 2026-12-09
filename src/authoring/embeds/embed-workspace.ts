@@ -18,6 +18,8 @@ import { noteContext, pfmDocument } from "../../writing/editor/editor-pfm-state"
 import { embedSource, type EmbedSource, type ReadEmbedSource } from "./embed-content";
 import { newBlockAnchor, type BlockAnchor, type BlockTarget } from "../blocks/pfm-blocks";
 import type { NoteContext } from "../pfm/pfm";
+import type { SourceTarget } from "../note-links/source-target";
+import type { SourceFocusOutcome } from "../../writing/navigation/source-focus";
 
 export type EmbedAnchorError = AnchorError | WorkspaceError;
 
@@ -35,6 +37,7 @@ type OpenEmbedSource = { editor: SourceEditor; draft: NoteDraft };
 
 type EmbedWorkspaceOptions = {
   workspace: () => CampaignWorkspace;
+  openSource: (target: SourceTarget) => Promise<SourceFocusOutcome>;
   findSource: (context: NoteContext) => OpenEmbedSource | undefined;
 };
 
@@ -170,6 +173,7 @@ export function embedWorkspace(options: EmbedWorkspaceOptions) {
 
   return {
     workspace: options.workspace,
+    openSource: options.openSource,
     read,
     ensureEmbedAnchor,
     invalidate,

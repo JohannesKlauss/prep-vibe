@@ -70,6 +70,13 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get focusNote() {
       return focus.focusNote;
     },
+    get focusSource() {
+      return focus.focusSource;
+    },
+    get openEmbedSource() {
+      return noteOpening.openEmbedSource;
+    },
+    canEditNote,
     get openNote() {
       return noteOpening.openNote;
     },
@@ -236,6 +243,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const embeds = embedWorkspace({
     workspace: () => workspace,
+    openSource: (target) => noteOpening.openEmbedSource(target),
     findSource({ campaign: source, path }: NoteContext) {
       const opened = source.workspace === state.campaign?.workspace && tabSessions.find(path);
       const mounted = opened && editors.get(opened);
@@ -738,6 +746,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     },
     get noteError() {
       return state.noteError;
+    },
+    get sourceNotice() {
+      return session?.view.sourceNotice;
     },
     get folderError() {
       return state.folderError;

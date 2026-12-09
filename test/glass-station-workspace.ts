@@ -73,6 +73,30 @@ export function roomParentsWorkspace(): CampaignWorkspace {
   return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(sources))), sources);
 }
 
+const sourceNavigationAnchor = "6a92bca9-6395-46e7-9e1d-33212c6ebc23";
+
+export function sourceNavigationWorkspace(): CampaignWorkspace {
+  const sources = new Map(notes);
+  const clue = "The access log shows";
+  const destination = "../Rooms/The%20Relay%20Gallery.md";
+  const marker = `<!-- prep-vibe:block ${sourceNavigationAnchor} -->`;
+  sources.set(
+    "Rooms/The Relay Gallery.md",
+    `${pfmMarker}\n\n${gallery.replace(clue, `${marker}\n${clue}`)}`,
+  );
+  sources.set(
+    "Sessions/Signal at Glass Station.md",
+    [
+      pfmMarker,
+      session,
+      `<NoteEmbed destination="${destination}" anchor="${sourceNavigationAnchor}" />`,
+      `[Read the access log](${destination}#${sourceNavigationAnchor})`,
+    ].join("\n\n"),
+  );
+
+  return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(sources))), sources);
+}
+
 export function glassStationWorkspace(
   restore: OpenOutcome = Result.succeed(Option.some(campaign)),
   sources: ReadonlyMap<string, string> = notes,

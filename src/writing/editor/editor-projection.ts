@@ -402,7 +402,11 @@ function inlineStyle(
       class: "note-link",
       attributes:
         span.target.kind === "campaign-note"
-          ? { role: "link", "data-note-path": span.target.path }
+          ? {
+              role: "link",
+              "data-note-path": span.target.path,
+              "data-note-fragment": span.target.fragment,
+            }
           : { role: "link", "aria-disabled": "true" },
     };
   }

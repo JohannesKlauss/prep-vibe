@@ -31,6 +31,7 @@ import {
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
 import { registerNoteDeletionSuite } from "./note-deletion.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
+import { registerSourceNavigationSuite } from "./source-navigation.mjs";
 import { registerNoteSearchSuite } from "./note-search.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
@@ -1038,6 +1039,8 @@ registerNoteTypeSuite();
 registerRoomParentSuite();
 
 registerNoteEmbedsSuite();
+
+registerSourceNavigationSuite();
 
 registerPointerSelectionSuite();
 
