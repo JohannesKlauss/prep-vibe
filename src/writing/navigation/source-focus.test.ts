@@ -70,6 +70,10 @@ it("keeps block syntax intact when typing into the focused body", () => {
     { source: "```text\n\n```", expected: "```text\nNew\n```" },
     { source: "  ```text\n\n  ```", expected: "  ```text\nNew\n  ```" },
     { source: "- [ ] Clue", expected: "- [ ] NewClue" },
+    { source: "- [ ] ", expected: "- [ ] New" },
+    { source: "1. [x]\t", expected: "1. [x]\tNew" },
+    { source: "- ", expected: "- New" },
+    { source: "1. ", expected: "1. New" },
     { source: "| Clue | Time |\n| --- | --- |", expected: "| NewClue | Time |\n| --- | --- |" },
     {
       source: ":::Callout[Alert](kind=warning)\n\nClue\n\n:::",
@@ -197,11 +201,13 @@ it("opens bodyless components without putting the caret on their wrapper", () =>
   );
 });
 
-it("places the caret before editable literal body tokens and leaves protected comments alone", () => {
+it("places the caret before editable literal body tokens", () => {
   const literals = [
     { source: "<strong>Clue</strong>", expected: "New<strong>Clue</strong>" },
     { source: "{clue}", expected: "New{clue}" },
     { source: "[](Other.md)", expected: "New[](Other.md)" },
+    { source: "[ ](Other.md)", expected: "New[ ](Other.md)" },
+    { source: "[Clue][missing]", expected: "New[Clue][missing]" },
   ];
 
   fc.assert(
@@ -222,13 +228,75 @@ it("places the caret before editable literal body tokens and leaves protected co
           expect(typed).toBe(prefix + body.expected + suffix);
         }),
       );
+    }),
+  );
+});
 
-      const protectedBody = projectPfm(prefix + "<!-- hidden -->" + suffix, context);
+it("uses authored blank directive lines and leaves hidden or structural lines alone", () => {
+  const bodies = [
+    { markdown: "\n\n", typed: "New\n\n" },
+    { markdown: "<!-- hidden\n \n-->\n  \n", typed: "<!-- hidden\n \n-->\n  New\n" },
+  ];
+
+  fc.assert(
+    fc.property(fc.uuid(), fc.constantFrom(...bodies), (id, body) => {
+      const anchor = v.parse(blockAnchor, id);
+      const marker = serializeBlockAnchor(anchor);
+      const prefix = `# Source\n\n${marker}\n:::ReadAloud[Scene]\n`;
+      const markdown = prefix + body.markdown + ":::";
+      const source = projectPfm(markdown, context);
+      const intent = { tab, path, anchor, requestId: 1 };
+
+      expect(resolveSourceFocus(source, intent)).toBeSuccess((target) =>
+        expect(target).toBeSome((block) => {
+          const position = sourceFocusPosition(source, block);
+          const typed = markdown.slice(0, position) + "New" + markdown.slice(position);
+
+          expect(typed).toBe(prefix + body.typed + ":::");
+        }),
+      );
+
+      const protectedBody = projectPfm(prefix + "<!-- hidden\n \n-->\n:::", context);
 
       expect(resolveSourceFocus(protectedBody, intent)).toBeSuccess((target) =>
         expect(target).toBeSome((block) =>
           expect(sourceFocusPosition(protectedBody, block)).toBe(prefix.indexOf("Scene")),
         ),
+      );
+    }),
+  );
+});
+
+it("keeps literal references and blank link labels intact when an anchored paragraph is edited", () => {
+  const links = [
+    { markdown: "[Clue][missing]", typed: "New[Clue][missing]" },
+    { markdown: "[ ](Other.md)", typed: "New[ ](Other.md)" },
+    { markdown: "[Clue](Other.md)", typed: "[NewClue](Other.md)" },
+  ];
+
+  fc.assert(
+    fc.property(fc.uuid(), fc.constantFrom(...links), (id, link) => {
+      const anchor = v.parse(blockAnchor, id);
+      const marker = serializeBlockAnchor(anchor);
+      const prefix = `# Source\n\n${marker}\n`;
+      const markdown = prefix + link.markdown;
+      const source = projectPfm(markdown, context);
+
+      expect(resolveSourceFocus(source, { tab, path, anchor, requestId: 1 })).toBeSuccess(
+        (target) =>
+          expect(target).toBeSome((block) => {
+            const position = sourceFocusPosition(source, block);
+            const typed = markdown.slice(0, position) + "New" + markdown.slice(position);
+
+            expect(typed).toBe(prefix + link.typed);
+            expect(projectPfm(typed, context).readBindings()).toBeSuccess((after) =>
+              expect(source.readBindings()).toBeSuccess((before) =>
+                expect(after.map(({ destination }) => destination)).toEqual(
+                  before.map(({ destination }) => destination),
+                ),
+              ),
+            );
+          }),
       );
     }),
   );

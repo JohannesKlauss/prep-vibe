@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { resolveBlockAnchor, type BlockTarget, type PfmDocument } from "../../authoring/pfm/pfm";
 import { structuredFields } from "../../authoring/pfm/pfm-field-positions";
-import { range } from "../../authoring/pfm/pfm-tree";
+import { intersects, range, type SourceRange } from "../../authoring/pfm/pfm-tree";
 import type { SourceTarget } from "../../authoring/note-links/source-target";
 import type { WorkspaceError } from "../../workspace/campaign-workspace";
 import type { TabId } from "../note-tabs/tab-transitions";
@@ -30,6 +30,24 @@ function sectionBodyPosition(source: PfmDocument, target: BlockTarget) {
   if (newline >= 0) return source.editableTextStart(range(newline + 1, target.range.toUtf16));
 }
 
+function blankBodyPosition(source: PfmDocument, body: SourceRange) {
+  const markdown = source.markdownLf.slice(body.fromUtf16, body.toUtf16);
+
+  const unavailable = [
+    ...source.protection.ranges,
+    ...source.projection.verbatim,
+    ...source.projection.literal,
+  ];
+
+  for (const match of markdown.matchAll(/^[ \t]*\n/gm)) {
+    const start = body.fromUtf16 + match.index;
+    const end = start + match[0].length;
+    const line = range(start, end);
+
+    if (!unavailable.some((span) => intersects(span, line))) return end - 1;
+  }
+}
+
 function directivePosition(source: PfmDocument, target: BlockTarget) {
   const directive = source.projection.directives.find(
     ({ title }) => title.fromUtf16 === target.focusFromUtf16,
@@ -42,7 +60,10 @@ function directivePosition(source: PfmDocument, target: BlockTarget) {
   const fieldPosition = field && source.editableTextStart(field);
 
   return (
-    fieldPosition ?? source.editableTextStart(directive.body.value) ?? directive.title.fromUtf16
+    fieldPosition ??
+    source.editableTextStart(directive.body.value) ??
+    blankBodyPosition(source, directive.body.value) ??
+    directive.title.fromUtf16
   );
 }
 

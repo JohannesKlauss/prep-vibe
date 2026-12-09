@@ -3,10 +3,10 @@ import type { Cursor } from "@mdsvex/parse/cursor";
 import type { PfmRegion, readPfmContent } from "./pfm-content-regions";
 import { fencePosition } from "./pfm-fence-position";
 import { escapedTextStart } from "./pfm-inline";
-import { intersects, range, walk, type SourceRange } from "./pfm-tree";
+import { intersects, range, readEmptyListMarker, walk, type SourceRange } from "./pfm-tree";
 
 const nonEditableRegions = new Set(["comment", "component", "definition", "field-label", "label"]);
-const delimitedLiterals = new Set(["html", "mustache", "footnote_reference"]);
+const delimitedLiterals = new Set(["html", "mustache", "footnote_reference", "link"]);
 
 function plainTextPosition(cursor: Cursor) {
   const first = cursor.source.slice(cursor.start, cursor.end).search(/\S/u);
@@ -22,23 +22,40 @@ function startsBeforeToken(cursor: Cursor, kind: string, region: PfmRegion | und
     case "image":
       return true;
     case "link":
-      return region.form !== "inline" || cursor.value_start === cursor.value_end;
+      return (
+        region.form !== "inline" ||
+        !cursor.source.slice(cursor.value_start, cursor.value_end).trim()
+      );
     default:
       return delimitedLiterals.has(kind);
   }
 }
 
+function emptyListEntryEnd(cursor: Cursor) {
+  const newline = cursor.source.indexOf("\n", cursor.start);
+  const end = newline < 0 ? cursor.source.length : newline;
+  const line = cursor.source.slice(cursor.start, end);
+
+  // An authored separator gives typing a place after the marker, even when
+  // the parser has yet to recognize an empty bullet or checkbox as such.
+  if (/[ \t]$/.test(line) && readEmptyListMarker(line)) return end;
+}
+
+const textPositions = new Map<string, (cursor: Cursor) => number | undefined>([
+  ["paragraph", emptyListEntryEnd],
+  ["list_item", emptyListEntryEnd],
+  ["text", plainTextPosition],
+  ["code_fence", fencePosition],
+  [
+    "code_span",
+    (cursor) => (cursor.value_start < cursor.value_end ? cursor.value_start : undefined),
+  ],
+]);
+
 function textPosition(cursor: Cursor, kind: string, region: PfmRegion | undefined) {
   if (startsBeforeToken(cursor, kind, region)) return cursor.start;
 
-  switch (kind) {
-    case "text":
-      return plainTextPosition(cursor);
-    case "code_fence":
-      return fencePosition(cursor);
-    case "code_span":
-      return cursor.value_start < cursor.value_end ? cursor.value_start : undefined;
-  }
+  return textPositions.get(kind)?.(cursor);
 }
 
 function containsEditableText(kind: string, region: PfmRegion | undefined) {

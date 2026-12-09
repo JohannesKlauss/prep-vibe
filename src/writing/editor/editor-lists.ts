@@ -8,6 +8,7 @@ import {
 } from "@codemirror/state";
 import { projectEditorChanges, readPfmProjection } from "./editor-pfm-state";
 import type { ListItem, PfmProjection } from "../../authoring/pfm/pfm";
+import { readEmptyListMarker } from "../../authoring/pfm/pfm-tree";
 import type { LineEnding } from "../../workspace/campaign-workspace";
 import { endingState } from "./editor-line-endings";
 
@@ -18,8 +19,6 @@ type ListChange = {
 };
 
 type ListAction = "continue-list" | "indent-list" | "outdent-list";
-
-const emptyMarker = /^([ \t]*)((?:[-+*]|\d+[.)])[ \t]+)(?:\[[ xX]\][ \t]*)?$/;
 
 function listItems(state: EditorState) {
   return readPfmProjection(state).blocks.filter(
@@ -39,7 +38,7 @@ function markerColumn(state: EditorState, item: ListItem, end = false) {
 }
 
 function emptyListMarker(state: EditorState, items: ListItem[], line: Line) {
-  const marker = emptyMarker.exec(line.text);
+  const marker = readEmptyListMarker(line.text);
 
   if (!marker || !marker[1]) {
     return marker;

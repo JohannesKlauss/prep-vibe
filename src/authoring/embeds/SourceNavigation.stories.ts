@@ -55,5 +55,13 @@ export const EditLinkedSource: StoryObj<typeof meta> = {
       "data-note-path",
       "Factions/Station Command.md",
     );
+
+    await userEvent.click(canvas.getByRole("tab", { name: "Signal at Glass Station" }));
+    await commandClick(await canvas.findByRole("link", { name: "Open the relay task" }));
+    await waitFor(() => expect(source).toHaveFocus());
+    await userEvent.keyboard("Check the relay");
+
+    await expect(source).toHaveTextContent("Check the relay");
+    await expect(canvas.getByRole("checkbox", { name: "Task completed" })).toBeVisible();
   },
 };
