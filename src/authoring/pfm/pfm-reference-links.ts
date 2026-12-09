@@ -145,7 +145,7 @@ markdown.block.ruler.at("reference", (state, start, end, silent) => {
 
 function literalBlockRanges(source: string, tokens: readonly Token[], offsets: readonly number[]) {
   const code: SourceRange[] = [];
-  const literal: SourceRange[] = [];
+  const html: SourceRange[] = [];
   const fences: SourceRange[] = [];
 
   for (const { type, map } of tokens) {
@@ -155,12 +155,12 @@ function literalBlockRanges(source: string, tokens: readonly Token[], offsets: r
 
     if (type === "fence" || type === "code_block") code.push(span);
 
-    if (type === "fence" || type === "html_block") literal.push(span);
+    if (type === "html_block") html.push(span);
 
     if (type === "fence") fences.push(span);
   }
 
-  return { code, literal, fences };
+  return { code, literal: [...fences, ...html], fences, html };
 }
 
 function locateInlineLines(

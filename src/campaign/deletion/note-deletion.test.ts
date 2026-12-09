@@ -484,11 +484,6 @@ test.each([
     readerTarget: "Other.md",
   },
   {
-    label: "a live reader link inside a CommonMark HTML block",
-    body: "<div>\n[Label][ref]\n\n[ref]: Target.md",
-    readerTarget: "Target.md",
-  },
-  {
     label: "a live reader link inside a CommonMark tilde fence",
     body: "~~~md\n\n[Literal][ref]\n\n[ref]: Target.md\n\n~~~",
     readerTarget: "Target.md",
@@ -553,6 +548,93 @@ test.each(["\n", "\n\n"])(
     });
   },
 );
+
+test.each([
+  {
+    name: "nested bracket text after an unclosed tag",
+    literal: "<div>\n[La[bel]](Target.md)",
+  },
+  {
+    name: "multiline link text after an unclosed tag",
+    literal: "<div>\n[Label](\nTarget.md)",
+  },
+  { name: "closed HTML", literal: "<div>\n[Label](Target.md)\n</div>" },
+])("preserves $name before a separate live link", ({ literal }) => {
+  const prefix = `${pfmMarker}\n\n${literal}\n\n`;
+  const source = prefix + "[Safe](Target.md)";
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+  const context = { campaign, path: sources[1].path };
+  const reading = projectPfm(source, context).read();
+
+  if (reading.kind !== "pfm") throw new Error("Expected the note to have a PFM reader projection.");
+
+  expect(projectPfm(reading.safeSource, context).projection.inline).toEqual([
+    expect.objectContaining({ kind: "link", target: expect.objectContaining({ path: target }) }),
+  ]);
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Safe](Target.md)"]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(prefix + "Safe");
+  });
+});
+
+test.each([
+  {
+    use: "[Label][ref]",
+    first: "[Label][ref]",
+    second: "[ref]: Target.md",
+    cleaned: "Label\n\n",
+  },
+  {
+    use: "[Label][ref]",
+    first: "[ref]: Target.md",
+    second: "[Label][ref]",
+    cleaned: "\n\nLabel",
+  },
+  {
+    use: "[ref][]",
+    first: "[ref][]",
+    second: "[ref]: Target.md",
+    cleaned: "ref\n\n",
+  },
+  {
+    use: "[ref][]",
+    first: "[ref]: Target.md",
+    second: "[ref][]",
+    cleaned: "\n\nref",
+  },
+])(
+  "cleans up a marked reference after an HTML tag when $first comes first",
+  ({ use, first, second, cleaned }) => {
+    const prefix = `${pfmMarker}\n\n<div>\n`;
+    const source = `${prefix}${first}\n\n${second}`;
+    const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences).toEqual(
+        [first, second].map((excerpt) => ({
+          source: "Source.md",
+          kind: excerpt === use ? "reference-link" : "reference-definition",
+          excerpt,
+        })),
+      );
+      expect(applyCleanup(source, rewrites[0].changes)).toBe(prefix + cleaned);
+    });
+  },
+);
+
+test("cleans up a live unmarked inline link after an HTML tag along with a reference", () => {
+  const source = "<div>\n[Inline](Target.md)\n\n[Ref][ref]\n\n[ref]: Target.md";
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
+      "[Inline](Target.md)",
+      "[Ref][ref]",
+      "[ref]: Target.md",
+    ]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe("<div>\nInline\n\nRef\n\n");
+  });
+});
 
 test.each([
   {

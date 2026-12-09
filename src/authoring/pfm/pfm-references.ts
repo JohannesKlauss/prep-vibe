@@ -177,6 +177,8 @@ type MarkdownBlocks = ReturnType<typeof markdownBlocks>;
 
 type BacklinkTarget = { context: NoteContext; target: NotePath };
 
+type DisplayedBacklinks = { reference: SourceRange[]; inline: SourceRange[] };
+
 function collectInlineLinks(
   raw: RawReferences,
   source: string,
@@ -281,16 +283,19 @@ function joinRanges(ranges: SourceRange[]) {
 function markdownOccurrences(
   raw: RawReferences,
   blocks: MarkdownBlocks,
-  { source, marked }: { source: string; marked: boolean },
+  { source, displayed }: { source: string; displayed: DisplayedBacklinks },
   { context, target }: BacklinkTarget,
 ) {
-  const ignored = joinRanges([
+  const literal = [
     ...raw.literals,
     ...raw.definitions.map(({ span }) => span),
     ...blocks.definitions,
-    // Marked PFM can read prose inside a CommonMark HTML block.
-    ...(marked ? blocks.fences : blocks.literal),
-  ]);
+    ...blocks.fences,
+  ];
+
+  const ignored = joinRanges([...literal, ...blocks.html]);
+  const htmlLinks = confirmedHtmlLinks(raw.links, blocks.html, displayed.inline);
+  const reachesTarget = (href: string) => reaches(context, href, target);
 
   return Result.pipe(
     maskConcealedSource(source, ignored),
@@ -301,11 +306,31 @@ function markdownOccurrences(
 
       const occurrences = [
         ...raw.embeds,
-        ...locateLinks(links, ignored, (href) => reaches(context, href, target)),
+        ...locateLinks(links, ignored, reachesTarget),
+        ...locateLinks(htmlLinks, literal, reachesTarget),
       ];
 
       return protectAlternateDestinations(occurrences, links, context);
     }),
+  );
+}
+
+function confirmedHtmlLinks(
+  authored: readonly LocatedLink[],
+  html: readonly SourceRange[],
+  displayed: readonly SourceRange[],
+) {
+  if (!html.length) return [];
+
+  const ends = new Map(displayed.map(({ fromUtf16, toUtf16 }) => [fromUtf16, toUtf16]));
+
+  // CommonMark can swallow live PFM text after an unclosed tag. The exception
+  // requires the same inline link in the authored source and the actual reader.
+  return authored.filter(
+    ({ span, form }) =>
+      form === "inline" &&
+      ends.get(span.fromUtf16) === span.toUtf16 &&
+      html.some((block) => intersects(block, span)),
   );
 }
 
@@ -331,21 +356,27 @@ function referenceDefinitions(
   );
 }
 
-function readerReferenceRanges(source: string, { context, target }: BacklinkTarget) {
+function readerBacklinkRanges(source: string, { context, target }: BacklinkTarget) {
+  const ranges: DisplayedBacklinks = { reference: [], inline: [] };
+
+  if (!source.includes("[")) return Result.succeed(ranges);
+
   return Result.pipe(
     referenceReader(source, context),
     Result.map((reader) => {
-      if (reader.kind === "literal") return [];
-
-      const ranges: SourceRange[] = [];
+      if (reader.kind === "literal") return ranges;
 
       walk(reader.tree, (kind, cursor) => {
-        if (kind !== "link" || rawLinkSyntax(cursor).form !== "reference") return true;
+        if (kind !== "link") return true;
+
+        const { form } = rawLinkSyntax(cursor);
+
+        if (form === "shortcut") return true;
 
         const parsed = v.safeParse(destinationMeta, cursor.meta());
 
         if (parsed.success && reaches(context, parsed.output.href, target)) {
-          ranges.push(reader.toSource(range(cursor.start, cursor.end)));
+          ranges[form].push(reader.toSource(range(cursor.start, cursor.end)));
         }
 
         return true;
@@ -369,27 +400,56 @@ function sameReferenceRanges(
 }
 
 function verifiedReferenceLinks(
-  source: string,
   raw: RawReferences,
   literal: readonly SourceRange[],
   backlink: BacklinkTarget,
+  displayed: readonly SourceRange[],
 ) {
   const { context, target } = backlink;
   const reachesTarget = (href: string) => reaches(context, href, target);
   const explicit = raw.links.filter(({ form }) => form === "reference");
   const authored = locateLinks(explicit, literal, reachesTarget);
 
-  if (!source.includes("[")) return Result.succeed(authored);
+  return sameReferenceRanges(authored, displayed)
+    ? Result.succeed(authored)
+    : Result.fail<ReaderBindingError>({ kind: "reader-binding-mismatch" });
+}
+
+type SourceOutline = {
+  source: string;
+  masked: string;
+  blocks: MarkdownBlocks;
+  marked: boolean;
+};
+
+function gatherOccurrences(
+  supplemental: RawReferences,
+  authored: RawReferences,
+  { source, masked, blocks, marked }: SourceOutline,
+  backlink: BacklinkTarget,
+) {
+  const definitionLiterals = marked ? blocks.fences : blocks.literal;
+  const literalUses = marked ? definitionLiterals : [...definitionLiterals, ...blocks.code];
 
   return Result.pipe(
-    readerReferenceRanges(source, backlink),
-    Result.andThen((displayed) => {
-      if (!sameReferenceRanges(authored, displayed)) {
-        return Result.fail<ReaderBindingError>({ kind: "reader-binding-mismatch" });
-      }
-
-      return Result.succeed(authored);
-    }),
+    readerBacklinkRanges(source, backlink),
+    Result.andThen((displayed) =>
+      Result.pipe(
+        verifiedReferenceLinks(authored, literalUses, backlink, displayed.reference),
+        Result.andThen((references) =>
+          Result.pipe(
+            markdownOccurrences(supplemental, blocks, { source: masked, displayed }, backlink),
+            Result.map((earlier) =>
+              orderedOccurrences([
+                ...references,
+                ...referenceDefinitions(authored.definitions, definitionLiterals, backlink),
+                ...supplementalOccurrences(earlier, authored),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 }
 
@@ -414,15 +474,6 @@ export function sourceReferences(
     const markdown = collectRawReferences(syntax.value, context, target);
     const backlink = { context, target };
 
-    const supplemental = markdownOccurrences(
-      markdown,
-      blocks,
-      { source: syntax.value.source, marked },
-      backlink,
-    );
-
-    const literalUses = marked ? blocks.literal : [...blocks.literal, ...blocks.code];
-
     // The editor's raw parser can bind definitions in CommonMark's indented code blocks.
     const raw = supplementalMask.length
       ? Result.pipe(
@@ -432,22 +483,13 @@ export function sourceReferences(
       : Result.succeed(markdown);
 
     return Result.pipe(
-      supplemental,
-      Result.andThen((earlier) =>
-        Result.pipe(
-          raw,
-          Result.andThen((references) =>
-            Result.pipe(
-              verifiedReferenceLinks(source, references, literalUses, backlink),
-              Result.map((links) =>
-                orderedOccurrences([
-                  ...links,
-                  ...referenceDefinitions(references.definitions, blocks.literal, backlink),
-                  ...supplementalOccurrences(earlier, references),
-                ]),
-              ),
-            ),
-          ),
+      raw,
+      Result.andThen((references) =>
+        gatherOccurrences(
+          markdown,
+          references,
+          { source, masked: syntax.value.source, blocks, marked },
+          backlink,
         ),
       ),
     );
