@@ -73,6 +73,46 @@ export function roomParentsWorkspace(): CampaignWorkspace {
   return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(sources))), sources);
 }
 
+const sourceNavigationAnchor = "6A92BCA9-6395-46E7-9E1D-33212C6EBC23";
+const referenceNavigationAnchor = "6a92bca9-6395-46e7-9e1d-33212c6ebc24";
+const taskNavigationAnchor = "6a92bca9-6395-46e7-9e1d-33212c6ebc25";
+
+export function sourceNavigationWorkspace(): CampaignWorkspace {
+  const sources = new Map(notes);
+  const heading = "## Features";
+  const clue = "The access log shows a door opening one minute into the future.";
+  const destination = "../Rooms/The%20Relay%20Gallery.md";
+  const marker = `<!-- prep-vibe:block ${sourceNavigationAnchor} -->`;
+
+  const source = gallery
+    .replace(heading, `${marker}\n${heading}`)
+    .replace(clue, ["> - ```text", ">", ">   " + clue, ">   ```"].join("\n"));
+
+  sources.set(
+    "Rooms/The Relay Gallery.md",
+    [
+      pfmMarker,
+      source,
+      `<!-- prep-vibe:block ${referenceNavigationAnchor} -->\n[Station Command][]`,
+      "[Station Command]: <../Factions/Station%20Command.md>",
+      `<!-- prep-vibe:block ${taskNavigationAnchor} -->\n## Wants and requests\n\n- [ ] `,
+    ].join("\n\n"),
+  );
+  sources.set(
+    "Sessions/Signal at Glass Station.md",
+    [
+      pfmMarker,
+      session,
+      `<NoteEmbed destination="${destination}" anchor="${sourceNavigationAnchor}" />`,
+      `[Read the access log](${destination}#${sourceNavigationAnchor})`,
+      `[Read the relay reference](${destination}#${referenceNavigationAnchor})`,
+      `[Open the relay task](${destination}#${taskNavigationAnchor})`,
+    ].join("\n\n"),
+  );
+
+  return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(sources))), sources);
+}
+
 export function glassStationWorkspace(
   restore: OpenOutcome = Result.succeed(Option.some(campaign)),
   sources: ReadonlyMap<string, string> = notes,

@@ -45,6 +45,7 @@ import { editorNoteEmbeds } from "../../authoring/embeds/editor-note-embeds";
 import { slashPicker } from "../../authoring/blocks/slash-picker.svelte";
 import { pointerSelection } from "./editor-pointer-selection";
 import { fieldTabTarget } from "./editor-field-navigation";
+import { focusSourceTarget } from "./editor-source-focus";
 import { planAddField } from "./editor-fields";
 import {
   passageAtSelection,
@@ -513,6 +514,11 @@ export function mountNoteEditor(
     captureReturnPoint: () => captureReturnPoint(view, snapshot.path),
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
     focusReturnPoint: (point: ReturnPoint) => focusRestoredPosition(view, point),
+    focusSourceTarget: (target: BlockTarget) =>
+      callbacks.canEdit() &&
+      !transactions.isComposing() &&
+      !transactions.isCreating() &&
+      focusSourceTarget(view, target),
     scrollToPassage(from: number) {
       view.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
     },

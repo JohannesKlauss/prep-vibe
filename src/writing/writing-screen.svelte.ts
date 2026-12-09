@@ -70,6 +70,13 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get focusNote() {
       return focus.focusNote;
     },
+    get focusSource() {
+      return focus.focusSource;
+    },
+    get openEmbedSource() {
+      return noteOpening.openEmbedSource;
+    },
+    canEditNote,
     get openNote() {
       return noteOpening.openNote;
     },
@@ -236,6 +243,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const embeds = embedWorkspace({
     workspace: () => workspace,
+    openSource: (target) => noteOpening.openEmbedSource(target),
     findSource({ campaign: source, path }: NoteContext) {
       const opened = source.workspace === state.campaign?.workspace && tabSessions.find(path);
       const mounted = opened && editors.get(opened);
@@ -256,6 +264,16 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     const status = actionableDraft?.status;
 
     return status?.kind === "failed" ? errorMessage(status.error) : "";
+  });
+
+  const tabWarnings = $derived.by(() => {
+    const failure = state.tabFailure;
+
+    const warnings = tabs
+      .filter(({ path }) => path !== failure?.path && tabSessions.find(path)?.view.settlementFailed)
+      .map(({ path }) => ({ path, retry: undefined }));
+
+    return failure ? [failure, ...warnings] : warnings;
   });
 
   const recoveryWarning = $derived(session?.view.recoveryWarning ?? "");
@@ -739,6 +757,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get noteError() {
       return state.noteError;
     },
+    get sourceNotice() {
+      return session?.view.sourceNotice;
+    },
     get folderError() {
       return state.folderError;
     },
@@ -750,6 +771,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     },
     get tabFailure() {
       return state.tabFailure;
+    },
+    get tabWarnings() {
+      return tabWarnings;
     },
     get blockedUpdate() {
       return blockedUpdate;

@@ -71,6 +71,10 @@
     return editor?.focusReturnPoint(point) ?? false;
   }
 
+  export function focusSourceTarget(target: BlockTarget) {
+    return editor?.focusSourceTarget(target) ?? false;
+  }
+
   export function scrollToPassage(from: number) {
     editor?.scrollToPassage(from);
   }

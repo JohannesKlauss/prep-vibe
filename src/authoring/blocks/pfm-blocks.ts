@@ -6,7 +6,7 @@ import * as v from "valibot";
 import type { PfmDocument } from "../pfm/pfm";
 import { range, type DirectiveSpan, type SourceRange } from "../pfm/pfm-tree";
 
-export const blockAnchor = v.pipe(v.string(), v.uuid(), v.brand("BlockAnchor"));
+export const blockAnchor = v.pipe(v.string(), v.uuid(), v.toLowerCase(), v.brand("BlockAnchor"));
 
 export type BlockAnchor = v.InferOutput<typeof blockAnchor>;
 
@@ -23,7 +23,7 @@ export type BlockTarget = {
 
 export function blockAnchorFromComment(comment: string) {
   const match = /^<!-- prep-vibe:block ([0-9a-f-]+) -->$/i.exec(comment);
-  const parsed = v.safeParse(blockAnchor, match?.[1]?.toLowerCase());
+  const parsed = v.safeParse(blockAnchor, match?.[1]);
 
   return parsed.success ? parsed.output : undefined;
 }
@@ -89,6 +89,7 @@ type Marker = NonNullable<ReturnType<typeof standaloneAnchor>>;
 export type BlockIndex = {
   readonly targets: readonly BlockTarget[];
   readonly markers: readonly Marker[];
+  readonly protectedMarkers: readonly Marker[];
 };
 
 type Section = { target: BlockTarget; level: number };
@@ -102,6 +103,7 @@ export function collectBlockTargets(
 ): BlockIndex {
   const targets: BlockTarget[] = [];
   const markers: Marker[] = [];
+  const protectedMarkers: Marker[] = [];
 
   const directivesAt = new Map(
     directives.map((directive) => [directive.range.fromUtf16, directive]),
@@ -124,14 +126,16 @@ export function collectBlockTargets(
     const target = rootTarget(cursor, kind, directivesAt.get(cursor.start));
     const marker = kind === "html_comment" ? standaloneAnchor(cursor, source) : undefined;
 
-    recordMarker(markers, previous, cursor, { target, marker });
+    recordProtectedMarker(protectedMarkers, previous, cursor, { target, marker });
 
     if (target) {
       recordSection(sections, target, cursor.extra, sectionEnd);
       targets.push(target);
     }
 
-    if (!marker) {
+    if (marker) {
+      markers.push(marker);
+    } else {
       sectionEnd = cursor.end;
     }
 
@@ -139,7 +143,7 @@ export function collectBlockTargets(
   }
 
   if (previous) {
-    markers.push(previous);
+    protectedMarkers.push(previous);
   }
 
   for (const section of sections) {
@@ -148,10 +152,10 @@ export function collectBlockTargets(
 
   cursor.move_to(root);
 
-  return { targets, markers };
+  return { targets, markers, protectedMarkers };
 }
 
-function recordMarker(
+function recordProtectedMarker(
   markers: Marker[],
   marker: Marker | undefined,
   cursor: Cursor,

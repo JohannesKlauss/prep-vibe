@@ -10,6 +10,7 @@ import { blockPreview } from "../embeds/pfm-embed-preview";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
 import { protectPfm } from "./pfm-protection";
 import { pfmPassages, type PfmPassage } from "./pfm-text";
+import { firstEditableText } from "./pfm-editable-text";
 import { prepareReading } from "./pfm-reading";
 import {
   intersects,
@@ -216,7 +217,7 @@ function inlineConflicts(span: InlineSpan, hidden: SourceRange) {
 function projectionFromSyntax(syntax: PfmContent, markdownLf: string, context: NoteContext) {
   const projection = collectProjection(syntax, context);
   const passages = collectBlockTargets(syntax.tree, markdownLf, projection.directives);
-  const markers = passages.markers.map(({ range }) => range);
+  const markers = passages.protectedMarkers.map(({ range }) => range);
 
   const comments = [...syntax.regions.values()].flatMap((region) =>
     region.kind === "comment" ? [region.range] : [],
@@ -274,7 +275,7 @@ function failedProjection(markdownLf: string) {
 
   const projection: PfmProjection = {
     ...emptyProjection(),
-    passages: { targets: [], markers: [] },
+    passages: { targets: [], markers: [], protectedMarkers: [] },
     protected: protection.ranges,
     failed: true,
   };
@@ -331,6 +332,7 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
     read: () => readProjection().content,
     readProjection,
     readPassages,
+    editableTextStart: (span: SourceRange) => firstEditableText(syntax, span),
     readBindings: () =>
       Result.pipe(
         syntax,

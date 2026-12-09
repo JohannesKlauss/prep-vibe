@@ -1,3 +1,4 @@
+import { Result } from "@praha/byethrow";
 import type { WritingScreenState } from "./writing-screen-state.svelte";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
@@ -7,11 +8,13 @@ import {
   type TabId,
   type TabTransition,
 } from "./note-tabs/tab-transitions";
-import { type NotePath } from "../workspace/campaign-workspace";
+import { type NotePath, type WorkspaceError } from "../workspace/campaign-workspace";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
 
 import type { EditingSession } from "./writing-screen-types";
+
+export type TabSettlementError = WorkspaceError | "busy";
 
 export type WritingTabsHost = {
   readonly tabSessions: TabSessions<EditingSession>;
@@ -35,30 +38,42 @@ export type WritingTabsHost = {
 };
 
 export function writingTabs(host: WritingTabsHost) {
-  async function settleTab(tab: NoteTab, retry: () => void, retrySave: boolean) {
+  async function settleTab(
+    tab: NoteTab,
+    retry: () => void,
+    retrySave: boolean,
+    sourceRequest?: number,
+  ): Result.ResultAsync<void, TabSettlementError> {
     const opened = host.tabSessions.find(tab.path);
 
     if (!host.canLeave(opened)) {
-      return false;
+      return Result.fail("busy");
     }
 
     if (!opened) {
-      return true;
+      return Result.succeed(undefined);
     }
 
     host.state.settlingSession = opened;
 
     try {
-      const safe = await opened.draft.saveOrRecover(retrySave);
+      const settled = await opened.draft.saveOrRecoverResult(retrySave);
 
-      if (!safe) {
-        host.state.tabFailure = { path: tab.path, retry };
+      if (Result.isFailure(settled)) {
+        opened.view.settlementFailed = true;
+        reportTabFailure(tab.path, retry, sourceRequest);
       }
 
-      return safe;
+      return settled;
     } finally {
       host.state.settlingSession = undefined;
     }
+  }
+
+  function reportTabFailure(path: NotePath, retry: () => void, sourceRequest?: number) {
+    if (sourceRequest !== undefined && sourceRequest !== host.state.noteRequest) return;
+
+    host.state.tabFailure = { path, retry, sourceRequest };
   }
 
   function canChangeTab() {
@@ -76,7 +91,11 @@ export function writingTabs(host: WritingTabsHost) {
     host.state.tabFailure = undefined;
     const wasActive = host.activeTab?.id === id;
 
-    if (!(await settleTab(transition.retiring, () => void closeNoteTab(id, true), retry))) {
+    if (
+      Result.isFailure(
+        await settleTab(transition.retiring, () => void closeNoteTab(id, true), retry),
+      )
+    ) {
       return;
     }
 

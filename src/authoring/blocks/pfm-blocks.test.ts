@@ -2,6 +2,7 @@ import { defaultCreateDirectories } from "../../workspace/campaign-workspace";
 import { EditorState } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
+import fc from "fast-check";
 import * as v from "valibot";
 import { expect, it } from "vitest";
 import { notePath, workspaceHandle } from "../../workspace/campaign-workspace";
@@ -87,6 +88,60 @@ it.each(["\n", "\n\n"])("rejects a duplicate marker without a target", (separato
 
   expect(resolveBlockAnchor(project(source).projection.passages, anchor)).toBeFailure((error) =>
     expect(error).toBe("ambiguous-anchor"),
+  );
+});
+
+it("reports a duplicate even after its second passage becomes ineligible", () => {
+  const ineligible = fc.constantFrom(
+    "- Another clue.",
+    "> Another clue.",
+    "```text\nAnother clue.\n```",
+  );
+
+  fc.assert(
+    fc.property(fc.uuid(), ineligible, (id, second) => {
+      const shared = v.parse(blockAnchor, id);
+      const comment = serializeBlockAnchor(shared);
+      const beginning = `${comment}\nA clue.\n\n`;
+      const document = project(`${beginning}${comment}\n${second}`);
+
+      expect(resolveBlockAnchor(document.projection.passages, shared)).toBeFailure((error) =>
+        expect(error).toBe("ambiguous-anchor"),
+      );
+      expect(
+        document.protection.ranges.some(({ fromUtf16 }) => fromUtf16 === beginning.length),
+      ).toBe(false);
+
+      const reading = document.read();
+      const text = reading.kind === "pfm" ? reading.safeSource : reading.text;
+
+      expect(text.replaceAll("&#45;", "-")).toContain(`prep-vibe:block ${shared}`);
+    }),
+  );
+});
+
+it("does not count a literal lookalike as a duplicate", () => {
+  const lookalike = fc.constantFrom(
+    (comment: string) => ["```text", comment, "```"].join("\n"),
+    (comment: string) => `> ${comment}\n> Quoted clue.`,
+    (comment: string) => `:::InfoBox[Missing closer]\n\n${comment}\nAnother clue.`,
+    (comment: string) => `\\${comment}\nAnother clue.`,
+  );
+
+  fc.assert(
+    fc.property(fc.uuid(), lookalike, (id, renderLookalike) => {
+      const shared = v.parse(blockAnchor, id);
+      const comment = serializeBlockAnchor(shared);
+      const document = project(`${comment}\nA clue.\n\n${renderLookalike(comment)}`);
+
+      expect(resolveBlockAnchor(document.projection.passages, shared)).toBeSuccess((target) =>
+        expect(target).toBeSome((block) =>
+          expect(sourceAt(document.markdownLf, block.range.fromUtf16, block.range.toUtf16)).toBe(
+            "A clue.",
+          ),
+        ),
+      );
+    }),
   );
 });
 

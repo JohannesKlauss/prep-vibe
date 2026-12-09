@@ -13,11 +13,13 @@ import {
 
 import { type WritingMenuSubscriptions } from "./writing-menu";
 import type { mountNoteEditor } from "./editor/note-editor";
+import type { SourceTarget } from "../authoring/note-links/source-target";
 
 export type NoteIntent = {
   mode: OpenMode;
   preserveGoReturn?: boolean;
   excerpt?: RankedExcerpt;
+  source?: { target: SourceTarget; requestId: number };
 };
 
 export type NoteOpening = NoteIntent & {
@@ -31,6 +33,8 @@ export type SessionPresentation = {
   reading: ReturnType<Editor["readDocument"]>;
   status: DraftStatus;
   recoveryWarning: string;
+  settlementFailed?: boolean;
+  sourceNotice?: string;
 };
 
 export type EditingSession = {
@@ -54,6 +58,7 @@ export type Editor = Pick<
   | "insertTypedText"
   | "hasFocus"
   | "focus"
+  | "focusSourceTarget"
   | "runMenuAction"
   | "runHistory"
   | "nextWritingUndo"

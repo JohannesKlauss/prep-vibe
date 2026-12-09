@@ -103,6 +103,10 @@ export function range(fromUtf16: number, toUtf16: number): SourceRange {
   return { fromUtf16, toUtf16 };
 }
 
+export function readEmptyListMarker(line: string) {
+  return /^([ \t]*)((?:[-+*]|\d+[.)])[ \t]+)(?:\[[ xX]\][ \t]*)?$/.exec(line);
+}
+
 export function intersects(first: SourceRange, second: SourceRange) {
   return first.fromUtf16 < second.toUtf16 && second.fromUtf16 < first.toUtf16;
 }

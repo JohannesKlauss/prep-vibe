@@ -70,6 +70,7 @@ it("keeps the newest local recovery copy when writes can complete out of order",
   await fc.assert(
     fc.asyncProperty(fc.scheduler(), fc.array(edit, { minLength: 2 }), async (scheduler, edits) => {
       const persisted: string[] = [];
+      const durable: string[][] = [];
       const write = scheduler.scheduleFunction(async (request: DraftChanges) => request.steps);
 
       const workspace = {
@@ -88,7 +89,15 @@ it("keeps the newest local recovery copy when writes can complete out of order",
         },
       };
 
-      const draft = new NoteDraft(workspace, handle, livePath, liveRevision, () => {});
+      const draft = new NoteDraft(
+        workspace,
+        handle,
+        livePath,
+        liveRevision,
+        () => {},
+        () => durable.push([...persisted]),
+      );
+
       let offset = 0;
 
       try {
@@ -102,6 +111,7 @@ it("keeps the newest local recovery copy when writes can complete out of order",
         await scheduler.waitFor(Promise.all(writes));
 
         expect(persisted).toEqual(edits);
+        expect(durable).toEqual([edits]);
       } finally {
         draft.accept(liveRevision);
         await draft.flush();
@@ -123,6 +133,37 @@ function deferred<Value>() {
 
   return { promise, resolve };
 }
+
+it("returns the save error after failed recovery and retains the pending draft", async () => {
+  const saveError = { kind: "write-failed", message: "Disk unavailable." } as const;
+  const recoveryError = { kind: "write-failed", message: "Recovery unavailable." } as const;
+  const attempts: string[] = [];
+
+  const workspace = {
+    ...createCampaignWorkspace(),
+    async saveDraft() {
+      attempts.push("save");
+
+      return Result.fail(saveError);
+    },
+    async recoverDraft() {
+      attempts.push("recover");
+
+      return Result.fail(recoveryError);
+    },
+  };
+
+  const draft = new NoteDraft(workspace, handle, livePath, liveRevision, () => {});
+
+  draft.append(insertText("Keep this edit"));
+
+  expect(await draft.saveOrRecoverResult()).toBeFailure((error) =>
+    expect(error).toEqual(saveError),
+  );
+  expect(draft.hasPendingEdits).toBe(true);
+  expect(attempts.at(0)).toBe("save");
+  expect(attempts.at(-1)).toBe("recover");
+});
 
 it("keeps the query and skips create-and-link when its source draft cannot be saved", async () => {
   const writeError = { kind: "write-failed", message: "Disk is full" } as const;

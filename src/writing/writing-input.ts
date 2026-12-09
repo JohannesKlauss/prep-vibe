@@ -9,6 +9,8 @@ import { GoNavigation, keyboardGoCommand } from "./navigation/go-navigation";
 import type { EditorMenuAction } from "./editor/editor-menu";
 import { type NoteTab, type OpenMode, type TabId } from "./note-tabs/tab-transitions";
 import { type NotePath } from "../workspace/campaign-workspace";
+import { sourceTargetFromLink, type SourceTarget } from "../authoring/note-links/source-target";
+import type { SourceFocusOutcome } from "./navigation/source-focus";
 
 import { commandOnly, handleWritingShortcut, undoShortcut } from "./writing-shortcuts";
 
@@ -26,6 +28,7 @@ export type WritingInputHost = {
     focus?: boolean,
     excerpt?: RankedExcerpt,
   ) => Promise<void>;
+  readonly openEmbedSource: (target: SourceTarget) => Promise<SourceFocusOutcome>;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
   readonly isMac: boolean;
   readonly editor: Editor | undefined;
@@ -55,18 +58,20 @@ export function writingInput(host: WritingInputHost) {
 
     if (!(event.target instanceof Element) || !canFollowClick()) return;
 
-    const link = event.target.closest("[data-note-path]");
+    const link = event.target.closest<HTMLElement>("[data-note-path]");
+
+    if (!link) return;
 
     const path = host.state.campaign?.notes.find(
-      (note) => note.path === link?.getAttribute("data-note-path"),
+      (note) => note.path === link.dataset.notePath,
     )?.path;
 
     if (path) {
       event.preventDefault();
       event.stopPropagation();
-    }
 
-    return path;
+      return { path, fragment: link.dataset.noteFragment };
+    }
   }
 
   function canFollowClick() {
@@ -74,10 +79,16 @@ export function writingInput(host: WritingInputHost) {
   }
 
   function openLinkedTab(event: MouseEvent) {
-    const path = linkedNote(event);
+    const link = linkedNote(event);
 
-    if (path) {
-      void host.openNote(path, "append");
+    if (!link) return;
+
+    const target = sourceTargetFromLink(link.path, link.fragment ?? "");
+
+    if (target.kind === "block") {
+      void host.openEmbedSource(target);
+    } else {
+      void host.openNote(target.path, "append");
     }
   }
 
