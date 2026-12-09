@@ -138,7 +138,7 @@ function checkUnlinkCommands(
   for (const target of commands) {
     const document = projectPfm(source, context);
     const { links, definitions } = read(document.referencesTo(target));
-    const { edits, removedDefinitions } = read(document.planUnlink(links, definitions));
+    const { edits, removedDefinitions } = read(document.planUnlink({ links, definitions }));
 
     const removedSource = removedDefinitions
       .map(({ range }) => source.slice(range.fromUtf16, range.toUtf16))
@@ -179,7 +179,7 @@ it("preserves a definition shared by a full reference and an image", () => {
   const source = "[North **Gate**][map] ![Plan][map]\n\n[map]: Gate.md\n[map]: Bridge.md";
   const document = projectPfm(source, context);
   const { links, definitions } = read(document.referencesTo(gate));
-  const { edits } = read(document.planUnlink(links, definitions));
+  const { edits } = read(document.planUnlink({ links, definitions }));
 
   expect(applyEdits(source, edits)).toBe(
     "North **Gate** ![Plan][map]\n\n[map]: Gate.md\n[map]: Bridge.md",
@@ -192,7 +192,9 @@ it("allows draft text but refuses an unlink that would create a thematic break",
   const { links } = read(document.referencesTo(gate));
 
   expect(document.markdownLf).toBe(source);
-  expect(document.planUnlink(links)).toBeFailure((error) => expect(error).toBe("unsafe-reference"));
+  expect(document.planUnlink({ links })).toBeFailure((error) =>
+    expect(error).toBe("unsafe-reference"),
+  );
 });
 
 it("keeps literal definitions out of live native reference bindings", () => {
@@ -226,7 +228,7 @@ it("keeps literal definitions out of live native reference bindings", () => {
     ":::Unsupported[Literal] [Gate][map] [map]: Bridge.md :::",
   ]);
 
-  const { edits } = read(document.planUnlink(publicLinks.links));
+  const { edits } = read(document.planUnlink({ links: publicLinks.links }));
   expect(applyEdits(source, edits)).toBe(source.replace("[Gate][map]", "Gate"));
 });
 
@@ -234,14 +236,14 @@ it("removes a shadowing duplicate before unlinking the effective label", () => {
   const original = "[**Ω**][slot] ![Plan Ω][slot]\n\n[slot]: Gate.md\n[slot]: Bridge.md";
   const first = projectPfm(original, context);
   const duplicate = read(first.referencesTo(bridge));
-  const duplicateEdit = read(first.planUnlink(duplicate.links, duplicate.definitions));
+  const duplicateEdit = read(first.planUnlink(duplicate));
   const corrected = applyEdits(original, duplicateEdit.edits);
 
   expect(corrected).toBe("[**Ω**][slot] ![Plan Ω][slot]\n\n[slot]: Gate.md\n");
 
   const second = projectPfm(corrected, context);
   const reference = read(second.referencesTo(gate));
-  const change = read(second.planUnlink(reference.links, reference.definitions));
+  const change = read(second.planUnlink(reference));
 
   expect(applyEdits(corrected, change.edits)).toBe("**Ω** ![Plan Ω][slot]\n\n[slot]: Gate.md\n");
 });
@@ -250,7 +252,7 @@ it("keeps the original effective definition when a later duplicate has the same 
   const source = "[Gate][map] ![Plan][map]\n\n[map]: Gate.md\n[MAP]: Gate.md";
   const document = projectPfm(source, context);
   const { links, definitions } = read(document.referencesTo(gate));
-  const { edits } = read(document.planUnlink(links, definitions));
+  const { edits } = read(document.planUnlink({ links, definitions }));
 
   expect(applyEdits(source, edits)).toBe("Gate ![Plan][map]\n\n[map]: Gate.md\n");
 });

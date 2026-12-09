@@ -148,7 +148,9 @@ class ExistingParent {
     const end = this.#range[1];
     const precedingComma = tokens.start.find((token) => token.type === "comma");
 
-    if (precedingComma) return { from: precedingComma.offset, to: end };
+    const precedingComment = tokens.start.some((token) => token.type === "comment");
+
+    if (precedingComma && !precedingComment) return { from: precedingComma.offset, to: end };
 
     const items = this.source.yaml.items;
     const following = items[items.indexOf(pair) + 1];

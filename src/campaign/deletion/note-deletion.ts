@@ -1,14 +1,19 @@
 import { Result } from "@praha/byethrow";
+import { Option } from "byenull";
 import type { Campaign, NotePath, Snapshot } from "../../workspace/campaign-workspace";
-import { mayDecodeDifferently, reopenedText } from "../../drafts/source-edits";
+import { mayDecodeDifferently, reopenedText, stageSourceChanges } from "../../drafts/source-edits";
 import type {
   DeletionPreview,
   DeleteRestoreError,
   ReferenceOccurrence,
 } from "./note-deletion-contract";
 import { readFrontmatter } from "../notes/note-document";
-import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-properties";
-import { resolveRoomParent } from "../room-parents/room-parent";
+import {
+  notePropertiesFromSnapshot,
+  readYamlProperties,
+  sameNoteProperties,
+} from "../notes/note-properties";
+import { planRoomParentChange, resolveRoomParent } from "../room-parents/room-parent";
 import { planReferenceLinks, type SourceReferenceError } from "./reference-link-plan";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
@@ -69,17 +74,36 @@ function noteReferences(
   target: NotePath,
   reopened?: ReopenedCatalog,
 ) {
-  return Result.pipe(
-    planReferenceLinks(campaign, target, source),
-    Result.map(({ occurrences, changes }) => {
-      const parent = roomParentInEitherView(source, campaign, target, reopened);
+  const parent = roomParentInEitherView(source, campaign, target, reopened);
+  const propertyEdits = parent && planRoomParentRemoval(source, campaign);
 
-      return {
-        occurrences: parent ? [parent, ...occurrences] : occurrences,
-        rewrite: changes.length ? { path: source.path, changes } : undefined,
-      };
-    }),
+  if (parent && !propertyEdits)
+    return Result.fail<SourceReferenceError>({ kind: "unsafe-reference", path: source.path });
+
+  return Result.pipe(
+    planReferenceLinks(campaign, target, source, propertyEdits),
+    Result.map(({ occurrences, changes }) => ({
+      occurrences: parent ? [parent, ...occurrences] : occurrences,
+      rewrite: changes.length ? { path: source.path, changes } : undefined,
+    })),
   );
+}
+
+function planRoomParentRemoval(source: Snapshot, campaign: Campaign) {
+  const plan = planRoomParentChange(source.markdownLf, campaign, {
+    room: source.path,
+    parent: Option.none(),
+  });
+
+  if (Result.isFailure(plan)) return;
+
+  const staged = stageSourceChanges(source, plan.value.changes);
+  const markdownLf = reopenedText(staged);
+
+  if (markdownLf === undefined) return;
+
+  if (sameNoteProperties(notePropertiesFromSnapshot({ markdownLf }), plan.value.properties))
+    return staged.step?.changes;
 }
 
 export function unreadableNotes(
@@ -103,7 +127,7 @@ function reportSourceFailures(errors: readonly SourceReferenceError[]): DeleteRe
       kind: "unsafe-reference",
       paths,
       message:
-        "Prep Vibe couldn’t safely remove a Markdown reference. Remove it manually and try Delete again.",
+        "Prep Vibe couldn’t safely remove a reference. Remove it manually and try Delete again.",
     };
   }
 
@@ -118,7 +142,7 @@ function reportSourceFailures(errors: readonly SourceReferenceError[]): DeleteRe
     kind: "unreadable-notes",
     paths,
     message:
-      "Prep Vibe couldn’t check or safely remove Markdown references from these notes. Check their Markdown and try Delete again.",
+      "Prep Vibe couldn’t check or safely remove references from these notes. Review them and try Delete again.",
     cause,
   };
 }

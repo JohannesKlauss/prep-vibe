@@ -3,7 +3,7 @@ import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import type { PfmContent, PfmRegion } from "./pfm-content-regions";
 import type { PfmLink } from "./pfm-references";
-import { walk } from "./pfm-tree";
+import { walk, type SourceRange } from "./pfm-tree";
 
 type Syntax =
   | { text: string }
@@ -47,6 +47,7 @@ type Meaning = {
   source: string;
   content: PfmContent;
   unlinked: ReadonlySet<PfmLink>;
+  omitted: ReadonlySet<number>;
   textSource: SourceTextSource;
 };
 
@@ -59,6 +60,7 @@ function syntaxChildren(tree: Cursor, meaning: Meaning, output: Syntax[]) {
 }
 
 const rawContent = new Set(["literal", "component", "comment", "label", "field-label"]);
+const ignoredSyntaxKinds = new Set(["definition", "line_break"]);
 
 function bodyOf(cursor: Cursor, meaning: Meaning, authored: boolean) {
   const children: Syntax[] = [];
@@ -77,7 +79,7 @@ function bodyOf(cursor: Cursor, meaning: Meaning, authored: boolean) {
 function appendNode(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
   const region = meaning.content.regions.get(cursor.index);
 
-  if (kind === "definition" || kind === "line_break") return;
+  if (ignoredSyntaxKinds.has(kind) || meaning.omitted.has(cursor.index)) return;
 
   if (kind === "text") {
     appendText(output, reader_text(cursor.buffer, meaning.textSource, cursor.index, undefined));
@@ -134,10 +136,31 @@ function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output:
   });
 }
 
-export function meaningOf(source: string, content: PfmContent, unlinked: readonly PfmLink[] = []) {
+function embedNodes(content: PfmContent, embeds: readonly SourceRange[]) {
+  const removed = new Set(embeds);
+  const nodes = new Set<number>();
+
+  if (removed.size) {
+    for (const [index, region] of content.regions) {
+      if (region.kind === "component" && removed.has(region.block.range)) nodes.add(index);
+    }
+  }
+
+  return nodes;
+}
+
+export function meaningOf(
+  source: string,
+  content: PfmContent,
+  { links = [], embeds = [] }: { links?: readonly PfmLink[]; embeds?: readonly SourceRange[] } = {},
+) {
   const nodes: Syntax[] = [];
   const textSource = new SourceTextSource(content.tree.source);
-  syntaxChildren(content.tree, { source, content, textSource, unlinked: new Set(unlinked) }, nodes);
+  syntaxChildren(
+    content.tree,
+    { source, content, textSource, unlinked: new Set(links), omitted: embedNodes(content, embeds) },
+    nodes,
+  );
 
   return JSON.stringify(nodes);
 }

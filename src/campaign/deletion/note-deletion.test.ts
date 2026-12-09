@@ -98,24 +98,39 @@ test("plans one occurrence per authored reference across the complete catalog", 
   ]);
 });
 
-test("reports the previously authored native leaf embeds in the Delete preview", () => {
+test("removes complete PFM directives while keeping surrounding source", async () => {
   const embeds = [
     '::NoteEmbed[Summary](destination="Gate.md")',
     '::NoteEmbed[Block](destination="Gate.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
     '::NpcStatBlock[Card](note="Gate.md")',
   ];
 
-  const { campaign, sources, target } = fixture({
-    "Gate.md": "Gate",
-    "Watch.md": embeds.join("\n\n"),
-  });
+  const prose = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
+  const kinds = fc.array(fc.constantFrom(...embeds), { minLength: 1 });
 
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual(
-      embeds.map((excerpt) => ({ source: "Watch.md", kind: "embed", excerpt })),
-    );
-    expect(rewrites).toEqual([]);
-  });
+  await Promise.resolve(
+    fc.assert(
+      fc.property(kinds, prose, (directives, preserved) => {
+        const unrelated = '<NoteEmbed destination="Other.md" />';
+        const watch = [preserved, ...directives, unrelated, preserved].join("\n\n");
+
+        const { campaign, sources, target } = fixture({
+          "Gate.md": "Gate",
+          "Other.md": "Other",
+          "Watch.md": watch,
+        });
+
+        expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(
+          ({ occurrences, rewrites }) => {
+            expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(directives);
+            expect(rewrites).toHaveLength(1);
+            const remaining = preserved + "\n\n" + "\n".repeat(directives.length) + unrelated;
+            expect(applyCleanup(watch, rewrites[0].changes)).toBe(remaining + "\n\n" + preserved);
+          },
+        );
+      }),
+    ),
+  );
 });
 
 test.each([

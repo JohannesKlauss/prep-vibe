@@ -125,8 +125,8 @@ export function registerNoteDeletionSuite() {
           await expect(sheet).toHaveText(expect.stringContaining(excerpt));
         }
 
-        await expect(sheet.$("button=Move to Trash")).not.toExist();
-        await sheet.$("button=Close").click();
+        await expect(sheet.$("button=Move to Trash")).toBeDisplayed();
+        await sheet.$("button=Cancel").click();
         await expect(row).toBeFocused();
 
         await backspaceOnRow(client, "Locations/Target.md");
@@ -245,6 +245,10 @@ export function registerNoteDeletionSuite() {
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
     it("cleans up inline backlinks and restores only the file", cleanUpAndRestoreBacklinks);
     it("cleans up Markdown references and preserves source writing on restore", cleanUpReferences);
+    it(
+      "cleans up embeds, links and Room parents and restores only the Location",
+      cleanUpLinkedContent,
+    );
     it("keeps mixed line endings across successive backlink cleanups", cleanUpSuccessiveTargets);
     it(
       "keeps reading mode aligned when cleanup is the first save of an unmarked note",
@@ -440,6 +444,149 @@ async function previewBacklinks(client, target, expected) {
   expect(previews.sort()).toEqual(expected.sort());
 
   return { sheet, move };
+}
+
+function linkedContentFixture() {
+  const anchor = "e61ac0d2-8b78-4fe6-8a11-38d81dca588b";
+  const name = `Calibration Deck ${randomUUID().slice(0, 8)}.md`;
+  const target = `Locations/${name}`;
+  const destination = `../Locations/${encodeURIComponent(name)}`;
+  const parent = `parent: ${destination}`;
+  const newParent = "parent: ../Locations/West%20Annex.md";
+  const inline = `[**Calibration Deck**](${destination})`;
+  const summary = `::NoteEmbed[Summary](destination="${destination}")`;
+  const block = `::NoteEmbed[Block](destination="${destination}", anchor="${anchor}")`;
+  const statBlock = `::NpcStatBlock[Deck guide](note="${destination}")`;
+  const type = "type: room\n# Keep this note’s labels\n";
+  const properties = "key: '🔑' # preserve exactly\n";
+  const metadata = properties + "---\n";
+  const gallery = "Rooms/Relay Gallery.md";
+  const booth = "Rooms/Observation Booth.md";
+  const annex = "Locations/West Annex.md";
+  const before = "The handrail overlooks the ";
+  const after = "The status lamps remain lit.\n";
+  const original = `---\n${type}${parent}\n${metadata}${pfmHeader}# Relay Gallery\n\n${before}${inline}.\n\n${summary}\n\n${block}\n\n${statBlock}\n\n${after}`;
+  const cleaned = `---\n${type}${metadata}${pfmHeader}# Relay Gallery\n\n${before}**Calibration Deck**.\n\n\n\n\n${after}`;
+  const boothBody = `---\n${pfmHeader}# Observation Booth\n\nA star chart hangs above the console.\n`;
+
+  const boothSource = (header) =>
+    "\uFEFF" + `---\n${type}${header}${boothBody}`.replaceAll("\n", "\r\n");
+
+  const location = `---\ntype: location\n---\n${pfmHeader}# Calibration Deck\n\n<!-- prep-vibe:block ${anchor} -->\nThe deck is quiet.\n`;
+  const targetBytes = "\uFEFF" + location.replaceAll("\n", "\r\n");
+
+  const { fixture, root } = fixtureWithNotes({
+    [gallery]: original,
+    [booth]: boothSource(parent + "\n" + properties),
+    [target]: targetBytes,
+    [annex]: "---\ntype: location\n---\n" + pfmHeader + "# West Annex\n",
+  });
+
+  return {
+    fixture,
+    root,
+    gallery,
+    booth,
+    annex,
+    target,
+    targetBytes,
+    trashed: join(homedir(), ".Trash", name),
+    cleaned,
+    clearedBooth: boothSource(properties),
+    reassignedBooth: boothSource(properties + newParent + "\n"),
+    previews: [parent, inline, summary, block, statBlock, parent],
+  };
+}
+
+async function expectRoomPlacement(client, path, parent) {
+  const row = `button[data-rail-note="${path}"]`;
+  const group = parent ? `ul[aria-label="Rooms in ${parent}"]` : "ul";
+  const rooms = '//nav[@aria-label="Campaign notes"]/section[h2="Rooms"]';
+  const directRoom = `${rooms}/ul/li/button[@data-rail-note="${path}"]`;
+
+  await expect(client.$$(row)).toBeElementsArrayOfSize(1);
+  await expect(client.$(parent ? `${group} ${row}` : directRoom)).toBeDisplayed();
+}
+
+async function expectCleanedGallery(client) {
+  const reader = client.$('[aria-label="Note preview"]');
+  await expect(reader).toHaveText(expect.stringContaining("The status lamps remain lit."));
+  await expect(reader.$("strong=Calibration Deck")).toBeDisplayed();
+  await expect(reader.$("[data-note-path]")).not.toExist();
+  await expect(reader.$("[data-note-block]")).not.toExist();
+}
+
+async function cleanUpLinkedContent() {
+  const files = linkedContentFixture();
+  const { fixture, root, gallery, booth, annex, target, targetBytes, trashed } = files;
+  const row = (path) => `button[data-rail-note="${path}"]`;
+  const activeTab = '[role="tab"][aria-selected="true"]';
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+    await expectRoomPlacement(client, gallery, "Calibration Deck");
+    await expectRoomPlacement(client, booth, "Calibration Deck");
+    await client.$(row(gallery)).click();
+    await client.$(activeEditor).waitForDisplayed();
+    await toggleReading(client);
+    await expect(client.$$(".note-preview [data-note-block]")).toBeElementsArrayOfSize(3);
+
+    const { sheet, move } = await previewBacklinks(client, target, files.previews);
+    captureTestArtifact("linked-content-confirmation.png");
+    await client.execute(() => {
+      const references = document.querySelector('[aria-label="Incoming references"]');
+      references.scrollTop = references.scrollHeight;
+    });
+    captureTestArtifact("linked-content-embeds.png");
+    await move.click();
+    await expect(sheet).not.toBeDisplayed();
+    expect(existsSync(join(root, target))).toBe(false);
+    expect(readFileSync(trashed, "utf8")).toBe(targetBytes);
+    expect(readFileSync(join(root, gallery), "utf8")).toBe(files.cleaned);
+    expect(readFileSync(join(root, booth), "utf8")).toBe(files.clearedBooth);
+    await expectCleanedGallery(client);
+    await expectRoomPlacement(client, gallery);
+    await expectRoomPlacement(client, booth);
+    captureTestArtifact("linked-content-cleaned.png");
+
+    await client.$(row(booth)).click();
+    await client.$(".editor-session:not([inert]) .note-content [data-room-parent-choose]").click();
+    await client.$(row(annex)).click();
+    await expectRoomPlacement(client, booth, "West Annex");
+    await client.waitUntil(() => readFileSync(join(root, booth), "utf8") === files.reassignedBooth);
+    await client.$(row(gallery)).click();
+    await client.$(".cm-line=The status lamps remain lit.").waitForDisplayed();
+    await toggleReading(client);
+    await expectCleanedGallery(client);
+    await client.keys([Key.Command, "z"]);
+    await expect(sheet).toHaveText(expect.stringContaining(`Restore ${target.split("/").at(-1)}?`));
+    await sheet.$("button=Restore").click();
+    await expect(sheet).not.toBeDisplayed();
+    await expect(client.$(activeTab)).toHaveText(expect.stringContaining("Relay Gallery"));
+    expect(readFileSync(join(root, target), "utf8")).toBe(targetBytes);
+    expect(readFileSync(join(root, gallery), "utf8")).toBe(files.cleaned);
+    expect(readFileSync(join(root, booth), "utf8")).toBe(files.reassignedBooth);
+    await expectRoomPlacement(client, gallery);
+    await expectRoomPlacement(client, booth, "West Annex");
+    await expect(client.$(row(target))).toBeDisplayed();
+    await expectCleanedGallery(client);
+    captureTestArtifact("linked-content-restored.png");
+
+    app.child.kill();
+    await app.exited;
+    app = await launchFixture(fixture, { offline: true });
+    await expectRoomPlacement(app.client, gallery);
+    await expectRoomPlacement(app.client, booth, "West Annex");
+    await expect(app.client.$(row(target))).toBeDisplayed();
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    rmSync(trashed, { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
 }
 
 async function cleanUpSuccessiveTargets() {

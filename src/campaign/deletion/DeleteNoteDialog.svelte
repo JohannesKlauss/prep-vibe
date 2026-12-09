@@ -31,7 +31,7 @@
   });
 
   const busy = $derived(confirmation?.kind === "deleting");
-  const ready = $derived(confirmation?.kind === "preview" && !!confirmation.approval);
+  const ready = $derived(confirmation?.kind === "preview");
 
   const removesDefinitions = $derived(
     confirmation?.kind === "preview" &&
@@ -43,6 +43,16 @@
       confirmation.occurrences.some(
         ({ kind }) => kind === "inline-link" || kind === "reference-link",
       ),
+  );
+
+  const removesEmbeds = $derived(
+    confirmation?.kind === "preview" &&
+      confirmation.occurrences.some(({ kind }) => kind === "embed"),
+  );
+
+  const clearsRoomParents = $derived(
+    confirmation?.kind === "preview" &&
+      confirmation.occurrences.some(({ kind }) => kind === "room-parent"),
   );
 
   const referenceLabels = {
@@ -88,14 +98,14 @@
             {"message" in confirmation.error
               ? confirmation.error.message
               : "This note changed outside Prep Vibe."}
-          {:else if !ready}
-            Remove these references before moving this note to Trash.
           {:else}
             This note will be moved to the Mac Trash.
             {#if unlinksLabels}
               The links below will lose their destinations and keep their labels and formatting.
             {/if}
             {#if removesDefinitions}The listed reference definitions will be removed.{/if}
+            {#if removesEmbeds}The listed embeds will be removed.{/if}
+            {#if clearsRoomParents}The listed Rooms will lose their parent Location.{/if}
           {/if}
         </AlertDialog.Description>
 
@@ -130,9 +140,7 @@
 
         <div class="actions">
           <AlertDialog.Cancel class="note-mutation-cancel" disabled={busy}>
-            {confirmation.kind === "error" || (confirmation.kind === "preview" && !ready)
-              ? "Close"
-              : "Cancel"}
+            {confirmation.kind === "error" ? "Close" : "Cancel"}
           </AlertDialog.Cancel>
           {#if ready || busy}
             <button type="button" disabled={busy} onclick={deletion.confirm}>Move to Trash</button>

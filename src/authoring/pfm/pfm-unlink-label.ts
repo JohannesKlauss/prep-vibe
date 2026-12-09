@@ -108,9 +108,11 @@ export type PfmUnlinkPlan = {
   removedDefinitions: readonly PfmDefinition[];
 };
 
-type UnlinkRequest = {
+export type UnlinkRequest = {
   links: readonly PfmLink[];
-  definitions: readonly PfmDefinition[];
+  definitions?: readonly PfmDefinition[];
+  embeds?: readonly SourceRange[];
+  propertyEdits?: readonly RangeEdit[];
 };
 
 function removableDefinitions(
@@ -237,16 +239,31 @@ function agreesOnTarget(document: UnlinkDocument, decoded: DecodedDocument, link
 
 function unlinkedMeaning(
   document: UnlinkDocument,
-  links: readonly PfmLink[],
+  { links, embeds = [] }: UnlinkRequest,
   decoded: DecodedDocument | undefined,
 ): UnlinkedMeaning | undefined {
-  const staged = meaningOf(document.source, document.content, links);
+  const staged = meaningOf(document.source, document.content, { links, embeds });
 
   if (!decoded) return { staged, reopened: staged };
 
   const matches = reopenedLinks(decoded, links);
 
-  if (matches) return { staged, reopened: meaningOf(decoded.markdown, decoded.content, matches) };
+  if (!matches) return;
+
+  const target = document.reopen?.target;
+
+  const reopenedEmbeds =
+    embeds.length && target
+      ? pfmReferencesTo(decoded.content.regions, document.context, target).embeds
+      : [];
+
+  return {
+    staged,
+    reopened: meaningOf(decoded.markdown, decoded.content, {
+      links: matches,
+      embeds: reopenedEmbeds,
+    }),
+  };
 }
 
 function definitionCandidates(document: UnlinkDocument, definitions: readonly PfmDefinition[]) {
@@ -273,33 +290,50 @@ function validateWrappers(document: UnlinkDocument, links: readonly PfmLink[]) {
     : Result.fail("unsafe-reference" as const);
 }
 
+function embedEdits(document: UnlinkDocument, embeds: readonly SourceRange[]) {
+  if (!embeds.length) return Result.succeed([]);
+
+  const authored = new Set(
+    [...document.content.regions.values()].flatMap((region) =>
+      region.kind === "component" ? [region.block.range] : [],
+    ),
+  );
+
+  return embeds.every(
+    (embed) =>
+      authored.has(embed) && document.protectedRanges.every((hidden) => !intersects(hidden, embed)),
+  )
+    ? Result.succeed(embeds.map(deleteRange))
+    : Result.fail("unsafe-reference" as const);
+}
+
 function preserveBindings(
   document: UnlinkDocument,
-  { links, definitions }: UnlinkRequest,
-  wrappers: readonly RangeEdit[],
+  request: UnlinkRequest,
+  required: readonly RangeEdit[],
   decoded: DecodedDocument | undefined,
 ) {
-  const candidates = definitionCandidates(document, definitions);
+  const candidates = definitionCandidates(document, request.definitions ?? []);
   const unchanged = { edits: [], removedDefinitions: [] };
 
-  if (!wrappers.length && !candidates.length) {
+  if (!required.length && !candidates.length) {
     return Result.succeed(unchanged);
   }
 
   function editsFor(entries: readonly PfmDefinition[]) {
-    return orderedEdits([...wrappers, ...entries.map(({ range }) => deleteRange(range))]);
+    return orderedEdits([...required, ...entries.map(({ range }) => deleteRange(range))]);
   }
 
-  const expected = unlinkedMeaning(document, links, decoded);
+  const expected = unlinkedMeaning(document, request, decoded);
 
   if (!expected) {
-    return wrappers.length ? Result.fail("unsafe-reference" as const) : Result.succeed(unchanged);
+    return required.length ? Result.fail("unsafe-reference" as const) : Result.succeed(unchanged);
   }
 
   const preservesMeaning = (entries: readonly PfmDefinition[]) =>
     compareEdit(document, editsFor(entries), expected);
 
-  if (wrappers.length && !preservesMeaning([])) return Result.fail("unsafe-reference" as const);
+  if (required.length && !preservesMeaning([])) return Result.fail("unsafe-reference" as const);
 
   const removedDefinitions = removableDefinitions(candidates, preservesMeaning);
 
@@ -310,13 +344,26 @@ export function planUnlink(
   document: UnlinkDocument,
   request: UnlinkRequest,
 ): Result.Result<PfmUnlinkPlan, "unsafe-reference"> {
+  function finishPlan({
+    wrappers,
+    embeds,
+  }: {
+    wrappers: readonly RangeEdit[];
+    embeds: readonly RangeEdit[];
+  }) {
+    const required = [...(request.propertyEdits ?? []), ...wrappers, ...embeds];
+
+    return Result.pipe(
+      decodeOriginal(document, request.links.length),
+      Result.andThen((decoded) => preserveBindings(document, request, required, decoded)),
+    );
+  }
+
   return Result.pipe(
-    validateWrappers(document, request.links),
-    Result.andThen((wrappers) =>
-      Result.pipe(
-        decodeOriginal(document, request.links.length),
-        Result.andThen((decoded) => preserveBindings(document, request, wrappers, decoded)),
-      ),
-    ),
+    Result.sequence({
+      wrappers: validateWrappers(document, request.links),
+      embeds: embedEdits(document, request.embeds ?? []),
+    }),
+    Result.andThen(finishPlan),
   );
 }

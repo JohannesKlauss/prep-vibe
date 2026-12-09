@@ -1,6 +1,6 @@
 import type { WritingScreenState } from "./writing-screen-state.svelte";
 import { writingRestoration } from "../campaign/deletion/writing-restoration.svelte";
-import { notePropertiesFromSnapshot } from "../campaign/notes/note-properties";
+import { notePropertiesFromSnapshot, withNoteProperties } from "../campaign/notes/note-properties";
 import { Result } from "@praha/byethrow";
 import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import { SvelteMap } from "svelte/reactivity";
@@ -156,6 +156,12 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
   function applyRewrite(rewrite: CommittedRewrite) {
     const { snapshot, recoveryWarning } = rewrite;
+
+    host.state.campaign = withNoteProperties(
+      host.state.campaign,
+      snapshot.path,
+      notePropertiesFromSnapshot(snapshot),
+    );
 
     if (recoveryWarning) host.state.cleanupWarnings.set(snapshot.path, recoveryWarning);
     else host.state.cleanupWarnings.delete(snapshot.path);
