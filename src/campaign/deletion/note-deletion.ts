@@ -7,9 +7,8 @@ import type {
 } from "./note-deletion-contract";
 import { readFrontmatter } from "../notes/note-document";
 import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-properties";
-import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import { resolveRoomParent } from "../room-parents/room-parent";
-import { unlinkLabelEdits } from "../../authoring/pfm/pfm-unlink-label";
+import { planReferenceLinks, type SourceReferenceError } from "./reference-link-plan";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -46,37 +45,57 @@ function roomParentReference(
 }
 
 function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) {
-  const { path, markdownLf } = source;
-
   return Result.pipe(
-    sourceReferences(markdownLf, { campaign, path }, target),
-    Result.mapError(() => path),
-    Result.map((references) => {
-      const links = references.flatMap(({ span, label }) => (label ? [{ span, label }] : []));
-      const changes = unlinkLabelEdits(source, links);
-
-      const occurrences: ReferenceOccurrence[] = references.map(({ kind, span, label }) => ({
-        source: path,
-        kind: label ? (changes ? "inline-link" : "format-sensitive-link") : kind,
-        excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
-      }));
-
+    planReferenceLinks(campaign, target, source),
+    Result.map(({ occurrences, changes }) => {
       const parent = roomParentReference(source, campaign, target);
 
-      if (parent) occurrences.unshift(parent);
-
-      const rewrite = changes ? { path, changes } : undefined;
-
-      return { occurrences, rewrite };
+      return {
+        occurrences: parent ? [parent, ...occurrences] : occurrences,
+        rewrite: changes.length ? { path: source.path, changes } : undefined,
+      };
     }),
   );
 }
 
-export function unreadableNotes(paths: readonly NotePath[]): DeleteRestoreError {
+export function unreadableNotes(
+  paths: readonly NotePath[],
+  cause?: AggregateError,
+): DeleteRestoreError {
   return {
     kind: "unreadable-notes",
     paths,
     message: "Prep Vibe couldn’t check these notes for references.",
+    cause,
+  };
+}
+
+function reportSourceFailures(errors: readonly SourceReferenceError[]): DeleteRestoreError {
+  const paths = errors.map(({ path }) => path);
+  const unreadable = errors.filter(({ kind }) => kind === "unreadable-notes");
+
+  if (!unreadable.length) {
+    return {
+      kind: "unsafe-reference",
+      paths,
+      message:
+        "Prep Vibe couldn’t safely remove a Markdown reference. Remove it manually and try Delete again.",
+    };
+  }
+
+  const cause = new AggregateError(
+    errors,
+    "Couldn’t plan reference cleanup for these source notes.",
+  );
+
+  if (unreadable.length === errors.length) return unreadableNotes(paths, cause);
+
+  return {
+    kind: "unreadable-notes",
+    paths,
+    message:
+      "Prep Vibe couldn’t check or safely remove Markdown references from these notes. Check their Markdown and try Delete again.",
+    cause,
   };
 }
 
@@ -126,7 +145,7 @@ function incomingReferences(catalog: Campaign, target: NotePath, sources: readon
 
   return Result.pipe(
     Result.collect(others, (source) => noteReferences(source, catalog, target)),
-    Result.mapError(unreadableNotes),
+    Result.mapError(reportSourceFailures),
   );
 }
 

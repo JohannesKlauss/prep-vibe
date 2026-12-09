@@ -110,13 +110,13 @@ export function registerNoteDeletionSuite() {
         await expect(sheet.$$("h3")).toBeElementsArrayOfSize(2);
         await expect(sheet).toHaveText(expect.stringContaining("Notes/Source.md"));
         await expect(sheet).toHaveText(expect.stringContaining("Rooms/Source.md"));
-        await expect(sheet.$$("code")).toBeElementsArrayOfSize(8);
+        await expect(sheet.$$("code")).toBeElementsArrayOfSize(7);
 
         for (const excerpt of [
           "[First]",
           "[Second]",
           "[Ref][target]",
-          "[target]:",
+          "[target]",
           "NoteEmbed",
           "NpcStatBlock",
           "parent:",
@@ -243,6 +243,7 @@ export function registerNoteDeletionSuite() {
 
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
     it("cleans up inline backlinks and restores only the file", cleanUpAndRestoreBacklinks);
+    it("cleans up Markdown references and preserves source writing on restore", cleanUpReferences);
     it(
       "keeps reading mode aligned when cleanup is the first save of an imported note",
       cleanUpWhileReading,
@@ -435,7 +436,6 @@ async function previewBacklinks(client, target, expected) {
   await expect(sheet.$$("code")).toBeElementsArrayOfSize(expected.length);
   const previews = await sheet.$$("code").map((element) => element.getText());
   expect(previews.sort()).toEqual(expected.sort());
-  captureTestArtifact("inline-backlink-confirmation.png");
 
   return { sheet, move };
 }
@@ -462,6 +462,7 @@ async function cleanUpAndRestoreBacklinks() {
     await client.waitUntil(() => existsSync(join(fixture, "save-paused")));
 
     const { sheet, move } = await previewBacklinks(client, target, previews);
+    captureTestArtifact("inline-backlink-confirmation.png");
     await move.click();
     await expect(sheet).toHaveText(expect.stringContaining("Saving changes"));
     expect(readFileSync(north, "utf8")).toBe(before);
@@ -518,6 +519,117 @@ async function cleanUpAndRestoreBacklinks() {
     expect(readFileSync(north, "utf8")).toBe(cleaned);
     expect(readFileSync(west, "utf8")).toBe("# West tower\n\nArchive copy\n\nNew writing");
     expect(existsSync(join(root, "Supply room.md"))).toBe(false);
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    rmSync(trashed, { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+function harborReferenceFixture() {
+  const target = `Harbor archive ${randomUUID().slice(0, 8)}.md`;
+  const destination = encodeURIComponent(target);
+  const targetBytes = "\uFEFF# Harbor archive\r\n\rOriginal log\n";
+  const full = "[**Survey log**][ARCHIVE]";
+  const collapsed = "[archive][]";
+  const inline = `[Shift[log]](${destination})`;
+  const shared = "[Chart notes][chart]";
+  const stale = `[archive]: <${destination}#log> "Harbor log"`;
+  const shadowed = `[ROUTE]: ${destination}`;
+  const header = `${pfmHeader}# Harbor watch\r\n\r\n`;
+  const surviving = "![Chart][CHART] and [Route details][route]";
+
+  const definitions = [
+    stale,
+    "[ARCHIVE]: Bridge.md",
+    `[chart]: ${destination}#chart`,
+    "[CHART]: Bridge.md",
+    "[route]: Bridge.md",
+    shadowed,
+    '[unrelated]: <Bridge.md> "Keep this title"',
+  ];
+
+  const footer = `\r\n\r\n\`[Literal][archive]\`\r\n\r\nWatch`;
+  const body = `${full}, ${collapsed}, ${inline}, ${shared}.\r\n\r\n`;
+  const cleanedBody = "**Survey log**, archive, Shift[log], Chart notes.\r\n\r\n";
+  const source = `${header}${body}${surviving}\r\n\r\n${definitions.join("\r\n")}${footer}`;
+  const cleanedDefinitions = ["", ...definitions.slice(1, 5), "", definitions[6]].join("\r\n");
+  const cleaned = `${header}${cleanedBody}${surviving}\r\n\r\n${cleanedDefinitions}${footer}`;
+
+  const { fixture, root } = fixtureWithNotes({
+    [target]: targetBytes,
+    "Harbor watch.md": source,
+    "Bridge.md": pfmHeader + "# Bridge\n\nContinuing watch",
+  });
+
+  return {
+    fixture,
+    root,
+    target,
+    targetBytes,
+    cleaned,
+    previews: [full, collapsed, inline, shared, stale, shadowed],
+  };
+}
+
+async function expectHarborBindings(client) {
+  const reader = client.$('[aria-label="Note preview"]');
+  await expect(reader).toHaveText(expect.stringContaining("Chart and Route details"));
+  await expect(reader.$('[data-note-path="Bridge.md"]')).toHaveText("Route details");
+}
+
+async function cleanUpReferences() {
+  const { fixture, root, target, targetBytes, cleaned, previews } = harborReferenceFixture();
+  const harbor = 'button[data-rail-note="Harbor watch.md"]';
+  const source = join(root, "Harbor watch.md");
+  const targetPath = join(root, target);
+  const trashed = join(homedir(), ".Trash", target);
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+    await client.$(harbor).click();
+    await client.$(activeEditor).waitForDisplayed();
+    await toggleReading(client);
+    await expectHarborBindings(client);
+
+    const { sheet, move } = await previewBacklinks(client, target, previews);
+    captureTestArtifact("reference-backlink-confirmation.png");
+    await move.click();
+    await expect(sheet).not.toBeDisplayed();
+    expect(existsSync(targetPath)).toBe(false);
+    expect(readFileSync(trashed).equals(Buffer.from(targetBytes))).toBe(true);
+    expect(readFileSync(source).equals(Buffer.from(cleaned))).toBe(true);
+    await expectHarborBindings(client);
+    await expect(client.$('[aria-label="Note preview"]').$("strong=Survey log")).toBeDisplayed();
+
+    await toggleReading(client);
+    await selectLines("Watch", 5, { client });
+    await client.keys("X");
+    const later = Buffer.from(cleaned + "X");
+    await client.waitUntil(() => readFileSync(source).equals(later));
+    await client.$('button[data-rail-note="Bridge.md"]').click();
+    await expect(client.$(".cm-line=Continuing watch")).toBeDisplayed();
+    await client.keys([Key.Command, "z"]);
+    await expect(sheet).toHaveText(expect.stringContaining(`Restore ${target}?`));
+    await sheet.$("button=Restore").click();
+    await expect(sheet).not.toBeDisplayed();
+    expect(readFileSync(targetPath).equals(Buffer.from(targetBytes))).toBe(true);
+    expect(readFileSync(source).equals(later)).toBe(true);
+
+    app.child.kill();
+    await app.exited;
+    app = await launchFixture(fixture);
+    await expect(app.client.$(`button[data-rail-note="${target}"]`)).toBeDisplayed();
+    await app.client.$(harbor).click();
+    await expect(app.client.$(".cm-line=WatchX")).toBeDisplayed();
+    await toggleReading(app.client);
+    await expectHarborBindings(app.client);
+    expect(readFileSync(targetPath).equals(Buffer.from(targetBytes))).toBe(true);
+    expect(readFileSync(source).equals(later)).toBe(true);
   } finally {
     app?.child.kill();
     await app?.exited;

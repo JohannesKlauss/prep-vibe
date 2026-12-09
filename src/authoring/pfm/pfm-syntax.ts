@@ -1,4 +1,4 @@
-import { parse_markdown_svelte } from "@mdsvex/parse";
+import { parse_markdown_svelte, type ParseOptions } from "@mdsvex/parse";
 import { Cursor } from "@mdsvex/parse/cursor";
 import { Result } from "@praha/byethrow";
 import { ErrorFactory } from "@praha/error-factory";
@@ -43,14 +43,18 @@ export function maskConcealedSource(markdownLf: string, protectedRanges: readonl
 }
 
 const parseMaskedSource = Result.fn({
-  try: (markdown: string) => parse_markdown_svelte(markdown),
+  try: (markdown: string, options?: ParseOptions) => parse_markdown_svelte(markdown, options),
   catch: (cause) => new PfmSourceError({ reason: "unreadable-source", cause }),
 });
 
-export function parsePfmSyntax(markdownLf: string, protectedRanges: readonly SourceRange[]) {
+export function parsePfmSyntax(
+  markdownLf: string,
+  protectedRanges: readonly SourceRange[],
+  options?: ParseOptions,
+) {
   return Result.pipe(
     maskConcealedSource(markdownLf, protectedRanges),
-    Result.andThen(parseMaskedSource),
+    Result.andThen((source) => parseMaskedSource(source, options)),
     Result.andThen(({ nodes, source, errors }) =>
       errors.size
         ? Result.fail(new PfmSourceError({ reason: "unreadable-source", cause: errors }))

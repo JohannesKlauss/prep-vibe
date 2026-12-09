@@ -5,15 +5,18 @@ import link from "markdown-it/lib/rules_inline/link.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { range, type SourceRange } from "./pfm-tree";
 
-export type LocatedLink = { span: SourceRange; destination: string; label?: SourceRange };
+export type LocatedLink = {
+  span: SourceRange;
+  destination: string;
+  label?: SourceRange;
+  form: "inline" | "reference" | "shortcut";
+};
 
 type LinkDefinition = { href: string; title: string };
 
 export type LinkDefinitions = Readonly<Record<string, LinkDefinition>>;
 
-type LocatedDefinition = { key: string; value: LinkDefinition; span: SourceRange };
-
-type BlockScan = { definitions: LocatedDefinition[]; references: Record<string, LinkDefinition> };
+type BlockScan = { definitions: SourceRange[]; references: Record<string, LinkDefinition> };
 
 type InlineScan = {
   links: LocatedLink[];
@@ -44,10 +47,20 @@ function offsetSpan({ offset }: InlineScan, span: SourceRange) {
   return range(offset + span.fromUtf16, offset + span.toUtf16);
 }
 
-function inlineLinkLabel(state: StateInline, span: SourceRange) {
-  const end = state.md.helpers.parseLinkLabel(state, span.fromUtf16, true);
+export function linkForm(suffix: string): LocatedLink["form"] {
+  if (suffix === "") return "shortcut";
 
-  if (state.src[end + 1] === "(" && span.toUtf16 > end + 1) return range(span.fromUtf16 + 1, end);
+  if (suffix.startsWith("[") && suffix.endsWith("]")) return "reference";
+
+  return "inline";
+}
+
+function inlineLinkSyntax(state: StateInline, span: SourceRange) {
+  const end = state.md.helpers.parseLinkLabel(state, span.fromUtf16, true);
+  const form = linkForm(state.src.slice(end + 1, span.toUtf16));
+  const label = range(span.fromUtf16 + 1, end);
+
+  return { label: form === "shortcut" ? undefined : label, form };
 }
 
 const tokenize = markdown.inline.tokenize.bind(markdown.inline);
@@ -86,11 +99,12 @@ markdown.inline.ruler.at("link", (state, silent) => {
 
     if (destination) {
       const span = range(start, state.pos);
-      const label = inlineLinkLabel(state, span);
+      const { label, form } = inlineLinkSyntax(state, span);
 
       scan.links.push({
         span: offsetSpan(scan, span),
         destination,
+        form,
         label: label && offsetSpan(scan, label),
       });
     }
@@ -115,10 +129,12 @@ markdown.block.ruler.at("reference", (state, start, end, silent) => {
   scan.references = {};
   const recognized = reference(state, start, end, false);
 
-  for (const [key, value] of Object.entries(scan.references)) {
+  if (recognized) {
     const span = range(state.bMarks[start] + state.tShift[start], state.eMarks[state.line - 1]);
-    scan.definitions.push({ key, value, span });
+    scan.definitions.push(span);
+  }
 
+  for (const [key, value] of Object.entries(scan.references)) {
     if (!Object.hasOwn(previous, key)) previous[key] = value;
   }
 
@@ -127,18 +143,24 @@ markdown.block.ruler.at("reference", (state, start, end, silent) => {
   return recognized;
 });
 
-function codeBlockRanges(source: string, tokens: readonly Token[], offsets: readonly number[]) {
-  const literals: SourceRange[] = [];
+function literalBlockRanges(source: string, tokens: readonly Token[], offsets: readonly number[]) {
+  const code: SourceRange[] = [];
+  const html: SourceRange[] = [];
+  const fences: SourceRange[] = [];
 
   for (const { type, map } of tokens) {
     if (!map) continue;
 
-    if (type !== "fence" && type !== "code_block") continue;
+    const span = range(offsets[map[0]], offsets[map[1]] ?? source.length);
 
-    literals.push(range(offsets[map[0]], offsets[map[1]] ?? source.length));
+    if (type === "fence" || type === "code_block") code.push(span);
+
+    if (type === "html_block") html.push(span);
+
+    if (type === "fence") fences.push(span);
   }
 
-  return literals;
+  return { code, literal: [...fences, ...html], fences, html };
 }
 
 function locateInlineLines(
@@ -187,9 +209,9 @@ export function multilineMarkdownLinks(
   };
 
   return inlineMarkdownLinks(locations.map(({ text }) => text).join("\n"), references).map(
-    ({ span, destination, label }) => ({
+    ({ span, label, ...link }) => ({
+      ...link,
       span: range(sourceOffset(span.fromUtf16), sourceOffset(span.toUtf16 - 1) + 1),
-      destination,
       label: label && range(sourceOffset(label.fromUtf16 - 1) + 1, sourceOffset(label.toUtf16)),
     }),
   );
@@ -211,13 +233,10 @@ export function markdownBlocks(source: string) {
 
   return {
     definitions: scan.definitions,
-    code: codeBlockRanges(source, tokens, offsets),
+    references: scan.references,
+    ...literalBlockRanges(source, tokens, offsets),
     multiline,
   };
-}
-
-export function referenceKey(label: string) {
-  return markdown.utils.normalizeReference(label);
 }
 
 export function markdownHref(destination: string) {

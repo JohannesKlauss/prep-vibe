@@ -26,6 +26,7 @@ export type ReferenceOccurrence = {
   excerpt: string;
   kind:
     | "inline-link"
+    | "reference-link"
     | "format-sensitive-link"
     | "link"
     | "embed"
@@ -75,11 +76,13 @@ export type DeleteRestoreError =
   | {
       kind:
         | "unreadable-notes"
+        | "unsafe-reference"
         | "stale-preview"
         | "restore-blocked"
         | "recovery-incomplete"
         | "cleanup-failed";
       paths: readonly NotePath[];
       message: string;
+      cause?: AggregateError;
     }
   | { kind: "trash-unavailable"; path: NotePath; message: string };
