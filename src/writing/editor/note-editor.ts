@@ -29,6 +29,7 @@ import {
   type NoteProperties,
 } from "../../campaign/notes/note-properties";
 import { metadataEnd } from "../../authoring/pfm/note-protection";
+import { range, visibleInlineEnd, visibleInlineStart } from "../../authoring/pfm/pfm-tree";
 import { noteContext, readPfmDocument } from "./editor-pfm-state";
 import {
   dispatchEditorChange,
@@ -178,13 +179,20 @@ const editorTheme = EditorView.theme(
 
 function campaignLinkAtCaret(state: EditorState) {
   const { head } = state.selection.main;
-  const bindings = Result.pipe(readPfmDocument(state).readBindings(), Result.unwrap([]));
-  const links = bindings.filter((binding) => binding.kind === "link");
+  const document = readPfmDocument(state);
+  // Hidden wrappers can share a visual caret boundary with a nested label.
+  const start = visibleInlineStart(document.projection, range(head, state.doc.length));
+  const position = start === head ? visibleInlineEnd(document.projection, range(0, head)) : start;
+  const bindings = Result.pipe(document.readBindings(), Result.unwrap([]));
 
-  // Give a link that starts at the caret priority over one that ends there.
+  const links = bindings.filter(
+    (binding) => binding.kind === "link" && binding.target.kind === "campaign-note",
+  );
+
+  // The parser visits an outer link before any nested links.
   const link =
-    links.find(({ range }) => range.fromUtf16 <= head && head < range.toUtf16) ??
-    links.find(({ range }) => range.toUtf16 === head);
+    links.findLast(({ range }) => range.fromUtf16 <= position && position < range.toUtf16) ??
+    links.findLast(({ range }) => range.toUtf16 === position);
 
   return link?.kind === "link" && link.target.kind === "campaign-note"
     ? link.target.path

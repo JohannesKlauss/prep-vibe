@@ -173,13 +173,22 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     if (opened.view.reading && editor) opened.view.reading = editor.readDocument();
   }
 
-  function applyDeletedNote({ receipt, rewrites }: CompletedDeletion, note: TypedNoteEntry) {
+  function applyDeletedNote(
+    { receipt, rewrites, cleanupFailure }: CompletedDeletion,
+    note: TypedNoteEntry,
+  ) {
     const path = receipt.target;
     host.restoration.record(receipt, note.title);
 
     for (const mounted of host.editors.values()) mounted.isolateWritingGroup();
 
     for (const rewrite of rewrites) applyRewrite(rewrite);
+
+    if (cleanupFailure?.kind === "unconfirmed") {
+      const { attempted } = cleanupFailure;
+
+      discardConflictSession(attempted, host.tabSessions.find(attempted));
+    }
 
     discardConflictSession(path, host.tabSessions.find(path));
     host.state.approvedDiscards.delete(path);

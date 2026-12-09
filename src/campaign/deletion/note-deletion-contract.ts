@@ -53,14 +53,16 @@ export type DeleteReceipt = {
   rewrites: readonly [];
 };
 
+type AffectedCleanup = { paths: readonly NotePath[]; message: string };
+
+export type CleanupFailure =
+  | (AffectedCleanup & { kind: "incomplete" | "interrupted" })
+  | (AffectedCleanup & { kind: "unconfirmed"; attempted: NotePath });
+
 export type CompletedDeletion = {
   receipt: DeleteReceipt;
   rewrites: readonly CommittedRewrite[];
-  cleanupFailure?: {
-    kind: "incomplete" | "unconfirmed";
-    paths: readonly NotePath[];
-    message: string;
-  };
+  cleanupFailure?: CleanupFailure;
 };
 
 export type RestoreNoteRequest = {

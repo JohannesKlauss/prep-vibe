@@ -231,8 +231,8 @@ test.each([
 
         if (unconfirmed) {
           expect(cleanupFailure).toMatchObject({
-            kind: "unconfirmed",
-            message: uncertainty.message,
+            kind: "incomplete",
+            message: "Prep Vibe confirmed that “Other.md” still has its original content.",
           });
         }
       });
@@ -462,6 +462,21 @@ test.each([
     );
   },
 );
+
+test.each([
+  { source: "[ A](Gate.md) [B](Bridge.md)", cleaned: " A [B](Bridge.md)" },
+  { source: "[ ](Gate.md)\n\n[B](Bridge.md)", cleaned: " \n\n[B](Bridge.md)" },
+])("preserves paragraph-edge spaces in $source", ({ source, cleaned }) => {
+  const { campaign, sources, target } = fixture({
+    "Gate.md": "Gate",
+    "Bridge.md": "Bridge",
+    "Watch.md": source,
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(cleaned);
+  });
+});
 
 test("preserves authored field key syntax while cleaning up the editable value", () => {
   const source = ":::InfoBox[T]\n\n- *[A][ref]:* [B][ref]\n\n:::\n\n[ref]: Gate.md";

@@ -100,10 +100,22 @@ function referenceLayout(region: PfmRegion | undefined) {
   }
 }
 
+function trimParagraphStart(children: Syntax[]) {
+  const first = children[0];
+
+  if (first && "text" in first) {
+    first.text = first.text.replace(/^[ \t]+/, "");
+
+    if (!first.text) children.shift();
+  }
+}
+
 function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
   const region = meaning.content.regions.get(cursor.index);
   const authored = rawContent.has(region?.kind ?? "");
   const children = bodyOf(cursor, meaning, authored);
+
+  if (kind === "paragraph") trimParagraphStart(children);
 
   if (kind === "paragraph" && !children.length) return;
 

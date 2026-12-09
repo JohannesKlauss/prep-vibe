@@ -22,7 +22,7 @@ The reader applies app-owned mdsvex plugins over the document’s parse source. 
 
 The document exposes `referencesTo(target)` and `planUnlink(links, definitions)`. The planner removes the selected wrappers, preserves the authored label and checks the resulting native syntax, custom block layout and surviving bindings. A definition remains when removing it would change a remaining link, image or other visible content. The planner returns ordered, disjoint range edits or an unsafe result. It receives the revision’s source and performs no file I/O.
 
-Delete chooses the note to remove, reads campaign snapshots and open drafts, and builds the preview from the document’s results. It stops before Trash if an unsafe source requires manual changes. After Trash it saves the verified edits using the existing draft and line-ending rules. Undo inside an edited note and file-only Restore of the trashed note remain distinct actions.
+Delete chooses the note to remove, reads campaign snapshots and open drafts, and builds the preview from the document’s results. It stops before Trash if an unsafe source requires manual changes. After Trash it saves the verified edits using the existing draft and line-ending rules. If the save reply is missing, cleanup stops and reads only the attempted note. A matching write updates the editor at the verified revision. An unresolved save retires the cached editor so reopening reads the disk. Undo inside an edited note and file-only Restore of the trashed note remain distinct actions.
 
 ```mermaid
 flowchart LR

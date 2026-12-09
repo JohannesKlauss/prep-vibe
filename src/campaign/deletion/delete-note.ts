@@ -11,6 +11,7 @@ import { stageSourceChanges } from "../../drafts/source-edits";
 import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion";
 import {
   newDeleteOperationId,
+  type CleanupFailure,
   type CommittedRewrite,
   type CompletedDeletion,
   type DeleteReceipt,
@@ -175,10 +176,25 @@ async function settleDrafts(host: DeletionHost) {
   return Result.succeed();
 }
 
-function cleanupError(error: WorkspaceError) {
+type CleanupEdit = DeletionPreview["rewrites"][number];
+
+type SourceText = Pick<Snapshot, "markdownLf" | "lineEndings">;
+
+function planCleanup(before: Snapshot, changes: CleanupEdit["changes"]) {
+  const { markdownLf, lineEndings } = stageSourceChanges(
+    before,
+    changes.map(({ fromUtf16: from, toUtf16: to, insertLf: insert }) => ({ from, to, insert })),
+  );
+
+  return { before, planned: { markdownLf, lineEndings }, changes };
+}
+
+type CleanupPlan = ReturnType<typeof planCleanup>;
+
+function cleanupError(error: WorkspaceError, plan: CleanupPlan) {
   switch (error.kind) {
     case "recovery-needed":
-      return { kind: "unconfirmed" as const, message: error.message };
+      return { kind: "unconfirmed" as const, message: error.message, plan };
     case "conflict":
       return { kind: "incomplete" as const, message: error.message };
     default:
@@ -189,7 +205,7 @@ function cleanupError(error: WorkspaceError) {
 function saveCleanup(
   workspace: DeletionWorkspace,
   handle: Campaign["workspace"],
-  { path, changes }: DeletionPreview["rewrites"][number],
+  { path, changes }: CleanupEdit,
 ) {
   return Result.pipe(
     workspace.openDraft(handle, path),
@@ -198,10 +214,7 @@ function saveCleanup(
       message: error.kind === "conflict" ? error.message : "Prep Vibe couldn’t open a source note.",
     })),
     Result.andThen(({ snapshot: source }) => {
-      const { markdownLf, lineEndings } = stageSourceChanges(
-        source,
-        changes.map(({ fromUtf16: from, toUtf16: to, insertLf: insert }) => ({ from, to, insert })),
-      );
+      const plan = planCleanup(source, changes);
 
       return Result.pipe(
         workspace.saveDraft({
@@ -210,15 +223,92 @@ function saveCleanup(
           base: source.revision,
           steps: [{ changes }],
         }),
-        Result.mapError(cleanupError),
+        Result.mapError((error) => cleanupError(error, plan)),
         Result.map(({ revision, recoveryWarning }): CommittedRewrite => ({
-          snapshot: { path, revision, markdownLf, lineEndings },
+          snapshot: { path, revision, ...plan.planned },
           changes,
           recoveryWarning,
         })),
       );
     }),
   );
+}
+
+function sameSource(actual: SourceText, expected: SourceText) {
+  return (
+    actual.markdownLf === expected.markdownLf &&
+    actual.lineEndings.length === expected.lineEndings.length &&
+    actual.lineEndings.every((ending, index) => ending === expected.lineEndings[index])
+  );
+}
+
+function observedCleanup(plan: CleanupPlan, actual: Snapshot | undefined) {
+  if (!actual) return { kind: "unconfirmed" as const };
+
+  if (actual.revision === plan.before.revision) {
+    return {
+      kind: sameSource(actual, plan.before) ? ("unchanged" as const) : ("unconfirmed" as const),
+    };
+  }
+
+  return sameSource(actual, plan.planned)
+    ? { kind: "saved" as const, rewrite: { snapshot: actual, changes: plan.changes } }
+    : { kind: "unconfirmed" as const };
+}
+
+type StoppedCleanup = Result.InferFailure<ReturnType<typeof saveCleanup>>;
+
+type CleanupOutcome = Pick<CompletedDeletion, "rewrites" | "cleanupFailure">;
+
+type CleanupProgress = {
+  paths: readonly NotePath[];
+  rewrites: readonly CommittedRewrite[];
+};
+
+function reconciledFailure(
+  path: NotePath,
+  remaining: readonly NotePath[],
+): CleanupFailure | undefined {
+  if (remaining.length) {
+    return {
+      kind: "interrupted",
+      paths: remaining,
+      message: `Prep Vibe verified the save for “${path}”.`,
+    };
+  }
+}
+
+async function reconcileStoppedCleanup(
+  workspace: DeletionWorkspace,
+  handle: Campaign["workspace"],
+  failure: StoppedCleanup,
+  { paths, rewrites }: CleanupProgress,
+): Promise<CleanupOutcome> {
+  if (failure.kind === "incomplete") {
+    return { rewrites, cleanupFailure: { ...failure, paths } };
+  }
+
+  const attempted = failure.plan.before.path;
+  const { snapshot } = await readSnapshot(workspace, handle, attempted);
+  const observed = observedCleanup(failure.plan, snapshot);
+
+  if (observed.kind === "saved") {
+    return {
+      rewrites: [...rewrites, observed.rewrite],
+      cleanupFailure: reconciledFailure(attempted, paths.slice(1)),
+    };
+  }
+
+  if (observed.kind === "unchanged") {
+    const message = `Prep Vibe confirmed that “${attempted}” still has its original content.`;
+
+    return { rewrites, cleanupFailure: { kind: "incomplete", paths, message } };
+  }
+
+  return {
+    rewrites,
+    cleanupFailure: { kind: "unconfirmed", attempted, paths, message: failure.message },
+  };
 }
 
 async function cleanUpBacklinks(
@@ -234,7 +324,12 @@ async function cleanUpBacklinks(
     if (Result.isFailure(saved)) {
       const paths = preview.rewrites.slice(index).map(({ path }) => path);
 
-      return { receipt, rewrites, cleanupFailure: { ...saved.error, paths } };
+      const stopped = await reconcileStoppedCleanup(workspace, campaign.workspace, saved.error, {
+        paths,
+        rewrites,
+      });
+
+      return { receipt, ...stopped };
     }
 
     rewrites.push(saved.value);
