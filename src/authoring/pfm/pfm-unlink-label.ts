@@ -175,6 +175,16 @@ function rawBindings(syntax: Cursor) {
   return bindings;
 }
 
+function directiveContentRoles(cursor: Cursor, text: SourceTextSource) {
+  return Array.from(cursor.children()).flatMap((index) => {
+    const kind = kind_to_string(cursor.buffer.kind_at(index));
+
+    return kind === "line_break"
+      ? []
+      : [{ kind, text: reader_text(cursor.buffer, text, index, undefined) }];
+  });
+}
+
 function obsidianQuoteOutline({ markdownLf }: NoteSource) {
   const plan = planNoteImport(markdownLf, "obsidian");
 
@@ -183,7 +193,12 @@ function obsidianQuoteOutline({ markdownLf }: NoteSource) {
   const source = Text.of(markdownLf.split("\n"));
   const changes = ChangeSet.of(plan.value.changes, source.length);
   const imported = readSyntax({ markdownLf: changes.apply(source).toString() });
-  const outline: string[] = [];
+  const text = new SourceTextSource(imported.source);
+
+  const outline: (
+    | "block_quote"
+    | { name: string; content: ReturnType<typeof directiveContentRoles> }
+  )[] = [];
 
   walk(imported, (kind, cursor) => {
     if (kind === "block_quote") outline.push(kind);
@@ -191,7 +206,9 @@ function obsidianQuoteOutline({ markdownLf }: NoteSource) {
     if (kind === "directive_container") {
       const directive = v.safeParse(directiveName, cursor.meta());
 
-      if (directive.success) outline.push(`${kind}:${directive.output.name}`);
+      if (directive.success) {
+        outline.push({ name: directive.output.name, content: directiveContentRoles(cursor, text) });
+      }
     }
 
     return true;

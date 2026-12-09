@@ -83,6 +83,12 @@ function authoredLink(cursor: Cursor, span: SourceRange, syntax: RawLinkSyntax) 
   if (parsed.success) return { span, destination: parsed.output.href, ...syntax };
 }
 
+function linkMarkupRanges(span: SourceRange, label?: SourceRange) {
+  return label
+    ? [range(span.fromUtf16, label.fromUtf16), range(label.toUtf16, span.toUtf16)]
+    : [range(span.fromUtf16, span.fromUtf16 + 1)];
+}
+
 function recordRawLink(
   cursor: Cursor,
   span: SourceRange,
@@ -92,10 +98,7 @@ function recordRawLink(
   const syntax = rawLinkSyntax(cursor);
 
   if (syntax.form === "reference") {
-    referenceMarkup.push(
-      range(span.fromUtf16, syntax.label.fromUtf16),
-      range(syntax.label.toUtf16, span.toUtf16),
-    );
+    referenceMarkup.push(...linkMarkupRanges(span, syntax.label));
   }
 
   const link = authoredLink(cursor, span, syntax);
@@ -306,9 +309,13 @@ function markdownOccurrences(
 }
 
 function supplementalOccurrences(occurrences: readonly LocatedReference[], raw: RawReferences) {
-  const ignored = [...raw.referenceMarkup, ...raw.definitions.map(({ span }) => span)];
+  return occurrences.filter(({ span, label }) => {
+    if (raw.definitions.some((definition) => intersects(definition.span, span))) return false;
 
-  return occurrences.filter(({ span }) => ignored.every((range) => !intersects(range, span)));
+    return linkMarkupRanges(span, label).every((wrapper) =>
+      raw.referenceMarkup.every((reference) => !intersects(reference, wrapper)),
+    );
+  });
 }
 
 function referenceDefinitions(
@@ -397,7 +404,9 @@ export function sourceReferences(
     if (Result.isFailure(body)) return body;
 
     const blocks = markdownBlocks(markdownOutline(source, protectedRanges) ?? body.value);
-    const syntax = parsePfmSyntax(body.value, blocks.code);
+    const marked = detectNoteFormat(source) === "marked-pfm";
+    const supplementalMask = marked ? blocks.fences : blocks.code;
+    const syntax = parsePfmSyntax(body.value, supplementalMask);
 
     if (Result.isFailure(syntax)) return syntax;
 
@@ -405,13 +414,10 @@ export function sourceReferences(
     const backlink = { context, target };
     const supplemental = markdownOccurrences(markdown, blocks, syntax.value.source, backlink);
 
-    const literalUses =
-      detectNoteFormat(source) === "marked-pfm"
-        ? blocks.literal
-        : [...blocks.literal, ...blocks.code];
+    const literalUses = marked ? blocks.literal : [...blocks.literal, ...blocks.code];
 
     // The editor's raw parser can bind definitions in CommonMark's indented code blocks.
-    const raw = blocks.code.length
+    const raw = supplementalMask.length
       ? Result.pipe(
           parsePfmSyntax(body.value, []),
           Result.map((tree) => collectRawReferences(tree, context, target)),

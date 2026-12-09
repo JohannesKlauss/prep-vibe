@@ -501,6 +501,13 @@ test.each([
     label: "Log",
     suffix: "\n\n- [ ] Keep the watch\n\n```text\nSignal\n```",
   },
+  {
+    name: "concealed text at the label start",
+    prefix: "",
+    label: "%%hidden%%My label",
+    suffix: "",
+  },
+  { name: "concealed text at the label end", prefix: "", label: "My label%%hidden%%", suffix: "" },
 ])("cleans up a reference while preserving $name", ({ prefix, label, suffix }) => {
   const header = `${pfmMarker}\n${prefix}`;
   const use = `[${label}][ref]`;
@@ -516,25 +523,6 @@ test.each([
     expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}${label}${suffix}\n\n`);
   });
 });
-
-test.each(["%%hidden%%My label", "My label%%hidden%%"])(
-  "unwraps an authored label containing concealed text at its boundary in %j",
-  (label) => {
-    const header = `${pfmMarker}\n`;
-    const use = `[${label}][ref]`;
-    const source = `${header}${use}\n\n[ref]: Target.md`;
-
-    const { campaign, sources, target } = fixture({
-      "Target.md": "Target",
-      "Source.md": source,
-    });
-
-    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([use, "[ref]: Target.md"]);
-      expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}${label}\n\n`);
-    });
-  },
-);
 
 test.each([
   { syntax: "a thematic break", source: "[----][ref]\n\n[ref]: Target.md" },
@@ -566,13 +554,32 @@ test("keeps Delete unavailable for an unmarked indented use with a live PFM bind
 });
 
 test.each([
-  { authored: "[[!NOTE][ref]]", label: "[!NOTE]" },
-  { authored: "[\\[!NOTE\\]][ref]", label: "\\[!NOTE\\]" },
+  {
+    name: "a bracketed label creates a callout",
+    authored: "[[!NOTE][ref]]",
+    label: "[!NOTE]",
+    importBefore: "\n> Body",
+    importAfter: "\n:::note\nBody\n:::",
+  },
+  {
+    name: "an escaped bracketed label creates a callout",
+    authored: "[\\[!NOTE\\]][ref]",
+    label: "\\[!NOTE\\]",
+    importBefore: "\n> Body",
+    importAfter: "\n:::note\nBody\n:::",
+  },
+  {
+    name: "a callout label moves from body to title",
+    authored: "[!NOTE] [Label][ref]",
+    label: "[!NOTE] Label",
+    importBefore: "\n:::note\n[Label][ref]\n\nBody\n:::",
+    importAfter: "\n:::note[Label]\nBody\n:::",
+  },
 ])(
-  "blocks cleanup when Obsidian import would turn the quote containing $authored into a callout",
-  ({ authored, label }) => {
+  "blocks cleanup when $name in Obsidian import",
+  ({ authored, label, importBefore, importAfter }) => {
     const definition = "\n\n[ref]: Target.md";
-    const source = `> ${authored}\n> body${definition}`;
+    const source = `> ${authored}\n> Body${definition}`;
 
     const { campaign, sources, target } = fixture({
       "Target.md": "Target",
@@ -580,14 +587,13 @@ test.each([
     });
 
     expect(prepareNote(sources[1], "obsidian")).toBeSuccess(({ snapshot }) => {
-      expect(snapshot.markdownLf).toContain("\n> body");
-      expect(snapshot.markdownLf).not.toContain(":::note");
+      expect(snapshot.markdownLf).toContain(importBefore);
     });
 
-    const hypotheticalCleanup = { ...sources[1], markdownLf: `> ${label}\n> body${definition}` };
+    const hypotheticalCleanup = { ...sources[1], markdownLf: `> ${label}\n> Body${definition}` };
 
     expect(prepareNote(hypotheticalCleanup, "obsidian")).toBeSuccess(({ snapshot }) => {
-      expect(snapshot.markdownLf).toContain("\n:::note\nbody\n:::");
+      expect(snapshot.markdownLf).toContain(importAfter);
     });
 
     expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
@@ -596,9 +602,18 @@ test.each([
   },
 );
 
-test("cleans up an ordinary Obsidian quote alongside an unrelated callout", () => {
-  const source = "> [Archive][ref]\n> body\n\n> [!NOTE]\n> stable\n\n[ref]: Target.md";
-
+test.each([
+  {
+    name: "ordinary quote",
+    source: "> [Archive][ref]\n> body\n\n> [!NOTE]\n> stable\n\n[ref]: Target.md",
+    cleaned: "> Archive\n> body\n\n> [!NOTE]\n> stable\n\n",
+  },
+  {
+    name: "callout body",
+    source: "> [!NOTE]\n> [Archive][ref]\n\n[ref]: Target.md",
+    cleaned: "> [!NOTE]\n> Archive\n\n",
+  },
+])("preserves the Obsidian import structure for $name", ({ source, cleaned }) => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
     "Source.md": source,
@@ -609,9 +624,7 @@ test("cleans up an ordinary Obsidian quote alongside an unrelated callout", () =
       "[Archive][ref]",
       "[ref]: Target.md",
     ]);
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(
-      "> Archive\n> body\n\n> [!NOTE]\n> stable\n\n",
-    );
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(cleaned);
   });
 });
 
@@ -634,6 +647,39 @@ test.each(["", `${pfmMarker}\n`])(
         { kind: "reference-definition", excerpt: "[ref]: Target.md" },
       ]);
       expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}brack[et] Archive\n\n`);
+    });
+  },
+);
+
+test.each([
+  { format: "unmarked", header: "", innerTarget: "Target.md" },
+  { format: "unmarked", header: "", innerTarget: "Other.md" },
+  { format: "marked", header: `${pfmMarker}\n`, innerTarget: "Target.md" },
+  { format: "marked", header: `${pfmMarker}\n`, innerTarget: "Other.md" },
+])(
+  "rewrites an outer inline backlink in $format prose with inner destination $innerTarget",
+  ({ header, innerTarget }) => {
+    const inner = "[Inner][other]";
+    const innerDefinition = `[other]: ${innerTarget}`;
+    const outer = `[Outer ![alt ${inner}](map.png)](Target.md)`;
+    const source = `${header}${outer}\n\n${innerDefinition}`;
+
+    const { campaign, sources, target } = fixture({
+      "Target.md": "Target",
+      "Other.md": "Other",
+      "Source.md": source,
+    });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      const shared = innerTarget === target;
+      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(
+        shared ? [outer, inner, innerDefinition] : [outer],
+      );
+      expect(applyCleanup(source, rewrites[0].changes)).toBe(
+        shared
+          ? `${header}Outer ![alt Inner](map.png)\n\n`
+          : `${header}Outer ![alt ${inner}](map.png)\n\n${innerDefinition}`,
+      );
     });
   },
 );
@@ -725,6 +771,12 @@ test.each([
     body: "    [Label][ref]\n\n[ref]: Target.md",
     excerpts: ["[Label][ref]", "[ref]: Target.md"],
     cleaned: "    Label\n\n",
+  },
+  {
+    name: "an indented inline link and reference",
+    body: "    [Inline](Target.md) [Label][ref]\n\n[ref]: Target.md",
+    excerpts: ["[Inline](Target.md)", "[Label][ref]", "[ref]: Target.md"],
+    cleaned: "    Inline Label\n\n",
   },
   {
     name: "an indented first definition followed by a shadowed definition",
