@@ -85,6 +85,7 @@ impl Source {
             revision,
             markdown_lf: self.markdown_lf,
             line_endings: self.line_endings,
+            has_bom: self.bom,
         }
     }
 }

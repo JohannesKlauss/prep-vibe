@@ -154,6 +154,7 @@ pub struct Snapshot {
     revision: Revision,
     markdown_lf: String,
     line_endings: Vec<LineEnding>,
+    has_bom: bool,
 }
 
 #[derive(Debug, Serialize)]

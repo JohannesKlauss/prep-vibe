@@ -37,7 +37,9 @@ const markdown = fc.tuple(fc.array(fc.tuple(line, ending)), line).map(([terminat
   lineEndings: terminated.map(([, kind]) => kind),
 }));
 
-const snapshot = markdown.map((source): Snapshot => ({ ...source, path, revision: base }));
+const snapshot = fc
+  .tuple(markdown, fc.option(fc.boolean(), { nil: undefined }))
+  .map(([source, hasBom]): Snapshot => ({ ...source, path, revision: base, hasBom }));
 
 const editStep = fc.tuple(line, markdown, markdown).map(([prefix, first, second]): EditStep => {
   const start = prefix.length;
@@ -182,6 +184,7 @@ const invalidSnapshots = [
     name: "a CR in normalized text",
     change: (value: Snapshot) => ({ ...value, markdownLf: value.markdownLf + "\r" }),
   },
+  { name: "a non-boolean BOM flag", change: (value: Snapshot) => ({ ...value, hasBom: 1 }) },
 ];
 
 it.each(invalidSnapshots)("rejects a snapshot with $name from either read", async ({ change }) => {

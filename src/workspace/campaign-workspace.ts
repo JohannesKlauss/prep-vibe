@@ -95,6 +95,8 @@ export type Snapshot = {
   revision: Revision;
   markdownLf: string;
   lineEndings: readonly LineEnding[];
+  /** The native file marker stored separately from the authored Markdown. */
+  hasBom?: boolean;
 };
 
 export type DraftOpen = { kind: "ready"; snapshot: Snapshot };

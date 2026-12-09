@@ -1,7 +1,13 @@
 import { Text } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
-import type { LineEnding, NotePath, RangeEdit } from "../../workspace/campaign-workspace";
-import { applyEndings, offsetsAfterReopen, reopenedText } from "../../drafts/source-edits";
+import type { NotePath, RangeEdit } from "../../workspace/campaign-workspace";
+import {
+  applyEndings,
+  mayDecodeDifferently,
+  offsetsAfterReopen,
+  reopenedText,
+  type SourceText,
+} from "../../drafts/source-edits";
 import { readPfmContent, type PfmContent } from "./pfm-content-regions";
 import { meaningOf } from "./pfm-meaning";
 import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
@@ -44,7 +50,11 @@ function preservesReopenedMeaning(
     changes: edits,
   });
 
-  const reopened = reopenedText({ markdownLf: changed, lineEndings: endings });
+  const reopened = reopenedText({
+    markdownLf: changed,
+    lineEndings: endings,
+    hasBom: reopen.hasBom,
+  });
 
   if (reopened === undefined) return false;
 
@@ -53,8 +63,12 @@ function preservesReopenedMeaning(
   return matchesMeaning(reopened, context, expected.reopened);
 }
 
-function exposesByteOrderMark(source: string, changed: string) {
-  // The byte-order mark belongs to the native file and is absent from the draft snapshot.
+function exposesByteOrderMarkWithoutProvenance(
+  { source, reopen }: UnlinkDocument,
+  changed: string,
+) {
+  if (reopen) return false;
+
   return changed.startsWith("\uFEFF") && !source.startsWith("\uFEFF");
 }
 
@@ -68,7 +82,8 @@ function compareEdit(
     edits.map((span) => ({ span, replace: () => span.insertLf })),
   );
 
-  if (changed === undefined || exposesByteOrderMark(document.source, changed)) return false;
+  if (changed === undefined || exposesByteOrderMarkWithoutProvenance(document, changed))
+    return false;
 
   return (
     matchesMeaning(changed, document.context, expected.staged) &&
@@ -116,7 +131,7 @@ function removableDefinitions(
   return accepted;
 }
 
-export type UnlinkReopen = { lineEndings: readonly LineEnding[]; target: NotePath };
+export type UnlinkReopen = Pick<SourceText, "lineEndings" | "hasBom"> & { target: NotePath };
 
 export type UnlinkDocument = {
   source: string;
@@ -135,9 +150,12 @@ type DecodedDocument = {
 function decodeOriginal(document: UnlinkDocument, linkCount: number) {
   const { source, context, reopen } = document;
 
-  if (!reopen?.lineEndings.includes("cr")) return Result.succeed(undefined);
+  if (!reopen) return Result.succeed(undefined);
 
-  const authored = { markdownLf: source, lineEndings: reopen.lineEndings };
+  const authored = { markdownLf: source, lineEndings: reopen.lineEndings, hasBom: reopen.hasBom };
+
+  if (!mayDecodeDifferently(authored)) return Result.succeed(undefined);
+
   const markdown = reopenedText(authored);
 
   if (markdown === source) return Result.succeed(undefined);

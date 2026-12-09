@@ -182,12 +182,12 @@ async function settleDrafts(host: DeletionHost) {
 type CleanupEdit = DeletionPreview["rewrites"][number];
 
 function planCleanup(before: Snapshot, changes: CleanupEdit["changes"]) {
-  const { markdownLf, lineEndings } = stageSourceChanges(
+  const { markdownLf, lineEndings, hasBom } = stageSourceChanges(
     before,
     changes.map(({ fromUtf16: from, toUtf16: to, insertLf: insert }) => ({ from, to, insert })),
   );
 
-  return { before, planned: { markdownLf, lineEndings }, changes };
+  return { before, planned: { markdownLf, lineEndings, hasBom }, changes };
 }
 
 type CleanupPlan = ReturnType<typeof planCleanup>;

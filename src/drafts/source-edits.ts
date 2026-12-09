@@ -3,7 +3,7 @@ import type { EditStep, LineEnding, RangeEdit, Snapshot } from "../workspace/cam
 
 type ChangeRange = { from: number; to: number; fromAfter: number; toAfter: number };
 
-export type SourceText = Pick<Snapshot, "markdownLf" | "lineEndings">;
+export type SourceText = Pick<Snapshot, "markdownLf" | "lineEndings" | "hasBom">;
 
 function removedEndings(doc: Text, ranges: readonly ChangeRange[]) {
   const removed = new Set<number>();
@@ -186,31 +186,46 @@ export function stageSourceChanges(source: SourceText, changes: ChangeSpec) {
 
   const lineEndings = step ? applyEndings(source.lineEndings, before, step) : source.lineEndings;
 
-  return { markdownLf: after.toString(), lineEndings, step };
+  return { markdownLf: after.toString(), lineEndings, hasBom: source.hasBom, step };
 }
 
+const byteOrderMark = "\uFEFF";
 const persistedEnding: Record<LineEnding, string> = { lf: "\n", crlf: "\r\n", cr: "\r" };
 
-export function persistedText({ markdownLf, lineEndings }: SourceText) {
+export function persistedText({ markdownLf, lineEndings, hasBom }: SourceText) {
   const lines = markdownLf.split("\n");
 
   if (lineEndings.length !== lines.length - 1) return;
 
   for (const [index, ending] of lineEndings.entries()) lines[index] += persistedEnding[ending];
 
-  return lines.join("");
+  return (hasBom ? byteOrderMark : "") + lines.join("");
+}
+
+function mayConsumeLeadingMarker({ markdownLf, hasBom }: SourceText) {
+  return hasBom !== true && markdownLf.startsWith(byteOrderMark);
+}
+
+export function mayDecodeDifferently(source: SourceText) {
+  return mayConsumeLeadingMarker(source) || source.lineEndings.includes("cr");
 }
 
 export function reopenedText(source: SourceText) {
-  return persistedText(source)?.replace(/\r\n?/g, "\n");
+  // Without provenance a first authored marker may or may not be retained after a cold read.
+  if (source.hasBom === undefined && mayConsumeLeadingMarker(source)) return;
+
+  return persistedText(source)
+    ?.replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n");
 }
 
 function joinsOnDisk(first: LineEnding | undefined, second: LineEnding | undefined) {
   return first === "cr" && second === "lf";
 }
 
-export function offsetsAfterReopen({ markdownLf, lineEndings }: SourceText) {
-  const removed: number[] = [];
+export function offsetsAfterReopen(source: SourceText) {
+  const { markdownLf, lineEndings } = source;
+  const removed = mayConsumeLeadingMarker(source) ? [0] : [];
   let start = 0;
 
   for (const [index, line] of markdownLf.split("\n").entries()) {

@@ -226,6 +226,69 @@ test("refuses Delete when a cached draft hides a live backlink on disk", () => {
   );
 });
 
+test.each([
+  { name: "BOM-less", hasBom: false, allowed: false },
+  { name: "BOM-prefixed", hasBom: true, allowed: true },
+  { name: "unknown provenance", hasBom: undefined, allowed: false },
+])("checks a saved leading marker before Delete for $name notes", async ({ hasBom, allowed }) => {
+  const cached = "\uFEFF[ref]: Gate.md\n\n[Gate][ref]";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": cached });
+  const watch: Snapshot = { ...sources[1], hasBom };
+  const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
+  const openDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["openDraft"]>();
+  const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>();
+
+  const host: DeletionHost = {
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed([target, watch.path]),
+      readNote: async (_handle, path) => Result.succeed(path === watch.path ? watch : sources[0]),
+      openDraft,
+      deleteNote,
+      saveDraft,
+    }),
+    draftSource: () => undefined,
+    draftsToSettle: () => [],
+    canSettle: () => true,
+  };
+
+  const review = await prepareDeletion(host, campaign, target);
+
+  if (allowed) {
+    expect(review).toBeSuccess(({ occurrences, approval }) => {
+      expect(occurrences).toEqual([]);
+      expect(approval).toBeDefined();
+    });
+  } else {
+    expect(review).toBeFailure((error) =>
+      expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+    );
+  }
+
+  expect(openDraft).not.toHaveBeenCalled();
+  expect(deleteNote).not.toHaveBeenCalled();
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
+test("keeps a selected link's offsets after a literal leading marker and joined disk break", () => {
+  const cached = "\uFEFFEarlier 🛰\n\n[Gate](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": cached });
+  const watch: Snapshot = { ...sources[1], lineEndings: ["cr", "lf"], hasBom: false };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(cached, rewrites[0].changes)).toBe("\uFEFFEarlier 🛰\n\nGate");
+  });
+});
+
+test("keeps an authored leading marker behind an existing file BOM", () => {
+  const source = "[\uFEFF# abc](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": source });
+  const watch: Snapshot = { ...sources[1], hasBom: true };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], watch])).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(source, rewrites[0].changes)).toBe("\uFEFF# abc");
+  });
+});
+
 type MixedCleanupEntry = { label: string; gap: LineEnding; image: boolean };
 
 const mixedCleanupEntry: fc.Arbitrary<MixedCleanupEntry> = fc.record({
