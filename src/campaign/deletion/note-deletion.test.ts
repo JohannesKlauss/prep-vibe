@@ -215,10 +215,12 @@ function applyCleanup(markdownLf: string, changes: readonly RangeEdit[]) {
   return actual;
 }
 
-test("cleans up full and collapsed references while preserving surviving bindings", async () => {
-  const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
+test(
+  "cleans up full and collapsed references while preserving surviving bindings",
+  { timeout: 15_000 },
+  () => {
+    const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
 
-  await Promise.resolve(
     fc.assert(
       fc.property(label, fc.boolean(), (authored, uppercase) => {
         const key = uppercase ? "LOG" : "log";
@@ -286,9 +288,9 @@ test("cleans up full and collapsed references while preserving surviving binding
           },
         );
       }),
-    ),
-  );
-});
+    );
+  },
+);
 
 test("cleans up links inside image alt text at their authored positions", () => {
   const { campaign, sources, target } = fixture({
