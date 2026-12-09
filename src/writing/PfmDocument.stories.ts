@@ -307,9 +307,9 @@ export const ReaderLinksTrackDeleteAndRestoreAfterCleanupFailure: Story = {
     const restoredLink = reader.getByRole("link", { name: "Backlink" });
 
     await expect(restoredLink).toHaveAttribute("aria-disabled", "false");
-    await userEvent.keyboard(`{${mod}>}`);
+    await userEvent.keyboard("{Meta>}");
     await userEvent.click(restoredLink);
-    await userEvent.keyboard(`{/${mod}}`);
+    await userEvent.keyboard("{/Meta}");
     await expect(await canvas.findByRole("tab", { name: "Gate", selected: true })).toBeVisible();
   },
 };
@@ -326,12 +326,13 @@ export const NestedLinkKeyboardMatchesPointer: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Watch" }));
     const editor = within(await canvas.findByRole("textbox", { name: "Campaign note" }));
+    const mod = primaryModifier();
 
     await userEvent.click(editor.getByText("A", { selector: '[data-note-path="Bridge.md"]' }));
-    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
     await expect(await canvas.findByRole("tab", { name: "Bridge", selected: true })).toBeVisible();
 
-    await userEvent.keyboard("{Meta>}{Shift>}{Enter}{/Shift}{/Meta}");
+    await userEvent.keyboard(`{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`);
     await expect(await canvas.findByRole("tab", { name: "Watch", selected: true })).toBeVisible();
     const returned = within(await canvas.findByRole("textbox", { name: "Campaign note" }));
 
@@ -351,7 +352,7 @@ export const NestedLinkKeyboardMatchesPointer: Story = {
       target: outside,
       coords: { clientX: right - 4, clientY: (top + bottom) / 2 },
     });
-    await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+    await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
     await expect(await canvas.findByRole("tab", { name: "Gate", selected: true })).toBeVisible();
   },
 };
