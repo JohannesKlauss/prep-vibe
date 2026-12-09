@@ -59,7 +59,10 @@ export function writingTabs(host: WritingTabsHost) {
     try {
       const settled = await opened.draft.saveOrRecoverResult(retrySave);
 
-      if (Result.isFailure(settled)) reportTabFailure(tab.path, retry, sourceRequest);
+      if (Result.isFailure(settled)) {
+        opened.view.settlementFailed = true;
+        reportTabFailure(tab.path, retry, sourceRequest);
+      }
 
       return settled;
     } finally {

@@ -70,6 +70,7 @@ it("keeps the newest local recovery copy when writes can complete out of order",
   await fc.assert(
     fc.asyncProperty(fc.scheduler(), fc.array(edit, { minLength: 2 }), async (scheduler, edits) => {
       const persisted: string[] = [];
+      const durable: string[][] = [];
       const write = scheduler.scheduleFunction(async (request: DraftChanges) => request.steps);
 
       const workspace = {
@@ -88,7 +89,15 @@ it("keeps the newest local recovery copy when writes can complete out of order",
         },
       };
 
-      const draft = new NoteDraft(workspace, handle, livePath, liveRevision, () => {});
+      const draft = new NoteDraft(
+        workspace,
+        handle,
+        livePath,
+        liveRevision,
+        () => {},
+        () => durable.push([...persisted]),
+      );
+
       let offset = 0;
 
       try {
@@ -102,6 +111,7 @@ it("keeps the newest local recovery copy when writes can complete out of order",
         await scheduler.waitFor(Promise.all(writes));
 
         expect(persisted).toEqual(edits);
+        expect(durable).toEqual([edits]);
       } finally {
         draft.accept(liveRevision);
         await draft.flush();

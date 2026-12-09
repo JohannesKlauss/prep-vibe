@@ -13,6 +13,7 @@
     blockedMessage,
     retainedReturnText,
     tabFailure,
+    tabWarnings,
     blockedUpdate,
     settlingTab,
     opening,
@@ -66,7 +67,7 @@
       {/if}
     </div>
   {/if}
-  {#if campaign && (folderError || noteError || sourceNotice || blockedMessage || retainedReturnText || tabFailure || blockedUpdate)}
+  {#if campaign && (folderError || noteError || sourceNotice || blockedMessage || retainedReturnText || tabWarnings.length || blockedUpdate)}
     <div class="notices">
       {#if folderError}
         <div class="notice">
@@ -82,17 +83,20 @@
       {#if sourceNotice}
         <p class="notice" role="status">{sourceNotice}</p>
       {/if}
-      {#if tabFailure}
-        {@const failure = tabFailure}
+      {#each tabWarnings as warning (warning.path)}
         {@const title =
-          campaign.notes.find((note) => note.path === failure.path)?.title ?? failure.path}
+          campaign.notes.find((note) => note.path === warning.path)?.title ?? warning.path}
         <div class="notice">
           <p role="alert">Couldn’t save or recover “{title}”. Its tab is still open.</p>
-          <button type="button" disabled={settlingTab || opening || closing} onclick={failure.retry}
-            >Retry</button
-          >
+          {#if warning.retry}
+            <button
+              type="button"
+              disabled={settlingTab || opening || closing}
+              onclick={warning.retry}>Retry</button
+            >
+          {/if}
         </div>
-      {/if}
+      {/each}
       {#if blockedUpdate}
         {@const path = blockedUpdate.snapshot.path}
         {@const title = campaign.notes.find((note) => note.path === path)?.title ?? path}

@@ -32,6 +32,7 @@ export class NoteDraft {
     private readonly path: NotePath,
     base: Revision,
     private readonly onStatus: (status: DraftStatus) => void,
+    private readonly onDurable?: () => void,
   ) {
     this.state = { kind: "ready", base, pending: [] };
   }
@@ -102,6 +103,7 @@ export class NoteDraft {
 
   accept(revision: Revision) {
     this.state = { kind: "ready", base: revision, pending: [] };
+    this.onDurable?.();
   }
 
   finishRecovery() {
@@ -187,19 +189,28 @@ export class NoteDraft {
     const recovery = (async () => {
       await previous;
 
-      try {
-        return await this.workspace.recoverDraft(batch);
-      } catch {
-        return Result.fail<RecoveryError>({
-          kind: "write-failed",
-          message: "Prep Vibe couldn’t make a local recovery copy.",
-        });
-      }
+      const outcome = await this.writeRecovery(batch);
+      const coversPending = batch.base === this.state.base && batch.steps === this.state.pending;
+
+      if (Result.isSuccess(outcome) && coversPending) this.onDurable?.();
+
+      return outcome;
     })();
 
     this.recovery = recovery;
 
     return recovery;
+  }
+
+  private async writeRecovery(batch: DraftChanges): Result.ResultAsync<void, RecoveryError> {
+    try {
+      return await this.workspace.recoverDraft(batch);
+    } catch {
+      return Result.fail({
+        kind: "write-failed",
+        message: "Prep Vibe couldn’t make a local recovery copy.",
+      });
+    }
   }
 
   private changes(): DraftChanges {
@@ -235,6 +246,9 @@ export class NoteDraft {
     this.state = next.state;
 
     if (next.state.kind === "blocked") void this.recover();
+
+    if (next.status.kind === "saved" && next.status.settled) this.onDurable?.();
+
     this.onStatus(next.status);
   }
 }

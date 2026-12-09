@@ -266,6 +266,16 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     return status?.kind === "failed" ? errorMessage(status.error) : "";
   });
 
+  const tabWarnings = $derived.by(() => {
+    const failure = state.tabFailure;
+
+    const warnings = tabs
+      .filter(({ path }) => path !== failure?.path && tabSessions.find(path)?.view.settlementFailed)
+      .map(({ path }) => ({ path, retry: undefined }));
+
+    return failure ? [failure, ...warnings] : warnings;
+  });
+
   const recoveryWarning = $derived(session?.view.recoveryWarning ?? "");
 
   const blockedUpdate = $derived.by(() => {
@@ -761,6 +771,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     },
     get tabFailure() {
       return state.tabFailure;
+    },
+    get tabWarnings() {
+      return tabWarnings;
     },
     get blockedUpdate() {
       return blockedUpdate;

@@ -116,6 +116,7 @@ function tabSnapshot(path: NotePath, sourceLinks: boolean) {
 
 function evictionWorkspace(sourceLinks = false) {
   let failing = true;
+  let canRecover = false;
 
   const workspace: CampaignWorkspace = {
     ...glassStationWorkspace(Result.succeed(Option.some(tabCampaign))),
@@ -125,7 +126,9 @@ function evictionWorkspace(sourceLinks = false) {
         : Result.succeed({ revision: v.parse(revision, "1".repeat(64)) });
     },
     async recoverDraft() {
-      return Result.fail({ kind: "write-failed", message: "Recovery unavailable." });
+      return canRecover
+        ? Result.succeed(undefined)
+        : Result.fail({ kind: "write-failed", message: "Recovery unavailable." });
     },
     async readNote(_handle, path) {
       return tabSnapshot(path, sourceLinks);
@@ -143,6 +146,8 @@ function evictionWorkspace(sourceLinks = false) {
     workspace,
     blockSave: () => (failing = true),
     allowSave: () => (failing = false),
+    blockRecovery: () => (canRecover = false),
+    allowRecovery: () => (canRecover = true),
   };
 }
 
@@ -232,6 +237,7 @@ export const DismissSupersededSourceRetry: Story = {
   args: { workspace: sourceEviction.workspace },
   beforeEach: async () => {
     sourceEviction.blockSave();
+    sourceEviction.blockRecovery();
     await setViewport(1080);
   },
   play: async ({ canvas, userEvent }) => {
@@ -259,17 +265,24 @@ export const DismissSupersededSourceRetry: Story = {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull());
 
+    await expect(canvas.getByRole("alert")).toHaveTextContent(
+      "Couldn’t save or recover “Tab 1”. Its tab is still open.",
+    );
     await expect(canvas.queryByRole("button", { name: "Retry" })).toBeNull();
     await expect(canvas.getByRole("tab", { name: "Tab 8", selected: true })).toBeVisible();
+    await waitFor(() =>
+      expect(canvas.getByRole("textbox", { name: "Campaign note" })).toHaveFocus(),
+    );
     await expect(canvas.queryByRole("tab", { name: "Tab 9" })).toBeNull();
 
     await commandClick(await canvas.findByRole("link", { name: "Open Tab 9" }));
     const retry = await canvas.findByRole("button", { name: "Retry" });
-    sourceEviction.allowSave();
+    sourceEviction.allowRecovery();
     await userEvent.click(retry);
 
     await expect(await canvas.findByRole("tab", { name: "Tab 9", selected: true })).toBeVisible();
     await expect(canvas.queryByRole("tab", { name: "Tab 1" })).toBeNull();
+    await expect(canvas.queryByRole("alert")).toBeNull();
   },
 };
 

@@ -120,6 +120,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
         opened.path,
         opened.revision,
         (status) => host.handleSaveStatus(opened.path, mounted, status),
+        () => (view.settlementFailed = false),
       ),
       view,
     };

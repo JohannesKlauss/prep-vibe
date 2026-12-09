@@ -33,6 +33,7 @@ export type SessionPresentation = {
   reading: ReturnType<Editor["readDocument"]>;
   status: DraftStatus;
   recoveryWarning: string;
+  settlementFailed?: boolean;
   sourceNotice?: string;
 };
 
