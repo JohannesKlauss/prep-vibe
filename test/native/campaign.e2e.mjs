@@ -35,6 +35,7 @@ import { registerNoteSearchSuite } from "./note-search.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
 import { registerPointerSelectionSuite } from "./pointer-selection.mjs";
+import { expectWrappedBulletNavigation } from "./bullet-navigation.mjs";
 import { registerRoomParentSuite } from "./room-parents.mjs";
 import { captureTestArtifact } from "./wdio.conf.mjs";
 import {
@@ -396,6 +397,11 @@ describe("installed draft and autosave in WKWebView", () => {
 
 describe("writing commands and clipboard in WKWebView", () => {
   beforeEach(openSharedCampaign);
+
+  it(
+    "visits each visual row when moving through a wrapped bullet list",
+    expectWrappedBulletNavigation,
+  );
 
   it("moves through wrapped Unicode and saves source-backed formatting and list edits", async () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", formatFilename);
