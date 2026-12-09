@@ -7,6 +7,7 @@ import { literalKinds, maskConcealedSource, parsePfmSyntax, PfmSourceError } fro
 import { readDirectiveSpan } from "./pfm-directives";
 import { resolveNoteLink } from "../note-links/note-destination";
 import { protectPfm } from "./pfm-protection";
+import { detectNoteFormat } from "./note-protection";
 import {
   inlineMarkdownLinks,
   linkForm,
@@ -40,6 +41,12 @@ type LocatedDefinition = ReturnType<typeof markdownBlocks>["definitions"][number
   rawHref?: string;
 };
 
+type RawDefinition = LocatedDefinition & { rawHref: string };
+
+type RawLinkSyntax =
+  | { form: "shortcut"; label?: undefined }
+  | { form: "reference" | "inline"; label: SourceRange };
+
 function campaignDestination(context: NoteContext, destination: string) {
   const link = resolveNoteLink(context, destination);
 
@@ -63,27 +70,41 @@ function embedReaches(cursor: Cursor, context: NoteContext, target: NotePath) {
   }
 }
 
-function rawLinkSyntax(cursor: Cursor): Pick<LocatedLink, "form" | "label"> {
+function rawLinkSyntax(cursor: Cursor): RawLinkSyntax {
   const { start, source, value_start: from, value_end: to } = cursor;
 
   if (from !== start + 1 || source[start] !== "[") return { form: "shortcut" };
   const form = linkForm(source.slice(to + 1, cursor.end));
 
-  return { form, label: form === "shortcut" ? undefined : range(from, to) };
+  return form === "shortcut" ? { form } : { form, label: range(from, to) };
 }
 
-function rawLink(cursor: Cursor, span: SourceRange): LocatedLink | undefined {
+function recordRawLink(
+  cursor: Cursor,
+  span: SourceRange,
+  links: LocatedLink[],
+  referenceMarkup: SourceRange[],
+) {
+  const syntax = rawLinkSyntax(cursor);
   const parsed = v.safeParse(destinationMeta, cursor.meta());
 
-  if (parsed.success) return { span, destination: parsed.output.href, ...rawLinkSyntax(cursor) };
+  if (syntax.form === "reference") {
+    referenceMarkup.push(
+      range(span.fromUtf16, syntax.label.fromUtf16),
+      range(syntax.label.toUtf16, span.toUtf16),
+    );
+  }
+
+  if (parsed.success) links.push({ span, destination: parsed.output.href, ...syntax });
 }
 
 function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
-  const definitions = new Map<number, LocatedDefinition>();
+  const definitions = new Map<number, RawDefinition>();
   const containers: SourceRange[] = [];
   const literals: SourceRange[] = [];
   const embeds: LocatedReference[] = [];
   const links: LocatedLink[] = [];
+  const referenceMarkup: SourceRange[] = [];
 
   walk(syntax, (kind, cursor) => {
     const span = range(cursor.start, cursor.end);
@@ -108,11 +129,9 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
       }
 
       case "link": {
-        const found = rawLink(cursor, span);
+        recordRawLink(cursor, span, links, referenceMarkup);
 
-        if (found) links.push(found);
-
-        return false;
+        return true;
       }
 
       case "directive_leaf": {
@@ -128,7 +147,7 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
     }
   });
 
-  return { embeds, links, definitions, containers, literals };
+  return { embeds, links, definitions, containers, literals, referenceMarkup };
 }
 
 function markdownOutline(source: string, ranges: readonly SourceRange[]) {
@@ -151,18 +170,21 @@ function markdownOutline(source: string, ranges: readonly SourceRange[]) {
 
 type RawReferences = ReturnType<typeof collectRawReferences>;
 
-function mergeDefinitions(
-  raw: RawReferences,
-  definitions: ReturnType<typeof markdownBlocks>["definitions"],
-) {
+type MarkdownBlocks = ReturnType<typeof markdownBlocks>;
+
+type BacklinkTarget = { context: NoteContext; target: NotePath };
+
+function mergeDefinitions(raw: RawReferences, definitions: MarkdownBlocks["definitions"]) {
+  const merged = new Map<number, LocatedDefinition>(raw.definitions);
+
   for (const definition of definitions) {
     if (!raw.literals.some((literal) => intersects(literal, definition.span))) {
       const start = definition.span.fromUtf16;
-      raw.definitions.set(start, { ...raw.definitions.get(start), ...definition });
+      merged.set(start, { ...merged.get(start), ...definition });
     }
   }
 
-  return [...raw.definitions.values()].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+  return [...merged.values()].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 }
 
 function definitionTable(definitions: ReturnType<typeof mergeDefinitions>) {
@@ -174,7 +196,7 @@ function collectInlineLinks(
   raw: RawReferences,
   source: string,
   definitions: ReturnType<typeof definitionTable>,
-  multiline: ReturnType<typeof markdownBlocks>["multiline"],
+  multiline: MarkdownBlocks["multiline"],
 ) {
   // CommonMark recognizes forms PFM leaves unprojected, including shortcuts and
   // definitions nested in quotes or lists. Keep PFM locations for authored PFM syntax.
@@ -240,16 +262,15 @@ function definitionReaches(definition: LocatedDefinition, context: NoteContext, 
 
 function locateLinks(
   links: readonly LocatedLink[],
-  definitions: readonly LocatedDefinition[],
+  ignored: readonly SourceRange[],
   reachesTarget: (destination: string) => boolean,
 ) {
-  const definitionRanges = definitions.map(({ span }) => span);
   const inlineByStart = new Map<number, LocatedReference>();
 
   for (const { span, destination, label, form } of links) {
     if (!reachesTarget(destination)) continue;
 
-    if (definitionRanges.some((definition) => intersects(definition, span))) continue;
+    if (ignored.some((range) => intersects(range, span))) continue;
 
     const kind = form === "reference" ? "reference-link" : "link";
     inlineByStart.set(span.fromUtf16, { span, kind, label });
@@ -258,16 +279,82 @@ function locateLinks(
   return [...inlineByStart.values()];
 }
 
-function locateDefinitions(
-  definitions: readonly LocatedDefinition[],
-  context: NoteContext,
-  target: NotePath,
+function locateDefinitions<Definition extends LocatedDefinition>(
+  definitions: readonly Definition[],
+  reachesTarget: (definition: Definition) => boolean,
 ) {
   return definitions.flatMap((definition): LocatedReference[] =>
-    definitionReaches(definition, context, target)
-      ? [{ span: definition.span, kind: "reference-definition" }]
-      : [],
+    reachesTarget(definition) ? [{ span: definition.span, kind: "reference-definition" }] : [],
   );
+}
+
+function orderedOccurrences(occurrences: LocatedReference[]) {
+  return occurrences.sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
+}
+
+function markdownOccurrences(
+  raw: RawReferences,
+  blocks: MarkdownBlocks,
+  source: string,
+  { context, target }: BacklinkTarget,
+) {
+  const definitions = mergeDefinitions(raw, blocks.definitions);
+  const definitionSpans = definitions.map(({ span }) => span);
+
+  const ignored = [...raw.literals, ...definitionSpans].sort((a, b) => a.fromUtf16 - b.fromUtf16);
+
+  return Result.pipe(
+    maskConcealedSource(source, ignored),
+    Result.map((readable) => {
+      const links = collectInlineLinks(
+        raw,
+        readable,
+        definitionTable(definitions),
+        blocks.multiline,
+      );
+
+      const occurrences = [
+        ...raw.embeds,
+        ...locateDefinitions(definitions, (definition) =>
+          definitionReaches(definition, context, target),
+        ),
+        ...locateLinks(links, definitionSpans, (href) => reaches(context, href, target)),
+      ];
+
+      return protectAlternateDestinations(occurrences, links, context);
+    }),
+  );
+}
+
+function markedOccurrences(
+  raw: RawReferences,
+  supplemental: readonly LocatedReference[],
+  fences: readonly SourceRange[],
+  { context, target }: BacklinkTarget,
+) {
+  const definitions = [...raw.definitions.values()];
+  const explicitLinks = raw.links.filter(({ form }) => form === "reference");
+  const excluded = [...raw.referenceMarkup, ...definitions.map(({ span }) => span)];
+
+  // Keep the existing inline, shortcut, and embed scan outside authored reference delimiters.
+  const otherOccurrences = supplemental.filter(
+    ({ kind, span }) =>
+      kind !== "reference-link" &&
+      kind !== "reference-definition" &&
+      excluded.every((range) => !intersects(range, span)),
+  );
+
+  const targetDefinitions = locateDefinitions(
+    definitions,
+    ({ rawHref, span }) =>
+      reaches(context, rawHref, target) && fences.every((fence) => !intersects(fence, span)),
+  );
+
+  return orderedOccurrences([
+    ...otherOccurrences,
+    ...targetDefinitions,
+    ...locateLinks(explicitLinks, fences, (href) => reaches(context, href, target)),
+  ]);
 }
 
 export function sourceReferences(
@@ -287,30 +374,31 @@ export function sourceReferences(
     if (Result.isFailure(syntax)) return syntax;
 
     const raw = collectRawReferences(syntax.value, context, target);
-    const definitions = mergeDefinitions(raw, blocks.definitions);
+    const backlink = { context, target };
+    const supplemental = markdownOccurrences(raw, blocks, syntax.value.source, backlink);
 
-    const ignored = [...raw.literals, ...definitions.map(({ span }) => span)].sort(
-      (a, b) => a.fromUtf16 - b.fromUtf16,
-    );
+    if (detectNoteFormat(source) !== "marked-pfm") {
+      return Result.pipe(supplemental, Result.map(orderedOccurrences));
+    }
+
+    // The editor's raw parser can bind definitions in CommonMark's indented code blocks.
+    const marked = blocks.code.length
+      ? Result.pipe(
+          parsePfmSyntax(body.value, []),
+          Result.map((tree) => collectRawReferences(tree, context, target)),
+        )
+      : Result.succeed(raw);
 
     return Result.pipe(
-      maskConcealedSource(syntax.value.source, ignored),
-      Result.map((readable) => {
-        const links = collectInlineLinks(
-          raw,
-          readable,
-          definitionTable(definitions),
-          blocks.multiline,
-        );
-
-        const occurrences = [
-          ...raw.embeds,
-          ...locateDefinitions(definitions, context, target),
-          ...locateLinks(links, definitions, (href) => reaches(context, href, target)),
-        ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
-
-        return protectAlternateDestinations(occurrences, links, context);
-      }),
+      supplemental,
+      Result.andThen((earlier) =>
+        Result.pipe(
+          marked,
+          Result.map((references) =>
+            markedOccurrences(references, earlier, blocks.fences, backlink),
+          ),
+        ),
+      ),
     );
   } catch (cause) {
     return Result.fail(new PfmSourceError({ reason: "unreadable-source", cause }));

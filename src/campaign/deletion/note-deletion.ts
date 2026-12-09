@@ -8,7 +8,7 @@ import type {
 import { readFrontmatter } from "../notes/note-document";
 import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-properties";
 import { resolveRoomParent } from "../room-parents/room-parent";
-import { planReferenceLinks } from "./reference-link-plan";
+import { planReferenceLinks, type SourceReferenceError } from "./reference-link-plan";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -58,11 +58,44 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
   );
 }
 
-export function unreadableNotes(paths: readonly NotePath[]): DeleteRestoreError {
+export function unreadableNotes(
+  paths: readonly NotePath[],
+  cause?: AggregateError,
+): DeleteRestoreError {
   return {
     kind: "unreadable-notes",
     paths,
     message: "Prep Vibe couldn’t check these notes for references.",
+    cause,
+  };
+}
+
+function reportSourceFailures(errors: readonly SourceReferenceError[]): DeleteRestoreError {
+  const paths = errors.map(({ path }) => path);
+  const unreadable = errors.filter(({ kind }) => kind === "unreadable-notes");
+
+  if (!unreadable.length) {
+    return {
+      kind: "unsafe-reference",
+      paths,
+      message:
+        "Prep Vibe couldn’t safely remove a Markdown reference. Remove it manually and try Delete again.",
+    };
+  }
+
+  const cause = new AggregateError(
+    errors,
+    "Couldn’t plan reference cleanup for these source notes.",
+  );
+
+  if (unreadable.length === errors.length) return unreadableNotes(paths, cause);
+
+  return {
+    kind: "unreadable-notes",
+    paths,
+    message:
+      "Prep Vibe couldn’t check or safely remove Markdown references from these notes. Check their Markdown and try Delete again.",
+    cause,
   };
 }
 
@@ -112,11 +145,7 @@ function incomingReferences(catalog: Campaign, target: NotePath, sources: readon
 
   return Result.pipe(
     Result.collect(others, (source) => noteReferences(source, catalog, target)),
-    Result.mapError(
-      (errors) =>
-        errors.find(({ kind }) => kind === "unsafe-reference") ??
-        unreadableNotes(errors.flatMap(({ paths }) => paths)),
-    ),
+    Result.mapError(reportSourceFailures),
   );
 }
 

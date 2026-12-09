@@ -145,16 +145,20 @@ markdown.block.ruler.at("reference", (state, start, end, silent) => {
 
 function codeBlockRanges(source: string, tokens: readonly Token[], offsets: readonly number[]) {
   const literals: SourceRange[] = [];
+  const fences: SourceRange[] = [];
 
   for (const { type, map } of tokens) {
     if (!map) continue;
 
     if (type !== "fence" && type !== "code_block") continue;
 
-    literals.push(range(offsets[map[0]], offsets[map[1]] ?? source.length));
+    const span = range(offsets[map[0]], offsets[map[1]] ?? source.length);
+    literals.push(span);
+
+    if (type === "fence") fences.push(span);
   }
 
-  return literals;
+  return { code: literals, fences };
 }
 
 function locateInlineLines(
@@ -227,7 +231,7 @@ export function markdownBlocks(source: string) {
 
   return {
     definitions: scan.definitions,
-    code: codeBlockRanges(source, tokens, offsets),
+    ...codeBlockRanges(source, tokens, offsets),
     multiline,
   };
 }

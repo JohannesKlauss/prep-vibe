@@ -134,15 +134,14 @@ export function referenceContent(source: NoteSource) {
   const visible = visibleSource(source);
 
   try {
+    if (detectNoteFormat(source.markdownLf) === "marked-pfm") {
+      return pfmContent(visible, undefined, new Set(["definition", "line_break"]));
+    }
+
     // Include child bindings in image labels, which are flattened to text in rendered HTML.
     const commonMark = markdownContent(referenceMarkdown.parse(visible.markdownLf, {}));
 
-    const pfm =
-      detectNoteFormat(source.markdownLf) === "marked-pfm"
-        ? pfmContent(visible, undefined, new Set(["definition", "line_break"]))
-        : "";
-
-    return JSON.stringify([commonMark, pfm]);
+    return JSON.stringify(commonMark);
   } catch {
     // Keep definitions when the source cannot prove the surviving bindings.
   }

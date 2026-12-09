@@ -83,5 +83,6 @@ export type DeleteRestoreError =
         | "cleanup-failed";
       paths: readonly NotePath[];
       message: string;
+      cause?: AggregateError;
     }
   | { kind: "trash-unavailable"; path: NotePath; message: string };

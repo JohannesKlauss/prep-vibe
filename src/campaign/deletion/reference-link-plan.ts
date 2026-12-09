@@ -1,6 +1,7 @@
 import { Result } from "@praha/byethrow";
 import { referenceContent, unlinkLabelEdits } from "../../authoring/pfm/pfm-unlink-label";
 import { sourceReferences } from "../../authoring/pfm/pfm-references";
+import type { PfmSourceError } from "../../authoring/pfm/pfm-syntax";
 import { intersects, replaceRanges } from "../../authoring/pfm/pfm-tree";
 import { protectPfm } from "../../authoring/pfm/pfm-protection";
 import type { Campaign, NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
@@ -13,19 +14,12 @@ type ReferenceLinkChanges = {
 
 type LocatedReference = Result.InferSuccess<ReturnType<typeof sourceReferences>>[number];
 
-type LinkCleanupError = {
-  kind: "unreadable-notes" | "unsafe-reference";
-  paths: readonly NotePath[];
-  message: string;
-};
+export type SourceReferenceError =
+  | { kind: "unreadable-notes"; path: NotePath; cause: PfmSourceError }
+  | { kind: "unsafe-reference"; path: NotePath };
 
-function unsafeReference(path: NotePath): LinkCleanupError {
-  return {
-    kind: "unsafe-reference",
-    paths: [path],
-    message:
-      "Prep Vibe couldn’t safely remove a Markdown reference. Remove it manually and try Delete again.",
-  };
+function unsafeReference(path: NotePath): SourceReferenceError {
+  return { kind: "unsafe-reference", path };
 }
 
 type UsagePlan = { edits: readonly RangeEdit[]; inlineVerified: boolean };
@@ -33,7 +27,7 @@ type UsagePlan = { edits: readonly RangeEdit[]; inlineVerified: boolean };
 function planUsages(
   source: Snapshot,
   references: readonly LocatedReference[],
-): Result.Result<UsagePlan, LinkCleanupError> {
+): Result.Result<UsagePlan, SourceReferenceError> {
   const explicit = references.filter(({ kind }) => kind === "reference-link");
 
   if (explicit.some(({ label }) => !label)) return Result.fail(unsafeReference(source.path));
@@ -152,13 +146,13 @@ export function planReferenceLinks(
   campaign: Campaign,
   target: NotePath,
   source: Snapshot,
-): Result.Result<ReferenceLinkChanges, LinkCleanupError> {
+): Result.Result<ReferenceLinkChanges, SourceReferenceError> {
   return Result.pipe(
     sourceReferences(source.markdownLf, { campaign, path: source.path }, target),
-    Result.mapError((): LinkCleanupError => ({
+    Result.mapError((cause): SourceReferenceError => ({
       kind: "unreadable-notes",
-      paths: [source.path],
-      message: "Prep Vibe couldn’t check these notes for references.",
+      path: source.path,
+      cause,
     })),
     Result.andThen((references) =>
       Result.pipe(
