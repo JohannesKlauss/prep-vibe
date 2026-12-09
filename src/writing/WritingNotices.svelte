@@ -20,6 +20,7 @@
     openNote,
     goNavigation,
     recoveryWarning,
+    cleanupWarnings,
     createError,
     saveError,
     snapshot,
@@ -117,9 +118,14 @@
     </div>
   {/if}
 {:else}
-  {#if recoveryWarning}
+  {#if recoveryWarning || cleanupWarnings.size}
     <div class="notices save-notice">
-      <p class="notice" role="status">{recoveryWarning}</p>
+      {#if recoveryWarning}
+        <p class="notice" role="status">{recoveryWarning}</p>
+      {/if}
+      {#each cleanupWarnings as [path, warning] (path)}
+        <p class="notice" role="status">{path}. {warning}</p>
+      {/each}
     </div>
   {/if}
   {#if createError}

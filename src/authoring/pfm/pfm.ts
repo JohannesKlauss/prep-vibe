@@ -15,6 +15,7 @@ import {
   intersects,
   range,
   walk,
+  type InlineSpan,
   type NoteContext,
   type PfmProjection,
   type SourceRange,
@@ -195,19 +196,21 @@ function collectProjection({ tree, regions }: PfmContent, context: NoteContext) 
     const listFrom = parent.kind === "list" ? parent.start : undefined;
     visitBlock(projection.blocks, cursor, kind, listFrom, listParents.get(parent.start) ?? null);
 
-    const span = visibleInline(
-      cursor,
-      kind,
-      parent.end,
-      region?.kind === "link" ? region : undefined,
-    );
+    const span = visibleInline(cursor, kind, parent.end, region);
 
     if (span) projection.inline.push(span);
 
-    return true;
+    return region?.kind !== "field-label";
   });
 
   return projection;
+}
+
+function inlineConflicts(span: InlineSpan, hidden: SourceRange) {
+  const withinLabel =
+    span.content.fromUtf16 <= hidden.fromUtf16 && hidden.toUtf16 <= span.content.toUtf16;
+
+  return !(span.kind === "link" && withinLabel) && intersects(span.range, hidden);
 }
 
 function projectionFromSyntax(syntax: PfmContent, markdownLf: string, context: NoteContext) {
@@ -233,7 +236,9 @@ function projectionFromSyntax(syntax: PfmContent, markdownLf: string, context: N
     ...projection,
     passages,
     blocks,
-    inline: visibleRanges(projection.inline, hidden, (span) => span.range),
+    inline: projection.inline.filter(
+      (span) => !hidden.some((range) => inlineConflicts(span, range)),
+    ),
     escapes: visibleRanges(projection.escapes, projection.literal, (span) => span),
     protected: protection.ranges,
     failed: false,

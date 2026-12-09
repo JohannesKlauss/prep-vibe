@@ -11,6 +11,7 @@ import {
   replaceRanges,
   walk,
   type DirectiveSpan,
+  type FieldRow,
   type NoteContext,
   type SourceRange,
 } from "./pfm-tree";
@@ -18,6 +19,7 @@ import {
 export type PfmRegion =
   | { kind: "component" | "directive"; block: DirectiveSpan; range: SourceRange }
   | { kind: "literal" | "label" | "comment"; range: SourceRange }
+  | { kind: "field-label"; range: SourceRange; content: SourceRange }
   | PfmLink
   | PfmImage
   | PfmDefinition;
@@ -42,8 +44,6 @@ function inlineRegion(cursor: Cursor, kind: string, context: NoteContext) {
       return readPfmImage(cursor) ?? { kind: "literal" as const, range: span };
     case "definition":
       return readPfmDefinition(cursor, context);
-    case "html_comment":
-      return { kind: "comment" as const, range: span };
     case "directive_label":
       return { kind: "label" as const, range: span };
   }
@@ -53,6 +53,8 @@ function region(cursor: Cursor, kind: string, context: NoteContext): PfmRegion |
   const span = range(cursor.start, cursor.end);
 
   switch (kind) {
+    case "html_comment":
+      return { kind: "comment", range: span };
     case "html":
       return authoredBlock("component", span, readComponentSpan(cursor, context));
     case "directive_container":
@@ -61,7 +63,7 @@ function region(cursor: Cursor, kind: string, context: NoteContext): PfmRegion |
     case "directive_leaf":
       return { kind: "literal", range: span };
     default:
-      return literalKinds.has(kind) && kind !== "html_comment"
+      return literalKinds.has(kind)
         ? { kind: "literal", range: span }
         : inlineRegion(cursor, kind, context);
   }
@@ -77,16 +79,36 @@ function recordInertDefinitions(cursor: Cursor, definitions: SourceRange[]) {
   });
 }
 
+function recordFieldLabels(current: PfmRegion, labels: Map<number, FieldRow>) {
+  if (current.kind !== "directive") return;
+
+  const { value } = current.block;
+
+  if (!("reference" in value) || value.reference.kind !== "fields") return;
+
+  for (const row of value.reference.rows) labels.set(row.labelMarkup.fromUtf16, row);
+}
+
+function fieldLabel(cursor: Cursor, labels: ReadonlyMap<number, FieldRow>): PfmRegion | undefined {
+  const row = labels.get(cursor.start);
+
+  if (row?.labelMarkup.toUtf16 === cursor.end) {
+    return { kind: "field-label", range: row.labelMarkup, content: row.label };
+  }
+}
+
 function readRegions(tree: Cursor, context: NoteContext) {
   const regions = new Map<number, PfmRegion>();
   const inertDefinitions: SourceRange[] = [];
+  const labels = new Map<number, FieldRow>();
 
   walk(tree, (kind, cursor) => {
-    const current = region(cursor, kind, context);
+    const current = fieldLabel(cursor, labels) ?? region(cursor, kind, context);
 
     if (!current) return true;
 
     regions.set(cursor.index, current);
+    recordFieldLabels(current, labels);
 
     if (current.kind === "literal") recordInertDefinitions(cursor, inertDefinitions);
 
@@ -96,9 +118,22 @@ function readRegions(tree: Cursor, context: NoteContext) {
   return { regions, inertDefinitions };
 }
 
+function neutralizeDefinitions(source: string, definitions: readonly SourceRange[]) {
+  // The parser resolves definition names across the whole tree. A literal region
+  // cannot contribute definitions, so disable those openers without moving spans.
+  return (
+    replaceRanges(
+      source,
+      definitions.map(({ fromUtf16 }) => ({
+        span: range(fromUtf16, fromUtf16 + 1),
+        replace: () => "(",
+      })),
+    ) ?? source
+  );
+}
+
 export function readPfmContent(source: string, context: NoteContext) {
-  const end = metadataEnd(source);
-  const metadata = end ? [range(0, end)] : [];
+  const metadata = [range(0, metadataEnd(source))];
   const parsed = parsePfmSyntax(source, metadata);
 
   if (Result.isFailure(parsed)) return parsed;
@@ -109,18 +144,8 @@ export function readPfmContent(source: string, context: NoteContext) {
     return Result.succeed({ tree: parsed.value, regions: initial.regions });
   }
 
-  // The parser resolves definition names across the whole tree. A literal region
-  // cannot contribute definitions, so disable those openers without moving spans.
-  const neutral = replaceRanges(
-    source,
-    initial.inertDefinitions.map(({ fromUtf16 }) => ({
-      span: range(fromUtf16, fromUtf16 + 1),
-      replace: () => "(",
-    })),
-  );
-
   return Result.pipe(
-    parsePfmSyntax(neutral ?? source, metadata),
+    parsePfmSyntax(neutralizeDefinitions(source, initial.inertDefinitions), metadata),
     Result.map((tree) => ({ tree, regions: readRegions(tree, context).regions })),
   );
 }

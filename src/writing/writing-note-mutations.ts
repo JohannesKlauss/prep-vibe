@@ -32,6 +32,7 @@ export type WritingNoteMutationsHost = {
     | "noteError"
     | "createError"
     | "approvedDiscards"
+    | "cleanupWarnings"
     | "opening"
     | "closing"
     | "closeBlocked"
@@ -115,6 +116,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     host.state.campaign = updated;
     host.state.blockedMessage = "";
     opened.view.recoveryWarning = "";
+    host.state.cleanupWarnings.delete(opened.snapshot.path);
 
     return { plan, context: { campaign: updated, path: opened.snapshot.path } };
   }
@@ -153,11 +155,16 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
   }
 
   function applyRewrite(rewrite: CommittedRewrite) {
-    const { snapshot } = rewrite;
+    const { snapshot, recoveryWarning } = rewrite;
+
+    if (recoveryWarning) host.state.cleanupWarnings.set(snapshot.path, recoveryWarning);
+    else host.state.cleanupWarnings.delete(snapshot.path);
+
     const opened = host.tabSessions.find(snapshot.path);
 
     if (!opened) return;
 
+    opened.view.recoveryWarning = "";
     opened.snapshot = snapshot;
     opened.draft.accept(snapshot.revision);
     const editor = host.editors.get(opened);
@@ -176,6 +183,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
     discardConflictSession(path, host.tabSessions.find(path));
     host.state.approvedDiscards.delete(path);
+    host.state.cleanupWarnings.delete(path);
     removeDeletedNote(path);
     host.embeds.refresh();
 

@@ -769,6 +769,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get editorSessions() {
       return editorSessions;
     },
+    cleanupWarnings: state.cleanupWarnings,
     get recoveryWarning() {
       return recoveryWarning;
     },

@@ -6,7 +6,7 @@ Every managed `.md` file is Penguin-Flavoured Markdown (PFM), using the grammar 
 
 The CodeMirror state field stores `projectPfm(markdownLf, context)` for the current text and catalog. Selection changes reuse it. The document retains the authored text and classifies native parser nodes by source span. It indexes native link and image uses and definitions, resolves campaign destinations through the shared campaign resolver, and exposes the same interpretation to editor decorations, reading, search, summary cards, headings and backlink cleanup.
 
-Recognized container directives declare editable PFM bodies. Directive titles and the keys of structured fields hold labels. Image descriptions are structured text. Code fences and unsupported constructs are literal regions. The document keeps definitions inside unsupported regions out of the binding calculation. Extend this classification when adding a block so search, reading and structural edits pick up the same boundary. The Delete workflow never needs a branch for a new block’s body.
+Recognized container directives declare editable PFM bodies. Directive titles hold labels. Structured field keys display their authored text and only their values can contain live links. Image descriptions are structured text. Code fences and unsupported constructs are literal regions. The document keeps definitions inside unsupported regions out of the binding calculation. Extend this classification when adding a block so search, reading and structural edits pick up the same boundary. The Delete workflow never needs a branch for a new block’s body.
 
 Use native relative Markdown links and reference links. A complete reference with no matching definition stays visible as authored. Percent characters are ordinary source in labels. Built-in components with static props use standalone self-closing tags.
 
@@ -20,7 +20,7 @@ The reader applies app-owned mdsvex plugins over the document’s parse source. 
 
 ## Structural edits
 
-The document exposes `referencesTo(target)` and `planUnlink(links, definitions)`. The planner removes the selected wrappers, preserves the authored label and checks the resulting native syntax and surviving bindings. A definition remains when removing it would change a remaining link, image or other visible content. The planner returns ordered, disjoint range edits or an unsafe result. It receives the revision’s source and performs no file I/O.
+The document exposes `referencesTo(target)` and `planUnlink(links, definitions)`. The planner removes the selected wrappers, preserves the authored label and checks the resulting native syntax, custom block layout and surviving bindings. A definition remains when removing it would change a remaining link, image or other visible content. The planner returns ordered, disjoint range edits or an unsafe result. It receives the revision’s source and performs no file I/O.
 
 Delete chooses the note to remove, reads campaign snapshots and open drafts, and builds the preview from the document’s results. It stops before Trash if an unsafe source requires manual changes. After Trash it saves the verified edits using the existing draft and line-ending rules. Undo inside an edited note and file-only Restore of the trashed note remain distinct actions.
 

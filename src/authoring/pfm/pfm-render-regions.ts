@@ -80,6 +80,22 @@ export function renderPfmRegions(
     replaceNode(node, "PfmLiteral", { text: source.slice(span.start, span.end) });
   }
 
+  function renderFieldLabel(node: ParseNode) {
+    const span = readRange(node);
+
+    if (!span) return;
+
+    const region = exactRegion(span);
+
+    if (region?.kind !== "field-label") return;
+
+    const { fromUtf16, toUtf16 } = region.content;
+
+    for (let child = node.first_child; child; child = node.first_child) child.remove();
+
+    node.append("text", source.slice(fromUtf16, toUtf16));
+  }
+
   function inLiteralLabel(node: ParseNode) {
     for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
       if (ancestor.type === "directive_label") return true;
@@ -119,6 +135,7 @@ export function renderPfmRegions(
             : [[kind, { parse: (node: ParseNode) => () => sanitize(node) }]],
       ),
     ),
+    strong_emphasis: { parse: (node) => () => renderFieldLabel(node) },
     link: { parse: (node) => () => renderUse(node) },
     image: { parse: (node) => () => renderUse(node) },
   };

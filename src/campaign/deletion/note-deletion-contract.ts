@@ -41,7 +41,11 @@ export type DeleteNoteRequest = {
   rewrites: readonly [];
 };
 
-export type CommittedRewrite = { snapshot: Snapshot; changes: readonly RangeEdit[] };
+export type CommittedRewrite = {
+  snapshot: Snapshot;
+  changes: readonly RangeEdit[];
+  recoveryWarning?: string;
+};
 
 export type DeleteReceipt = {
   deletionId: DeletionId;
@@ -52,7 +56,11 @@ export type DeleteReceipt = {
 export type CompletedDeletion = {
   receipt: DeleteReceipt;
   rewrites: readonly CommittedRewrite[];
-  cleanupFailure?: { paths: readonly NotePath[]; message: string };
+  cleanupFailure?: {
+    kind: "incomplete" | "unconfirmed";
+    paths: readonly NotePath[];
+    message: string;
+  };
 };
 
 export type RestoreNoteRequest = {

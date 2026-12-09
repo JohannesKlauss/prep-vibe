@@ -7,7 +7,10 @@ import type { WritingScreenState } from "./writing-screen-state.svelte";
 import type { roomParentEdits } from "../campaign/room-parents/room-parent-edits.svelte";
 
 export type WritingSaveStatusHost = {
-  readonly state: Pick<WritingScreenState, "savingAgain" | "closeBlocked" | "blockedMessage">;
+  readonly state: Pick<
+    WritingScreenState,
+    "savingAgain" | "closeBlocked" | "blockedMessage" | "cleanupWarnings"
+  >;
   readonly editor: Editor | undefined;
   readonly tabSessions: TabSessions<EditingSession>;
   readonly session: EditingSession | undefined;
@@ -25,7 +28,10 @@ export function writingSaveStatus(host: WritingSaveStatusHost) {
 
     opened.view.status = status;
 
-    if (status.kind === "saved") opened.view.recoveryWarning = status.recoveryWarning ?? "";
+    if (status.kind === "saved") {
+      opened.view.recoveryWarning = status.recoveryWarning ?? "";
+      host.state.cleanupWarnings.delete(path);
+    }
 
     if (opened === host.session || status.kind !== "failed") return;
 

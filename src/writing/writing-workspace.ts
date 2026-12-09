@@ -33,6 +33,7 @@ export type WritingWorkspaceHost = {
     | "createError"
     | "noteError"
     | "blockedMessage"
+    | "cleanupWarnings"
     | "folderError"
     | "opening"
     | "changingCampaign"
@@ -84,6 +85,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     host.state.createError = "";
     host.state.noteError = "";
     host.state.blockedMessage = "";
+    host.state.cleanupWarnings.clear();
     host.parentChooser.close(false);
     host.parentEdits.reset();
     host.rail.reset();

@@ -73,7 +73,10 @@ export function writingDeletion(host: Host) {
     if (failure) {
       reportError(dialog.note, {
         kind: "cleanup-failed",
-        message: `The note was moved to Trash. ${failure.message} Backlinks still need to be removed from these notes.`,
+        message:
+          failure.kind === "unconfirmed"
+            ? `The note was moved to Trash. ${failure.message} Check the affected notes for remaining backlinks.`
+            : `The note was moved to Trash. ${failure.message} Backlinks still need to be removed from these notes.`,
         paths: failure.paths,
       });
     } else confirmation = undefined;

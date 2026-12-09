@@ -4,6 +4,7 @@ import type {
   CampaignWorkspace,
   NotePath,
   Snapshot,
+  WorkspaceError,
 } from "../../workspace/campaign-workspace";
 import type { DraftTarget, NoteDraft } from "../../drafts/draft";
 import { stageSourceChanges } from "../../drafts/source-edits";
@@ -174,6 +175,17 @@ async function settleDrafts(host: DeletionHost) {
   return Result.succeed();
 }
 
+function cleanupError(error: WorkspaceError) {
+  switch (error.kind) {
+    case "recovery-needed":
+      return { kind: "unconfirmed" as const, message: error.message };
+    case "conflict":
+      return { kind: "incomplete" as const, message: error.message };
+    default:
+      return { kind: "incomplete" as const, message: "Prep Vibe couldn’t save a source note." };
+  }
+}
+
 function saveCleanup(
   workspace: DeletionWorkspace,
   handle: Campaign["workspace"],
@@ -181,6 +193,10 @@ function saveCleanup(
 ) {
   return Result.pipe(
     workspace.openDraft(handle, path),
+    Result.mapError((error) => ({
+      kind: "incomplete" as const,
+      message: error.kind === "conflict" ? error.message : "Prep Vibe couldn’t open a source note.",
+    })),
     Result.andThen(({ snapshot: source }) => {
       const { markdownLf, lineEndings } = stageSourceChanges(
         source,
@@ -194,9 +210,11 @@ function saveCleanup(
           base: source.revision,
           steps: [{ changes }],
         }),
-        Result.map(({ revision }): CommittedRewrite => ({
+        Result.mapError(cleanupError),
+        Result.map(({ revision, recoveryWarning }): CommittedRewrite => ({
           snapshot: { path, revision, markdownLf, lineEndings },
           changes,
+          recoveryWarning,
         })),
       );
     }),
@@ -216,12 +234,7 @@ async function cleanUpBacklinks(
     if (Result.isFailure(saved)) {
       const paths = preview.rewrites.slice(index).map(({ path }) => path);
 
-      const message =
-        saved.error.kind === "conflict"
-          ? saved.error.message
-          : "Prep Vibe couldn’t save a source note.";
-
-      return { receipt, rewrites, cleanupFailure: { paths, message } };
+      return { receipt, rewrites, cleanupFailure: { ...saved.error, paths } };
     }
 
     rewrites.push(saved.value);

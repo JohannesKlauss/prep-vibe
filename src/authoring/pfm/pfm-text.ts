@@ -52,6 +52,12 @@ export function pfmPassages(markdownLf: string, { tree, regions }: PfmContent, t
     walk(cursor, (kind, child) => {
       const current = regions.get(child.index);
 
+      if (current?.kind === "field-label") {
+        text += markdownLf.slice(current.content.fromUtf16, current.content.toUtf16);
+
+        return false;
+      }
+
       if (readsLiterally(kind, current, literalDestinations)) {
         text += markdownLf.slice(child.start, child.end);
 

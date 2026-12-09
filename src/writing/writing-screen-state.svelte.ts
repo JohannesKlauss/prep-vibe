@@ -1,3 +1,4 @@
+import { SvelteMap } from "svelte/reactivity";
 import type { Campaign, NotePath } from "../workspace/campaign-workspace";
 import type { DraftTarget } from "../drafts/draft";
 import type { SourceRange } from "../authoring/pfm/pfm";
@@ -13,6 +14,7 @@ export class WritingScreenState {
   tabFailure = $state.raw<{ path: NotePath; retry: () => void }>();
   exitBlocked = $state.raw<DraftTarget>();
   approvedDiscards = new Set<NotePath>();
+  cleanupWarnings = new SvelteMap<NotePath, string>();
   opening = $state(true);
   folderError = $state("");
   noteError = $state("");

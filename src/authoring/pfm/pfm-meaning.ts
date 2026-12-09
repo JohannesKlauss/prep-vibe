@@ -1,13 +1,19 @@
 import { reader_text, SourceTextSource } from "@mdsvex/parse";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
-import type { PfmContent } from "./pfm-content-regions";
+import type { PfmContent, PfmRegion } from "./pfm-content-regions";
 import type { PfmLink } from "./pfm-references";
 import { walk } from "./pfm-tree";
 
 type Syntax =
   | { text: string }
-  | { tag: string; extra: number; attributes: ReturnType<Cursor["meta"]>; children: Syntax[] };
+  | {
+      tag: string;
+      extra: number;
+      attributes: ReturnType<Cursor["meta"]>;
+      children: Syntax[];
+      layout?: "empty" | "fields" | "markdown";
+    };
 
 function appendText(output: Syntax[], text: string) {
   const preceding = output.at(-1);
@@ -52,7 +58,7 @@ function syntaxChildren(tree: Cursor, meaning: Meaning, output: Syntax[]) {
   });
 }
 
-const rawContent = new Set(["literal", "component", "comment", "label"]);
+const rawContent = new Set(["literal", "component", "comment", "label", "field-label"]);
 
 function bodyOf(cursor: Cursor, meaning: Meaning, authored: boolean) {
   const children: Syntax[] = [];
@@ -88,15 +94,28 @@ function appendNode(cursor: Cursor, kind: string, meaning: Meaning, output: Synt
   appendContainer(cursor, kind, meaning, output);
 }
 
+function referenceLayout(region: PfmRegion | undefined) {
+  if (region?.kind === "directive" && "reference" in region.block.value) {
+    return region.block.value.reference.kind;
+  }
+}
+
 function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
-  const authored = rawContent.has(meaning.content.regions.get(cursor.index)?.kind ?? "");
+  const region = meaning.content.regions.get(cursor.index);
+  const authored = rawContent.has(region?.kind ?? "");
   const children = bodyOf(cursor, meaning, authored);
 
   if (kind === "paragraph" && !children.length) return;
 
   const attributes = authored ? undefined : semanticAttributes(cursor, kind);
 
-  output.push({ tag: kind, extra: cursor.extra, attributes, children });
+  output.push({
+    tag: kind,
+    extra: cursor.extra,
+    attributes,
+    children,
+    layout: referenceLayout(region),
+  });
 }
 
 export function meaningOf(source: string, content: PfmContent, unlinked: readonly PfmLink[] = []) {

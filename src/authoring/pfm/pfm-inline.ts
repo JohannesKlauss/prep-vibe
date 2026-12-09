@@ -1,4 +1,5 @@
 import type { Cursor } from "@mdsvex/parse/cursor";
+import type { PfmRegion } from "./pfm-content-regions";
 import type { PfmLink } from "./pfm-references";
 import { range, type InlineSpan, type SourceRange } from "./pfm-tree";
 
@@ -40,12 +41,24 @@ function visibleCode(cursor: Cursor, text: string, content: SourceRange): Inline
   }
 }
 
+function visibleLink(cursor: Cursor, link: PfmLink): InlineSpan | undefined {
+  const content = range(cursor.value_start, cursor.value_end);
+
+  const betweenWrappers = cursor.start < content.fromUtf16 && content.toUtf16 < cursor.end;
+
+  if (betweenWrappers && content.fromUtf16 < content.toUtf16) {
+    return { kind: "link", range: link.range, content, target: link.target };
+  }
+}
+
 export function visibleInline(
   cursor: Cursor,
   kind: string,
   parentEnd: number,
-  link?: PfmLink,
+  region?: PfmRegion,
 ): InlineSpan | undefined {
+  if (region?.kind === "link") return visibleLink(cursor, region);
+
   const text = inlineText(cursor);
 
   if (!text) {
@@ -53,7 +66,6 @@ export function visibleInline(
   }
 
   const content = range(cursor.value_start, cursor.value_end);
-  const outer = range(cursor.start, cursor.end);
 
   switch (kind) {
     case "emphasis":
@@ -61,7 +73,5 @@ export function visibleInline(
       return emphasisSpan(cursor, kind, content, parentEnd);
     case "code_span":
       return visibleCode(cursor, text, content);
-    case "link":
-      return link && { kind: "link", range: outer, content, target: link.target };
   }
 }

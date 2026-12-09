@@ -47,6 +47,7 @@ type Entry = {
   label: string;
   form: "full" | "collapsed" | "inline";
   target: NotePath;
+  image: boolean;
   shadowed: boolean;
 };
 
@@ -54,80 +55,121 @@ const entry: fc.Arbitrary<Entry> = fc.record({
   label: fc.string({ unit: fc.constantFrom("Ω", "🧭", "路", "e\u0301"), minLength: 1 }),
   form: fc.constantFrom("full", "collapsed", "inline"),
   target: fc.constantFrom(gate, bridge),
+  image: fc.boolean(),
   shadowed: fc.boolean(),
 });
 
-function authoredEntry({ label, form, target, shadowed }: Entry, index: number) {
+function authoredEntry({ label, form, target, image, shadowed }: Entry, index: number) {
   const name = `slot-${index}`;
   const content = form === "collapsed" ? name : `**${label}**`;
   const suffix = form === "collapsed" ? "[]" : form === "inline" ? `(${target})` : `[${name}]`;
-  const image = `![Plan ${label}][${name}]`;
-  const definition = `[${name}]: ${target}`;
-  const duplicate = shadowed ? `\n[${name}]: ${target === gate ? bridge : gate}` : "";
+  const imageUse = image ? ` ![Plan ${label}][${name}]` : "";
+
+  const definitions = [{ target, source: `[${name}]: ${target}`, survives: image }];
+
+  if (shadowed) {
+    const other = target === gate ? bridge : gate;
+
+    definitions.push({ target: other, source: `[${name}]: ${other}`, survives: false });
+  }
 
   return {
     target,
-    linked: `[${content}]${suffix} ${image}`,
-    unlinked: `${content} ${image}`,
-    definitions: definition + duplicate,
+    image,
+    linked: `[${content}]${suffix}${imageUse}`,
+    unlinked: content + imageUse,
+    definitions,
   };
 }
 
-it("preserves image and remaining link bindings across generated unlink commands", async () => {
+type Relationships = ReturnType<typeof authoredEntry>[];
+
+function expectedSource(
+  relationships: Relationships,
+  removed: ReadonlySet<NotePath>,
+  header: string,
+) {
+  const uses = relationships.map(({ target, linked, unlinked }) =>
+    removed.has(target) ? unlinked : linked,
+  );
+
+  const definitions = relationships.flatMap(({ definitions }) =>
+    definitions.map(({ source, survives, target }) =>
+      removed.has(target) && !survives ? "" : source,
+    ),
+  );
+
+  return [header + uses.join("\n\n"), "`[North Gate][slot-0]`", definitions.join("\n")].join(
+    "\n\n",
+  );
+}
+
+function expectedBindings(relationships: Relationships, removed: ReadonlySet<NotePath>) {
+  return relationships.flatMap(({ target, image }) => {
+    const bindings = [];
+
+    if (!removed.has(target)) bindings.push(["link", target]);
+
+    if (image) bindings.push(["image", target]);
+
+    return bindings;
+  });
+}
+
+function definitionsToRemove(relationships: Relationships, target: NotePath) {
+  return relationships
+    .flatMap(({ definitions }) =>
+      definitions.flatMap((definition) =>
+        definition.target === target && !definition.survives ? [definition.source] : [],
+      ),
+    )
+    .sort();
+}
+
+function checkUnlinkCommands(
+  relationships: Relationships,
+  commands: readonly NotePath[],
+  marked: boolean,
+) {
+  const removed = new Set<NotePath>();
+  const header = marked ? "<!-- prep-vibe: pfm-v1 -->\n\n" : "";
+  let source = expectedSource(relationships, removed, header);
+
+  for (const target of commands) {
+    const document = projectPfm(source, context);
+    const { links, definitions } = read(document.referencesTo(target));
+    const { edits, removedDefinitions } = read(document.planUnlink(links, definitions));
+
+    const removedSource = removedDefinitions
+      .map(({ range }) => source.slice(range.fromUtf16, range.toUtf16))
+      .sort();
+
+    expect(removedSource).toEqual(definitionsToRemove(relationships, target));
+
+    source = applyEdits(source, edits);
+    removed.add(target);
+    expect(source).toBe(expectedSource(relationships, removed, header));
+
+    const reopened = projectPfm(source, context);
+
+    const bindings = read(reopened.readBindings()).map(({ kind, destination }) => [
+      kind,
+      destination,
+    ]);
+
+    expect(bindings).toEqual(expectedBindings(relationships, removed));
+  }
+}
+
+it("preserves known bindings and removes only unused definitions across unlink commands", async () => {
   await Promise.resolve(
     fc.assert(
       fc.property(
         fc.array(entry, { minLength: 1, size: "-1" }),
         fc.constantFrom([gate], [bridge], [gate, bridge], [bridge, gate]),
         fc.boolean(),
-        (entries, commands, marked) => {
-          const relationships = entries.map(authoredEntry);
-          const definitions = relationships.map(({ definitions }) => definitions).join("\n");
-          const header = marked ? "<!-- prep-vibe: pfm-v1 -->\n\n" : "";
-          const literal = "`[North Gate][slot-0]`";
-
-          function expectedSource(removed: ReadonlySet<NotePath>) {
-            return [
-              header +
-                relationships
-                  .map(({ target, linked, unlinked }) => (removed.has(target) ? unlinked : linked))
-                  .join("\n\n"),
-              literal,
-              definitions,
-            ].join("\n\n");
-          }
-
-          let source = expectedSource(new Set());
-          const removed = new Set<NotePath>();
-
-          for (const target of commands) {
-            const document = projectPfm(source, context);
-            const { links } = read(document.referencesTo(target));
-            const { edits } = read(document.planUnlink(links));
-
-            source = applyEdits(source, edits);
-            removed.add(target);
-            expect(source).toBe(expectedSource(removed));
-
-            const reopened = projectPfm(source, context);
-
-            const bindings = read(reopened.readBindings()).map(({ kind, destination }) => [
-              kind,
-              destination,
-            ]);
-
-            const expected = relationships.flatMap(({ target }) =>
-              removed.has(target)
-                ? [["image", target]]
-                : [
-                    ["link", target],
-                    ["image", target],
-                  ],
-            );
-
-            expect(bindings).toEqual(expected);
-          }
-        },
+        (entries, commands, marked) =>
+          checkUnlinkCommands(entries.map(authoredEntry), commands, marked),
       ),
     ),
   );

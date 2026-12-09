@@ -136,6 +136,13 @@ test("refuses a preview when a catalog source is missing", () => {
   });
 });
 
+const uncertainty = {
+  kind: "recovery-needed",
+  message: "Prep Vibe couldn’t confirm the note save.",
+} as const;
+
+const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its recovery copy.";
+
 test.each([
   { name: "Trash fails", trashFails: true, calls: [], cleaned: [], remaining: undefined },
   {
@@ -145,6 +152,13 @@ test.each([
     remaining: ["Other.md", "Last.md"],
   },
   {
+    name: "the workspace cannot confirm a cleanup save",
+    calls: ["Source.md", "Other.md"],
+    cleaned: ["**First** Archive\n\n"],
+    remaining: ["Other.md", "Last.md"],
+    unconfirmed: true,
+  },
+  {
     name: "cleanup succeeds",
     calls: ["Source.md", "Other.md", "Last.md"],
     cleaned: ["**First** Archive\n\n", "Another", "Last"],
@@ -152,7 +166,7 @@ test.each([
   },
 ])(
   "deletes before saving backlink cleanup when $name",
-  async ({ trashFails, calls, cleaned, remaining }) => {
+  async ({ trashFails, calls, cleaned, remaining, unconfirmed }) => {
     const { campaign, target, sources } = fixture({
       "Target Note.md": "# Target",
       "Source.md":
@@ -175,8 +189,8 @@ test.each([
 
     const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async ({ path }) =>
       remaining?.includes(path)
-        ? Result.fail(fault)
-        : Result.succeed({ revision: v.parse(revision, "b".repeat(64)) }),
+        ? Result.fail(unconfirmed ? uncertainty : fault)
+        : Result.succeed({ revision: v.parse(revision, "b".repeat(64)), recoveryWarning }),
     );
 
     const host: DeletionHost = {
@@ -210,7 +224,17 @@ test.each([
       expect(result).toBeSuccess(({ receipt: deleted, rewrites, cleanupFailure }) => {
         expect(deleted).toEqual(receipt);
         expect(rewrites.map(({ snapshot }) => snapshot.markdownLf)).toEqual(cleaned);
+        expect(rewrites.map(({ recoveryWarning }) => recoveryWarning)).toEqual(
+          cleaned.map(() => recoveryWarning),
+        );
         expect(cleanupFailure?.paths).toEqual(remaining);
+
+        if (unconfirmed) {
+          expect(cleanupFailure).toMatchObject({
+            kind: "unconfirmed",
+            message: uncertainty.message,
+          });
+        }
       });
     }
   },
@@ -438,6 +462,30 @@ test.each([
     );
   },
 );
+
+test("preserves authored field key syntax while cleaning up the editable value", () => {
+  const source = ":::InfoBox[T]\n\n- *[A][ref]:* [B][ref]\n\n:::\n\n[ref]: Gate.md";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Source.md": source });
+  const document = projectPfm(source, { campaign, path: sources[1].path });
+
+  expect(document.readPassages().map(({ text }) => text)).toEqual(["T", "[A][ref]: B"]);
+  expect(document.projection.inline.filter(({ kind }) => kind === "link")).toHaveLength(1);
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[B][ref]", "[ref]: Gate.md"]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(
+      ":::InfoBox[T]\n\n- *[A][ref]:* B\n\n:::\n\n",
+    );
+  });
+});
+
+test("rejects an unlink that would change a custom block from prose to fields", () => {
+  const source = ":::InfoBox[T]\n\n- *[A:](Gate.md)* b\n\n:::";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Source.md": source });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
+  );
+});
 
 test("keeps a native reference label containing percent characters unresolved in every view", () => {
   const source = `[Gate][r%%hidden%%ef]
