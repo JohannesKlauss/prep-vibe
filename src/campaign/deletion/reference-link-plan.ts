@@ -33,6 +33,7 @@ function planUsages(
   source: Snapshot,
   references: readonly LocatedReference[],
   context: NoteContext,
+  target: NotePath,
 ): Result.Result<UsagePlan, SourceReferenceError> {
   const explicit = references.filter(({ kind }) => kind === "reference-link");
 
@@ -43,11 +44,11 @@ function planUsages(
       label ? [{ span, label, kind: kind === "reference-link" ? "reference" : "inline" }] : [],
     );
 
-  const combined = unlinkLabelEdits(source, labels(references), context);
+  const combined = unlinkLabelEdits(source, labels(references), context, target);
 
   if (combined) return Result.succeed({ edits: combined, inlineVerified: true });
 
-  const referenceEdits = unlinkLabelEdits(source, labels(explicit), context);
+  const referenceEdits = unlinkLabelEdits(source, labels(explicit), context, target);
 
   if (explicit.length && !referenceEdits) return Result.fail(unsafeReference(source.path));
 
@@ -76,12 +77,19 @@ function removableDefinitions(
   if (preservesBindings(candidates)) return candidates;
 
   const stale: LocatedReference[] = [];
+  const remaining = new Set(candidates);
+  let previousSize: number;
 
-  for (const definition of candidates) {
-    stale.push(definition);
+  do {
+    previousSize = remaining.size;
 
-    if (!preservesBindings(stale)) stale.pop();
-  }
+    for (const definition of remaining) {
+      stale.push(definition);
+
+      if (preservesBindings(stale)) remaining.delete(definition);
+      else stale.pop();
+    }
+  } while (remaining.size && remaining.size < previousSize);
 
   return stale;
 }
@@ -174,7 +182,7 @@ export function planReferenceLinks(
     ),
     Result.andThen((references) =>
       Result.pipe(
-        planUsages(source, references, context),
+        planUsages(source, references, context, target),
         Result.map((usages) => finishPlan(source, references, usages, context)),
       ),
     ),

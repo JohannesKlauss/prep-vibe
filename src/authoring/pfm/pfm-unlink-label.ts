@@ -6,8 +6,9 @@ import { kind_to_string } from "@mdsvex/parse/utils";
 import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import * as v from "valibot";
-import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
-import { planNoteImport } from "../import/note-import-plan";
+import type { NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
+import { importObsidian, importedObsidianSpans } from "../import/obsidian-source-spans";
+import { resolveNoteLink } from "../note-links/note-destination";
 import { detectNoteFormat } from "./note-protection";
 import { referenceReader } from "./pfm-reference-reader";
 import { parsePfmSyntax } from "./pfm-syntax";
@@ -30,7 +31,6 @@ export type EditableBacklink = {
 const markdown = new MarkdownIt({ html: false, linkify: false });
 const referenceMarkdown = new MarkdownIt({ html: true, linkify: false });
 const fenceOffsets = v.object({ info_start: v.number(), info_end: v.number() });
-const directiveName = v.object({ name: v.string() });
 const hiddenReferenceNodes = new Set(["definition", "line_break"]);
 
 type NoteSource = Pick<Snapshot, "markdownLf">;
@@ -176,66 +176,6 @@ function rawBindings(syntax: Cursor) {
   return bindings;
 }
 
-function directiveContentRoles(cursor: Cursor, text: SourceTextSource) {
-  return Array.from(cursor.children()).flatMap((index) => {
-    const kind = kind_to_string(cursor.buffer.kind_at(index));
-
-    return hiddenReferenceNodes.has(kind)
-      ? []
-      : [{ kind, text: reader_text(cursor.buffer, text, index, undefined) }];
-  });
-}
-
-function obsidianQuoteOutline({ markdownLf }: NoteSource) {
-  const plan = planNoteImport(markdownLf, "obsidian");
-
-  if (Result.isFailure(plan) || plan.value.kind !== "prepare") return;
-
-  const source = Text.of(markdownLf.split("\n"));
-  const changes = ChangeSet.of(plan.value.changes, source.length);
-  const imported = readSyntax({ markdownLf: changes.apply(source).toString() });
-  const text = new SourceTextSource(imported.source);
-
-  const outline: (
-    | "block_quote"
-    | { name: string; content: ReturnType<typeof directiveContentRoles> }
-  )[] = [];
-
-  walk(imported, (kind, cursor) => {
-    if (kind === "block_quote") outline.push(kind);
-
-    if (kind === "directive_container") {
-      const directive = v.safeParse(directiveName, cursor.meta());
-
-      if (directive.success) {
-        outline.push({ name: directive.output.name, content: directiveContentRoles(cursor, text) });
-      }
-    }
-
-    return true;
-  });
-
-  return JSON.stringify(outline);
-}
-
-function hasMarkdownQuote(tokens: readonly Token[]) {
-  return tokens.some(({ type }) => type === "blockquote_open");
-}
-
-function preservesObsidianQuotes({ source, cleaned }: UnlinkProof) {
-  const mayConvertQuote = [source, cleaned].some(
-    (note) =>
-      note.markdownLf.includes(">") &&
-      hasMarkdownQuote(referenceMarkdown.parse(visibleSource(note).markdownLf, {})),
-  );
-
-  if (!mayConvertQuote) return true;
-
-  const before = obsidianQuoteOutline(source);
-
-  return before !== undefined && before === obsidianQuoteOutline(cleaned);
-}
-
 function readerMetadata(cursor: Cursor): ReturnType<Cursor["meta"]> {
   const metadata = cursor.meta();
 
@@ -281,11 +221,15 @@ export function referenceContent(source: NoteSource, context: NoteContext) {
     // Include child bindings in image labels, which are flattened to text in rendered HTML.
     const markdown = referenceMarkdown.parse(visibleSource(source).markdownLf, {});
     const commonMark = markdownContent(markdown);
-    const importedQuotes = hasMarkdownQuote(markdown) ? obsidianQuoteOutline(source) : "";
+    const imported = importObsidian(source.markdownLf);
 
-    if (importedQuotes === undefined) return;
+    if (imported === undefined) return;
 
-    return JSON.stringify([raw, displayed, commonMark, importedQuotes]);
+    const afterImport = readerLabelProof({ markdownLf: imported }, [], context);
+
+    if (!afterImport) return;
+
+    return JSON.stringify([raw, displayed, commonMark, afterImport.content]);
   } catch {
     // Keep definitions when the source cannot prove the surviving bindings.
   }
@@ -378,13 +322,62 @@ function readerLabelProof(source: NoteSource, spans: readonly SourceRange[], con
     return pending.delete(fromUtf16);
   }
 
-  const content = labelContent(tree, { unwrapLink, readMetadata: readerMetadata });
+  const content = labelContent(tree, {
+    unwrapLink,
+    ignored: hiddenReferenceNodes,
+    readMetadata: readerMetadata,
+  });
 
   return {
     content: JSON.stringify(content),
-    bindings: JSON.stringify(bindings),
+    bindings,
     unmatched: [...pending.keys()],
   };
+}
+
+function moveSpan({ fromUtf16, toUtf16 }: SourceRange, changes: ChangeSet) {
+  return range(changes.mapPos(fromUtf16, 1), changes.mapPos(toUtf16, -1));
+}
+
+function importedLinkReaches(
+  binding: ReturnType<Cursor["meta"]> | undefined,
+  context: NoteContext,
+  target: NotePath,
+) {
+  if (!v.is(v.string(), binding?.href)) return false;
+
+  const link = resolveNoteLink(context, binding.href);
+
+  return link.kind === "campaign-note" && link.path === target;
+}
+
+function verifiesObsidianLabels(
+  { source, cleaned, links }: UnlinkProof,
+  context: NoteContext,
+  target: NotePath,
+) {
+  const before = importObsidian(source.markdownLf);
+  const after = importObsidian(cleaned.markdownLf);
+
+  if (before === undefined || after === undefined) return false;
+
+  const spans = importedObsidianSpans(
+    source.markdownLf,
+    before,
+    links.map(({ span }) => span),
+  );
+
+  if (!spans) return false;
+
+  const original = readerLabelProof({ markdownLf: before }, spans, context);
+  const updated = readerLabelProof({ markdownLf: after }, [], context);
+
+  return (
+    !!original &&
+    !original.unmatched.length &&
+    original.content === updated?.content &&
+    original.bindings.every((binding) => importedLinkReaches(binding, context, target))
+  );
 }
 
 function linkDelimiters(links: readonly EditableBacklink[]) {
@@ -409,9 +402,7 @@ function inlineContext({ source, links }: UnlinkProof, literalInline: readonly E
   return {
     original,
     source: { markdownLf: changes.apply(Text.of(markdownLf.split("\n"))).toString() },
-    shifted: original.map(({ fromUtf16, toUtf16 }) =>
-      range(changes.mapPos(fromUtf16, 1), changes.mapPos(toUtf16, -1)),
-    ),
+    shifted: original.map((span) => moveSpan(span, changes)),
   };
 }
 
@@ -436,7 +427,7 @@ function composedReaderProof(
     intermediate.unmatched.length === 0 &&
     original !== undefined &&
     original.unmatched.length === 0 &&
-    original.bindings === intermediate.bindings
+    JSON.stringify(original.bindings) === JSON.stringify(intermediate.bindings)
   );
 }
 
@@ -469,15 +460,15 @@ function verifiesReaderLabels(proof: UnlinkProof, context: NoteContext, legacyVe
   );
 }
 
-function verifiesReferenceLabels(proof: UnlinkProof, context: NoteContext) {
+function verifiesReferenceLabels(proof: UnlinkProof, context: NoteContext, target: NotePath) {
   if (detectNoteFormat(proof.source.markdownLf) === "marked-pfm") {
     return verifiesReaderLabels(proof, context, false);
   }
 
   return (
     visiblyEquivalent(proof) &&
-    preservesObsidianQuotes(proof) &&
-    verifiesReaderLabels(proof, context, true)
+    verifiesReaderLabels(proof, context, true) &&
+    verifiesObsidianLabels(proof, context, target)
   );
 }
 
@@ -485,6 +476,7 @@ export function unlinkLabelEdits(
   source: NoteSource,
   links: readonly EditableBacklink[],
   context: NoteContext,
+  target: NotePath,
 ): RangeEdit[] | undefined {
   if (!links.length) return;
 
@@ -514,7 +506,7 @@ export function unlinkLabelEdits(
     const proof = { source, cleaned: { markdownLf: cleaned }, links };
 
     const verified = links.some(({ kind }) => kind === "reference")
-      ? verifiesReferenceLabels(proof, context)
+      ? verifiesReferenceLabels(proof, context, target)
       : visiblyEquivalent(proof);
 
     if (verified) return edits.map((edit) => ({ ...edit, insertLf: "", lineEndings: [] }));
