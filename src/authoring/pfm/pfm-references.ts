@@ -7,6 +7,7 @@ import { literalKinds, maskConcealedSource, parsePfmSyntax, PfmSourceError } fro
 import { readDirectiveSpan } from "./pfm-directives";
 import { resolveNoteLink } from "../note-links/note-destination";
 import { protectPfm } from "./pfm-protection";
+import { detectNoteFormat } from "./note-protection";
 import { referenceReader } from "./pfm-reference-reader";
 import {
   inlineMarkdownLinks,
@@ -403,7 +404,11 @@ export function sourceReferences(
     const markdown = collectRawReferences(syntax.value, context, target);
     const backlink = { context, target };
     const supplemental = markdownOccurrences(markdown, blocks, syntax.value.source, backlink);
-    const literalUses = [...blocks.literal, ...blocks.code];
+
+    const literalUses =
+      detectNoteFormat(source) === "marked-pfm"
+        ? blocks.literal
+        : [...blocks.literal, ...blocks.code];
 
     // The editor's raw parser can bind definitions in CommonMark's indented code blocks.
     const raw = blocks.code.length

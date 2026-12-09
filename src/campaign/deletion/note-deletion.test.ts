@@ -17,6 +17,7 @@ import { deletionId } from "./note-deletion-contract";
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
 import { projectPfm } from "../../authoring/pfm/pfm";
+import { prepareNote } from "../../authoring/import/note-import";
 
 function fixture(files: Record<string, string>) {
   const sources: Snapshot[] = Object.entries(files).map(([path, markdownLf]) => ({
@@ -564,6 +565,56 @@ test("keeps Delete unavailable for an unmarked indented use with a live PFM bind
   );
 });
 
+test.each([
+  { authored: "[[!NOTE][ref]]", label: "[!NOTE]" },
+  { authored: "[\\[!NOTE\\]][ref]", label: "\\[!NOTE\\]" },
+])(
+  "blocks cleanup when Obsidian import would turn the quote containing $authored into a callout",
+  ({ authored, label }) => {
+    const definition = "\n\n[ref]: Target.md";
+    const source = `> ${authored}\n> body${definition}`;
+
+    const { campaign, sources, target } = fixture({
+      "Target.md": "Target",
+      "Source.md": source,
+    });
+
+    expect(prepareNote(sources[1], "obsidian")).toBeSuccess(({ snapshot }) => {
+      expect(snapshot.markdownLf).toContain("\n> body");
+      expect(snapshot.markdownLf).not.toContain(":::note");
+    });
+
+    const hypotheticalCleanup = { ...sources[1], markdownLf: `> ${label}\n> body${definition}` };
+
+    expect(prepareNote(hypotheticalCleanup, "obsidian")).toBeSuccess(({ snapshot }) => {
+      expect(snapshot.markdownLf).toContain("\n:::note\nbody\n:::");
+    });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+      expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
+    );
+  },
+);
+
+test("cleans up an ordinary Obsidian quote alongside an unrelated callout", () => {
+  const source = "> [Archive][ref]\n> body\n\n> [!NOTE]\n> stable\n\n[ref]: Target.md";
+
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": source,
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
+      "[Archive][ref]",
+      "[ref]: Target.md",
+    ]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(
+      "> Archive\n> body\n\n> [!NOTE]\n> stable\n\n",
+    );
+  });
+});
+
 test.each(["", `${pfmMarker}\n`])(
   "composes a reference rewrite with a nested bracket inline label after header %j",
   (header) => {
@@ -668,6 +719,12 @@ test.each([
     body: "[Label][ref]\n\n\t[ref]: Target.md",
     excerpts: ["[Label][ref]", "[ref]: Target.md"],
     cleaned: "Label\n\n\t",
+  },
+  {
+    name: "an indented prose reference",
+    body: "    [Label][ref]\n\n[ref]: Target.md",
+    excerpts: ["[Label][ref]", "[ref]: Target.md"],
+    cleaned: "    Label\n\n",
   },
   {
     name: "an indented first definition followed by a shadowed definition",

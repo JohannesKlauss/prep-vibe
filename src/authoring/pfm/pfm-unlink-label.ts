@@ -7,6 +7,7 @@ import MarkdownIt from "markdown-it";
 import type Token from "markdown-it/lib/token.mjs";
 import * as v from "valibot";
 import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
+import { planNoteImport } from "../import/note-import-plan";
 import { detectNoteFormat } from "./note-protection";
 import { referenceReader } from "./pfm-reference-reader";
 import { parsePfmSyntax } from "./pfm-syntax";
@@ -29,6 +30,7 @@ export type EditableBacklink = {
 const markdown = new MarkdownIt({ html: false, linkify: false });
 const referenceMarkdown = new MarkdownIt({ html: true, linkify: false });
 const fenceOffsets = v.object({ info_start: v.number(), info_end: v.number() });
+const directiveName = v.object({ name: v.string() });
 
 type NoteSource = Pick<Snapshot, "markdownLf">;
 
@@ -173,6 +175,49 @@ function rawBindings(syntax: Cursor) {
   return bindings;
 }
 
+function obsidianQuoteOutline({ markdownLf }: NoteSource) {
+  const plan = planNoteImport(markdownLf, "obsidian");
+
+  if (Result.isFailure(plan) || plan.value.kind !== "prepare") return;
+
+  const source = Text.of(markdownLf.split("\n"));
+  const changes = ChangeSet.of(plan.value.changes, source.length);
+  const imported = readSyntax({ markdownLf: changes.apply(source).toString() });
+  const outline: string[] = [];
+
+  walk(imported, (kind, cursor) => {
+    if (kind === "block_quote") outline.push(kind);
+
+    if (kind === "directive_container") {
+      const directive = v.safeParse(directiveName, cursor.meta());
+
+      if (directive.success) outline.push(`${kind}:${directive.output.name}`);
+    }
+
+    return true;
+  });
+
+  return JSON.stringify(outline);
+}
+
+function hasMarkdownQuote(tokens: readonly Token[]) {
+  return tokens.some(({ type }) => type === "blockquote_open");
+}
+
+function preservesObsidianQuotes({ source, cleaned }: UnlinkProof) {
+  const mayConvertQuote = [source, cleaned].some(
+    (note) =>
+      note.markdownLf.includes(">") &&
+      hasMarkdownQuote(referenceMarkdown.parse(visibleSource(note).markdownLf, {})),
+  );
+
+  if (!mayConvertQuote) return true;
+
+  const before = obsidianQuoteOutline(source);
+
+  return before !== undefined && before === obsidianQuoteOutline(cleaned);
+}
+
 function readerMetadata(cursor: Cursor): ReturnType<Cursor["meta"]> {
   const metadata = cursor.meta();
 
@@ -216,11 +261,13 @@ export function referenceContent(source: NoteSource, context: NoteContext) {
     }
 
     // Include child bindings in image labels, which are flattened to text in rendered HTML.
-    const commonMark = markdownContent(
-      referenceMarkdown.parse(visibleSource(source).markdownLf, {}),
-    );
+    const markdown = referenceMarkdown.parse(visibleSource(source).markdownLf, {});
+    const commonMark = markdownContent(markdown);
+    const importedQuotes = hasMarkdownQuote(markdown) ? obsidianQuoteOutline(source) : "";
 
-    return JSON.stringify([raw, displayed, commonMark]);
+    if (importedQuotes === undefined) return;
+
+    return JSON.stringify([raw, displayed, commonMark, importedQuotes]);
   } catch {
     // Keep definitions when the source cannot prove the surviving bindings.
   }
@@ -404,7 +451,11 @@ function verifiesReferenceLabels(proof: UnlinkProof, context: NoteContext) {
     return verifiesReaderLabels(proof, context, false);
   }
 
-  return visiblyEquivalent(proof) && verifiesReaderLabels(proof, context, true);
+  return (
+    visiblyEquivalent(proof) &&
+    preservesObsidianQuotes(proof) &&
+    verifiesReaderLabels(proof, context, true)
+  );
 }
 
 export function unlinkLabelEdits(
