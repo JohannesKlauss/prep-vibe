@@ -245,6 +245,7 @@ export function registerNoteDeletionSuite() {
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
     it("cleans up inline backlinks and restores only the file", cleanUpAndRestoreBacklinks);
     it("cleans up Markdown references and preserves source writing on restore", cleanUpReferences);
+    it("keeps mixed line endings across successive backlink cleanups", cleanUpSuccessiveTargets);
     it(
       "keeps reading mode aligned when cleanup is the first save of an unmarked note",
       cleanUpWhileReading,
@@ -439,6 +440,53 @@ async function previewBacklinks(client, target, expected) {
   expect(previews.sort()).toEqual(expected.sort());
 
   return { sheet, move };
+}
+
+async function cleanUpSuccessiveTargets() {
+  const suffix = randomUUID().slice(0, 8);
+  const gate = `Gate ${suffix}.md`;
+  const other = `Other ${suffix}.md`;
+  const gateLink = "[Gate][ref]";
+  const definition = `[ref]: ${encodeURIComponent(gate)}`;
+  const otherLink = `[Other](${encodeURIComponent(other)})`;
+  const original = `${gateLink}\n\r${definition}\n\nBefore ${otherLink} after.`;
+
+  const { fixture, root } = fixtureWithNotes({
+    [gate]: "# Gate",
+    [other]: "# Other",
+    "Watch.md": original,
+  });
+
+  const watch = join(root, "Watch.md");
+  const firstCleanup = `Gate\n\r\n\nBefore ${otherLink} after.`;
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+
+    const first = await previewBacklinks(client, gate, [gateLink, definition]);
+
+    expect(readFileSync(watch, "utf8")).toBe(original);
+    await first.move.click();
+    await expect(first.sheet).not.toBeDisplayed();
+    expect(readFileSync(watch, "utf8")).toBe(firstCleanup);
+
+    const second = await previewBacklinks(client, other, [otherLink]);
+
+    expect(readFileSync(watch, "utf8")).toBe(firstCleanup);
+    await second.move.click();
+    await expect(second.sheet).not.toBeDisplayed();
+    expect(readFileSync(watch, "utf8")).toBe("Gate\n\r\n\nBefore Other after.");
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+
+    for (const target of [gate, other]) rmSync(trashPath(target), { force: true });
+
+    rmSync(fixture, { recursive: true, force: true });
+  }
 }
 
 async function cleanUpAndRestoreBacklinks() {

@@ -251,6 +251,19 @@ impl ActiveWorkspace {
             .find_map(|(known, source)| (known == revision).then_some(source))
     }
 
+    fn saved_source(
+        &self,
+        path: &NotePath,
+        bytes: &[u8],
+    ) -> Result<(draft::Source, Revision), WorkspaceError> {
+        let revision = Revision::of(bytes);
+        let source = self
+            .source_at(path, &revision)
+            .cloned()
+            .map_or_else(|| draft::Source::from_bytes(bytes), Ok)?;
+        Ok((source, revision))
+    }
+
     fn acknowledge(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
         // An adjacent CR and LF may have been separate boundaries in the live draft.
         self.sources.insert(path.clone(), vec![(revision, source)]);
@@ -625,8 +638,8 @@ pub fn read_note(
         .ok_or_else(WorkspaceError::invalid_request)?;
     let bytes =
         read_markdown(&active.root, &path).map_err(|_| WorkspaceError::note_unavailable())?;
-    let source = draft::Source::from_bytes(&bytes)?;
-    Ok(source.into_snapshot(path, Revision::of(&bytes)))
+    let (source, revision) = active.saved_source(&path, &bytes)?;
+    Ok(source.into_snapshot(path, revision))
 }
 
 pub fn open_draft(
@@ -647,11 +660,7 @@ pub fn open_draft(
     recovery::check_recovery(store, active, &path, bytes.as_deref())?;
 
     let bytes = bytes.ok_or_else(WorkspaceError::note_unavailable)?;
-    let revision = Revision::of(&bytes);
-    let source = active
-        .source_at(&path, &revision)
-        .cloned()
-        .map_or_else(|| draft::Source::from_bytes(&bytes), Ok)?;
+    let (source, revision) = active.saved_source(&path, &bytes)?;
     active.remember_source(&path, source.clone(), revision.clone());
     Ok(DraftOpen::Ready {
         snapshot: source.into_snapshot(path, revision),

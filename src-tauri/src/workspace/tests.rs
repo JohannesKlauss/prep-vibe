@@ -297,6 +297,70 @@ fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
 }
 
 #[test]
+fn note_reads_keep_the_saved_offsets_for_successive_backlink_edits() {
+    let (area, root) = temporary_campaign("Campaign");
+    let file = root.join("Watch.md");
+    let path = NotePath("Watch.md".into());
+    fs::write(
+        &file,
+        b"[Gate][ref]\n\r[ref]: Gate.md\n\nBefore [Other](Other.md) after.",
+    )
+    .unwrap();
+    let store = WorkspaceStore::new(area.path().join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+    let read = || read_note(&store, campaign.workspace.clone(), path.clone()).unwrap();
+    let remove = |from_utf16, to_utf16| RangeEdit {
+        from_utf16,
+        to_utf16,
+        insert_lf: String::new(),
+        line_endings: vec![],
+    };
+    let save = |base, changes| {
+        save_draft(
+            &store,
+            DraftChanges {
+                workspace: campaign.workspace.clone(),
+                path: path.clone(),
+                base,
+                steps: vec![EditStep { changes }],
+            },
+        )
+        .unwrap()
+    };
+
+    let first = save(
+        read().revision,
+        vec![remove(0, 1), remove(5, 11), remove(13, 27)],
+    );
+    assert_eq!(
+        fs::read(&file).unwrap(),
+        b"Gate\n\r\n\nBefore [Other](Other.md) after."
+    );
+
+    let preview = read();
+    assert_eq!(preview.revision, first.revision);
+    let next = u32::try_from(preview.markdown_lf.find("[Other]").unwrap()).unwrap();
+    save(
+        preview.revision,
+        vec![remove(next, next + 1), remove(next + 6, next + 17)],
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"Gate\n\r\n\nBefore Other after.");
+    assert_eq!(
+        preview.markdown_lf,
+        "Gate\n\n\n\nBefore [Other](Other.md) after."
+    );
+    assert_eq!(
+        preview.line_endings,
+        [
+            LineEnding::Lf,
+            LineEnding::Cr,
+            LineEnding::Lf,
+            LineEnding::Lf
+        ]
+    );
+}
+
+#[test]
 fn a_recovered_draft_conflict_reports_the_copy_and_keeps_both_files() {
     let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");
