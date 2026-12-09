@@ -266,3 +266,21 @@ it("removes embeds resolved to the requested target and preserves other directiv
   expect(embeds).toHaveLength(1);
   expect(applyEdits(source, edits)).toBe(`${bridgeEmbed}\n\n`);
 });
+
+it("verifies the tight item cleanup while requiring its literal source and neighboring breaks", () => {
+  const embed = '::NoteEmbed[Summary](destination="Gate.md")';
+  const source = `- Before\n  ${embed}\n  {value}\n- *Sibling*\n  **Continuation**`;
+  const plan = read(projectPfm(source, context).planUnlinkTo(gate));
+  const cleaned = "- Before\n  {value}\n- *Sibling*\n  **Continuation**";
+
+  expect(plan.verifies({ markdownLf: cleaned, lineEndings: [] })).toBe(true);
+  expect(
+    plan.verifies({ markdownLf: cleaned.replace("{value}", "{other}"), lineEndings: [] }),
+  ).toBe(false);
+  expect(
+    plan.verifies({
+      markdownLf: cleaned.replace("\n  **Continuation**", " **Continuation**"),
+      lineEndings: [],
+    }),
+  ).toBe(false);
+});

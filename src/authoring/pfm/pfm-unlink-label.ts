@@ -10,7 +10,7 @@ import {
   type SourceText,
 } from "../../drafts/source-edits";
 import { readPfmContent, type PfmContent } from "./pfm-content-regions";
-import { meaningOf } from "./pfm-meaning";
+import { matchesPfmMeaning, meaningOf, type PfmMeaning } from "./pfm-meaning";
 import { wholeStandaloneLine } from "./note-protection";
 import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
 import {
@@ -40,13 +40,13 @@ function wrapperEdits({ range: outer, label }: PfmLink): RangeEdit[] {
     : [];
 }
 
-function matchesMeaning(markdown: string, context: NoteContext, expected: string) {
+function matchesMeaning(markdown: string, context: NoteContext, expected: PfmMeaning) {
   const after = readPfmContent(markdown, context);
 
-  return Result.isSuccess(after) && meaningOf(markdown, after.value) === expected;
+  return Result.isSuccess(after) && matchesPfmMeaning(meaningOf(markdown, after.value), expected);
 }
 
-type UnlinkedMeaning = { staged: string; reopened: string };
+type UnlinkedMeaning = { staged: PfmMeaning; reopened: PfmMeaning };
 
 function preservesReopenedMeaning(
   snapshot: SourceText,

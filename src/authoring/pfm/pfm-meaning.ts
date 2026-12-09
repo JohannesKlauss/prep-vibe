@@ -15,7 +15,10 @@ type Syntax =
       children: Syntax[];
       layout?: "empty" | "fields" | "markdown";
       anchor?: BlockAnchor;
+      ignoreSoftBreaks?: boolean;
     };
+
+export type PfmMeaning = readonly Syntax[];
 
 function appendText(output: Syntax[], text: string) {
   const preceding = output.at(-1);
@@ -165,37 +168,31 @@ function partsAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning) {
   });
 }
 
-const inlineListContent = new Set([
-  "code_span",
-  "directive_inline",
-  "emphasis",
-  "footnote_reference",
-  "image",
-  "link",
-  "strikethrough",
-  "strong_emphasis",
-  "subscript",
-  "superscript",
-]);
+function matchesNode(actual: Syntax | undefined, expected: Syntax) {
+  if (!actual) return false;
 
-function isInlineListContent(node: Syntax | undefined) {
-  return node && ("text" in node || inlineListContent.has(node.tag));
-}
+  if ("tag" in actual && "tag" in expected) {
+    const { children: actualChildren, ...actualNode } = actual;
+    const { children: expectedChildren, ignoreSoftBreaks, ...expectedNode } = expected;
 
-function listChildren(parts: readonly Syntax[][], tight: boolean) {
-  if (!tight) return parts.flat();
+    if (JSON.stringify(actualNode) !== JSON.stringify(expectedNode)) return false;
 
-  const children: Syntax[] = [];
-
-  for (const part of parts) {
-    if (isInlineListContent(children.at(-1)) && isInlineListContent(part[0])) {
-      children.push({ tag: "soft_break", extra: 0, attributes: undefined, children: [] });
-    }
-
-    children.push(...part);
+    return ignoreSoftBreaks
+      ? matchesPfmMeaning(
+          actualChildren.filter((child) => !softBreak(child)),
+          expectedChildren.filter((child) => !softBreak(child)),
+        )
+      : matchesPfmMeaning(actualChildren, expectedChildren);
   }
 
-  return children;
+  return JSON.stringify(actual) === JSON.stringify(expected);
+}
+
+export function matchesPfmMeaning(actual: PfmMeaning, expected: PfmMeaning): boolean {
+  return (
+    actual.length === expected.length &&
+    expected.every((node, index) => matchesNode(actual[index], node))
+  );
 }
 
 function appendAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
@@ -209,7 +206,10 @@ function appendAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning, outp
       tag: kind,
       extra: cursor.extra,
       attributes: semanticAttributes(cursor, kind),
-      children: listChildren(parts, meaning.tightList),
+      children: parts.flat(),
+      // Rejoining the surviving content can change which retained line endings
+      // the parser classifies as soft breaks in this tight item.
+      ignoreSoftBreaks: meaning.tightList,
     });
   } else {
     output.push(
@@ -279,7 +279,7 @@ export function meaningOf(
   source: string,
   content: PfmContent,
   { links = [], embeds = [] }: { links?: readonly PfmLink[]; embeds?: readonly SourceRange[] } = {},
-) {
+): PfmMeaning {
   const nodes: Syntax[] = [];
   const textSource = new SourceTextSource(content.tree.source);
   syntaxChildren(
@@ -296,5 +296,5 @@ export function meaningOf(
     nodes,
   );
 
-  return JSON.stringify(nodes);
+  return nodes;
 }

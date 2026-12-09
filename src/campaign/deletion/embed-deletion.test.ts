@@ -228,6 +228,40 @@ test("preserves tight and loose list layouts in the same cleanup", async () => {
   );
 });
 
+test("keeps literal inline content and unrelated embeds across a removed list boundary", async () => {
+  const adjacent = fc.constantFrom(
+    "Text",
+    "<em>Literal</em>",
+    "{value}",
+    "<!-- keep this comment -->",
+    '<NoteEmbed destination="Other.md" />',
+  );
+
+  const removed = fc.constantFrom(leaf, '<NoteEmbed destination="Gate.md" />');
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(adjacent, adjacent, removed, (before, after, embed) => {
+        const watch = `- Start\n  ${before}\n  ${embed}\n  ${after}\n  End\n- Sibling`;
+        const cleaned = `- Start\n  ${before}\n  ${after}\n  End\n- Sibling`;
+
+        const { campaign, sources, target } = fixture({
+          "Gate.md": "Gate",
+          "Other.md": "Other",
+          "Watch.md": watch,
+        });
+
+        expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(
+          ({ occurrences, rewrites }) => {
+            expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([embed]);
+            expect(applyCleanup(sources[2], rewrites[0].changes)).toBe(cleaned);
+          },
+        );
+      }),
+    ),
+  );
+});
+
 function quoted(markdown: string, enabled: boolean) {
   return enabled
     ? markdown
