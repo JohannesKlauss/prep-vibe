@@ -38,8 +38,21 @@
       confirmation.occurrences.some(({ kind }) => kind === "format-sensitive-link"),
   );
 
+  const removesDefinitions = $derived(
+    confirmation?.kind === "preview" &&
+      confirmation.occurrences.some(({ kind }) => kind === "reference-definition"),
+  );
+
+  const unlinksLabels = $derived(
+    confirmation?.kind === "preview" &&
+      confirmation.occurrences.some(
+        ({ kind }) => kind === "inline-link" || kind === "reference-link",
+      ),
+  );
+
   const referenceLabels = {
     "inline-link": "Link",
+    "reference-link": "Reference link",
     "format-sensitive-link": "Link (remove manually)",
     link: "Link",
     embed: "Embed",
@@ -88,11 +101,12 @@
             {:else}
               Remove these references before moving this note to Trash.
             {/if}
-          {:else if references.size}
-            This note will be moved to the Mac Trash. The links below will lose their destinations
-            and keep their labels and formatting.
           {:else}
             This note will be moved to the Mac Trash.
+            {#if unlinksLabels}
+              The links below will lose their destinations and keep their labels and formatting.
+            {/if}
+            {#if removesDefinitions}The listed reference definitions will be removed.{/if}
           {/if}
         </AlertDialog.Description>
 

@@ -26,6 +26,7 @@ export type ReferenceOccurrence = {
   excerpt: string;
   kind:
     | "inline-link"
+    | "reference-link"
     | "format-sensitive-link"
     | "link"
     | "embed"
@@ -75,6 +76,7 @@ export type DeleteRestoreError =
   | {
       kind:
         | "unreadable-notes"
+        | "unsafe-reference"
         | "stale-preview"
         | "restore-blocked"
         | "recovery-incomplete"

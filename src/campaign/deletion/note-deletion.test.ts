@@ -90,14 +90,9 @@ test("plans one occurrence per authored reference across the complete catalog", 
       excerpt: "[First](../Locations/Target.md#spot)",
     },
     { source: "Notes/Source.md", kind: "inline-link", excerpt: "[Second](../Locations/Target.md)" },
-    { source: "Notes/Source.md", kind: "link", excerpt: "[Full][dest]" },
-    { source: "Notes/Source.md", kind: "link", excerpt: "[dest][]" },
+    { source: "Notes/Source.md", kind: "reference-link", excerpt: "[Full][dest]" },
+    { source: "Notes/Source.md", kind: "reference-link", excerpt: "[dest][]" },
     { source: "Notes/Source.md", kind: "link", excerpt: "[dest]" },
-    {
-      source: "Notes/Source.md",
-      kind: "reference-definition",
-      excerpt: '[dest]: <../Locations/Target.md> "title"',
-    },
     {
       source: "Notes/Source.md",
       kind: "embed",
@@ -130,13 +125,13 @@ test.each([
   {
     name: "cleanup fails",
     calls: ["Source.md", "Other.md"],
-    cleaned: ["**First** brack[et]"],
+    cleaned: ["**First** brack[et]\n\n"],
     remaining: ["Other.md", "Last.md"],
   },
   {
     name: "cleanup succeeds",
     calls: ["Source.md", "Other.md", "Last.md"],
-    cleaned: ["**First** brack[et]", "Another", "Last"],
+    cleaned: ["**First** brack[et]\n\n", "Another", "Last"],
     remaining: undefined,
   },
 ])(
@@ -144,7 +139,8 @@ test.each([
   async ({ trashFails, calls, cleaned, remaining }) => {
     const { campaign, target, sources } = fixture({
       "Target Note.md": "# Target",
-      "Source.md": "[**First**](Target%20Note.md#heading) [brack[et]](Target%20Note.md)",
+      "Source.md":
+        "[**First**][log] [brack[et]](Target%20Note.md)\n\n[log]: Target%20Note.md#heading",
       "Other.md": "[Another](Target%20Note.md)",
       "Last.md": "[Last](Target%20Note.md)",
     });
@@ -214,6 +210,81 @@ function applyCleanup(markdownLf: string, changes: readonly RangeEdit[]) {
   return actual;
 }
 
+test("cleans up full and collapsed references while preserving surviving bindings", async () => {
+  const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(label, fc.boolean(), (authored, uppercase) => {
+        const key = uppercase ? "LOG" : "log";
+        const full = `[**${authored}**][${key}]`;
+        const collapsed = `[${key}][]`;
+        const shared = "[Shared link][image]";
+        const mixed = "[Inline](Target.md)";
+        const surviving = "![Map][image] [Surviving link][keep]";
+
+        const definitions = [
+          '[log]: <Target.md> "Tablet entry"',
+          "[LOG]: Other.md",
+          "[image]: Target.md#map",
+          "[IMAGE]: Other.md",
+          "[keep]: Other.md#anchor",
+          "[KEEP]: Target.md",
+          '[unused]: <Other.md> "Unused definition"',
+        ];
+
+        const literal = "<!-- [log]: Other.md -->";
+
+        const source = [
+          `${full} and ${collapsed} and ${mixed} and ${shared}.`,
+          "",
+          surviving,
+          "",
+          ...definitions,
+          "",
+          literal,
+        ].join("\n");
+
+        const { campaign, sources, target } = fixture({
+          "Target.md": "Target",
+          "Source.md": source,
+          "Other.md": "Other",
+        });
+
+        expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(
+          ({ occurrences, rewrites }) => {
+            expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
+              full,
+              collapsed,
+              mixed,
+              shared,
+              definitions[0],
+              definitions[5],
+            ]);
+            expect(applyCleanup(source, rewrites[0].changes)).toBe(
+              [
+                `**${authored}** and ${key} and Inline and Shared link.`,
+                "",
+                surviving,
+                "",
+                "",
+                definitions[1],
+                definitions[2],
+                definitions[3],
+                definitions[4],
+                "",
+                definitions[6],
+                "",
+                literal,
+              ].join("\n"),
+            );
+          },
+        );
+      }),
+    ),
+  );
+});
+
 test("cleans up links inside image alt text at their authored positions", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
@@ -226,6 +297,52 @@ test("cleans up links inside image alt text at their authored positions", () => 
       "Log entry: rain and high tide. ![Alt Inner](photo.png)",
     );
   });
+});
+
+test("keeps a definition that binds a surviving shortcut inside an image label", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Other.md": "Other",
+    "Source.md": "![Caption [Archive]](map.png)\n\n[archive]: Target.md\n[ARCHIVE]: Other.md",
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual([{ source: "Source.md", kind: "link", excerpt: "[Archive]" }]);
+    expect(rewrites).toEqual([]);
+  });
+});
+
+test("keeps literal brackets in definition titles and code while unwrapping a nested reference", () => {
+  const source =
+    `[Log entry][log]\n\n> [log]: <Target.md> "[Literal title][keep]"\n\n[keep]: Other.md "Keep [authored][log]"\n\n` +
+    "`[Literal][log]`";
+
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Other.md": "Other",
+    "Source.md": source,
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
+      "[Log entry][log]",
+      '[log]: <Target.md> "[Literal title][keep]"',
+    ]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(
+      'Log entry\n\n> \n\n[keep]: Other.md "Keep [authored][log]"\n\n`[Literal][log]`',
+    );
+  });
+});
+
+test("reports the source when a reference label would become block syntax", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": "[----][ref]\n\n[ref]: Target.md",
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
+  );
 });
 
 test("retains nested PFM emphasis and unrelated link destinations", () => {
@@ -278,12 +395,7 @@ test("uses standard Markdown destinations for nested definitions and tolerates u
   const result = planNoteDeletion(campaign, target, sources);
   expect(
     Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
-  ).toEqual([
-    "[Reference][ref]",
-    "[Shortcut]",
-    "[ref]:\n> ./Target&#46;md",
-    "[Shortcut]: Target.md",
-  ]);
+  ).toEqual(["[Reference][ref]", "[Shortcut]", "[ref]:\n> ./Target&#46;md"]);
 });
 
 test("preserves live references after protected inline comments", () => {
@@ -335,10 +447,22 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
 
   const result = planNoteDeletion(campaign, v.parse(notePath, path), sources);
 
-  expect(
-    Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
-  ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
-  expect(Result.isSuccess(result) && result.value.rewrites).toEqual([]);
+  expect(result).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
+  );
+});
+
+test("preserves an unused definition whose destination names different notes across formats", () => {
+  const { campaign, sources, target } = fixture({
+    "A&amp;.md": "Literal entity",
+    "A&.md": "Decoded entity",
+    "Source.md": "[label]: A&amp;.md",
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual([]);
+    expect(rewrites).toEqual([]);
+  });
 });
 
 test("cleans up Unicode labels without changing authored formatting", async () => {

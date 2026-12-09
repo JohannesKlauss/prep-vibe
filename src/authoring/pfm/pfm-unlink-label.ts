@@ -3,6 +3,7 @@ import { Result } from "@praha/byethrow";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
 import MarkdownIt from "markdown-it";
+import type Token from "markdown-it/lib/token.mjs";
 import type { RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import { detectNoteFormat } from "./note-protection";
 import { parsePfmSyntax } from "./pfm-syntax";
@@ -12,6 +13,7 @@ import { intersects, range, replaceRanges, type SourceRange, walk } from "./pfm-
 type InlineBacklink = { span: SourceRange; label: SourceRange };
 
 const markdown = new MarkdownIt({ html: false, linkify: false });
+const referenceMarkdown = new MarkdownIt({ html: true, linkify: false });
 
 type NoteSource = Pick<Snapshot, "markdownLf">;
 
@@ -56,18 +58,23 @@ function appendText(output: Syntax[], value: SyntaxText) {
   else if (value.text) output.push(value);
 }
 
-function labelContent(cursor: Cursor, removedLinks: ReadonlySet<unknown>) {
+function labelContent(
+  cursor: Cursor,
+  removedLinks: ReadonlySet<unknown>,
+  ignored: ReadonlySet<string>,
+) {
   const text = new SourceTextSource(cursor.source);
 
   function readChildren(output: Syntax[]) {
     for (const index of cursor.children()) {
       cursor.move_to(index);
-      readNode(output);
+      const kind = kind_to_string(cursor.kind);
+
+      if (!ignored.has(kind)) readNode(output, kind);
     }
   }
 
-  function readNode(output: Syntax[]) {
-    const kind = kind_to_string(cursor.kind);
+  function readNode(output: Syntax[], kind: string) {
     const metadata = cursor.meta();
 
     if (kind === "text") {
@@ -97,12 +104,48 @@ function labelContent(cursor: Cursor, removedLinks: ReadonlySet<unknown>) {
   return output;
 }
 
-function pfmContent(source: NoteSource, proofLink?: ProofLink) {
+function pfmContent(source: NoteSource, proofLink?: ProofLink, ignored = new Set<string>()) {
   const cursor = readSyntax(source);
 
   const removedLinks = new Set(proofLink ? [proofLink.href] : []);
 
-  return JSON.stringify(labelContent(cursor, removedLinks));
+  return JSON.stringify(labelContent(cursor, removedLinks, ignored));
+}
+
+type MarkdownNode = {
+  type: string;
+  attrs: Token["attrs"];
+  content: string;
+  hidden: boolean;
+  children?: MarkdownNode[];
+};
+
+function markdownContent(tokens: readonly Token[]): MarkdownNode[] {
+  return tokens.map(({ type, attrs, content, hidden, children }) => ({
+    type,
+    attrs,
+    content,
+    hidden,
+    children: children ? markdownContent(children) : undefined,
+  }));
+}
+
+export function referenceContent(source: NoteSource) {
+  const visible = visibleSource(source);
+
+  try {
+    // Include child bindings in image labels, which are flattened to text in rendered HTML.
+    const commonMark = markdownContent(referenceMarkdown.parse(visible.markdownLf, {}));
+
+    const pfm =
+      detectNoteFormat(source.markdownLf) === "marked-pfm"
+        ? pfmContent(visible, undefined, new Set(["definition", "line_break"]))
+        : "";
+
+    return JSON.stringify([commonMark, pfm]);
+  } catch {
+    // Keep definitions when the source cannot prove the surviving bindings.
+  }
 }
 
 function taggedSource({ source, links }: UnlinkProof, { href, markedPfm }: ProofLink) {

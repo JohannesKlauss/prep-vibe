@@ -47,6 +47,12 @@ export type DeletionReview =
   | { occurrences: DeletionPreview["occurrences"]; approval?: undefined }
   | { occurrences: DeletionPreview["occurrences"]; approval: Approval };
 
+const cleanupKinds = new Set<DeletionPreview["occurrences"][number]["kind"]>([
+  "inline-link",
+  "reference-link",
+  "reference-definition",
+]);
+
 export type DeletionHost = {
   workspace(): DeletionWorkspace;
   draftSource(path: NotePath): DraftSource | undefined;
@@ -140,7 +146,7 @@ export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: 
         sources.map(({ snapshot }) => snapshot),
       ),
       Result.map((preview): DeletionReview =>
-        preview.occurrences.some(({ kind }) => kind !== "inline-link")
+        preview.occurrences.some(({ kind }) => !cleanupKinds.has(kind))
           ? { occurrences: preview.occurrences }
           : { occurrences: preview.occurrences, approval: { preview, sources, campaign } },
       ),

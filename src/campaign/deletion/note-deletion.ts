@@ -7,9 +7,8 @@ import type {
 } from "./note-deletion-contract";
 import { readFrontmatter } from "../notes/note-document";
 import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-properties";
-import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import { resolveRoomParent } from "../room-parents/room-parent";
-import { unlinkLabelEdits } from "../../authoring/pfm/pfm-unlink-label";
+import { planReferenceLinks } from "./reference-link-plan";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -46,28 +45,15 @@ function roomParentReference(
 }
 
 function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) {
-  const { path, markdownLf } = source;
-
   return Result.pipe(
-    sourceReferences(markdownLf, { campaign, path }, target),
-    Result.mapError(() => path),
-    Result.map((references) => {
-      const links = references.flatMap(({ span, label }) => (label ? [{ span, label }] : []));
-      const changes = unlinkLabelEdits(source, links);
-
-      const occurrences: ReferenceOccurrence[] = references.map(({ kind, span, label }) => ({
-        source: path,
-        kind: label ? (changes ? "inline-link" : "format-sensitive-link") : kind,
-        excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
-      }));
-
+    planReferenceLinks(campaign, target, source),
+    Result.map(({ occurrences, changes }) => {
       const parent = roomParentReference(source, campaign, target);
 
-      if (parent) occurrences.unshift(parent);
-
-      const rewrite = changes ? { path, changes } : undefined;
-
-      return { occurrences, rewrite };
+      return {
+        occurrences: parent ? [parent, ...occurrences] : occurrences,
+        rewrite: changes.length ? { path: source.path, changes } : undefined,
+      };
     }),
   );
 }
@@ -126,7 +112,11 @@ function incomingReferences(catalog: Campaign, target: NotePath, sources: readon
 
   return Result.pipe(
     Result.collect(others, (source) => noteReferences(source, catalog, target)),
-    Result.mapError(unreadableNotes),
+    Result.mapError(
+      (errors) =>
+        errors.find(({ kind }) => kind === "unsafe-reference") ??
+        unreadableNotes(errors.flatMap(({ paths }) => paths)),
+    ),
   );
 }
 

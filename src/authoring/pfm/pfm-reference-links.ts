@@ -5,7 +5,12 @@ import link from "markdown-it/lib/rules_inline/link.mjs";
 import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { range, type SourceRange } from "./pfm-tree";
 
-export type LocatedLink = { span: SourceRange; destination: string; label?: SourceRange };
+export type LocatedLink = {
+  span: SourceRange;
+  destination: string;
+  label?: SourceRange;
+  form: "inline" | "reference" | "shortcut";
+};
 
 type LinkDefinition = { href: string; title: string };
 
@@ -44,10 +49,20 @@ function offsetSpan({ offset }: InlineScan, span: SourceRange) {
   return range(offset + span.fromUtf16, offset + span.toUtf16);
 }
 
-function inlineLinkLabel(state: StateInline, span: SourceRange) {
-  const end = state.md.helpers.parseLinkLabel(state, span.fromUtf16, true);
+export function linkForm(suffix: string): LocatedLink["form"] {
+  if (suffix === "") return "shortcut";
 
-  if (state.src[end + 1] === "(" && span.toUtf16 > end + 1) return range(span.fromUtf16 + 1, end);
+  if (suffix.startsWith("[") && suffix.endsWith("]")) return "reference";
+
+  return "inline";
+}
+
+function inlineLinkSyntax(state: StateInline, span: SourceRange) {
+  const end = state.md.helpers.parseLinkLabel(state, span.fromUtf16, true);
+  const form = linkForm(state.src.slice(end + 1, span.toUtf16));
+  const label = range(span.fromUtf16 + 1, end);
+
+  return { label: form === "shortcut" ? undefined : label, form };
 }
 
 const tokenize = markdown.inline.tokenize.bind(markdown.inline);
@@ -86,11 +101,12 @@ markdown.inline.ruler.at("link", (state, silent) => {
 
     if (destination) {
       const span = range(start, state.pos);
-      const label = inlineLinkLabel(state, span);
+      const { label, form } = inlineLinkSyntax(state, span);
 
       scan.links.push({
         span: offsetSpan(scan, span),
         destination,
+        form,
         label: label && offsetSpan(scan, label),
       });
     }
@@ -187,9 +203,9 @@ export function multilineMarkdownLinks(
   };
 
   return inlineMarkdownLinks(locations.map(({ text }) => text).join("\n"), references).map(
-    ({ span, destination, label }) => ({
+    ({ span, label, ...link }) => ({
+      ...link,
       span: range(sourceOffset(span.fromUtf16), sourceOffset(span.toUtf16 - 1) + 1),
-      destination,
       label: label && range(sourceOffset(label.fromUtf16 - 1) + 1, sourceOffset(label.toUtf16)),
     }),
   );

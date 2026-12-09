@@ -9,6 +9,7 @@ import { resolveNoteLink } from "../note-links/note-destination";
 import { protectPfm } from "./pfm-protection";
 import {
   inlineMarkdownLinks,
+  linkForm,
   markdownBlocks,
   markdownHref,
   multilineMarkdownLinks,
@@ -39,10 +40,14 @@ type LocatedDefinition = ReturnType<typeof markdownBlocks>["definitions"][number
   rawHref?: string;
 };
 
-function reaches(context: NoteContext, destination: string, target: NotePath) {
+function campaignDestination(context: NoteContext, destination: string) {
   const link = resolveNoteLink(context, destination);
 
-  return link.kind === "campaign-note" && link.path === target;
+  return link.kind === "campaign-note" ? link.path : undefined;
+}
+
+function reaches(context: NoteContext, destination: string, target: NotePath) {
+  return campaignDestination(context, destination) === target;
 }
 
 function embedReaches(cursor: Cursor, context: NoteContext, target: NotePath) {
@@ -58,19 +63,19 @@ function embedReaches(cursor: Cursor, context: NoteContext, target: NotePath) {
   }
 }
 
-function rawInlineLabel(cursor: Cursor) {
+function rawLinkSyntax(cursor: Cursor): Pick<LocatedLink, "form" | "label"> {
   const { start, source, value_start: from, value_end: to } = cursor;
 
-  if (from !== start + 1 || source[start] !== "[") return;
+  if (from !== start + 1 || source[start] !== "[") return { form: "shortcut" };
+  const form = linkForm(source.slice(to + 1, cursor.end));
 
-  if (source.slice(to, to + 2) === "](") return range(from, to);
+  return { form, label: form === "shortcut" ? undefined : range(from, to) };
 }
 
 function rawLink(cursor: Cursor, span: SourceRange): LocatedLink | undefined {
   const parsed = v.safeParse(destinationMeta, cursor.meta());
 
-  if (parsed.success)
-    return { span, destination: parsed.output.href, label: rawInlineLabel(cursor) };
+  if (parsed.success) return { span, destination: parsed.output.href, ...rawLinkSyntax(cursor) };
 }
 
 function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
@@ -179,13 +184,13 @@ function collectInlineLinks(
   ]);
 
   for (const { fromUtf16, toUtf16 } of raw.containers) {
-    for (const { span, destination, label } of inlineMarkdownLinks(
+    for (const { span, label, ...link } of inlineMarkdownLinks(
       source.slice(fromUtf16, toUtf16),
       definitions,
     )) {
       links.push({
+        ...link,
         span: range(fromUtf16 + span.fromUtf16, fromUtf16 + span.toUtf16),
-        destination,
         label: label && range(fromUtf16 + label.fromUtf16, fromUtf16 + label.toUtf16),
       });
     }
@@ -200,18 +205,22 @@ function collectInlineLinks(
 
 function protectAlternateDestinations(
   occurrences: readonly LocatedReference[],
-  authored: readonly LocatedLink[],
+  links: readonly LocatedLink[],
   context: NoteContext,
 ) {
+  const resolved = new Map<number, NotePath>();
   const alternate = new Set<number>();
 
-  for (const { span, destination } of authored) {
-    const link = resolveNoteLink(context, destination);
-    const normalized = resolveNoteLink(context, markdownHref(destination));
+  for (const { span, destination } of links) {
+    const path = campaignDestination(context, destination);
 
-    if (link.kind !== "campaign-note" || normalized.kind !== "campaign-note") continue;
+    if (!path) continue;
 
-    if (link.path !== normalized.path) alternate.add(span.fromUtf16);
+    const previous = resolved.get(span.fromUtf16);
+
+    if (previous && previous !== path) alternate.add(span.fromUtf16);
+
+    resolved.set(span.fromUtf16, path);
   }
 
   return occurrences.map((occurrence) =>
@@ -219,32 +228,45 @@ function protectAlternateDestinations(
   );
 }
 
-function locateReferences(
-  embeds: readonly LocatedReference[],
-  definitions: ReturnType<typeof mergeDefinitions>,
+function definitionReaches(definition: LocatedDefinition, context: NoteContext, target: NotePath) {
+  const { value, rawHref = value.href } = definition;
+  const raw = campaignDestination(context, rawHref);
+  const normalized = campaignDestination(context, value.href);
+
+  if (raw === target) return normalized === undefined || normalized === target;
+
+  return raw === undefined && normalized === target;
+}
+
+function locateLinks(
   links: readonly LocatedLink[],
+  definitions: readonly LocatedDefinition[],
   reachesTarget: (destination: string) => boolean,
 ) {
   const definitionRanges = definitions.map(({ span }) => span);
-  const occurrences = [...embeds];
-
-  for (const { span, value, rawHref = value.href } of definitions) {
-    if ([value.href, rawHref].some(reachesTarget)) {
-      occurrences.push({ span, kind: "reference-definition" });
-    }
-  }
-
   const inlineByStart = new Map<number, LocatedReference>();
 
-  for (const { span, destination, label } of links) {
+  for (const { span, destination, label, form } of links) {
     if (!reachesTarget(destination)) continue;
 
     if (definitionRanges.some((definition) => intersects(definition, span))) continue;
-    inlineByStart.set(span.fromUtf16, { span, kind: "link", label });
+
+    const kind = form === "reference" ? "reference-link" : "link";
+    inlineByStart.set(span.fromUtf16, { span, kind, label });
   }
 
-  return [...occurrences, ...inlineByStart.values()].sort(
-    (a, b) => a.span.fromUtf16 - b.span.fromUtf16,
+  return [...inlineByStart.values()];
+}
+
+function locateDefinitions(
+  definitions: readonly LocatedDefinition[],
+  context: NoteContext,
+  target: NotePath,
+) {
+  return definitions.flatMap((definition): LocatedReference[] =>
+    definitionReaches(definition, context, target)
+      ? [{ span: definition.span, kind: "reference-definition" }]
+      : [],
   );
 }
 
@@ -281,11 +303,13 @@ export function sourceReferences(
           blocks.multiline,
         );
 
-        const occurrences = locateReferences(raw.embeds, definitions, links, (href) =>
-          reaches(context, href, target),
-        );
+        const occurrences = [
+          ...raw.embeds,
+          ...locateDefinitions(definitions, context, target),
+          ...locateLinks(links, definitions, (href) => reaches(context, href, target)),
+        ].sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 
-        return protectAlternateDestinations(occurrences, raw.links, context);
+        return protectAlternateDestinations(occurrences, links, context);
       }),
     );
   } catch (cause) {
