@@ -248,7 +248,6 @@ describe("installed campaign workspace in WKWebView", () => {
     const session = await $("button=Signal at Glass Station");
     await session.waitForDisplayed();
     await session.click();
-    await $("button=Import Obsidian Markdown").click();
     await expect($('.cm-line[role="heading"]')).toHaveText("Signal at Glass Station");
     await expect($(".cm-line*=The receiver repeats")).toHaveText(
       "The receiver repeats the crew manifest until the station answers",
@@ -258,13 +257,13 @@ describe("installed campaign workspace in WKWebView", () => {
 
     const fixture = fixtureDirectory();
 
-    const changedNote = join(fixture, "Glass Station", "Notes", "Portability Exercise.md");
+    const changedNote = join(fixture, "Glass Station", "Notes", "Dispatch Notes.md");
     const original = readFileSync(changedNote);
     unlinkSync(changedNote);
     symlinkSync(join(fixture, "Outside.md"), changedNote);
 
     try {
-      await $("button=Portability Exercise").click();
+      await $("button=Dispatch Notes").click();
       await expect($('[role="alert"]')).toHaveText(
         "Prep Vibe couldn’t read that note. It may have moved or become inaccessible.",
       );
@@ -329,7 +328,6 @@ describe("installed draft and autosave in WKWebView", () => {
     });
 
     await $("button=Signal at Glass Station").click();
-    await $("button=Import Obsidian Markdown").click();
     await $("button=Draft Fidelity").click();
     await expect($(".cm-line=BeforeAfter!")).toBeDisplayed();
     await expectBytes(note, joined);
@@ -380,18 +378,18 @@ describe("installed draft and autosave in WKWebView", () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", "Paste.md");
     await $("button=Paste").click();
     await selectLines("Start", 5);
-    await paste({ "text/plain": "\r\n<!-- html --> Visible\r%% obsidian %%\nEnd" });
+    await paste({ "text/plain": "\r\n<!-- html --> Visible\r%% authored %%\nEnd" });
 
-    await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+    await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% authored %%\nEnd");
     const editor = $(".cm-content");
     await expect(editor).toHaveText(expect.stringContaining("Visible"));
     await expect(editor).not.toHaveText(expect.stringContaining("<!-- html -->"));
-    await expect(editor).not.toHaveText(expect.stringContaining("%% obsidian %%"));
+    await expect(editor).toHaveText(expect.stringContaining("%% authored %%"));
 
     await browser.keys([Key.Command, "z"]);
     await expectBytes(note, pfmHeader + "Start");
     await browser.keys([Key.Command, Key.Shift, "Z"]);
-    await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% obsidian %%\nEnd");
+    await expectBytes(note, pfmHeader + "Start\r\n<!-- html --> Visible\r%% authored %%\nEnd");
   });
 });
 
@@ -654,10 +652,7 @@ describe("PFM reading and import in WKWebView", () => {
     await expect($('footer[aria-label="Go shortcuts"]')).toHaveText("⌘↵ Follow");
     await emitGoCommand("follow");
 
-    // The target is an existing unmarked Markdown note, so the regular format chooser applies.
     await expect($("button=The Relay Gallery")).toHaveAttribute("aria-current", "true");
-    await expect($("h1=Choose note format")).toBeDisplayed();
-    await $("button=Open as PFM").click();
     await expect($(".cm-line=The Relay Gallery")).toBeDisplayed();
     await expect($('footer[aria-label="Go shortcuts"]')).toHaveText("⌘⇧↵ Return");
 
@@ -844,73 +839,32 @@ describe("PFM reading and import in WKWebView", () => {
     await expect(preview.$("dd=Thin")).toBeDisplayed();
   });
 
-  it("stages the Obsidian fixture, saves edited PFM once, and reopens it directly", async () => {
-    const note = join(fixtureDirectory(), "Glass Station", "Notes", "Portability Exercise.md");
-    const original = readFileSync(note, "utf8");
-    await $("button=Portability Exercise").click();
-    await $("button=Import Obsidian Markdown").click();
+  it("opens an unmarked native note without writing and reopens its deliberate edit", async () => {
+    const path = join(fixtureDirectory(), "Glass Station", "Notes", "Dispatch Notes.md");
+    const original = readFileSync(path, "utf8");
+
+    await $("button=Dispatch Notes").click();
+    await expect($(".cm-line=Dispatch Notes")).toBeDisplayed();
+    await expect($(".note-bold=bold")).toBeDisplayed();
+    await expectBytes(path, original);
+
     await toggleReading();
     const preview = $('[aria-label="Note preview"]');
     await expect(preview.$("strong=bold")).toBeDisplayed();
     await expect(preview.$("em=italics")).toBeDisplayed();
-    await expect(preview.$("blockquote")).toHaveText(expect.stringContaining("[!question]"));
-    await expect(preview).toHaveText(
-      expect.stringContaining("[[NPCs/Relay Custodian|Station caretaker]]"),
-    );
-    await expect(preview).not.toHaveText(expect.stringContaining("Obsidian-only comment"));
-    await expectBytes(note, original);
+    await expect(preview).not.toHaveText(expect.stringContaining("Dispatch metadata"));
+    await expectBytes(path, original);
 
-    const draft = $("button=Draft Fidelity");
-    await draft.click();
-    await expect(draft).toHaveAttribute("aria-current", "true");
-    await expectBytes(note, original);
-    await $("button=Portability Exercise").click();
-    await $("button=Import Obsidian Markdown").click();
-    await selectLines("Portability Exercise", 0);
+    await toggleReading();
+    await selectLines("Dispatch Notes", 0);
     await browser.keys("X");
+    const expected = original.replace("# Dispatch Notes", "# XDispatch Notes");
+    await expectBytes(path, expected);
 
-    const expected = original
-      .replace("---\n\n# Portability Exercise", `---\n${pfmHeader}# XPortability Exercise`)
-      .replace(
-        "[[NPCs/Relay Custodian|Station caretaker]]",
-        "\\[\\[NPCs/Relay Custodian|Station caretaker\\]\\]",
-      )
-      .replace(
-        "[[Unknown Signal|Unresolved signal]]",
-        "\\[\\[Unknown Signal|Unresolved signal\\]\\]",
-      )
-      .replace("**bold**, *italics*", "*bold*, _italics_");
-
-    await expectBytes(note, expected);
     await $("button=Draft Fidelity").click();
-    await $("button=Portability Exercise").click();
-    await expect($(".cm-line=XPortability Exercise")).toBeDisplayed();
-    await expect($("button=Import Obsidian Markdown")).not.toExist();
-
-    await expectBytes(note, expected);
-  });
-
-  it("keeps ambiguous native emphasis and reports a first-save conflict and stops saving", async () => {
-    const root = join(fixtureDirectory(), "Glass Station", "Notes");
-    const native = join(root, "Ambiguous PFM.md");
-    await $("button=Ambiguous PFM").click();
-    await $("button=Open as PFM").click();
-    await expect($(".note-bold=Crew")).toBeDisplayed();
-    await expectBytes(native, "*Crew*");
-
-    const conflicted = join(root, "Import Conflict.md");
-    await $("button=Import Conflict").click();
-    await $("button=Import Obsidian Markdown").click();
-    await expect($(".note-bold=Original")).toBeDisplayed();
-    writeFileSync(conflicted, "# External update");
-    await selectLines("Import Conflict", 0);
-    await browser.keys("X");
-    await expect($('//*[@role="alert" and contains(., "Import Conflict.md")]')).toBeDisplayed();
-    await browser.keys("Y");
-    await expect($(`.cm-line=XImport Conflict`)).toBeDisplayed();
-    await expectBytes(conflicted, "# External update");
-    await browser.keys([Key.Command, "w"]);
-    await $(".cm-line=XImport Conflict").waitForDisplayed({ reverse: true });
+    await $("button=Dispatch Notes").click();
+    await expect($(".cm-line=XDispatch Notes")).toBeDisplayed();
+    await expectBytes(path, expected);
   });
 });
 

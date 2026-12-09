@@ -1,6 +1,6 @@
 # Prep Vibe
 
-Prep Vibe opens a local campaign folder on macOS and opens its Markdown notes for editing from a grouped Notes Rail. Edits autosave to the original files, and Undo and Redo remain available after each save. Unmarked notes ask whether to open as Penguin-Flavoured Markdown or import Obsidian Markdown. Import stages the conversion until the first edit saves. Use **File → Open Campaign Folder…** or **⌘O** to change folders. The app remembers the last folder and asks for a replacement if it becomes unavailable.
+Prep Vibe opens a local campaign folder on macOS and opens its Markdown notes for editing from a grouped Notes Rail. Edits autosave to the original files, and Undo and Redo remain available after each save. Every managed Markdown note opens directly as Penguin-Flavoured Markdown (PFM) using the pinned mdsvex grammar. Opening a note preserves its file bytes, including any existing format comment. Use **File → Open Campaign Folder…** or **⌘O** to change folders. The app remembers the last folder and asks for a replacement if it becomes unavailable.
 
 ## Clean checkout
 

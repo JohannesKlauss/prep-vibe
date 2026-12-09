@@ -1,79 +1,12 @@
 import type { Cursor } from "@mdsvex/parse/cursor";
-import * as v from "valibot";
-import { resolveNoteLink } from "../note-links/note-destination";
-import { range, walk, type InlineSpan, type NoteContext, type SourceRange } from "./pfm-tree";
+import type { PfmLink } from "./pfm-references";
+import { range, type InlineSpan, type SourceRange } from "./pfm-tree";
 
 export function escapedTextStart(cursor: Cursor) {
   const { start, source } = cursor;
 
   // The parser starts a new text node after a consumed escape.
   return source[start - 1] === "\\" && /[\p{P}\p{S}]/u.test(source[start]);
-}
-
-function ambiguousLinkLabel(cursor: Cursor, content: SourceRange, text: string) {
-  const escapesAt = new Set<number>();
-  const code: SourceRange[] = [];
-
-  walk(cursor, (kind, node) => {
-    if (kind === "code_span") {
-      code.push(range(node.start, node.end));
-
-      return false;
-    }
-
-    const offset = node.start - 1 - content.fromUtf16;
-
-    if (kind === "text" && escapedTextStart(node)) {
-      if (offset >= 0) {
-        escapesAt.add(offset);
-      }
-    }
-
-    return true;
-  });
-
-  return hasAmbiguousCharacter(text, escapesAt, code, content.fromUtf16);
-}
-
-function hasAmbiguousCharacter(
-  text: string,
-  escapesAt: Set<number>,
-  code: SourceRange[],
-  labelStart: number,
-) {
-  for (const { index } of text.matchAll(/[\\[\]]|&(?=(?:#\w+|\w+);)/g)) {
-    if (escapesAt.has(index) || escapesAt.has(index - 1)) {
-      continue;
-    }
-
-    const at = index + labelStart;
-
-    if (!code.some((span) => span.fromUtf16 <= at && at < span.toUtf16)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function visibleLink(
-  cursor: Cursor,
-  content: SourceRange,
-  text: string,
-  context: NoteContext,
-): InlineSpan | undefined {
-  const href = v.safeParse(v.string(), cursor.meta()?.href);
-
-  if (!href.success || ambiguousLinkLabel(cursor, content, text)) {
-    return undefined;
-  }
-
-  return {
-    kind: "link",
-    range: range(cursor.start, cursor.end),
-    content,
-    target: resolveNoteLink(context, href.output),
-  };
 }
 
 function inlineText(cursor: Cursor) {
@@ -101,11 +34,17 @@ function emphasisSpan(
   };
 }
 
+function visibleCode(cursor: Cursor, text: string, content: SourceRange): InlineSpan | undefined {
+  if (text.trim() === text && cursor.source[cursor.start] === "`") {
+    return { kind: "code", range: range(cursor.start, cursor.end), content };
+  }
+}
+
 export function visibleInline(
   cursor: Cursor,
   kind: string,
-  context: NoteContext,
   parentEnd: number,
+  link?: PfmLink,
 ): InlineSpan | undefined {
   const text = inlineText(cursor);
 
@@ -121,10 +60,8 @@ export function visibleInline(
     case "strong_emphasis":
       return emphasisSpan(cursor, kind, content, parentEnd);
     case "code_span":
-      return text.trim() === text && cursor.source[cursor.start] === "`"
-        ? { kind: "code", range: outer, content }
-        : undefined;
+      return visibleCode(cursor, text, content);
     case "link":
-      return visibleLink(cursor, content, text, context);
+      return link && { kind: "link", range: outer, content, target: link.target };
   }
 }

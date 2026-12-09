@@ -17,7 +17,7 @@ import { resolveSearchJump } from "./search-note-passages";
 import type { SourceRange } from "../../authoring/pfm/pfm";
 import { isComposingKey, searchToggleKey } from "./search-shortcuts";
 
-type SearchSession = { snapshot: Snapshot; preparedForImport: boolean };
+type SearchSession = { snapshot: Snapshot };
 
 type SearchHost<Session extends SearchSession> = {
   campaign(): Campaign | undefined;

@@ -6,7 +6,6 @@ import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation, type GoView } from "./navigation/go-navigation";
-import { type NoteFormat } from "../authoring/import/note-import";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
 import { type NoteTab, type TabTransition } from "./note-tabs/tab-transitions";
 import {
@@ -42,7 +41,6 @@ export type WritingNoteMutationsHost = {
   readonly rail: ReturnType<typeof writingRail>;
   readonly mountSnapshot: (
     opened: Snapshot,
-    format: NoteFormat,
     transition: TabTransition,
     warning?: string,
   ) => boolean;
@@ -75,7 +73,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
     if (host.compact) host.rail.open = false;
 
-    host.mountSnapshot(created, "pfm", host.tabSessions.planOpen(created.path, "replace"));
+    host.mountSnapshot(created, host.tabSessions.planOpen(created.path, "replace"));
   }
 
   function creationBlocked() {
@@ -145,10 +143,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
     if (!opened) return;
 
-    const { snapshot, draft } = opened;
-    const step = draft.deferredPreparation;
-
-    if (step) return { draft, markdownLf: snapshot.markdownLf, preparation: { snapshot, step } };
+    const { draft } = opened;
 
     if (!draft.hasPendingEdits) return;
 
@@ -164,8 +159,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     if (!opened) return;
 
     opened.snapshot = snapshot;
-    opened.draft.acceptRewrite(snapshot.revision);
-    opened.preparedForImport = false;
+    opened.draft.accept(snapshot.revision);
     const editor = host.editors.get(opened);
     editor?.applyCommittedRewrite(rewrite);
 

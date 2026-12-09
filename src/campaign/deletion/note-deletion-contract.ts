@@ -24,14 +24,7 @@ export type NoteVersion = { path: NotePath; revision: Revision };
 export type ReferenceOccurrence = {
   source: NotePath;
   excerpt: string;
-  kind:
-    | "inline-link"
-    | "reference-link"
-    | "format-sensitive-link"
-    | "link"
-    | "embed"
-    | "room-parent"
-    | "reference-definition";
+  kind: "inline-link" | "reference-link" | "embed" | "room-parent" | "reference-definition";
 };
 
 export type DeletionPreview = {

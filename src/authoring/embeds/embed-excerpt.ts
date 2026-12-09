@@ -1,43 +1,10 @@
-import { parse_markdown_svelte } from "@mdsvex/parse";
-import { Cursor } from "@mdsvex/parse/cursor";
 import type { EmbedSource } from "./embed-content";
 import type { BlockTarget } from "../blocks/pfm-blocks";
-import { range, walk, type SourceRange } from "../pfm/pfm-tree";
+import { textInRange } from "../pfm/pfm-text";
+import { range, type SourceRange } from "../pfm/pfm-tree";
 
-const inlineContainers = new Set([
-  "paragraph",
-  "heading",
-  "emphasis",
-  "strong_emphasis",
-  "link",
-  "image",
-  "strikethrough",
-  "superscript",
-  "subscript",
-]);
-
-const textNodes = new Set(["text", "code_span"]);
-const breakNodes = new Set(["soft_break", "hard_break"]);
-
-function plainText(markdown: string) {
-  const { nodes, source, errors } = parse_markdown_svelte(markdown);
-  let text = "";
-
-  if (errors.size) {
-    return text;
-  }
-
-  walk(new Cursor(nodes, source), (kind, node) => {
-    if (textNodes.has(kind)) {
-      text += node.text();
-    } else if (breakNodes.has(kind)) {
-      text += " ";
-    }
-
-    return inlineContainers.has(kind);
-  });
-
-  return text.replace(/\s+/gu, " ").trim();
+function plainText(source: EmbedSource, range: SourceRange) {
+  return textInRange(source.document.readPassages(), range);
 }
 
 function shortenText(text: string, length: number) {
@@ -76,7 +43,7 @@ function headingText(source: EmbedSource, target: BlockTarget) {
     (block) => block.kind === "heading" && block.content.fromUtf16 === target.focusFromUtf16,
   );
 
-  return heading && plainText(withDefinitions(source, heading.range));
+  return heading && plainText(source, heading.range);
 }
 
 function passageLabel(source: EmbedSource, target: BlockTarget) {
@@ -92,7 +59,7 @@ function passageLabel(source: EmbedSource, target: BlockTarget) {
     case "section":
       return { label: headingText(source, target), detail: "Section" };
     case "paragraph":
-      return { label: plainText(withDefinitions(source, target.range)), detail: "Paragraph" };
+      return { label: plainText(source, target.range), detail: "Paragraph" };
   }
 }
 
@@ -128,7 +95,7 @@ function collectProse(source: EmbedSource, section?: BlockTarget) {
   const prose = [];
 
   for (const range of proseRanges(source, section)) {
-    const text = plainText(withDefinitions(source, range));
+    const text = plainText(source, range);
 
     if (!text) continue;
 
@@ -141,7 +108,7 @@ function collectProse(source: EmbedSource, section?: BlockTarget) {
 }
 
 export function embedTitleText(source: EmbedSource, range: SourceRange) {
-  return shortenText(plainText(withDefinitions(source, range)), 220);
+  return shortenText(plainText(source, range), 220);
 }
 
 export function embedExcerpt(source: EmbedSource) {

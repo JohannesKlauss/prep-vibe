@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { getContext, type Snippet } from "svelte";
+  import { getContext } from "svelte";
   import { readNpcBlock, readerContext, type ReaderContext } from "./reader-context";
 
-  let { label, note }: { label?: Snippet; note: string } = $props();
+  let { heading, note }: { heading?: string; note: string } = $props();
   const context = getContext<ReaderContext>(readerContext);
   const content = $derived(readNpcBlock(context, note));
 </script>
 
 <aside aria-label="NPC stat block" class="note-block" data-note-block>
-  <h2>{@render label?.()}</h2>
+  <h2>{heading}</h2>
   {#await content then npc}
     {#if npc.kind === "available"}
       <p>{npc.heading}</p>

@@ -159,9 +159,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get closeNoteTab() {
       return noteTabs.closeNoteTab;
     },
-    get dismissFormat() {
-      return noteOpening.dismissFormat;
-    },
     get newNote() {
       return newNote;
     },
@@ -221,7 +218,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const search = writingSearch({
     campaign: () => state.campaign,
-    canOpen: (): boolean => Boolean(canNavigate() && !state.formatChoice && !editor?.isComposing()),
+    canOpen: (): boolean => Boolean(canNavigate() && !editor?.isComposing()),
     canRestoreFocus: (): boolean => Boolean(!changingNotes && !reviewingDraft && !noteChooserOpen),
     documentPane: () => state.documentPane,
     mounted: () => openEditors,
@@ -232,10 +229,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   });
 
   $effect.pre(() => {
-    if (
-      search.open &&
-      (state.opening || state.closing || reviewingDraft || newNote.open || state.formatChoice)
-    ) {
+    if (search.open && (state.opening || state.closing || reviewingDraft || newNote.open)) {
       search.close();
     }
   });
@@ -287,7 +281,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const parentChooser = writingRoomParent({
     activePath: () => snapshot?.path,
     documentPane: () => state.documentPane,
-    canChange: () => Boolean(canNavigate() && !state.formatChoice),
+    canChange: () => Boolean(canNavigate()),
     startInteraction() {
       state.noteRequest += 1;
       state.blockedMessage = "";
@@ -327,7 +321,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     state.campaign = withNoteProperties(state.campaign, path, properties);
   }
 
-  const currentRailNote = $derived(state.formatChoice?.snapshot.path ?? snapshot?.path);
+  const currentRailNote = $derived(snapshot?.path);
 
   const emptyCampaign = $derived(state.campaign?.notes.length === 0);
   const compact = $derived(rail.compact);
@@ -438,12 +432,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     editor: () => editor,
     documentPane: () => state.documentPane,
     canOpen: (): boolean =>
-      !!state.campaign &&
-      !changingNotes &&
-      !noteChooserOpen &&
-      !state.formatChoice &&
-      !reviewingDraft &&
-      !going,
+      !!state.campaign && !changingNotes && !noteChooserOpen && !reviewingDraft && !going,
     onOpen: () => {
       state.noteRequest += 1;
     },
@@ -456,7 +445,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const deletion = writingDeletion({
     campaign: () => state.campaign,
     workspace: () => workspace,
-    canStart: () => !!canNavigate() && !search.open && !state.formatChoice && !retainedReturnText,
+    canStart: () => !!canNavigate() && !search.open && !retainedReturnText,
     onStart() {
       state.noteRequest += 1;
     },
@@ -502,7 +491,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       !changingNotes &&
       !noteChooserOpen &&
       !readingDocument &&
-      !state.formatChoice &&
       !overlayVisible &&
       !reviewingDraft &&
       !state.savingAgain
@@ -519,8 +507,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     session: () => session,
     editor: (opened) => editors.get(opened),
     canEdit: canEditNote,
-    canSwitch: () => !!canNavigate() && !overlayVisible && !state.formatChoice,
-    formatPending: () => !!state.formatChoice,
+    canSwitch: () => !!canNavigate() && !overlayVisible,
     report: (message) => (state.blockedMessage = message),
     focusNote: focus.focusNote,
   });
@@ -528,7 +515,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const installTransitionBlocked = $derived(changingNotes || noteChooserOpen || going);
 
   const installDraftBlocked = $derived(
-    state.formatChoice || state.savingAgain || state.closeBlocked || retainedReturnText,
+    state.savingAgain || state.closeBlocked || retainedReturnText,
   );
 
   const updates = appUpdateControls({
@@ -654,7 +641,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   function writeAvailable(opened: EditingSession) {
     return (
-      !state.formatChoice &&
       !state.changingCampaign &&
       !state.closing &&
       !state.exiting &&
@@ -777,12 +763,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get settlingTab() {
       return settlingTab;
     },
-    get formatChoice() {
-      return state.formatChoice;
-    },
-    get importError() {
-      return state.importError;
-    },
     get session() {
       return session;
     },
@@ -829,9 +809,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     set documentPane(value: HTMLElement) {
       state.documentPane = value;
     },
-    set formatHeading(value: HTMLHeadingElement | undefined) {
-      state.formatHeading = value;
-    },
     get railToggle() {
       return rail.toggleButton;
     },
@@ -862,7 +839,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     openFolder: campaignSession.openFolder,
     linkedNote: input.linkedNote,
     openLinkedTab: input.openLinkedTab,
-    chooseFormat: noteOpening.chooseFormat,
     appendEdit,
     onCreateLinkedNote: noteMutations.onCreateLinkedNote,
     canEditNote,

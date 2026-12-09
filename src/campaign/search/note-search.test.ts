@@ -68,20 +68,19 @@ describe("campaign note search", () => {
       fc.property(
         fc.boolean(),
         fc.boolean(),
-        fc.boolean(),
         fc.nat({ max: 2 }),
-        (requestedSaved, preparedForImport, sameText, generation) => {
+        (requestedSaved, sameText, generation) => {
           const draft = { kind: "draft" as const, generation, sessionId: "tab" };
 
           const version = openSearchVersion(
             requestedSaved ? "saved" : "draft",
-            { snapshot, preparedForImport },
+            { snapshot },
             draft,
             sameText ? snapshot.markdownLf : "After",
           );
 
           expect(version).toEqual(
-            requestedSaved && !preparedForImport && sameText && generation === 0
+            requestedSaved && sameText && generation === 0
               ? { kind: "saved", revision: snapshot.revision }
               : draft,
           );
@@ -117,6 +116,7 @@ describe("campaign note search", () => {
     expect(passages.map(({ text }) => text)).toEqual([
       "Relay 🚀",
       "Prose with signal and link label.",
+      "%% Private notes %%",
       "Anchored paragraph.",
       "Watch the hatch",
       "Nested console",
@@ -176,7 +176,7 @@ describe("campaign note search", () => {
     );
   });
 
-  it("maps rendered literal paragraphs to their original source ranges", () => {
+  it("maps a literal region to its complete authored source range", () => {
     const note = entry("Literal");
     const markdownLf = "<div>\n\nAlpha\n\nBeta\n\n</div>";
 
@@ -185,9 +185,9 @@ describe("campaign note search", () => {
       { campaign, path: note.path },
     );
 
-    const beta = passages.find(({ text }) => text === "Beta");
-    const from = markdownLf.indexOf("Beta");
-    expect(beta?.range).toEqual({ fromUtf16: from, toUtf16: from + 4 });
+    expect(passages).toMatchObject([
+      { text: "<div> Alpha Beta </div>", range: { fromUtf16: 0, toUtf16: markdownLf.length } },
+    ]);
   });
 
   it("ranks phrases before word overlap and close spellings, grouping three excerpts within six notes", () => {

@@ -235,7 +235,7 @@ export const RetryAfterHostChanges: StoryObj<typeof meta> = {
     if (Result.isFailure(source)) throw new Error("Missing saved source note.");
 
     await expect(source.value.markdownLf.match(/<!-- prep-vibe:block /g)).toHaveLength(1);
-    await expect(currentSource(editor).match(/::NoteEmbed\[Block\]/g)).toHaveLength(1);
+    await expect(currentSource(editor).match(/<NoteEmbed\b/g)).toHaveLength(1);
   },
 };
 

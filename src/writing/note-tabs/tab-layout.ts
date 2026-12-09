@@ -2,12 +2,10 @@ import { Result } from "@praha/byethrow";
 import * as v from "valibot";
 import { notePath, type CampaignKey } from "../../workspace/campaign-workspace";
 
-import { noteFormats } from "../../authoring/import/note-import";
-
 import type { TabLayout } from "./tab-transitions";
 
 const savedLayout = v.object({
-  tabs: v.array(v.object({ path: notePath, format: v.optional(v.picklist(noteFormats)) })),
+  tabs: v.array(v.object({ path: notePath })),
   active: v.optional(notePath),
 });
 

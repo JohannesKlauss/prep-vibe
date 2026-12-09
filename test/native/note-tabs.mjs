@@ -130,7 +130,6 @@ export function registerNoteTabsSuite() {
       await open.click();
       await client.$("button=Draft").click();
       await commandClick(client, '.cm-content [data-note-path="Gallery.md"]');
-      await client.$("button=Open as PFM").click();
       await client.waitUntil(async () => (await client.$(selected).getText()) === "Gallery");
       await client.keys([Key.Command, "1"]);
       await commandClick(client, '.cm-content [data-note-path="Archive.md"]');

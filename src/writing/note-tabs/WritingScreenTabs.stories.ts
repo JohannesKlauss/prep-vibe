@@ -333,14 +333,14 @@ export const FollowBackToParkedEditor: Story = {
   },
 };
 
-export const CloseTabWhileChoosingFormat: Story = {
+export const CloseUnmarkedTab: Story = {
   args: { workspace: glassStationWorkspace() },
   beforeEach: () => setViewport(1080),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
     await canvas.findByRole("tab", { name: "Signal Under Glass" });
-    await userEvent.click(canvas.getByRole("button", { name: "Portability Exercise" }));
-    await expect(await canvas.findByRole("heading", { name: "Choose note format" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Dispatch Notes" }));
+    await expect(await canvas.findByRole("heading", { name: "Dispatch Notes" })).toBeVisible();
     await userEvent.keyboard("{Meta>}w{/Meta}");
 
     await expect(await canvas.findByText("Choose a note to edit.")).toBeVisible();

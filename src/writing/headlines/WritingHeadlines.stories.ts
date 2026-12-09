@@ -201,7 +201,7 @@ export const EmptyHeadingPlaceholder: Story = {
 export const ProtectedComments: Story = {
   args: {
     workspace: noteWithMarkdown(
-      `${pfmMarker}\n\n# Before %%secret title%% arrival\n\nCrew %%secret body%% arrives.\n`,
+      `${pfmMarker}\n\n# Before <!-- secret title --> arrival\n\nCrew <!-- secret body --> arrives.\n`,
     ),
   },
   beforeEach: () => setViewport(1080),
@@ -233,11 +233,11 @@ export const LinkedNoteTitles: Story = {
         "# Lore",
         "Write the story behind this.",
         [
-          '::NoteEmbed[Summary](destination="../Rooms/The%20Relay%20Gallery.md")',
-          '::NoteEmbed[Summary](destination="../NPCs/Relay%20Custodian.md")',
+          '<NoteEmbed destination="../Rooms/The%20Relay%20Gallery.md" />',
+          '<NoteEmbed destination="../NPCs/Relay%20Custodian.md" />',
         ].join("\n"),
         "Ask what the crew checks.",
-        '::NoteEmbed[Block](destination="../Factions/Station%20Command.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
+        '<NoteEmbed destination="../Factions/Station%20Command.md" anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b" />',
         "Continue.",
         "Check H~2~O.",
       ].join("\n\n"),

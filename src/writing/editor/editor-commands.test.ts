@@ -117,8 +117,11 @@ it("keeps the reader and protection paired with the projected source revision", 
   expect(blocked.docChanged).toBe(false);
 
   const next = initial.update({ changes: { from: end, insert: "\n# Scene" } }).state;
-  expect(readPfmDocument(next).read()).toEqual({ kind: "pfm", safeSource: "# Scene" });
-  expect(markerOnly.read()).toEqual({ kind: "pfm", safeSource: "" });
+  expect(readPfmDocument(next).read()).toMatchObject({
+    kind: "pfm",
+    safeSource: `${pfmMarker}\n# Scene`,
+  });
+  expect(markerOnly.read()).toMatchObject({ kind: "pfm", safeSource: pfmMarker });
 });
 
 it("keeps a double backtick inside pasted inline code", () => {

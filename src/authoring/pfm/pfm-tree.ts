@@ -1,6 +1,5 @@
 import type { NoteLink } from "../note-links/note-destination";
-import { parse_markdown_svelte } from "@mdsvex/parse";
-import { Cursor } from "@mdsvex/parse/cursor";
+import type { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
 import type { Option } from "byenull";
 import type { BlockIndex } from "../blocks/pfm-blocks";
@@ -69,7 +68,7 @@ export type AuthoredDirective =
 export type Directive =
   | AuthoredDirective
   | { kind: "note-embed"; label: string; embed: EmbedReference }
-  | { kind: "npc-stat-block"; label: string; note: NoteLink }
+  | { kind: "npc-stat-block"; label: string; note: NoteLink; destination: string }
   | { kind: "callout"; label: string; tone: "info" | "warning" }
   | { kind: "timeline"; label: string };
 
@@ -171,21 +170,4 @@ export function walk(
   } while (cursor.goto_next_sibling());
 
   cursor.goto_parent();
-}
-
-export function rawHtmlRanges(markdownLf: string, start: number) {
-  const { nodes, source } = parse_markdown_svelte(markdownLf.slice(start));
-  const html: SourceRange[] = [];
-
-  walk(new Cursor(nodes, source), (kind, cursor) => {
-    if (kind === "html" || kind === "html_comment") {
-      html.push(range(start + cursor.start, start + cursor.end));
-
-      return false;
-    }
-
-    return true;
-  });
-
-  return html;
 }

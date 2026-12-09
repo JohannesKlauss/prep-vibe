@@ -6,7 +6,7 @@ The *relay crew* waits beside an _unlit_ console. Read `ARCHIVE` at
 
 Mara repeats the call sign 🛰️ from the far side of the door.
 
-::NpcStatBlock[Mara](note="../NPCs/Relay%20Custodian.md")
+<NpcStatBlock label="Mara" note="../NPCs/Relay%20Custodian.md" />
 
 :::Callout[Relay hazard](kind=warning)
 The *glass* is warm. Keep the _inner_ airlock closed.

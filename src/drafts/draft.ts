@@ -32,7 +32,6 @@ export class NoteDraft {
     private readonly path: NotePath,
     base: Revision,
     private readonly onStatus: (status: DraftStatus) => void,
-    private preparation?: EditStep,
   ) {
     this.state = { kind: "ready", base, pending: [] };
   }
@@ -41,17 +40,12 @@ export class NoteDraft {
     return this.state.pending.length > 0;
   }
 
-  get deferredPreparation() {
-    return this.preparation;
-  }
-
   get savedRevision() {
     return this.state.base;
   }
 
   append(step: EditStep) {
-    this.state = appendDraftEdit(this.state, step, this.preparation);
-    this.preparation = undefined;
+    this.state = appendDraftEdit(this.state, step);
 
     if (this.state.kind === "blocked" && this.state.error.kind === "conflict") {
       void this.recover();
@@ -108,11 +102,6 @@ export class NoteDraft {
 
   accept(revision: Revision) {
     this.state = { kind: "ready", base: revision, pending: [] };
-  }
-
-  acceptRewrite(revision: Revision) {
-    this.preparation = undefined;
-    this.accept(revision);
   }
 
   finishRecovery() {

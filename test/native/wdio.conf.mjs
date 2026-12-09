@@ -61,13 +61,8 @@ export const config = {
     writeFileSync(join(campaign, "Sessions", richPasteFilename), richPasteSource);
     writeFileSync(join(campaign, "Sessions", "Clipboard Structure.md"), pfmHeader + "leftright");
     writeFileSync(join(campaign, "Sessions", sceneFilename), sceneSource);
-    writeFileSync(join(campaign, "Notes", "Ambiguous PFM.md"), "*Crew*");
     writeFileSync(join(campaign, "Sessions", "Overlapping Saves.md"), pfmHeader + "Opening");
     writeFileSync(join(campaign, "Sessions", "Paste.md"), pfmHeader + "Start");
-    writeFileSync(
-      join(campaign, "Notes", "Import Conflict.md"),
-      "# Import Conflict\n\n**Original**",
-    );
 
     for (const name of [
       "Retry Draft",
@@ -83,7 +78,7 @@ export const config = {
 
     writeFileSync(
       join(campaign, "Sessions", "Self Preview.md"),
-      `${pfmHeader}Opening\n\n::NpcStatBlock[Self card](note="Self%20Preview.md")`,
+      `${pfmHeader}Opening\n\n<NpcStatBlock label="Self card" note="Self%20Preview.md" />`,
     );
     writeFileSync(outside, "# Outside campaign");
     symlinkSync(outside, join(campaign, "Escaping note.md"));

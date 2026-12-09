@@ -95,7 +95,8 @@ export function registerNoteEmbedsSuite() {
         await expect(client.$('[aria-label="Linked block"].note-embed')).toHaveText(
           expect.stringContaining(clue),
         );
-        await client.waitUntil(() => readFileSync(session, "utf8").includes("::NoteEmbed[Block]"));
+        const linkedPassage = 'destination="../Rooms/The%20Relay%20Gallery.md" anchor=';
+        await client.waitUntil(() => readFileSync(session, "utf8").includes(linkedPassage));
         const savedHost = readFileSync(session, "utf8");
         const savedRoom = readFileSync(room, "utf8");
         const marker = /<!-- prep-vibe:block ([a-f0-9-]+) -->\r\n/.exec(savedRoom);
@@ -104,12 +105,8 @@ export function registerNoteEmbedsSuite() {
         expect(savedRoom).toBe(
           "\uFEFF" + (pfmHeader + gallerySource).replaceAll("\n", "\r\n") + marker[0] + clue,
         );
-        expect(savedHost).toContain(
-          '::NoteEmbed[Summary](destination="../NPCs/Relay%20Custodian.md")',
-        );
-        expect(savedHost).toContain(
-          `destination="../Rooms/The%20Relay%20Gallery.md", anchor="${marker[1]}"`,
-        );
+        expect(savedHost).toContain('<NoteEmbed destination="../NPCs/Relay%20Custodian.md" />');
+        expect(savedHost).toContain(`${linkedPassage}"${marker[1]}"`);
         expect(readFileSync(npc, "utf8")).toBe(npcSource);
 
         app.child.kill();
@@ -146,7 +143,7 @@ export function registerNoteEmbedsSuite() {
       const anchor = "6a92bca9-6395-46e7-9e1d-33212c6ebc23";
       const marker = `<!-- prep-vibe:block ${anchor} -->`;
 
-      const embed = (name) => `::NoteEmbed[Block](destination="${name}.md", anchor="${anchor}")`;
+      const embed = (name) => `<NoteEmbed destination="${name}.md" anchor="${anchor}" />`;
 
       const host = [sessionSource, embed("Deleted"), embed("Duplicate"), embed("Recursive")].join(
         "\n\n",

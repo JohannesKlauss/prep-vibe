@@ -4,6 +4,7 @@
   import { setContext, type Snippet } from "svelte";
   import ReaderRoomTitle from "../../campaign/room-parents/ReaderRoomTitle.svelte";
   import type { CampaignWorkspace } from "../../workspace/campaign-workspace";
+  import PfmLiteral from "./PfmLiteral.svelte";
   import ReaderLink from "./ReaderLink.svelte";
   import ReaderImage from "./ReaderImage.svelte";
   import NpcStatBlock from "./NpcStatBlock.svelte";
@@ -72,9 +73,7 @@
   const reading = $derived(document.readProjection());
   const content = $derived(reading.content);
 
-  const renderedJump = $derived(
-    jumpFrom === undefined ? undefined : reading.offsets().fromSource(jumpFrom),
-  );
+  const renderedJump = $derived(jumpFrom);
 
   $effect(() => {
     if (renderedJump === undefined) return;
@@ -135,6 +134,7 @@
 
   const directives = Object.assign(Object.create(null), {
     NpcStatBlock,
+    PfmLiteral,
     Callout: NoteCallout,
     Timeline: NoteTimeline,
     ReadAloud: NoteCallout,

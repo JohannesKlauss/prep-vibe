@@ -1,0 +1,108 @@
+import { reader_text, SourceTextSource } from "@mdsvex/parse";
+import type { Cursor } from "@mdsvex/parse/cursor";
+import * as v from "valibot";
+import type { PfmContent } from "./pfm-content-regions";
+import type { PfmLink } from "./pfm-references";
+import { walk } from "./pfm-tree";
+
+type Syntax =
+  | { text: string }
+  | { tag: string; extra: number; attributes: ReturnType<Cursor["meta"]>; children: Syntax[] };
+
+function appendText(output: Syntax[], text: string) {
+  const preceding = output.at(-1);
+
+  if (preceding && "text" in preceding) preceding.text += text;
+  else if (text) output.push({ text });
+}
+
+const fenceOffsets = v.object({ info_start: v.number(), info_end: v.number() });
+
+function semanticAttributes(cursor: Cursor, kind: string) {
+  const metadata = cursor.meta();
+
+  if (!metadata || kind === "html") return;
+
+  const { info_start, info_end, "data-marker": taskOffset, ...attributes } = metadata;
+  const offsets = v.safeParse(fenceOffsets, { info_start, info_end });
+
+  const info = offsets.success
+    ? cursor.source.slice(offsets.output.info_start, offsets.output.info_end)
+    : undefined;
+
+  return {
+    ...attributes,
+    info: attributes.info ?? info,
+    "data-marker": v.is(v.number(), taskOffset) ? true : taskOffset,
+  };
+}
+
+type Meaning = {
+  source: string;
+  content: PfmContent;
+  unlinked: ReadonlySet<PfmLink>;
+  textSource: SourceTextSource;
+};
+
+function syntaxChildren(tree: Cursor, meaning: Meaning, output: Syntax[]) {
+  walk(tree, (kind, cursor) => {
+    appendNode(cursor, kind, meaning, output);
+
+    return false;
+  });
+}
+
+const rawContent = new Set(["literal", "component", "comment", "label"]);
+
+function bodyOf(cursor: Cursor, meaning: Meaning, authored: boolean) {
+  const children: Syntax[] = [];
+
+  if (authored) {
+    appendText(children, meaning.source.slice(cursor.start, cursor.end));
+  } else {
+    syntaxChildren(cursor, meaning, children);
+
+    if (!children.length) appendText(children, cursor.text());
+  }
+
+  return children;
+}
+
+function appendNode(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
+  const region = meaning.content.regions.get(cursor.index);
+
+  if (kind === "definition" || kind === "line_break") return;
+
+  if (kind === "text") {
+    appendText(output, reader_text(cursor.buffer, meaning.textSource, cursor.index, undefined));
+
+    return;
+  }
+
+  if (region?.kind === "link" && meaning.unlinked.has(region)) {
+    syntaxChildren(cursor, meaning, output);
+
+    return;
+  }
+
+  appendContainer(cursor, kind, meaning, output);
+}
+
+function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output: Syntax[]) {
+  const authored = rawContent.has(meaning.content.regions.get(cursor.index)?.kind ?? "");
+  const children = bodyOf(cursor, meaning, authored);
+
+  if (kind === "paragraph" && !children.length) return;
+
+  const attributes = authored ? undefined : semanticAttributes(cursor, kind);
+
+  output.push({ tag: kind, extra: cursor.extra, attributes, children });
+}
+
+export function meaningOf(source: string, content: PfmContent, unlinked: readonly PfmLink[] = []) {
+  const nodes: Syntax[] = [];
+  const textSource = new SourceTextSource(content.tree.source);
+  syntaxChildren(content.tree, { source, content, textSource, unlinked: new Set(unlinked) }, nodes);
+
+  return JSON.stringify(nodes);
+}

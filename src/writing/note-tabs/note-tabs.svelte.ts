@@ -1,7 +1,6 @@
 import { SvelteMap } from "svelte/reactivity";
 import * as v from "valibot";
 import type { NoteEntry, NotePath } from "../../workspace/campaign-workspace";
-import type { NoteFormat } from "../../authoring/import/note-import";
 import {
   activeTab,
   commitTabLayout,
@@ -18,7 +17,7 @@ import {
   type TabTransition,
 } from "./tab-transitions";
 
-type SessionWithPath = { snapshot: { path: NotePath }; format: NoteFormat };
+type SessionWithPath = { snapshot: { path: NotePath } };
 
 function createTab(note: SavedTab): NoteTab {
   return { id: v.parse(tabId, crypto.randomUUID()), ...note };
@@ -55,7 +54,7 @@ export class TabSessions<Session extends SessionWithPath> {
 
   get layout(): TabLayout {
     return {
-      tabs: this.tabs.map(({ path, format }) => ({ path, format })),
+      tabs: this.tabs.map(({ path }) => ({ path })),
       active: this.active?.path,
     };
   }
@@ -82,7 +81,7 @@ export class TabSessions<Session extends SessionWithPath> {
   }
 
   planOpen(path: NotePath, mode: OpenMode): TabTransition {
-    return planOpen(this.#state, createTab({ path, format: this.find(path)?.format }), mode);
+    return planOpen(this.#state, createTab({ path }), mode);
   }
 
   planClose(id: TabId) {
@@ -91,11 +90,7 @@ export class TabSessions<Session extends SessionWithPath> {
 
   // The host settles a retiring draft before committing its transition.
   commit(transition: TabTransition, opened?: Session) {
-    const layout = commitTabLayout(
-      this.#state,
-      transition,
-      opened && { path: opened.snapshot.path, format: opened.format },
-    );
+    const layout = commitTabLayout(this.#state, transition);
 
     if (!layout) return false;
 

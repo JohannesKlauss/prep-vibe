@@ -29,7 +29,7 @@ import {
   type NoteProperties,
 } from "../../campaign/notes/note-properties";
 import { metadataEnd } from "../../authoring/pfm/note-protection";
-import { noteContext, readPfmDocument, readPfmProjection } from "./editor-pfm-state";
+import { noteContext, readPfmDocument } from "./editor-pfm-state";
 import {
   dispatchEditorChange,
   planFormatting,
@@ -178,15 +178,17 @@ const editorTheme = EditorView.theme(
 
 function campaignLinkAtCaret(state: EditorState) {
   const { head } = state.selection.main;
-  const spans = readPfmProjection(state).inline;
-  const links = spans.filter((span) => span.kind === "link");
+  const bindings = Result.pipe(readPfmDocument(state).readBindings(), Result.unwrap([]));
+  const links = bindings.filter((binding) => binding.kind === "link");
 
   // Give a link that starts at the caret priority over one that ends there.
   const link =
     links.find(({ range }) => range.fromUtf16 <= head && head < range.toUtf16) ??
     links.find(({ range }) => range.toUtf16 === head);
 
-  return link?.target.kind === "campaign-note" ? link.target.path : undefined;
+  return link?.kind === "link" && link.target.kind === "campaign-note"
+    ? link.target.path
+    : undefined;
 }
 
 export function mountNoteEditor(

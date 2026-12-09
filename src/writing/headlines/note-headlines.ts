@@ -1,12 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { readPfmDocument } from "../editor/editor-pfm-state";
-import {
-  escapeMarkdownPunctuation,
-  leadingTitle,
-  markdownText,
-  wikiLinkLabels,
-} from "../../campaign/notes/note-document";
-import type { PfmDocument, PfmProjection, SourceRange } from "../../authoring/pfm/pfm";
+import { textInRange } from "../../authoring/pfm/pfm-text";
+import type { PfmDocument, SourceRange } from "../../authoring/pfm/pfm";
 
 type Headline = {
   title: string;
@@ -27,15 +22,12 @@ function shortExcerpt(text: string) {
   return compactText(text).slice(0, 360);
 }
 
-function sourceExcerpt(
-  visibleText: (from: number, to: number) => string,
-  previews: PfmProjection["blockPreviews"],
-  { fromUtf16: from, toUtf16: to }: SourceRange,
-) {
+function sourceExcerpt(document: PfmDocument, { fromUtf16: from, toUtf16: to }: SourceRange) {
+  const passages = document.readPassages();
   let start = from;
-  let text = "";
+  const text: string[] = [];
 
-  for (const block of previews) {
+  for (const block of document.projection.blockPreviews) {
     const { range } = block;
 
     if (range.toUtf16 <= start) continue;
@@ -43,58 +35,34 @@ function sourceExcerpt(
     if (range.fromUtf16 >= to) break;
 
     if (range.fromUtf16 >= start) {
-      text += visibleText(start, range.fromUtf16);
-
-      const title =
+      text.push(textInRange(passages, { fromUtf16: start, toUtf16: range.fromUtf16 }));
+      text.push(
         "label" in block
-          ? escapeMarkdownPunctuation(block.label)
-          : visibleText(block.title.fromUtf16, block.title.toUtf16);
-
-      // Start a paragraph with a space entity so punctuation in a title stays inline.
-      text += `\n\n&#32;${title}\n\n`;
+          ? block.label
+          : document.markdownLf.slice(block.title.fromUtf16, block.title.toUtf16),
+      );
     }
 
     start = Math.min(range.toUtf16, to);
   }
 
-  return shortExcerpt(markdownText(text + visibleText(start, to)));
+  text.push(textInRange(passages, { fromUtf16: start, toUtf16: to }));
+
+  return shortExcerpt(text.join(" "));
 }
 
-function editorHeadlines(view: EditorView, { projection }: PfmDocument): Headline[] {
+function editorHeadlines(view: EditorView, document: PfmDocument): Headline[] {
   const { state } = view;
-  const { blocks, blockPreviews, protected: concealed } = projection;
-  const headings = blocks.filter((block) => block.kind === "heading");
-
-  function visibleText(from: number, to: number) {
-    let start = from;
-    let text = "";
-
-    for (const { fromUtf16, toUtf16 } of concealed) {
-      if (toUtf16 <= start) continue;
-
-      if (fromUtf16 >= to) break;
-
-      const hiddenStart = Math.max(start, fromUtf16);
-      const hiddenEnd = Math.min(to, toUtf16);
-      text +=
-        state.sliceDoc(start, hiddenStart) +
-        state.sliceDoc(hiddenStart, hiddenEnd).replace(/[^\n]/g, "");
-      start = hiddenEnd;
-    }
-
-    return text + state.sliceDoc(start, to);
-  }
+  const headings = document.projection.blocks.filter((block) => block.kind === "heading");
 
   return headings.map(({ range, content }, index) => {
     const { fromUtf16: from, toUtf16: end } = range;
     const next = headings[index + 1]?.range.fromUtf16 ?? state.doc.length;
-
-    const title =
-      leadingTitle(visibleText(from, end)) ?? visibleText(content.fromUtf16, content.toUtf16);
+    const title = textInRange(document.readPassages(), range);
 
     return {
-      title: compactText(title) || "Untitled heading",
-      excerpt: () => sourceExcerpt(visibleText, blockPreviews, { fromUtf16: end, toUtf16: next }),
+      title: title || "Untitled heading",
+      excerpt: () => sourceExcerpt(document, { fromUtf16: end, toUtf16: next }),
       bounds: () => ({
         top: view.documentTop + view.lineBlockAt(from).top,
         bottom: view.documentTop + view.lineBlockAt(Math.max(from, content.toUtf16 - 1)).bottom,
@@ -132,7 +100,7 @@ function readerExcerpt(article: Element, heading: HTMLElement, next?: HTMLElemen
     block.after(" ");
   }
 
-  return shortExcerpt(wikiLinkLabels(content.textContent ?? ""));
+  return shortExcerpt(content.textContent ?? "");
 }
 
 function readerHeadlines(viewport: HTMLElement, article: Element): Headline[] {

@@ -16,15 +16,12 @@ export type SearchSourceVersion =
 
 export function openSearchVersion(
   requested: SearchSourceVersion["kind"],
-  session: { snapshot: Pick<Snapshot, "revision" | "markdownLf">; preparedForImport: boolean },
+  session: { snapshot: Pick<Snapshot, "revision" | "markdownLf"> },
   draft: Extract<SearchSourceVersion, { kind: "draft" }>,
   markdownLf: string,
 ): SearchSourceVersion {
   const saved =
-    requested === "saved" &&
-    draft.generation === 0 &&
-    !session.preparedForImport &&
-    markdownLf === session.snapshot.markdownLf;
+    requested === "saved" && draft.generation === 0 && markdownLf === session.snapshot.markdownLf;
 
   return saved ? { kind: "saved", revision: session.snapshot.revision } : draft;
 }

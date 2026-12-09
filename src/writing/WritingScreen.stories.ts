@@ -569,39 +569,30 @@ export const ComposedUnicode: Story = {
   },
 };
 
-const importWorkspace = glassStationWorkspace();
+const unmarkedWorkspace = glassStationWorkspace();
 
-export const ImportOnFirstEdit: Story = {
+export const OpenUnmarkedNote: Story = {
   args: {
     subscribeToNewNote: keyboardCommand("n"),
-    workspace: importWorkspace,
+    workspace: unmarkedWorkspace,
   },
   beforeEach: () => setViewport(1280),
   play: async ({ canvas, userEvent }) => {
-    const note = await canvas.findByRole("button", { name: "Portability Exercise" });
+    const note = await canvas.findByRole("button", { name: "Dispatch Notes" });
     await userEvent.click(note);
-    const format = await canvas.findByRole("heading", { name: "Choose note format" });
-    const mod = primaryModifier();
-    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
-    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
-    await userEvent.keyboard("{Alt>}n{/Alt}");
-    await expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull();
-    await expect(format).toHaveFocus();
-
-    await userEvent.click(canvas.getByRole("button", { name: "Import Obsidian Markdown" }));
-    const heading = await canvas.findByRole("heading", { name: "Portability Exercise" });
+    const heading = await canvas.findByRole("heading", { name: "Dispatch Notes" });
     await expect(heading).toBeVisible();
-    const opened = await importWorkspace.openLast();
+    const opened = await unmarkedWorkspace.openLast();
 
     if (Result.isFailure(opened) || Option.isNone(opened.value))
       throw new Error("Missing campaign");
     const { workspace, notes } = opened.value.value;
-    const source = notes.find(({ title }) => title === "Portability Exercise");
+    const source = notes.find(({ title }) => title === "Dispatch Notes");
 
     if (!source) throw new Error("Missing note");
 
     const readSource = async () => {
-      const result = await importWorkspace.readNote(workspace, source.path);
+      const result = await unmarkedWorkspace.readNote(workspace, source.path);
 
       if (Result.isFailure(result)) throw new Error("Couldn’t read the note");
 
@@ -617,13 +608,11 @@ export const ImportOnFirstEdit: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
     await canvas.findByRole("heading", { name: "The Relay Gallery" });
     const saved = await readSource();
-    await expect(saved).toContain(pfmMarker);
-    await expect(saved).toContain("# XPortability Exercise");
+    await expect(saved).toBe(original.replace("# Dispatch Notes", "# XDispatch Notes"));
     await userEvent.click(note);
     await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
-      "XPortability Exercise",
+      "XDispatch Notes",
     );
-    await expect(canvas.queryByRole("button", { name: "Import Obsidian Markdown" })).toBeNull();
   },
 };
 
@@ -813,11 +802,11 @@ export const CreateGeneralNoteWithKeyboard: Story = {
 
     await userEvent.keyboard(" alice@example.org");
     await expect(canvas.queryByRole("listbox")).toBeNull();
-    await userEvent.keyboard(" @Portability Exercise");
-    await expect(canvas.getByRole("button", { name: /Link.*Portability Exercise/ })).toBeVisible();
+    await userEvent.keyboard(" @Dispatch Notes");
+    await expect(canvas.getByRole("button", { name: /Link.*Dispatch Notes/ })).toBeVisible();
     await userEvent.keyboard("{Enter}");
-    const existing = await canvas.findByRole("link", { name: "Portability Exercise" });
-    await expect(existing).toHaveAttribute("data-note-path", "Notes/Portability Exercise.md");
+    const existing = await canvas.findByRole("link", { name: "Dispatch Notes" });
+    await expect(existing).toHaveAttribute("data-note-path", "Notes/Dispatch Notes.md");
     await expect(args.workspace.createAndLink).toHaveBeenCalledOnce();
   },
 };
@@ -920,10 +909,10 @@ export const FindNotesWhileTyping: Story = {
     await expect(canvas.getByRole("button", { name: /Link to The Relay Gallery/ })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: /Link to Relay Custodian/ })).toBeNull();
     await userEvent.keyboard("{Enter}");
-    await expect(await canvas.findByRole("link", { name: "The Relay Gallery" })).toHaveAttribute(
-      "data-note-path",
-      "Rooms/The Relay Gallery.md",
-    );
+    const links = await canvas.findAllByRole("link", { name: "The Relay Gallery" });
+
+    await expect(links).toHaveLength(2);
+    await expect(links.at(-1)).toHaveAttribute("data-note-path", "Rooms/The Relay Gallery.md");
     await userEvent.keyboard(" @Relay New");
     await userEvent.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}");
     await expect(canvas.getByRole("button", { name: /Create.*Relay/ })).toBeVisible();

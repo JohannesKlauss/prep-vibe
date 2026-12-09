@@ -42,7 +42,7 @@ function checkNotePlanningImports(scratch) {
 
   const domainModules = [
     "src/campaign/deletion/note-deletion.ts",
-    "src/authoring/import/note-import-plan.ts",
+    "src/authoring/pfm/pfm-unlink-label.ts",
     "src/drafts/draft-batch.ts",
     "src/drafts/conflict-review.ts",
     "src/writing/note-tabs/tab-transitions.ts",

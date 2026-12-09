@@ -123,10 +123,10 @@ it("keeps live titles and reference-style links from elsewhere in the source not
 
 it("rejects unsafe and unknown references before rendering", async () => {
   const markdown = [
-    '::NoteEmbed[Summary](destination="https://other.invalid/file.md")',
-    '::NoteEmbed[Summary](destination="/NPCs/The%20Custodian.md")',
-    '::NoteEmbed[Summary](destination="../NPCs/The%20Custodian.md", unknown="yes")',
-    '::NoteEmbed[Block](destination="../NPCs/The%20Custodian.md", anchor="invalid")',
+    '<NoteEmbed destination="https://other.invalid/file.md" />',
+    '<NoteEmbed destination="/NPCs/The%20Custodian.md" />',
+    '<NoteEmbed destination="../NPCs/The%20Custodian.md" unknown="yes" />',
+    '<NoteEmbed destination="../NPCs/The%20Custodian.md" anchor="invalid" />',
   ].join("\n\n");
 
   expect(projectPfm(markdown, host).projection.directives).toEqual([]);

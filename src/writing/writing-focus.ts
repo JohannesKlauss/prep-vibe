@@ -14,13 +14,7 @@ export type WritingFocusHost = {
   readonly activeTab: NoteTab | undefined;
   readonly state: Pick<
     WritingScreenState,
-    | "opening"
-    | "closing"
-    | "formatChoice"
-    | "formatHeading"
-    | "documentPane"
-    | "readerJump"
-    | "campaign"
+    "opening" | "closing" | "documentPane" | "readerJump" | "campaign"
   >;
   readonly focusInOverlay: boolean;
   readonly readingDocument: EditingSession["view"]["reading"];
@@ -39,10 +33,9 @@ export type WritingFocusHost = {
 export function writingFocus(host: WritingFocusHost) {
   async function focusNote() {
     const active = host.activeTab;
-    const choice = host.state.formatChoice;
     await tick();
 
-    if (active !== host.activeTab || choice !== host.state.formatChoice) return;
+    if (active !== host.activeTab) return;
 
     if (!canFocusDocument()) return;
 
@@ -57,9 +50,7 @@ export function writingFocus(host: WritingFocusHost) {
   }
 
   function focusDocument() {
-    if (host.state.formatChoice) {
-      host.state.formatHeading?.focus();
-    } else if (host.readingDocument) {
+    if (host.readingDocument) {
       host.reading.focus();
     } else if (host.editor) {
       host.editor.focus();

@@ -26,12 +26,8 @@ type SaveDecision =
   | { kind: "superseded" }
   | { kind: "settled"; state: Ready | Blocked; status: DraftStatus };
 
-export function appendDraftEdit(
-  state: DraftState,
-  step: EditStep,
-  preparation?: EditStep,
-): DraftState {
-  const pending = preparation ? [...state.pending, preparation, step] : [...state.pending, step];
+export function appendDraftEdit(state: DraftState, step: EditStep): DraftState {
+  const pending = [...state.pending, step];
 
   return { ...state, pending };
 }

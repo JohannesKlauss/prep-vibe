@@ -3,22 +3,32 @@ import { expect, it } from "vitest";
 
 import { notePropertiesFromSnapshot, noteType } from "./note-properties";
 import frontmatter from "../../../test/fixtures/frontmatter.json";
-import { leadingTitle, renderNote } from "./note-document";
+import { projectPfm } from "../../authoring/pfm/pfm";
+import { textInRange } from "../../authoring/pfm/pfm-text";
+import {
+  defaultCreateDirectories,
+  notePath,
+  workspaceHandle,
+} from "../../workspace/campaign-workspace";
+import * as v from "valibot";
 
-it("keeps a multiline heading readable and displays literal HTML safely", () => {
-  const source = "First\n<span>Second</span>\n======\n";
+function titleOf(markdown: string) {
+  const document = projectPfm(markdown, {
+    campaign: {
+      workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+      notes: [],
+      createDirectories: defaultCreateDirectories,
+    },
+    path: v.parse(notePath, "Fixture.md"),
+  });
 
-  expect(leadingTitle(source)).toBe("First <span>Second</span>");
-  expect(renderNote(source)).toContain("&lt;span&gt;Second&lt;/span&gt;");
+  if (document.titleHeading)
+    return textInRange(document.readPassages(), document.titleHeading.range);
+}
+
+it.each(frontmatter)("reads $name consistently with the campaign catalog", ({ source, title }) => {
+  expect(titleOf(source)).toBe(title ?? undefined);
 });
-
-it.each(frontmatter)(
-  "reads $name consistently with the campaign catalog",
-  ({ source, title, html }) => {
-    expect(leadingTitle(source)).toBe(title ?? undefined);
-    expect(renderNote(source)).toBe(html);
-  },
-);
 
 it("assigns an authored parent only to a Room in the catalog", () => {
   fc.assert(

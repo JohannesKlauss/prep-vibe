@@ -1,19 +1,12 @@
 <script lang="ts">
-  import { getContext, type Snippet } from "svelte";
-  import { resolveNoteLink } from "../../authoring/pfm/pfm";
-  import { readerContext, type ReaderContext } from "./reader-context";
+  import type { Snippet } from "svelte";
+  import type { NotePath } from "../../workspace/campaign-workspace";
 
-  let { href = "", children }: { href?: string; children?: Snippet } = $props();
-  const context = getContext<ReaderContext>(readerContext);
-  const link = $derived(resolveNoteLink(context.note, href));
+  let { "data-note-path": path, children }: { "data-note-path"?: NotePath; children?: Snippet } =
+    $props();
 </script>
 
-<span
-  class="note-link"
-  role="link"
-  aria-disabled={link.kind !== "campaign-note"}
-  data-note-path={link.kind === "campaign-note" ? link.path : undefined}
->
+<span class="note-link" role="link" aria-disabled={!path} data-note-path={path}>
   {@render children?.()}
 </span>
 
