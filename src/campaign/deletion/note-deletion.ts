@@ -9,6 +9,7 @@ import { readFrontmatter } from "../notes/note-document";
 import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-properties";
 import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import { resolveRoomParent } from "../room-parents/room-parent";
+import { unlinkLabelEdits } from "../../authoring/pfm/pfm-unlink-label";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -51,9 +52,12 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
     sourceReferences(markdownLf, { campaign, path }, target),
     Result.mapError(() => path),
     Result.map((references) => {
-      const occurrences: ReferenceOccurrence[] = references.map(({ kind, span }) => ({
+      const links = references.flatMap(({ span, label }) => (label ? [{ span, label }] : []));
+      const changes = unlinkLabelEdits(source, links);
+
+      const occurrences: ReferenceOccurrence[] = references.map(({ kind, span, label }) => ({
         source: path,
-        kind,
+        kind: label ? (changes ? "inline-link" : "format-sensitive-link") : kind,
         excerpt: markdownLf.slice(span.fromUtf16, span.toUtf16).trim(),
       }));
 
@@ -61,7 +65,9 @@ function noteReferences(source: Snapshot, campaign: Campaign, target: NotePath) 
 
       if (parent) occurrences.unshift(parent);
 
-      return occurrences;
+      const rewrite = changes ? { path, changes } : undefined;
+
+      return { occurrences, rewrite };
     }),
   );
 }
@@ -121,12 +127,7 @@ function incomingReferences(catalog: Campaign, target: NotePath, sources: readon
   return Result.pipe(
     Result.collect(others, (source) => noteReferences(source, catalog, target)),
     Result.mapError(unreadableNotes),
-    Result.map((references) => references.flat()),
   );
-}
-
-function observedVersions(sources: readonly Snapshot[]) {
-  return sources.map(({ path, revision }) => ({ path, revision }));
 }
 
 export function planNoteDeletion(
@@ -137,40 +138,10 @@ export function planNoteDeletion(
   return Result.pipe(
     catalogAtPreview(campaign, target, sources),
     Result.andThen((catalog) => incomingReferences(catalog, target, sources)),
-    Result.map((occurrences) => ({
+    Result.map((references) => ({
       target,
-      occurrences,
-      observed: observedVersions(sources),
-      rewrites: [],
+      occurrences: references.flatMap(({ occurrences }) => occurrences),
+      rewrites: references.flatMap(({ rewrite }) => rewrite ?? []),
     })),
   );
-}
-
-export function planDeletionCommit(
-  preview: Pick<DeletionPreview, "target" | "rewrites">,
-  approved: readonly Snapshot[],
-  current: readonly Snapshot[],
-) {
-  const remaining = new Map(current.map((snapshot) => [snapshot.path, snapshot]));
-
-  if (remaining.size !== current.length) return Result.fail(stalePreview([preview.target]));
-
-  const changed: NotePath[] = [];
-
-  for (const { path, revision, markdownLf } of approved) {
-    const source = remaining.get(path);
-    remaining.delete(path);
-
-    if (source?.revision !== revision || source.markdownLf !== markdownLf) changed.push(path);
-  }
-
-  for (const path of remaining.keys()) changed.push(path);
-
-  return changed.length
-    ? Result.fail(stalePreview(changed))
-    : Result.succeed({
-        target: preview.target,
-        observed: observedVersions(current),
-        rewrites: preview.rewrites,
-      });
 }

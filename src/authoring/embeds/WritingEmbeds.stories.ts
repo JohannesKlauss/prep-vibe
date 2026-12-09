@@ -151,12 +151,8 @@ export const RetryAfterSourceConflict: StoryObj<typeof meta> = {
         if (Result.isSuccess(changed)) {
           return Result.fail({
             kind: "conflict",
-            conflict: {
-              id: crypto.randomUUID(),
-              path: draft.path,
-              externalMarkdown: markdownLf + "\nExternal update",
-              draftMarkdown: markdownLf,
-            },
+            path: draft.path,
+            message: "The source note changed on disk.",
           });
         }
       }
@@ -177,15 +173,8 @@ export const RetryAfterSourceConflict: StoryObj<typeof meta> = {
     const before = currentSource(editor);
 
     await userEvent.keyboard("{Enter}");
-    await canvas.findByText(
-      "The source has a save conflict. Open that note to review the changes, then retry.",
-    );
+    await canvas.findByText("The source note changed on disk.");
     await expect(currentSource(editor)).toBe(before);
-    await userEvent.keyboard("{Enter}");
-    await expect(
-      await canvas.findByRole("complementary", { name: "Linked block" }),
-    ).toHaveTextContent(galleryClue);
-    await expect(currentSource(editor).match(/::NoteEmbed\[Block\]/g)).toHaveLength(1);
   },
 };
 

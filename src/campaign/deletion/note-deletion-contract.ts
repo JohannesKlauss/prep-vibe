@@ -21,19 +21,22 @@ export function newDeleteOperationId() {
 
 export type NoteVersion = { path: NotePath; revision: Revision };
 
-export type NoteRewrite = { base: NoteVersion; changes: readonly RangeEdit[] };
-
 export type ReferenceOccurrence = {
   source: NotePath;
   excerpt: string;
-  kind: "link" | "embed" | "room-parent" | "reference-definition";
+  kind:
+    | "inline-link"
+    | "format-sensitive-link"
+    | "link"
+    | "embed"
+    | "room-parent"
+    | "reference-definition";
 };
 
 export type DeletionPreview = {
   target: NotePath;
   occurrences: readonly ReferenceOccurrence[];
-  observed: readonly NoteVersion[];
-  rewrites: readonly NoteRewrite[];
+  rewrites: readonly { path: NotePath; changes: readonly RangeEdit[] }[];
 };
 
 export type DeleteNoteRequest = {
@@ -41,22 +44,28 @@ export type DeleteNoteRequest = {
   operationId: DeleteOperationId;
   target: NotePath;
   observed: readonly NoteVersion[];
-  rewrites: readonly NoteRewrite[];
+  rewrites: readonly [];
 };
 
-export type CommittedRewrite = { snapshot: Snapshot; inverse: readonly RangeEdit[] };
+export type CommittedRewrite = { snapshot: Snapshot; changes: readonly RangeEdit[] };
 
 export type DeleteReceipt = {
   deletionId: DeletionId;
   target: NotePath;
+  rewrites: readonly [];
+};
+
+export type CompletedDeletion = {
+  receipt: DeleteReceipt;
   rewrites: readonly CommittedRewrite[];
+  cleanupFailure?: { paths: readonly NotePath[]; message: string };
 };
 
 export type RestoreNoteRequest = {
   workspace: WorkspaceHandle;
   operationId: DeleteOperationId;
   deletionId: DeletionId;
-  rewrites: readonly NoteRewrite[];
+  rewrites: readonly [];
 };
 
 export type RestoreReceipt = { target: Snapshot; sources: readonly Snapshot[] };
@@ -64,7 +73,12 @@ export type RestoreReceipt = { target: Snapshot; sources: readonly Snapshot[] };
 export type DeleteRestoreError =
   | WorkspaceError
   | {
-      kind: "unreadable-notes" | "stale-preview" | "restore-blocked" | "recovery-incomplete";
+      kind:
+        | "unreadable-notes"
+        | "stale-preview"
+        | "restore-blocked"
+        | "recovery-incomplete"
+        | "cleanup-failed";
       paths: readonly NotePath[];
       message: string;
     }

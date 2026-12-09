@@ -54,10 +54,6 @@ function currentAnchorSnapshot(
   opened: DraftOpen,
   source: EmbedSource,
 ): Result.Result<Snapshot, EmbedAnchorError> {
-  if (opened.kind === "needs-review") {
-    return Result.fail({ kind: "conflict", conflict: opened.conflict });
-  }
-
   const { snapshot } = opened;
 
   return snapshot.revision === source.revision && snapshot.markdownLf === source.markdown

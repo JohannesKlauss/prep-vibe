@@ -18,7 +18,10 @@ import {
 } from "../workspace/campaign-workspace";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
-import type { DeleteReceipt } from "../campaign/deletion/note-deletion-contract";
+import type {
+  CommittedRewrite,
+  CompletedDeletion,
+} from "../campaign/deletion/note-deletion-contract";
 
 import type { EditingSession, Editor } from "./writing-screen-types";
 
@@ -32,7 +35,6 @@ export type WritingNoteMutationsHost = {
     | "approvedDiscards"
     | "opening"
     | "closing"
-    | "review"
     | "closeBlocked"
   >;
   readonly goNavigation: GoNavigation<EditingSession>;
@@ -77,9 +79,9 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
   }
 
   function creationBlocked() {
-    const { opening, closing, review, closeBlocked } = host.state;
+    const { opening, closing, closeBlocked } = host.state;
     const transitioning = opening || closing;
-    const resolvingDraft = review || closeBlocked;
+    const resolvingDraft = closeBlocked;
 
     return transitioning || resolvingDraft;
   }
@@ -95,9 +97,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     const result = await opened.draft.createAndLink(plan);
 
     if (Result.isFailure(result)) {
-      if (result.error.kind !== "conflict") {
-        host.state.createError = host.errorMessage(result.error);
-      }
+      host.state.createError = host.errorMessage(result.error);
 
       return;
     }
@@ -140,11 +140,45 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     if (removal) host.tabSessions.commit(removal);
   }
 
-  function applyDeletedNote(receipt: DeleteReceipt, note: TypedNoteEntry) {
+  function draftSource(path: NotePath) {
+    const opened = host.tabSessions.find(path);
+
+    if (!opened) return;
+
+    const { snapshot, draft } = opened;
+    const step = draft.deferredPreparation;
+
+    if (step) return { draft, markdownLf: snapshot.markdownLf, preparation: { snapshot, step } };
+
+    if (!draft.hasPendingEdits) return;
+
+    const source = host.editors.get(opened)?.readDraftSource();
+
+    return source && { draft, markdownLf: source.markdownLf };
+  }
+
+  function applyRewrite(rewrite: CommittedRewrite) {
+    const { snapshot } = rewrite;
+    const opened = host.tabSessions.find(snapshot.path);
+
+    if (!opened) return;
+
+    opened.snapshot = snapshot;
+    opened.draft.acceptRewrite(snapshot.revision);
+    opened.preparedForImport = false;
+    const editor = host.editors.get(opened);
+    editor?.applyCommittedRewrite(rewrite);
+
+    if (opened.view.reading && editor) opened.view.reading = editor.readDocument();
+  }
+
+  function applyDeletedNote({ receipt, rewrites }: CompletedDeletion, note: TypedNoteEntry) {
     const path = receipt.target;
     host.restoration.record(receipt, note.title);
 
     for (const mounted of host.editors.values()) mounted.isolateWritingGroup();
+
+    for (const rewrite of rewrites) applyRewrite(rewrite);
 
     discardConflictSession(path, host.tabSessions.find(path));
     host.state.approvedDiscards.delete(path);
@@ -172,6 +206,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
   return {
     removeDeletedNote,
+    draftSource,
     discardConflictSession,
     showCreatedNote,
     applyDeletedNote,

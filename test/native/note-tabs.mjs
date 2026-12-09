@@ -16,7 +16,7 @@ import { pfmHeader } from "./draft-fixture.mjs";
 import { commandClick, launchFixture, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 
 export function registerNoteTabsSuite() {
-  it("keeps background writes and conflict recovery attached to their own tab in WKWebView", async () => {
+  it("keeps background writes and recovery attached to their own tab in WKWebView", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-tabs-"));
     const root = join(fixture, "Glass Station");
     const rooms = join(root, "Rooms");
@@ -66,26 +66,6 @@ export function registerNoteTabsSuite() {
             gallerySource.replace("Destination", "DestinationB"),
       );
 
-      await client.keys([Key.Command, "1"]);
-      await expectActiveTab("Tab Draft");
-      writeFileSync(origin, draftSource.replace("Origin", "External"));
-      await selectLines("OriginA", 7, { client });
-      await client.keys("C");
-      await client.keys([Key.Command, "2"]);
-      await expectActiveTab("Tab Gallery");
-      await expect(client.$("dialog[open]")).not.toBeDisplayed();
-      await client.keys([Key.Command, "1"]);
-      const conflict = client.$("dialog[open]");
-      await expect(conflict).toHaveText(expect.stringContaining("Tab Draft.md"));
-      await expect(conflict).toHaveText(expect.stringContaining("OriginAC"));
-      await client.$("button=Keep Prep Vibe Change").click();
-      await client.waitUntil(
-        () => readFileSync(origin, "utf8") === draftSource.replace("Origin", "OriginAC"),
-      );
-
-      await client.keys([Key.Command, "2"]);
-      await expectActiveTab("Tab Gallery");
-
       if (existsSync(recovery)) {
         renameSync(recovery, `${recovery}-saved`);
       }
@@ -110,13 +90,12 @@ export function registerNoteTabsSuite() {
       chmodSync(rooms, 0o755);
       await toggleReading(client);
       await commandClick(client, ".note-reader [data-note-path]");
-      await expect(conflict).toHaveText(expect.stringContaining("Review recovered changes"));
-      await expect(conflict).toHaveText(expect.stringContaining("DestinationBD"));
+      await expect(client.$('//*[@role="alert" and contains(., "Tab Gallery.md")]')).toHaveText(
+        expect.stringContaining("Recovery copy"),
+      );
       await expectActiveTab("Tab Draft");
-      await client.$("button=Keep Prep Vibe Change").click();
-      await expectActiveTab("Tab Gallery");
       expect(readFileSync(destination, "utf8")).toBe(
-        gallerySource.replace("Destination", "DestinationBD"),
+        gallerySource.replace("Destination", "DestinationB"),
       );
     } finally {
       app?.child.kill();

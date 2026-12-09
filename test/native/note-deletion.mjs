@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,7 +15,8 @@ import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { commandClick, launchFixture, selectLines } from "./webdriver-fixture.mjs";
+import { commandClick, launchFixture, selectLines, toggleReading } from "./webdriver-fixture.mjs";
+import { captureTestArtifact } from "./wdio.conf.mjs";
 
 const activeEditor = ".editor-session:not([inert]) .cm-content";
 const dialog = '[role="alertdialog"]';
@@ -39,11 +41,17 @@ async function openCampaign(client) {
 }
 
 async function backspaceOnRow(client, path) {
-  await client.execute((path) => {
-    Array.from(document.querySelectorAll("button[data-rail-note]"))
-      .find((button) => button.dataset.railNote === path)
-      .focus();
-  }, path);
+  await client.waitUntil(() =>
+    client.execute((path) => {
+      const row = Array.from(document.querySelectorAll("button[data-rail-note]")).find(
+        (button) => button.dataset.railNote === path,
+      );
+
+      row?.focus();
+
+      return !!row;
+    }, path),
+  );
   await client.keys(Key.Backspace);
 }
 
@@ -234,8 +242,17 @@ export function registerNoteDeletionSuite() {
     });
 
     it("restores deletions newest first after comparing per-tab history", restoreAcrossTabs);
+    it("cleans up inline backlinks and restores only the file", cleanUpAndRestoreBacklinks);
+    it(
+      "keeps reading mode aligned when cleanup is the first save of an imported note",
+      cleanUpWhileReading,
+    );
+    it(
+      "keeps backlinks on Trash failure and reports cleanup failure after deletion",
+      reportsDeleteAndCleanupFailures,
+    );
 
-    it("names unreadable and changed notes and keeps the target tab open when Trash fails", async () => {
+    it("names unreadable notes and keeps the target tab open when Trash fails", async () => {
       const { fixture, root } = fixtureWithNotes({
         "Target.md": pfmHeader + "# Target\n\nDraft",
         "Source.md": "# Source",
@@ -260,18 +277,6 @@ export function registerNoteDeletionSuite() {
         await sheet.$("button=Close").click();
         await expect(row).toBeFocused();
 
-        writeFileSync(source, "# Source");
-        await backspaceOnRow(client, "Target.md");
-        await sheet.$("button=Move to Trash").waitForDisplayed();
-        writeFileSync(source, "# Source\n\n[New backlink](Target.md)");
-        await sheet.$("button=Move to Trash").click();
-        await expect(sheet).toHaveText(expect.stringContaining("The campaign’s notes changed"));
-        await expect(sheet).toHaveText(expect.stringContaining("Source.md"));
-        await sheet.$("button=Close").click();
-        await expect(row).toBeFocused();
-        await expect(client.$('[role="tab"][aria-selected="true"]')).toHaveText(
-          expect.stringContaining("Target"),
-        );
         writeFileSync(source, "# Source");
         writeFileSync(join(fixture, "fail-trash"), "");
         await backspaceOnRow(client, "Target.md");
@@ -388,6 +393,211 @@ async function restoreAcrossTabs() {
     await app?.exited;
 
     for (const path of [older, newer]) rmSync(trashPath(path), { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+function surveyLogFixture() {
+  const target = `Survey log ${randomUUID().slice(0, 8)}.md`;
+  const destination = encodeURIComponent(target);
+  const first = `[**Radio log**](${destination}#signal)`;
+  const second = `[brack[et]](${destination})`;
+  const third = `[Field report](${destination})`;
+  const fourth = `[Archive copy](${destination})`;
+  const literal = `\`[Literal](${destination})\``;
+  const targetBytes = "\uFEFF# Survey log\r\n\r## Signal\n\nFrequency 29";
+  const before = `${pfmHeader}# North tower\r\n\r\n${first} and ${second}.\r\n\r${literal}\n\nFollow-up`;
+  const cleaned = `${pfmHeader}# North tower\r\n\r\n**Radio log** and brack[et].\r\n\r${literal}\n\nFollow-up`;
+
+  const { fixture, root } = fixtureWithNotes({
+    [target]: targetBytes,
+    "North tower.md": before,
+    "Supply room.md": `# Supply room\n\n${third}`,
+    "West tower.md": `# West tower\n\n${fourth}`,
+  });
+
+  return {
+    fixture,
+    root,
+    target,
+    targetBytes,
+    before,
+    cleaned,
+    previews: [first, second, third, fourth],
+  };
+}
+
+async function previewBacklinks(client, target, expected) {
+  await backspaceOnRow(client, target);
+  const sheet = client.$(dialog);
+  const move = sheet.$("button=Move to Trash");
+  await move.waitForDisplayed();
+  await expect(sheet.$$("code")).toBeElementsArrayOfSize(expected.length);
+  const previews = await sheet.$$("code").map((element) => element.getText());
+  expect(previews.sort()).toEqual(expected.sort());
+  captureTestArtifact("inline-backlink-confirmation.png");
+
+  return { sheet, move };
+}
+
+async function cleanUpAndRestoreBacklinks() {
+  const { fixture, root, target, targetBytes, before, cleaned, previews } = surveyLogFixture();
+  const north = join(root, "North tower.md");
+  const west = join(root, "West tower.md");
+  const targetPath = join(root, target);
+  const trashed = join(homedir(), ".Trash", target);
+  const pause = join(fixture, "pause-save");
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+    const northRow = 'button[data-rail-note="North tower.md"]';
+    await client.$(northRow).click();
+    await client.$(activeEditor).waitForDisplayed();
+    writeFileSync(pause, "");
+    await selectLines("Follow-up", 9, { client });
+    await client.keys("X");
+    await client.waitUntil(() => existsSync(join(fixture, "save-paused")));
+
+    const { sheet, move } = await previewBacklinks(client, target, previews);
+    await move.click();
+    await expect(sheet).toHaveText(expect.stringContaining("Saving changes"));
+    expect(readFileSync(north, "utf8")).toBe(before);
+    unlinkSync(pause);
+
+    await expect(sheet).not.toBeDisplayed();
+    await client.waitUntil(() => !existsSync(targetPath));
+    expect(readFileSync(trashed, "utf8")).toBe(targetBytes);
+    expect(readFileSync(north, "utf8")).toBe(cleaned + "X");
+    expect(readFileSync(join(root, "Supply room.md"), "utf8")).toBe(
+      "# Supply room\n\nField report",
+    );
+    expect(readFileSync(west, "utf8")).toBe("# West tower\n\nArchive copy");
+    await expect(client.$(".cm-line=Radio log and brack[et].")).toBeDisplayed();
+    await expect(client.$(".cm-line=Follow-upX")).toBeDisplayed();
+
+    writeFileSync(west, "# West tower\n\nArchive copy\n\nNew writing");
+    unlinkSync(join(root, "Supply room.md"));
+
+    const sourceMetadata = [north, west].map((path) => {
+      const { ino, mtimeNs } = statSync(path, { bigint: true });
+
+      return { ino, mtimeNs };
+    });
+
+    await client.keys([Key.Command, "z"]);
+    await expect(sheet).toHaveText(expect.stringContaining(`Restore ${target}?`));
+    await sheet.$("button=Restore").click();
+    await expect(sheet).not.toBeDisplayed();
+    expect(readFileSync(targetPath, "utf8")).toBe(targetBytes);
+    expect(existsSync(trashed)).toBe(false);
+    expect(readFileSync(north, "utf8")).toBe(cleaned + "X");
+    expect(readFileSync(west, "utf8")).toBe("# West tower\n\nArchive copy\n\nNew writing");
+    expect(existsSync(join(root, "Supply room.md"))).toBe(false);
+    expect(
+      [north, west].map((path) => {
+        const { ino, mtimeNs } = statSync(path, { bigint: true });
+
+        return { ino, mtimeNs };
+      }),
+    ).toEqual(sourceMetadata);
+
+    await client.keys([Key.Command, "z"]);
+    await expect(client.$(".cm-line=Follow-up")).toBeDisplayed();
+    await client.waitUntil(() => readFileSync(north, "utf8") === cleaned);
+    expect(readFileSync(west, "utf8")).toBe("# West tower\n\nArchive copy\n\nNew writing");
+
+    app.child.kill();
+    await app.exited;
+    app = await launchFixture(fixture);
+    await expect(app.client.$(northRow)).toBeDisplayed();
+    await expect(app.client.$(`button[data-rail-note="${target}"]`)).toBeDisplayed();
+    expect(readFileSync(targetPath, "utf8")).toBe(targetBytes);
+    expect(readFileSync(north, "utf8")).toBe(cleaned);
+    expect(readFileSync(west, "utf8")).toBe("# West tower\n\nArchive copy\n\nNew writing");
+    expect(existsSync(join(root, "Supply room.md"))).toBe(false);
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    rmSync(trashed, { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+async function reportsDeleteAndCleanupFailures() {
+  const target = `Target ${randomUUID().slice(0, 8)}.md`;
+  const source = `[Map](../${encodeURIComponent(target)})`;
+  const { fixture, root } = fixtureWithNotes({ [target]: "# Target", "Notes/Source.md": source });
+  const folder = join(root, "Notes");
+  const failure = join(fixture, "fail-trash");
+  let app;
+
+  try {
+    writeFileSync(failure, "");
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+    await backspaceOnRow(client, target);
+    const sheet = client.$(dialog);
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet).toHaveText(expect.stringContaining("couldn’t move this note to Trash"));
+    expect(readFileSync(join(root, target), "utf8")).toBe("# Target");
+    expect(readFileSync(join(folder, "Source.md"), "utf8")).toBe(source);
+    await sheet.$("button=Close").click();
+    unlinkSync(failure);
+
+    chmodSync(folder, 0o555);
+    await backspaceOnRow(client, target);
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet).toHaveText(expect.stringContaining("Backlink cleanup stopped"));
+    await expect(sheet).toHaveText(expect.stringContaining("Notes/Source.md"));
+    await expect(client.$(`button[data-rail-note="${target}"]`)).not.toExist();
+    expect(existsSync(join(root, target))).toBe(false);
+    expect(readFileSync(join(folder, "Source.md"), "utf8")).toBe(source);
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    chmodSync(folder, 0o755);
+    rmSync(join(homedir(), ".Trash", target), { force: true });
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
+async function cleanUpWhileReading() {
+  const target = `Target ${randomUUID().slice(0, 8)}.md`;
+  const before = `[Map](${encodeURIComponent(target)})\n\n- [ ] Check the radio`;
+  const { fixture, root } = fixtureWithNotes({ [target]: "# Target", "Journal.md": before });
+  const journal = join(root, "Journal.md");
+  let app;
+
+  try {
+    app = await launchFixture(fixture);
+    const { client } = app;
+    await openCampaign(client);
+    await client.$('button[data-rail-note="Journal.md"]').click();
+    await client.$("button=Open as PFM").click();
+    await client.$(activeEditor).waitForDisplayed();
+    await toggleReading(client);
+    const task = client.$('[aria-label="Note preview"] .note-task-checkbox');
+    await task.waitForDisplayed();
+    expect(readFileSync(journal, "utf8")).toBe(before);
+
+    await backspaceOnRow(client, target);
+    const sheet = client.$(dialog);
+    await sheet.$("button=Move to Trash").click();
+    await expect(sheet).not.toBeDisplayed();
+    expect(readFileSync(journal, "utf8")).toBe(`${pfmHeader}Map\n\n- [ ] Check the radio`);
+    await task.click();
+
+    const expected = `${pfmHeader}Map\n\n- [x] Check the radio`;
+    await client.waitUntil(() => readFileSync(journal, "utf8") === expected);
+    await expect(task).toBeSelected();
+  } finally {
+    app?.child.kill();
+    await app?.exited;
+    rmSync(join(homedir(), ".Trash", target), { force: true });
     rmSync(fixture, { recursive: true, force: true });
   }
 }

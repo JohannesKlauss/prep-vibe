@@ -4,101 +4,10 @@ use std::{
     path::PathBuf,
 };
 
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-
 use super::{
-    ActiveWorkspace, DraftChanges, NoteEntry, NotePath, Revision, Snapshot, WorkspaceError,
-    WorkspaceHandle, WorkspaceStore,
-    commit::{NoteOnDisk, keep_conflict_draft},
-    digest,
-    draft::{Source, current_note, note_directory},
+    ActiveWorkspace, DraftChanges, NoteEntry, NotePath, WorkspaceError, WorkspaceHandle,
+    WorkspaceStore, digest, draft::Source,
 };
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct ConflictId(Uuid);
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ConflictChoice {
-    External,
-    PrepVibe,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConflictResolution {
-    choice: ConflictChoice,
-    snapshot: Option<Snapshot>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    recovery_warning: Option<&'static str>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Conflict {
-    id: ConflictId,
-    path: NotePath,
-    external_markdown: String,
-    draft_markdown: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_state: Option<ExternalState>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-enum ExternalState {
-    Missing,
-    Unavailable,
-}
-
-fn external_state(
-    active: &ActiveWorkspace,
-    path: &NotePath,
-    disk: Option<&[u8]>,
-) -> Option<ExternalState> {
-    disk.is_none().then(|| {
-        if is_missing(active, path) {
-            ExternalState::Missing
-        } else {
-            ExternalState::Unavailable
-        }
-    })
-}
-
-pub(super) struct PendingConflict {
-    review: Conflict,
-    external_revision: Option<Revision>,
-    draft: Source,
-}
-
-impl ActiveWorkspace {
-    pub(super) fn review(&mut self, path: NotePath, external: &[u8], draft: Source) -> Conflict {
-        self.review_at(path, Some(external), draft)
-    }
-
-    fn review_at(&mut self, path: NotePath, external: Option<&[u8]>, draft: Source) -> Conflict {
-        let id = ConflictId(Uuid::new_v4());
-        let bytes = draft.to_bytes();
-        let conflict = Conflict {
-            id,
-            path: path.clone(),
-            external_markdown: String::from_utf8_lossy(external.unwrap_or_default()).into_owned(),
-            draft_markdown: String::from_utf8_lossy(&bytes).into_owned(),
-            external_state: external_state(self, &path, external),
-        };
-        self.conflicts.insert(
-            path,
-            PendingConflict {
-                review: conflict.clone(),
-                external_revision: external.map(Revision::of),
-                draft,
-            },
-        );
-        conflict
-    }
-}
 
 const PENDING: u8 = b'P';
 const RETIRED: u8 = b'R';
@@ -292,45 +201,37 @@ impl RecoveryCommit {
     }
 }
 
-pub(super) fn review_recovery(
+pub(super) fn check_recovery(
     store: &WorkspaceStore,
-    active: &mut ActiveWorkspace,
+    active: &ActiveWorkspace,
     path: &NotePath,
     disk: Option<&[u8]>,
-) -> Result<Option<Conflict>, WorkspaceError> {
-    if let Some(pending) = active.conflicts.get(path) {
-        return Ok(Some(pending.review.clone()));
-    }
+) -> Result<(), WorkspaceError> {
     let files = RecoveryFiles::for_note(store, active, path)?;
-    match files.read()? {
-        RecoveryRecord::Pending(bytes) | RecoveryRecord::Legacy(bytes)
-            if Some(bytes.as_slice()) != disk =>
+    let (bytes, copy) = match files.read()? {
+        RecoveryRecord::Pending(bytes) | RecoveryRecord::CreateInterrupted { bytes, .. } => {
+            (bytes, &files.record)
+        }
+        RecoveryRecord::Legacy(bytes) => (bytes, &files.legacy_copy),
+        RecoveryRecord::Missing | RecoveryRecord::Retired => return Ok(()),
+    };
+    if Some(bytes.as_slice()) == disk {
+        return match RecoveryCommit::prepare(store, active, path, &bytes)?
+            .and_then(RecoveryCommit::finish)
         {
-            Ok(Some(active.review_at(
-                path.clone(),
-                disk,
-                Source::from_bytes(&bytes)?,
-            )))
-        }
-        RecoveryRecord::CreateInterrupted { bytes, .. } => Ok(Some(active.review_at(
-            path.clone(),
-            disk,
-            Source::from_bytes(&bytes)?,
-        ))),
-        RecoveryRecord::Pending(_) | RecoveryRecord::Legacy(_) => {
-            if let Some(disk) = disk
-                && let Ok(Some(commit)) = RecoveryCommit::prepare(store, active, path, disk)
-            {
-                commit.finish();
-            }
-            Ok(None)
-        }
-        RecoveryRecord::Retired => {
-            let _ = files.clear();
-            Ok(None)
-        }
-        RecoveryRecord::Missing => Ok(None),
+            Some(message) => Err(WorkspaceError::WriteFailed { message }),
+            None => Ok(()),
+        };
     }
+
+    Err(WorkspaceError::Conflict {
+        path: path.clone(),
+        message: format!(
+            "“{}” has a recovery copy that differs from the saved note. Prep Vibe stopped. Recovery copy: {}",
+            path.0,
+            copy.display(),
+        ),
+    })
 }
 
 pub(super) fn retain_interrupted_create(
@@ -416,114 +317,4 @@ pub fn discard_recovery(
         .filter(|active| active.handle == workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
     RecoveryFiles::for_note(store, active, &path)?.clear()
-}
-
-struct ConflictDisk {
-    note: NoteOnDisk,
-    revision: Option<Revision>,
-    status: Option<ExternalState>,
-}
-
-impl ConflictDisk {
-    fn read(active: &ActiveWorkspace, path: &NotePath) -> Self {
-        let file = note_directory(&active.root, path)
-            .and_then(|(directory, name)| current_note(&directory, &name))
-            .ok();
-        let note = NoteOnDisk {
-            path: path.clone(),
-            file,
-        };
-        let bytes = note.bytes();
-        Self {
-            revision: bytes.map(Revision::of),
-            status: external_state(active, path, bytes),
-            note,
-        }
-    }
-
-    fn matches(&self, pending: &PendingConflict) -> bool {
-        self.revision == pending.external_revision && self.status == pending.review.external_state
-    }
-
-    fn keep_external(
-        self,
-        store: &WorkspaceStore,
-        active: &mut ActiveWorkspace,
-    ) -> Result<Option<Snapshot>, WorkspaceError> {
-        let NoteOnDisk { path, file } = self.note;
-        let accepted = file
-            .zip(self.revision)
-            .map(|((_, disk), revision)| Source::from_bytes(&disk).map(|source| (source, revision)))
-            .transpose()?;
-        RecoveryFiles::for_note(store, active, &path)?.clear()?;
-        active.conflicts.remove(&path);
-        Ok(accepted.map(|(source, revision)| active.acknowledge_snapshot(path, source, revision)))
-    }
-
-    fn keep_draft(
-        self,
-        store: &WorkspaceStore,
-        active: &mut ActiveWorkspace,
-        source: Source,
-    ) -> Result<(Snapshot, Option<&'static str>), WorkspaceError> {
-        if self.status == Some(ExternalState::Unavailable) {
-            return Err(WorkspaceError::RecoveryNeeded {
-                message: "Move the unavailable item or make the original Markdown file accessible, then choose again.",
-            });
-        }
-        keep_conflict_draft(store, active, self.note, source)
-    }
-}
-
-pub fn apply_conflict_choice(
-    store: &WorkspaceStore,
-    workspace: WorkspaceHandle,
-    id: ConflictId,
-    choice: ConflictChoice,
-) -> Result<ConflictResolution, WorkspaceError> {
-    let mut active = store.active()?;
-    let active = active
-        .as_mut()
-        .filter(|active| active.handle == workspace)
-        .ok_or_else(WorkspaceError::invalid_request)?;
-    if let Some((completed, receipt)) = &active.last_resolution
-        && *completed == id
-    {
-        return Ok(receipt.clone());
-    }
-    let (path, pending) = active
-        .conflicts
-        .iter()
-        .find(|(_, pending)| pending.review.id == id)
-        .ok_or_else(WorkspaceError::invalid_request)?;
-    let _lock = match choice {
-        ConflictChoice::External => None,
-        ConflictChoice::PrepVibe => Some(store.lock_note_writes(active)?),
-    };
-    let external = ConflictDisk::read(active, path);
-    if !external.matches(pending) {
-        let draft = pending.draft.clone();
-        return Err(WorkspaceError::conflict(active.review_at(
-            path.clone(),
-            external.note.bytes(),
-            draft,
-        )));
-    }
-
-    let (snapshot, recovery_warning) = match choice {
-        ConflictChoice::External => (external.keep_external(store, active)?, None),
-        ConflictChoice::PrepVibe => {
-            let draft = pending.draft.clone();
-            let (snapshot, warning) = external.keep_draft(store, active, draft)?;
-            (Some(snapshot), warning)
-        }
-    };
-    let receipt = ConflictResolution {
-        choice,
-        snapshot,
-        recovery_warning,
-    };
-    // One writer can have one unacknowledged resolution. Replays return the original choice.
-    active.last_resolution = Some((id, receipt.clone()));
-    Ok(receipt)
 }

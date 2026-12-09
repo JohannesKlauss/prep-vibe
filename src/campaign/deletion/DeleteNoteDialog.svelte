@@ -31,9 +31,16 @@
   });
 
   const busy = $derived(confirmation?.kind === "deleting");
-  const ready = $derived(confirmation?.kind === "preview" && !references.size);
+  const ready = $derived(confirmation?.kind === "preview" && !!confirmation.approval);
+
+  const needsManualUnlink = $derived(
+    confirmation?.kind === "preview" &&
+      confirmation.occurrences.some(({ kind }) => kind === "format-sensitive-link"),
+  );
 
   const referenceLabels = {
+    "inline-link": "Link",
+    "format-sensitive-link": "Link (remove manually)",
     link: "Link",
     embed: "Embed",
     "room-parent": "Room parent",
@@ -60,9 +67,11 @@
       }}
     >
       {#if confirmation}
-        <AlertDialog.Title class="delete-note-title"
-          >Delete {confirmation.note.title}?</AlertDialog.Title
-        >
+        <AlertDialog.Title class="delete-note-title">
+          {confirmation.kind === "error" && confirmation.error.kind === "cleanup-failed"
+            ? "Backlink cleanup stopped"
+            : `Delete ${confirmation.note.title}?`}
+        </AlertDialog.Title>
         <p class="path">{confirmation.note.path}</p>
         <AlertDialog.Description class="delete-note-description" aria-live="polite">
           {#if confirmation.kind === "checking"}
@@ -73,8 +82,15 @@
             {"message" in confirmation.error
               ? confirmation.error.message
               : "This note changed outside Prep Vibe."}
+          {:else if !ready}
+            {#if needsManualUnlink}
+              Remove these references manually to keep the notes’ text and formatting.
+            {:else}
+              Remove these references before moving this note to Trash.
+            {/if}
           {:else if references.size}
-            Remove these references before moving this note to Trash.
+            This note will be moved to the Mac Trash. The links below will lose their destinations
+            and keep their labels and formatting.
           {:else}
             This note will be moved to the Mac Trash.
           {/if}
@@ -111,7 +127,9 @@
 
         <div class="actions">
           <AlertDialog.Cancel class="note-mutation-cancel" disabled={busy}>
-            {confirmation.kind === "error" || references.size ? "Close" : "Cancel"}
+            {confirmation.kind === "error" || (confirmation.kind === "preview" && !ready)
+              ? "Close"
+              : "Cancel"}
           </AlertDialog.Cancel>
           {#if ready || busy}
             <button type="button" disabled={busy} onclick={deletion.confirm}>Move to Trash</button>

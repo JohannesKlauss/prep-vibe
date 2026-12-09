@@ -209,21 +209,10 @@ it.each([
   { name: "another note", receivedPath: otherPath, errorKind: "recovery-needed" },
 ])("reports $errorKind for a save conflict about $name", async ({ receivedPath, errorKind }) => {
   await fc.assert(
-    fc.asyncProperty(draft, markdown, markdown, async (request, external, local) => {
-      const conflict = {
-        id: "80810a9f-d244-46d4-8e15-33afc9df167b",
-        path: receivedPath,
-        externalMarkdown: external.markdownLf,
-        draftMarkdown: local.markdownLf,
-      };
-
-      const workspace = createCampaignWorkspace(async () => ({
-        status: "error",
-        error: { kind: "conflict", conflict },
-      }));
-
-      const expected =
-        errorKind === "conflict" ? { kind: "conflict", conflict } : { kind: "recovery-needed" };
+    fc.asyncProperty(draft, async (request) => {
+      const conflict = { kind: "conflict", path: receivedPath, message: "The note changed." };
+      const workspace = createCampaignWorkspace(async () => ({ status: "error", error: conflict }));
+      const expected = errorKind === "conflict" ? conflict : { kind: "recovery-needed" };
 
       const saved = await workspace.saveDraft(request);
 
@@ -232,32 +221,12 @@ it.each([
   );
 });
 
-it.each([
-  { name: "the requested note", receivedPath: path },
-  { name: "another note", receivedPath: otherPath },
-])("guards opening a review for $name", async ({ receivedPath }) => {
-  await fc.assert(
-    fc.asyncProperty(markdown, markdown, async (external, local) => {
-      const review = {
-        kind: "needs-review",
-        conflict: {
-          id: "80810a9f-d244-46d4-8e15-33afc9df167b",
-          path: receivedPath,
-          externalMarkdown: external.markdownLf,
-          draftMarkdown: local.markdownLf,
-        },
-      };
+it("reports a recovery conflict when opening a draft", async () => {
+  const error = { kind: "conflict", path, message: "A recovery copy needs attention." };
+  const workspace = createCampaignWorkspace(async () => ({ status: "error", error }));
 
-      const workspace = createCampaignWorkspace(async () => ({ status: "ok", value: review }));
-
-      const opened = await workspace.openDraft(handle, path);
-
-      if (receivedPath === path) {
-        expect(opened).toBeSuccess((value) => expect(value).toEqual(review));
-      } else {
-        expect(opened).toBeFailure((error) => expect(error.kind).toBe("invalid-request"));
-      }
-    }),
+  expect(await workspace.openDraft(handle, path)).toBeFailure((failure) =>
+    expect(failure).toEqual(error),
   );
 });
 
@@ -346,7 +315,7 @@ it("decodes a restored snapshot and rejects a receipt with partial line endings"
         workspace: handle,
         operationId: v.parse(deleteOperationId, "f09d576e-ef81-4459-a824-28f148109ce4"),
         deletionId: v.parse(deletionId, id),
-        rewrites: [],
+        rewrites: [] as const,
       };
 
       const receipt = { target, sources: [] };
@@ -408,48 +377,4 @@ it("checks a create receipt against the target sent even if the caller changes i
     }),
   );
   expect(invoke.mock.calls).toEqual([["create_note", { request: { ...request, target: path } }]]);
-});
-
-it.each([
-  { name: "lost reply", invoke: () => Promise.reject(new Error("lost reply")) },
-  {
-    name: "malformed resolution",
-    invoke: async () => ({ status: "ok", value: { choice: "prep-vibe", snapshot: null } }),
-  },
-  {
-    name: "unexpected native error",
-    invoke: async () => ({ status: "error", error: { kind: "path-taken", path } }),
-  },
-])("reports an unconfirmed choice after a $name", async ({ invoke }) => {
-  const workspace = createCampaignWorkspace(invoke);
-  const id = "80810a9f-d244-46d4-8e15-33afc9df167b";
-
-  expect(await workspace.applyConflictChoice(handle, id, "prep-vibe")).toBeFailure((error) =>
-    expect(error.kind).toBe("unconfirmed"),
-  );
-});
-
-it("accepts an already committed conflict choice and preserves confirmed native failures", async () => {
-  const id = "80810a9f-d244-46d4-8e15-33afc9df167b";
-  const applied = { choice: "external", snapshot: null, recoveryWarning: "Already kept." };
-  const failed = { kind: "write-failed", message: "Disk is full." };
-  const args = { workspace: handle, conflictId: id, choice: "prep-vibe" };
-
-  const invoke = vi
-    .fn()
-    .mockResolvedValueOnce({ status: "ok", value: applied })
-    .mockResolvedValueOnce({ status: "error", error: failed });
-
-  const workspace = createCampaignWorkspace(invoke);
-
-  expect(await workspace.applyConflictChoice(handle, id, "prep-vibe")).toBeSuccess((value) =>
-    expect(value).toEqual(applied),
-  );
-  expect(await workspace.applyConflictChoice(handle, id, "prep-vibe")).toBeFailure((error) =>
-    expect(error).toEqual(failed),
-  );
-  expect(invoke.mock.calls).toEqual([
-    ["apply_conflict_choice", args],
-    ["apply_conflict_choice", args],
-  ]);
 });

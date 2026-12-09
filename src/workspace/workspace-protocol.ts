@@ -5,9 +5,6 @@ import {
   type NotePath,
   type TypedNoteEntry,
   campaignKey,
-  conflict,
-  conflictChoice,
-  conflictId,
   defaultCreateDirectories,
   lineEnding,
   markdownDestination,
@@ -62,12 +59,6 @@ export const catalog = v.nullable(
 );
 
 export const readRequest = v.strictObject({ workspace: workspaceHandle, path: notePath });
-
-export const conflictRequest = v.strictObject({
-  workspace: workspaceHandle,
-  conflictId,
-  choice: conflictChoice,
-});
 
 const utf16Offset = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffffffff));
 
@@ -179,21 +170,13 @@ export const restoreRequest = v.strictObject({
 
 export const restoreReceipt = v.strictObject({ target: snapshot, sources: v.strictTuple([]) });
 
-const draftOpen = v.variant("kind", [
-  v.strictObject({ kind: v.literal("ready"), snapshot }),
-  v.strictObject({ kind: v.literal("needs-review"), conflict }),
-]);
+const draftOpen = v.strictObject({ kind: v.literal("ready"), snapshot });
 
-export const conflictResolution = v.pipe(
-  v.strictObject({
-    choice: conflictChoice,
-    snapshot: v.nullable(snapshot),
-    recoveryWarning: v.optional(message),
-  }),
-  v.check((receipt) => receipt.snapshot !== null || receipt.choice === "external"),
-);
-
-const conflictError = v.strictObject({ kind: v.literal("conflict"), conflict });
+const conflictError = v.strictObject({
+  kind: v.literal("conflict"),
+  path: notePath,
+  message: v.string(),
+});
 
 export const recoveryError = v.union([
   v.strictObject({
@@ -234,9 +217,7 @@ export function snapshotFor(path: NotePath) {
 export function draftOpenFor(path: NotePath) {
   return v.pipe(
     draftOpen,
-    v.check(
-      (opened) => (opened.kind === "ready" ? opened.snapshot : opened.conflict).path === path,
-    ),
+    v.check((opened) => opened.snapshot.path === path),
   );
 }
 
@@ -257,7 +238,7 @@ export function deletionReceiptFor(target: NotePath) {
 export function saveError(path: NotePath) {
   return v.pipe(
     workspaceError,
-    v.check((error) => error.kind !== "conflict" || error.conflict.path === path),
+    v.check((error) => error.kind !== "conflict" || error.path === path),
   );
 }
 

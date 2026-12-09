@@ -48,24 +48,25 @@ it("acknowledges exactly the sent prefix across saves, failures and retries", ()
   );
 });
 
-it("refreshes a conflict for a growing batch and ignores receipts superseded by a new base", () => {
+it("stops on a conflict even when more edits are pending and ignores receipts superseded by a new base", () => {
   const conflict = {
-    id: "c1bde4dc-c92d-42dd-8d90-877b608fe6f3",
+    kind: "conflict",
     path: v.parse(notePath, "Room.md"),
-    draftMarkdown: "local",
-    externalMarkdown: "external",
-  };
+    message: "The note changed on disk.",
+  } as const;
 
   const steps = [insert("A")];
   const sent = { base: initial, steps };
   const saving: DraftState = { kind: "saving", base: initial, pending: steps };
-  const outcome = Result.fail({ kind: "conflict" as const, conflict });
+  const outcome = Result.fail(conflict);
   expect(settleSaveBatch(saving, sent, outcome)).toMatchObject({
     kind: "settled",
     state: { kind: "blocked" },
   });
-  expect(settleSaveBatch(appendDraftEdit(saving, insert("B")), sent, outcome)).toEqual({
-    kind: "retry",
+  expect(settleSaveBatch(appendDraftEdit(saving, insert("B")), sent, outcome)).toMatchObject({
+    kind: "settled",
+    state: { kind: "blocked", pending: [insert("A"), insert("B")] },
+    status: { kind: "failed", error: conflict },
   });
   const newer = { ...saving, base: v.parse(revision, "b".repeat(64)) };
   expect(settleSaveBatch(newer, sent, Result.succeed({ revision: initial }))).toEqual({

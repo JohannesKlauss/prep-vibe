@@ -8,7 +8,6 @@ import type { RankedExcerpt } from "../campaign/search/note-search";
 import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation } from "./navigation/go-navigation";
 import { NoteDraft, type DraftStatus } from "../drafts/draft";
-import { draftRecovery } from "../drafts/draft-recovery";
 import { detectNoteFormat, prepareNote, type NoteFormat } from "../authoring/import/note-import";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
 import {
@@ -54,7 +53,6 @@ export type WritingNoteOpeningHost = {
     | "createError"
     | "tabFailure"
     | "noteRequest"
-    | "recoveredIntent"
     | "noteTransitions"
   >;
   readonly workspace: CampaignWorkspace;
@@ -63,7 +61,6 @@ export type WritingNoteOpeningHost = {
   readonly settleTab: (tab: NoteTab, retry: () => void, retrySave: boolean) => Promise<boolean>;
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
   readonly session: EditingSession | undefined;
-  readonly showDeferredConflict: () => void;
   readonly focusNote: () => Promise<void>;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
   readonly goNavigation: GoNavigation<EditingSession>;
@@ -74,7 +71,6 @@ export type WritingNoteOpeningHost = {
   readonly recoverUnavailableTab: (tab: NoteTab, focus: boolean) => Promise<void>;
   readonly errorMessage: (error: NavigationError) => string;
   readonly rail: ReturnType<typeof writingRail>;
-  readonly recovery: ReturnType<typeof draftRecovery>;
   readonly flushBeforeLeaving: () => Promise<boolean>;
   readonly closeRail: () => void;
   readonly parentChooser: ReturnType<typeof writingRoomParent>;
@@ -171,8 +167,6 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     }
 
     if (!placement.focus) {
-      host.showDeferredConflict();
-
       return;
     }
 
@@ -308,11 +302,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
       excerpt: selection.excerpt,
     };
 
-    if (opened?.kind === "needs-review") {
-      host.state.formatChoice = undefined;
-      host.state.recoveredIntent = intent;
-      host.recovery.openRecovered(opened.conflict);
-    } else if (opened) {
+    if (opened) {
       await finishOpen({
         ...intent,
         snapshot: opened.snapshot,

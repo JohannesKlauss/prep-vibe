@@ -11,9 +11,8 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use workspace::{
-    Campaign, ConflictChoice, ConflictId, ConflictResolution, CreateReceipt, CreateRequest,
-    DraftChanges, DraftOpen, NewNoteRequest, NotePath, Outcome, SaveReceipt, Snapshot,
-    WorkspaceError, WorkspaceHandle, WorkspaceStore,
+    Campaign, CreateReceipt, CreateRequest, DraftChanges, DraftOpen, NewNoteRequest, NotePath,
+    Outcome, SaveReceipt, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
 };
 
 type SharedStore = Arc<WorkspaceStore>;
@@ -321,18 +320,6 @@ async fn create_and_link(app: AppHandle, request: CreateRequest) -> Outcome<Crea
 async fn recover_draft(app: AppHandle, draft: DraftChanges) -> Outcome<()> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
     run_workspace(move || workspace::recover_draft(&store, draft)).await
-}
-
-#[tauri::command]
-async fn apply_conflict_choice(
-    app: AppHandle,
-    workspace: WorkspaceHandle,
-    conflict_id: ConflictId,
-    choice: ConflictChoice,
-) -> Outcome<ConflictResolution> {
-    let store = Arc::clone(app.state::<SharedStore>().inner());
-    run_workspace(move || workspace::apply_conflict_choice(&store, workspace, conflict_id, choice))
-        .await
 }
 
 #[derive(serde::Deserialize)]
@@ -720,7 +707,6 @@ fn main() {
             create_note,
             create_and_link,
             recover_draft,
-            apply_conflict_choice,
             close_after_flush,
             #[cfg(feature = "native-test")]
             emit_test_go_command

@@ -16,6 +16,7 @@ import {
   notePath,
   revision,
   type CampaignWorkspace,
+  type DraftChanges,
   type NewNoteRequest,
 } from "../workspace/campaign-workspace";
 import WritingScreen from "./WritingScreen.svelte";
@@ -433,6 +434,45 @@ export const UnsavedDraftWhenRecoveryFails: Story = {
 const compositionWorkspace = glassStationWorkspace();
 const testMarker = `${pfmMarker}\n\n`;
 
+async function keepCompositionOnConflict(
+  { args, canvas, userEvent }: Parameters<NonNullable<Story["play"]>>[0],
+  editor: HTMLElement,
+) {
+  const { cdp } = await import("vitest/browser");
+  let reportConflict: (() => void) | undefined;
+
+  mocked(args.workspace.saveDraft).mockImplementationOnce(async ({ path }: DraftChanges) => {
+    await new Promise<void>((resolve) => {
+      reportConflict = resolve;
+    });
+
+    return Result.fail({ kind: "conflict", path, message: "Prep Vibe stopped saving this note." });
+  });
+
+  await userEvent.keyboard("{End}X");
+  await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledTimes(2));
+  await cdp().send("Input.imeSetComposition", {
+    text: "語",
+    selectionStart: 1,
+    selectionEnd: 1,
+  });
+  await waitFor(() => expect(editor).toHaveTextContent("A😁BX語"));
+  reportConflict?.();
+  await expect(await canvas.findByRole("alert")).toHaveTextContent("Prep Vibe stopped saving");
+  await cdp().send("Input.insertText", { text: "語" });
+  await waitFor(() =>
+    expect(args.workspace.recoverDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        steps: [expect.anything(), { changes: [expect.objectContaining({ insertLf: "語" })] }],
+      }),
+    ),
+  );
+  await userEvent.keyboard("Y");
+  await expect(editor).toHaveTextContent("A😁BX語");
+  await expect(editor).not.toHaveTextContent("語Y");
+  await expect(args.workspace.saveDraft).toHaveBeenCalledTimes(2);
+}
+
 export const ComposedUnicode: Story = {
   args: {
     workspace: {
@@ -452,10 +492,13 @@ export const ComposedUnicode: Story = {
           : opened;
       },
       saveDraft: fn(async () => Result.succeed({ revision: v.parse(revision, "b".repeat(64)) })),
+      recoverDraft: fn(async () => Result.succeed(undefined)),
     } satisfies CampaignWorkspace,
   },
   beforeEach: () => setViewport(1280),
-  play: async ({ args, canvas, userEvent }) => {
+  play: async (context) => {
+    const { args, canvas, userEvent } = context;
+
     if (import.meta.env.MODE !== "test") {
       return;
     }
@@ -521,6 +564,8 @@ export const ComposedUnicode: Story = {
         ],
       }),
     );
+
+    await keepCompositionOnConflict(context, editor);
   },
 };
 

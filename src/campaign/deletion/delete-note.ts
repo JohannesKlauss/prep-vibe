@@ -2,27 +2,40 @@ import { Result } from "@praha/byethrow";
 import type {
   Campaign,
   CampaignWorkspace,
+  EditStep,
   NotePath,
   Snapshot,
 } from "../../workspace/campaign-workspace";
-import { firstBlockedDraft, type DraftTarget, type NoteDraft } from "../../drafts/draft";
-import {
-  planDeletionCommit,
-  planNoteDeletion,
-  stalePreview,
-  unreadableNotes,
-} from "./note-deletion";
+import type { DraftTarget, NoteDraft } from "../../drafts/draft";
+import { stageSourceChanges } from "../../drafts/source-edits";
+import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion";
 import {
   newDeleteOperationId,
+  type CommittedRewrite,
+  type CompletedDeletion,
+  type DeleteReceipt,
   type DeleteRestoreError,
   type DeletionPreview,
 } from "./note-deletion-contract";
 
-type DeletionWorkspace = Pick<CampaignWorkspace, "deletionCatalog" | "readNote" | "deleteNote">;
+type DeletionWorkspace = Pick<
+  CampaignWorkspace,
+  "deletionCatalog" | "readNote" | "openDraft" | "deleteNote" | "saveDraft"
+>;
 
-type PendingSource = { draft: NoteDraft; markdownLf: string };
+type DeferredPreparation = { snapshot: Snapshot; step: EditStep };
 
-type ApprovedSource = { snapshot: Snapshot; draft?: NoteDraft };
+type DraftSource = {
+  draft: NoteDraft;
+  markdownLf: string;
+  preparation?: DeferredPreparation;
+};
+
+type ApprovedSource = {
+  snapshot: Snapshot;
+  draft?: NoteDraft;
+  preparation?: DeferredPreparation;
+};
 
 type Approval = {
   preview: DeletionPreview;
@@ -32,12 +45,11 @@ type Approval = {
 
 export type DeletionReview =
   | { occurrences: DeletionPreview["occurrences"]; approval?: undefined }
-  | { occurrences: readonly []; approval: Approval };
+  | { occurrences: DeletionPreview["occurrences"]; approval: Approval };
 
 export type DeletionHost = {
-  campaign(): Campaign | undefined;
   workspace(): DeletionWorkspace;
-  pendingSource(path: NotePath): PendingSource | undefined;
+  draftSource(path: NotePath): DraftSource | undefined;
   draftsToSettle(): Iterable<DraftTarget>;
   canSettle(path: NotePath): boolean;
 };
@@ -103,20 +115,23 @@ function readDeletionSources(workspace: DeletionWorkspace, campaign: Campaign, t
   );
 }
 
-function approveSources(
-  snapshots: readonly Snapshot[],
-  pendingSource: DeletionHost["pendingSource"],
-) {
+function approveSources(snapshots: readonly Snapshot[], draftSource: DeletionHost["draftSource"]) {
   return snapshots.map((snapshot): ApprovedSource => {
-    const pending = pendingSource(snapshot.path);
+    const opened = draftSource(snapshot.path);
 
-    return pending
-      ? { snapshot: { ...snapshot, markdownLf: pending.markdownLf }, draft: pending.draft }
+    return opened
+      ? {
+          snapshot: { ...snapshot, markdownLf: opened.markdownLf },
+          draft: opened.draft,
+          preparation: opened.preparation,
+        }
       : { snapshot };
   });
 }
 
 export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: NotePath) {
+  const drafts = new Map(campaign.notes.map(({ path }) => [path, host.draftSource(path)]));
+
   function reviewSources(sources: readonly ApprovedSource[]) {
     return Result.pipe(
       planNoteDeletion(
@@ -125,16 +140,16 @@ export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: 
         sources.map(({ snapshot }) => snapshot),
       ),
       Result.map((preview): DeletionReview =>
-        preview.occurrences.length
+        preview.occurrences.some(({ kind }) => kind !== "inline-link")
           ? { occurrences: preview.occurrences }
-          : { occurrences: [], approval: { preview, sources, campaign } },
+          : { occurrences: preview.occurrences, approval: { preview, sources, campaign } },
       ),
     );
   }
 
   return Result.pipe(
     readDeletionSources(host.workspace(), campaign, target),
-    Result.map((snapshots) => approveSources(snapshots, (path) => host.pendingSource(path))),
+    Result.map((snapshots) => approveSources(snapshots, (path) => drafts.get(path))),
     Result.andThen(reviewSources),
   );
 }
@@ -142,55 +157,110 @@ export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: 
 async function settleDrafts(host: DeletionHost) {
   const drafts = [...host.draftsToSettle()];
   const composing = drafts.find(({ path }) => !host.canSettle(path));
-  const blocked = composing ?? (await firstBlockedDraft(drafts, (draft) => draft.flush()));
 
-  if (blocked) {
+  if (composing) {
     return Result.fail<DeleteRestoreError>({
       kind: "write-failed",
-      message: `Prep Vibe couldn’t finish saving “${blocked.path}”. Review its draft and try again.`,
+      message: `Finish editing “${composing.path}” before deleting this note.`,
     });
+  }
+
+  for (const { draft } of drafts) {
+    const saved = await draft.flushResult();
+
+    if (Result.isFailure(saved)) return saved;
   }
 
   return Result.succeed();
 }
 
-export function commitNoteDeletion(host: DeletionHost, approval: Approval) {
-  const { target } = approval.preview;
+function saveCleanup(
+  workspace: DeletionWorkspace,
+  handle: Campaign["workspace"],
+  { path, changes }: DeletionPreview["rewrites"][number],
+  preparation?: DeferredPreparation,
+) {
+  return Result.pipe(
+    workspace.openDraft(handle, path),
+    Result.andThen(({ snapshot: source }) => {
+      const { markdownLf, lineEndings } = stageSourceChanges(
+        preparation?.snapshot ?? source,
+        changes.map(({ fromUtf16: from, toUtf16: to, insertLf: insert }) => ({ from, to, insert })),
+      );
 
-  function currentCampaign() {
-    const campaign = host.campaign();
+      return Result.pipe(
+        workspace.saveDraft({
+          workspace: handle,
+          path,
+          base: source.revision,
+          steps: preparation ? [preparation.step, { changes }] : [{ changes }],
+        }),
+        Result.map(({ revision }): CommittedRewrite => ({
+          snapshot: { path, revision, markdownLf, lineEndings },
+          changes,
+        })),
+      );
+    }),
+  );
+}
 
-    return campaign?.workspace === approval.campaign.workspace &&
-      campaign.notes.length === approval.sources.length
-      ? Result.succeed(campaign)
-      : Result.fail(stalePreview([target]));
+async function cleanUpBacklinks(
+  workspace: DeletionWorkspace,
+  { campaign, preview, sources }: Approval,
+  receipt: DeleteReceipt,
+): Promise<CompletedDeletion> {
+  const rewrites: CommittedRewrite[] = [];
+
+  const preparations = new Map(
+    sources.map(({ snapshot, preparation }) => [snapshot.path, preparation]),
+  );
+
+  for (const [index, edit] of preview.rewrites.entries()) {
+    const saved = await saveCleanup(
+      workspace,
+      campaign.workspace,
+      edit,
+      preparations.get(edit.path),
+    );
+
+    if (Result.isFailure(saved)) {
+      const paths = preview.rewrites.slice(index).map(({ path }) => path);
+
+      const message =
+        saved.error.kind === "conflict"
+          ? saved.error.message
+          : "Prep Vibe couldn’t save a source note.";
+
+      return { receipt, rewrites, cleanupFailure: { paths, message } };
+    }
+
+    rewrites.push(saved.value);
   }
 
-  function deleteFromCampaign(campaign: Campaign) {
-    const workspace = host.workspace();
+  return { receipt, rewrites };
+}
 
-    return Result.pipe(
-      readDeletionSources(workspace, campaign, target),
-      Result.andThen((current) => {
-        const approved = approval.sources.map(({ snapshot, draft }) =>
-          draft ? { ...snapshot, revision: draft.savedRevision } : snapshot,
-        );
+export function commitNoteDeletion(host: DeletionHost, approval: Approval) {
+  const workspace = host.workspace();
 
-        return planDeletionCommit(approval.preview, approved, current);
-      }),
-      Result.andThen((plan) =>
-        workspace.deleteNote({
-          ...plan,
-          workspace: campaign.workspace,
-          operationId: newDeleteOperationId(),
-        }),
-      ),
-    );
+  function deleteTarget() {
+    return workspace.deleteNote({
+      target: approval.preview.target,
+      workspace: approval.campaign.workspace,
+      operationId: newDeleteOperationId(),
+      observed: approval.sources.map(({ snapshot, draft }) => ({
+        path: snapshot.path,
+        revision: draft?.savedRevision ?? snapshot.revision,
+      })),
+      rewrites: [],
+    });
   }
 
   return Result.pipe(
     settleDrafts(host),
-    Result.andThen(currentCampaign),
-    Result.andThen(deleteFromCampaign),
+    Result.andThen(deleteTarget),
+    Result.andThen(async (receipt) =>
+      Result.succeed(await cleanUpBacklinks(workspace, approval, receipt)),
+    ),
   );
 }

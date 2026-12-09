@@ -17,13 +17,8 @@
     campaign,
     search,
     openSearchResult,
-    review,
-    choiceError,
-    choosing,
     closeBlocked,
     exitBlockedPath,
-    cancelRecovered,
-    chooseConflict,
     keepEditing,
     closeApp,
     newNote,
@@ -60,14 +55,8 @@
 <RestoreNoteDialog restoration={screen.restoration} />
 
 <DraftDialogs
-  conflict={review?.conflict}
-  recovered={review?.origin === "recovered"}
-  {choiceError}
-  {choosing}
   {closeBlocked}
   closeBlockedPath={exitBlockedPath}
-  onCancelRecovered={cancelRecovered}
-  onChoose={chooseConflict}
   onKeepEditing={keepEditing}
   onDiscard={() => closeApp(true)}
 />

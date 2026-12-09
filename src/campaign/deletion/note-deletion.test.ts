@@ -8,11 +8,14 @@ import {
   revision,
   workspaceHandle,
   type Campaign,
+  type RangeEdit,
   type Snapshot,
 } from "../../workspace/campaign-workspace";
-import { planDeletionCommit, planNoteDeletion } from "./note-deletion";
+import { planNoteDeletion } from "./note-deletion";
 import { commitNoteDeletion, prepareDeletion, type DeletionHost } from "./delete-note";
+import { deletionId } from "./note-deletion-contract";
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
+import { pfmMarker } from "../../authoring/pfm/note-protection";
 
 function fixture(files: Record<string, string>) {
   const sources: Snapshot[] = Object.entries(files).map(([path, markdownLf]) => ({
@@ -36,6 +39,16 @@ function fixture(files: Record<string, string>) {
   };
 
   return { campaign, sources, target: sources[0].path };
+}
+
+async function approveDeletion(host: DeletionHost, campaign: Campaign, target: Snapshot["path"]) {
+  const reviewed = await prepareDeletion(host, campaign, target);
+
+  if (Result.isFailure(reviewed) || !reviewed.value.approval) {
+    throw new Error("Expected inline backlinks to be approved for cleanup");
+  }
+
+  return reviewed.value.approval;
 }
 
 test("plans one occurrence per authored reference across the complete catalog", () => {
@@ -71,8 +84,12 @@ test("plans one occurrence per authored reference across the complete catalog", 
 
   const result = planNoteDeletion(campaign, target, sources);
   expect(Result.isSuccess(result) && result.value.occurrences).toEqual([
-    { source: "Notes/Source.md", kind: "link", excerpt: "[First](../Locations/Target.md#spot)" },
-    { source: "Notes/Source.md", kind: "link", excerpt: "[Second](../Locations/Target.md)" },
+    {
+      source: "Notes/Source.md",
+      kind: "inline-link",
+      excerpt: "[First](../Locations/Target.md#spot)",
+    },
+    { source: "Notes/Source.md", kind: "inline-link", excerpt: "[Second](../Locations/Target.md)" },
     { source: "Notes/Source.md", kind: "link", excerpt: "[Full][dest]" },
     { source: "Notes/Source.md", kind: "link", excerpt: "[dest][]" },
     { source: "Notes/Source.md", kind: "link", excerpt: "[dest]" },
@@ -107,6 +124,141 @@ test("refuses a preview when a catalog source is missing", () => {
     paths: ["Unreadable.md"],
   });
 });
+
+test.each([
+  { name: "Trash fails", trashFails: true, calls: [], cleaned: [], remaining: undefined },
+  {
+    name: "cleanup fails",
+    calls: ["Source.md", "Other.md"],
+    cleaned: ["**First** brack[et]"],
+    remaining: ["Other.md", "Last.md"],
+  },
+  {
+    name: "cleanup succeeds",
+    calls: ["Source.md", "Other.md", "Last.md"],
+    cleaned: ["**First** brack[et]", "Another", "Last"],
+    remaining: undefined,
+  },
+])(
+  "deletes before saving backlink cleanup when $name",
+  async ({ trashFails, calls, cleaned, remaining }) => {
+    const { campaign, target, sources } = fixture({
+      "Target Note.md": "# Target",
+      "Source.md": "[**First**](Target%20Note.md#heading) [brack[et]](Target%20Note.md)",
+      "Other.md": "[Another](Target%20Note.md)",
+      "Last.md": "[Last](Target%20Note.md)",
+    });
+
+    const receipt = {
+      target,
+      deletionId: v.parse(deletionId, "f09d576e-ef81-4459-a824-28f148109ce4"),
+      rewrites: [] as const,
+    };
+
+    const fault = { kind: "write-failed", message: "Couldn’t write the note." } as const;
+
+    const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>(async () =>
+      trashFails ? Result.fail(fault) : Result.succeed(receipt),
+    );
+
+    const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>(async ({ path }) =>
+      remaining?.includes(path)
+        ? Result.fail(fault)
+        : Result.succeed({ revision: v.parse(revision, "b".repeat(64)) }),
+    );
+
+    const host: DeletionHost = {
+      workspace: () => ({
+        deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+        readNote: async (_handle, path) =>
+          Result.succeed(sources.find((source) => source.path === path)!),
+        openDraft: async (_handle, path) =>
+          Result.succeed({
+            kind: "ready",
+            snapshot: sources.find((source) => source.path === path)!,
+          }),
+        deleteNote,
+        saveDraft,
+      }),
+      draftsToSettle: () => [],
+      canSettle: () => true,
+      draftSource: () => undefined,
+    };
+
+    const approval = await approveDeletion(host, campaign, target);
+    const result = await commitNoteDeletion(host, approval);
+    expect(deleteNote).toHaveBeenCalledWith(expect.objectContaining({ target, rewrites: [] }));
+
+    if (trashFails) {
+      expect(saveDraft).not.toHaveBeenCalled();
+      expect(result).toBeFailure((error) => expect(error).toEqual(fault));
+    } else {
+      expect(deleteNote).toHaveBeenCalledBefore(saveDraft);
+      expect(saveDraft.mock.calls.map(([request]) => request.path)).toEqual(calls);
+      expect(result).toBeSuccess(({ receipt: deleted, rewrites, cleanupFailure }) => {
+        expect(deleted).toEqual(receipt);
+        expect(rewrites.map(({ snapshot }) => snapshot.markdownLf)).toEqual(cleaned);
+        expect(cleanupFailure?.paths).toEqual(remaining);
+      });
+    }
+  },
+);
+
+function applyCleanup(markdownLf: string, changes: readonly RangeEdit[]) {
+  let actual = markdownLf;
+
+  for (const { fromUtf16, toUtf16, insertLf } of [...changes].reverse()) {
+    actual = actual.slice(0, fromUtf16) + insertLf + actual.slice(toUtf16);
+  }
+
+  return actual;
+}
+
+test("cleans up links inside image alt text at their authored positions", () => {
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": "Log entry: rain and high tide. ![Alt [Inner](Target.md)](photo.png)",
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Inner](Target.md)"]);
+    expect(applyCleanup(sources[1].markdownLf, rewrites[0].changes)).toBe(
+      "Log entry: rain and high tide. ![Alt Inner](photo.png)",
+    );
+  });
+});
+
+test("retains nested PFM emphasis and unrelated link destinations", () => {
+  const source = pfmMarker + "\n[Other](/prep\\-vibe-unlink-label-0-) *[**word**](Target.md)*";
+  const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(
+      source.replace("[**word**](Target.md)", "**word**"),
+    );
+  });
+});
+
+test.each([
+  ["[----](Target.md)", "[----](Target.md)"],
+  ["[&](Target.md)amp;", "[&](Target.md)"],
+  [pfmMarker + "\n[_word_](Target.md)<!--x-->abc", "[_word_](Target.md)"],
+  [pfmMarker + "\n`before`[`inside`](Target.md)", "[`inside`](Target.md)"],
+  ["[Label](Target.md <!--comment-->)", "[Label](Target.md <!--comment-->)"],
+  ["[Label](Target.md %% private %%)", "[Label](Target.md %% private %%)"],
+])(
+  "requests manual removal when unwrapping would change visible or protected text in %s",
+  (source, excerpt) => {
+    const { campaign, sources, target } = fixture({ "Target.md": "Target", "Source.md": source });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences).toEqual([
+        { source: "Source.md", kind: "format-sensitive-link", excerpt },
+      ]);
+      expect(rewrites).toEqual([]);
+    });
+  },
+);
 
 test("uses standard Markdown destinations for nested definitions and tolerates unresolved labels", () => {
   const { campaign, sources, target } = fixture({
@@ -143,7 +295,7 @@ test("preserves live references after protected inline comments", () => {
 
   const result = planNoteDeletion(campaign, target, sources);
   expect(Result.isSuccess(result) && result.value.occurrences.map(({ kind }) => kind)).toEqual([
-    "link",
+    "inline-link",
     "embed",
   ]);
 });
@@ -186,16 +338,20 @@ test.each(["A&amp;.md", "A&.md"])("protects the PFM and CommonMark destinations 
   expect(
     Result.isSuccess(result) && result.value.occurrences.map(({ excerpt }) => excerpt),
   ).toEqual(["[Inline](A&amp;.md)", "[Reference][label]", "[label]: A&amp;.md"]);
+  expect(Result.isSuccess(result) && result.value.rewrites).toEqual([]);
 });
 
-test("counts live references to a note without counting identical commented references", async () => {
+test("cleans up Unicode labels without changing authored formatting", async () => {
   const label = fc.string({ unit: fc.constantFrom("a", "🛰", "船", "e\u0301"), minLength: 1 });
 
   await Promise.resolve(
     fc.assert(
       fc.property(fc.array(label, { minLength: 1 }), fc.array(label), (visible, hidden) => {
-        const live = visible.map((text) => `[${text}](Target.md)`);
-        const comments = [...visible, ...hidden].map((text) => `<!-- [${text}](Target.md) -->`);
+        const live = visible.map((text) => `[**${text}**](Target.md#spot)`);
+
+        const comments = [...visible, ...hidden].map(
+          (text) => `<!-- [**${text}**](Target.md#spot) -->`,
+        );
 
         const { campaign, sources, target } = fixture({
           "Target.md": "Target",
@@ -204,86 +360,18 @@ test("counts live references to a note without counting identical commented refe
 
         const plan = planNoteDeletion(campaign, target, sources);
 
-        expect(plan).toBeSuccess(({ occurrences }) => {
+        expect(plan).toBeSuccess(({ occurrences, rewrites }) => {
           expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(live);
+          const [{ changes }] = rewrites;
+
+          expect(
+            changes.every((edit, index) => !index || changes[index - 1].toUtf16 <= edit.fromUtf16),
+          ).toBe(true);
+          expect(applyCleanup(sources[1].markdownLf, changes)).toEqual(
+            [...comments, ...visible.map((text) => `**${text}**`)].join("\n\n"),
+          );
         });
       }),
     ),
   );
-});
-
-test("requires every approved source to keep its text and revision before deleting", () => {
-  const { sources, target } = fixture({ "Target.md": "Target", "Source.md": "Before" });
-  const preview = { target, rewrites: [] };
-  fc.assert(
-    fc.property(
-      fc.oneof(fc.constant(sources[1].markdownLf), fc.string()),
-      fc.boolean(),
-      (markdownLf, keepRevision) => {
-        const current = [
-          {
-            ...sources[1],
-            markdownLf,
-            revision: keepRevision ? sources[1].revision : v.parse(revision, "b".repeat(64)),
-          },
-          sources[0],
-        ];
-
-        const plan = planDeletionCommit(preview, sources, current);
-
-        if (keepRevision && markdownLf === sources[1].markdownLf) {
-          expect(plan).toBeSuccess(({ observed }) =>
-            expect(observed.map(({ path }) => path)).toEqual(current.map(({ path }) => path)),
-          );
-        } else {
-          expect(plan).toBeFailure((error) =>
-            expect(error).toMatchObject({ kind: "stale-preview", paths: [sources[1].path] }),
-          );
-        }
-      },
-    ),
-  );
-});
-
-test("rejects added, removed or repeated sources at commit", () => {
-  const { sources, target } = fixture({ "Target.md": "Target", "A.md": "A", "B.md": "B" });
-  const [first, second, third] = sources;
-  const approved = [first, second];
-
-  for (const current of [[...approved, third], [first], [...approved, second]]) {
-    expect(planDeletionCommit({ target, rewrites: [] }, approved, current)).toBeFailure((error) =>
-      expect(error.kind).toBe("stale-preview"),
-    );
-  }
-});
-
-test("keeps the Trash untouched when another note changes after approving a deletion", async () => {
-  const { campaign, target, sources } = fixture({ "Target.md": "Target", "Source.md": "Before" });
-  const [original, source] = sources;
-  let saved = source;
-  const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
-
-  const host: DeletionHost = {
-    campaign: () => campaign,
-    workspace: () => ({
-      deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
-      readNote: async (_handle, path) => Result.succeed(path === target ? original : saved),
-      deleteNote,
-    }),
-    draftsToSettle: () => [],
-    canSettle: () => true,
-    pendingSource: () => undefined,
-  };
-
-  const reviewed = await prepareDeletion(host, campaign, target);
-
-  if (Result.isFailure(reviewed) || !reviewed.value.approval) {
-    throw new Error("Expected an unreferenced target");
-  }
-
-  saved = { ...source, markdownLf: "[Target](Target.md)" };
-  expect(await commitNoteDeletion(host, reviewed.value.approval)).toBeFailure((error) =>
-    expect(error).toMatchObject({ kind: "stale-preview", paths: [source.path] }),
-  );
-  expect(deleteNote).not.toHaveBeenCalled();
 });

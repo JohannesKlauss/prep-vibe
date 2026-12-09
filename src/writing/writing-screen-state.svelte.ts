@@ -1,9 +1,8 @@
 import type { Campaign, NotePath } from "../workspace/campaign-workspace";
-import type { ConflictReview } from "../drafts/draft-recovery";
 import type { DraftTarget } from "../drafts/draft";
 import type { SourceRange } from "../authoring/pfm/pfm";
 import type { EditorGoState } from "./editor/note-editor";
-import type { EditingSession, NoteIntent, NoteOpening } from "./writing-screen-types";
+import type { EditingSession, NoteOpening } from "./writing-screen-types";
 
 export class WritingScreenState {
   campaign = $state<Campaign>();
@@ -11,7 +10,6 @@ export class WritingScreenState {
   goState = $state.raw<EditorGoState>();
   readerJump = $state.raw<{ session: EditingSession; range: SourceRange }>();
   formatChoice = $state.raw<NoteOpening>();
-  recoveredIntent: NoteIntent | undefined;
   settlingSession = $state.raw<EditingSession>();
   tabFailure = $state.raw<{ path: NotePath; retry: () => void }>();
   exitBlocked = $state.raw<DraftTarget>();
@@ -23,7 +21,6 @@ export class WritingScreenState {
   noteError = $state("");
   createError = $state("");
   savingAgain = $state(false);
-  review = $state.raw<ConflictReview>();
   closeBlocked = $state(false);
   blockedMessage = $state("");
   changingCampaign = false;

@@ -13,6 +13,7 @@ import {
   markdownHref,
   multilineMarkdownLinks,
   referenceKey,
+  type LocatedLink,
 } from "./pfm-reference-links";
 import {
   intersects,
@@ -28,9 +29,11 @@ const definitionMeta = v.object({ href: v.string(), label: v.string() });
 const inlineContainers = new Set(["paragraph", "heading", "table_cell"]);
 const literalNodes = new Set([...literalKinds, "code_fence", "directive_label"]);
 
-type LocatedReference = { span: SourceRange; kind: ReferenceOccurrence["kind"] };
-
-type LocatedLink = { span: SourceRange; destination: string };
+type LocatedReference = {
+  span: SourceRange;
+  kind: ReferenceOccurrence["kind"];
+  label?: SourceRange;
+};
 
 type LocatedDefinition = ReturnType<typeof markdownBlocks>["definitions"][number] & {
   rawHref?: string;
@@ -53,6 +56,21 @@ function embedReaches(cursor: Cursor, context: NoteContext, target: NotePath) {
     default:
       return false;
   }
+}
+
+function rawInlineLabel(cursor: Cursor) {
+  const { start, source, value_start: from, value_end: to } = cursor;
+
+  if (from !== start + 1 || source[start] !== "[") return;
+
+  if (source.slice(to, to + 2) === "](") return range(from, to);
+}
+
+function rawLink(cursor: Cursor, span: SourceRange): LocatedLink | undefined {
+  const parsed = v.safeParse(destinationMeta, cursor.meta());
+
+  if (parsed.success)
+    return { span, destination: parsed.output.href, label: rawInlineLabel(cursor) };
 }
 
 function collectRawReferences(syntax: Cursor, context: NoteContext, target: NotePath) {
@@ -85,12 +103,9 @@ function collectRawReferences(syntax: Cursor, context: NoteContext, target: Note
       }
 
       case "link": {
-        const parsed = v.safeParse(destinationMeta, cursor.meta());
+        const found = rawLink(cursor, span);
 
-        if (parsed.success) {
-          const { href } = parsed.output;
-          links.push({ span, destination: href }, { span, destination: markdownHref(href) });
-        }
+        if (found) links.push(found);
 
         return false;
       }
@@ -158,16 +173,20 @@ function collectInlineLinks(
 ) {
   // CommonMark recognizes forms PFM leaves unprojected, including shortcuts and
   // definitions nested in quotes or lists. Keep PFM locations for authored PFM syntax.
-  const links = [...raw.links];
+  const links = raw.links.flatMap((link) => [
+    link,
+    { ...link, destination: markdownHref(link.destination) },
+  ]);
 
   for (const { fromUtf16, toUtf16 } of raw.containers) {
-    for (const { span, destination } of inlineMarkdownLinks(
+    for (const { span, destination, label } of inlineMarkdownLinks(
       source.slice(fromUtf16, toUtf16),
       definitions,
     )) {
       links.push({
         span: range(fromUtf16 + span.fromUtf16, fromUtf16 + span.toUtf16),
         destination,
+        label: label && range(fromUtf16 + label.fromUtf16, fromUtf16 + label.toUtf16),
       });
     }
   }
@@ -177,6 +196,27 @@ function collectInlineLinks(
   }
 
   return links;
+}
+
+function protectAlternateDestinations(
+  occurrences: readonly LocatedReference[],
+  authored: readonly LocatedLink[],
+  context: NoteContext,
+) {
+  const alternate = new Set<number>();
+
+  for (const { span, destination } of authored) {
+    const link = resolveNoteLink(context, destination);
+    const normalized = resolveNoteLink(context, markdownHref(destination));
+
+    if (link.kind !== "campaign-note" || normalized.kind !== "campaign-note") continue;
+
+    if (link.path !== normalized.path) alternate.add(span.fromUtf16);
+  }
+
+  return occurrences.map((occurrence) =>
+    alternate.has(occurrence.span.fromUtf16) ? { ...occurrence, label: undefined } : occurrence,
+  );
 }
 
 function locateReferences(
@@ -196,11 +236,11 @@ function locateReferences(
 
   const inlineByStart = new Map<number, LocatedReference>();
 
-  for (const { span, destination } of links) {
+  for (const { span, destination, label } of links) {
     if (!reachesTarget(destination)) continue;
 
     if (definitionRanges.some((definition) => intersects(definition, span))) continue;
-    inlineByStart.set(span.fromUtf16, { span, kind: "link" });
+    inlineByStart.set(span.fromUtf16, { span, kind: "link", label });
   }
 
   return [...occurrences, ...inlineByStart.values()].sort(
@@ -241,9 +281,11 @@ export function sourceReferences(
           blocks.multiline,
         );
 
-        return locateReferences(raw.embeds, definitions, links, (href) =>
+        const occurrences = locateReferences(raw.embeds, definitions, links, (href) =>
           reaches(context, href, target),
         );
+
+        return protectAlternateDestinations(occurrences, raw.links, context);
       }),
     );
   } catch (cause) {

@@ -23,7 +23,6 @@ export type DraftStatus =
   | { kind: "failed"; error: WorkspaceError };
 
 type SaveDecision =
-  | { kind: "retry" }
   | { kind: "superseded" }
   | { kind: "settled"; state: Ready | Blocked; status: DraftStatus };
 
@@ -62,10 +61,6 @@ export function settleSaveBatch(
         recoveryWarning: outcome.value.recoveryWarning,
       },
     };
-  }
-
-  if (outcome.error.kind === "conflict" && current.pending.length > sent.steps.length) {
-    return { kind: "retry" };
   }
 
   return {

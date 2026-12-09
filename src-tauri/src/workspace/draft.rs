@@ -187,9 +187,9 @@ pub(super) fn current_note(
 pub(super) fn replace_note(
     directory: &Dir,
     name: &Path,
-    expected: Option<(&[u8], Permissions)>,
+    permissions: Permissions,
     bytes: &[u8],
-) -> Result<ReplaceNote, WorkspaceError> {
+) -> Result<(), WorkspaceError> {
     let temporary = format!(".prep-vibe-{}.tmp", Uuid::new_v4());
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
@@ -197,9 +197,11 @@ pub(super) fn replace_note(
         .open_with(&temporary, &options)
         .map_err(|_| write_failed())?;
 
-    let (base, permissions) = expected.unzip();
-    let result = write_replacement(&file, bytes, permissions)
-        .and_then(|()| publish_replacement(directory, Path::new(&temporary), name, base));
+    let result = write_replacement(&file, bytes, permissions).and_then(|()| {
+        directory
+            .rename(&temporary, directory, name)
+            .map_err(|_| write_failed())
+    });
     let _ = directory.remove_file(&temporary);
     result
 }
@@ -207,46 +209,12 @@ pub(super) fn replace_note(
 fn write_replacement(
     mut file: &File,
     bytes: &[u8],
-    permissions: Option<Permissions>,
+    permissions: Permissions,
 ) -> Result<(), WorkspaceError> {
     file.write_all(bytes).map_err(|_| write_failed())?;
-    if let Some(permissions) = permissions {
-        file.set_permissions(permissions)
-            .map_err(|_| write_failed())?;
-    }
-    file.sync_all().map_err(|_| write_failed())
-}
-
-fn publish_replacement(
-    directory: &Dir,
-    temporary: &Path,
-    name: &Path,
-    base: Option<&[u8]>,
-) -> Result<ReplaceNote, WorkspaceError> {
-    let Some(base) = base else {
-        return match directory.hard_link(temporary, directory, name) {
-            Ok(()) => Ok(ReplaceNote::Written),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                Ok(ReplaceNote::Changed(current_note(directory, name)?.1))
-            }
-            Err(_) => Err(write_failed()),
-        };
-    };
-
-    // Check again after preparing the replacement, before overwriting the note.
-    let (_, current) = current_note(directory, name)?;
-    if current != base {
-        return Ok(ReplaceNote::Changed(current));
-    }
-    directory
-        .rename(temporary, directory, name)
+    file.set_permissions(permissions)
         .map_err(|_| write_failed())?;
-    Ok(ReplaceNote::Written)
-}
-
-pub(super) enum ReplaceNote {
-    Written,
-    Changed(Vec<u8>),
+    file.sync_all().map_err(|_| write_failed())
 }
 
 pub(super) fn note_directory(

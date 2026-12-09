@@ -21,7 +21,7 @@ export function anchorFailureMessage(error: EmbedAnchorError) {
       return "This passage can’t be linked. Choose another block.";
     default:
       return error !== "ambiguous-anchor" && error.kind === "conflict"
-        ? "The source has a save conflict. Open that note to review the changes, then retry."
+        ? error.message
         : "Couldn’t save the source anchor. Try again.";
   }
 }

@@ -62,7 +62,7 @@ function createGeneralNote<Receipt, WriteError>(
 }
 ```
 
-Read the pipeline in order. `parse` establishes the branded title. `mapError` gives a schema failure a domain name and keeps its cause. `map` builds a plan from a valid title. `andThrough` validates that plan and passes the same plan onward on success. `andThen` calls the next fallible step and propagates its result. An occupied path therefore reaches the caller with its target intact, and the workspace receives zero writes. The workspace must still check for a concurrent creation when it writes.
+Read the pipeline in order. `parse` establishes the branded title. `mapError` gives a schema failure a domain name and keeps its cause. `map` builds a plan from a valid title. `andThrough` validates that plan and passes the same plan onward on success. `andThen` calls the next fallible step and propagates its result. An occupied path therefore reaches the caller with its target intact, and the workspace receives zero writes. If the filesystem reports an occupied path, return that error and stop the operation.
 
 ## Recovery and alternative strategies
 
@@ -78,7 +78,7 @@ const openNote = (path: NotePath) =>
   );
 ```
 
-Across an asynchronous boundary, correlate the receipt with the validated request actually sent. If the editor or catalog can change while the effect is pending, check the current state again before applying the plan. A native command may already have written when a malformed receipt arrives. Preserve that uncertainty in the error so recovery can choose a safe next step.
+Across an asynchronous boundary, correlate the receipt with the validated request actually sent. Use the file ownership guarantees in [AGENTS.md](../../AGENTS.md) when deciding which state checks an operation needs. If an actual inconsistency occurs, report it and stop. Report an unconfirmed native write as such.
 
 ## Test the rule and its consequence
 

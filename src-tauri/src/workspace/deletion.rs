@@ -309,12 +309,7 @@ fn delete_with(
     }
     let source =
         trash::origin(active, target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
-    if recovery::review_recovery(store, active, target, Some(&source.bytes))?.is_some() {
-        return Err(WorkspaceError::RecoveryNeeded {
-            message: "Review the note’s recovered edits before deleting it.",
-        }
-        .into());
-    }
+    recovery::check_recovery(store, active, target, Some(&source.bytes))?;
     let intent = match existing {
         Some(intent) => {
             journal.sync_publication()?;
@@ -333,7 +328,6 @@ fn delete_with(
     let receipt = journal.move_to_trash(active, intent, effects)?;
 
     active.sources.remove(target);
-    active.conflicts.remove(target);
     Ok(receipt)
 }
 

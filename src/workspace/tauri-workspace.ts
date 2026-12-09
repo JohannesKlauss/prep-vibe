@@ -4,7 +4,6 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import {
   type CampaignWorkspace,
-  type ConflictChoiceError,
   type NotePath,
   type RecoveryError,
   notePath,
@@ -13,7 +12,6 @@ import * as protocol from "./workspace-protocol";
 
 type CommandArgs =
   | v.InferOutput<typeof protocol.readRequest>
-  | v.InferOutput<typeof protocol.conflictRequest>
   | { request: v.InferOutput<typeof protocol.newNoteRequest> }
   | { request: v.InferOutput<typeof protocol.createRequest> }
   | { request: v.InferOutput<typeof protocol.deleteRequest> }
@@ -31,11 +29,6 @@ const unreachable = {
   kind: "recovery-needed",
   message: "Prep Vibe couldn’t reach its local workspace. Try again.",
 } satisfies RecoveryError;
-
-const unconfirmedChoice = {
-  kind: "unconfirmed",
-  message: "Prep Vibe couldn’t confirm the choice. Choose again to check which version was kept.",
-} satisfies ConflictChoiceError;
 
 function unconfirmedWrite(message: string) {
   return { kind: "recovery-needed", message } as const;
@@ -103,7 +96,7 @@ function nativeCommand(invokeCommand: InvokeCommand) {
 
 function draftCommands(
   call: ReturnType<typeof nativeCommand>,
-): Pick<CampaignWorkspace, "saveDraft" | "recoverDraft" | "applyConflictChoice" | "openDraft"> {
+): Pick<CampaignWorkspace, "saveDraft" | "recoverDraft" | "openDraft"> {
   return {
     saveDraft: (input) =>
       sendRequest(
@@ -132,18 +125,6 @@ function draftCommands(
           ),
         ),
         Result.map(() => undefined),
-      ),
-    applyConflictChoice: (workspace, conflictId, choice) =>
-      sendRequest(
-        Result.parse(protocol.conflictRequest, { workspace, conflictId, choice }),
-        (request) =>
-          call(
-            "apply_conflict_choice",
-            protocol.conflictResolution,
-            protocol.recoveryError,
-            request,
-            unconfirmedChoice,
-          ),
       ),
     openDraft: (workspace, path) =>
       sendRequest(Result.parse(protocol.readRequest, { workspace, path }), (request) =>

@@ -13,9 +13,7 @@ fn editable_snapshot(
     workspace: WorkspaceHandle,
     path: NotePath,
 ) -> Snapshot {
-    let DraftOpen::Ready { snapshot } = open_draft(store, workspace, path).unwrap() else {
-        panic!("expected a draft ready for editing");
-    };
+    let DraftOpen::Ready { snapshot } = open_draft(store, workspace, path).unwrap();
     snapshot
 }
 
@@ -252,8 +250,13 @@ fn invalid_ranges_and_stale_revisions_leave_the_file_untouched() {
     let error = save(vec![insert(0, 0)]).unwrap_err();
     let payload = serde_json::to_value(error).unwrap();
     assert_eq!(payload["kind"], "conflict");
-    assert_eq!(payload["conflict"]["externalMarkdown"], "External edit\n");
-    assert_eq!(payload["conflict"]["draftMarkdown"], "x🛰\r\nOutside");
+    assert_eq!(payload["path"], path.0);
+    assert!(
+        payload["message"]
+            .as_str()
+            .unwrap()
+            .contains("changed on disk")
+    );
     assert_eq!(fs::read(&note).unwrap(), b"External edit\n");
 }
 
@@ -294,7 +297,7 @@ fn an_adjacent_cr_and_lf_keep_their_separate_offsets_for_the_live_draft() {
 }
 
 #[test]
-fn a_recovered_draft_is_reviewable_against_unreadable_external_bytes() {
+fn a_recovered_draft_conflict_reports_the_copy_and_keeps_both_files() {
     let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");
     let path = NotePath("Session.md".into());
@@ -324,90 +327,20 @@ fn a_recovered_draft_is_reviewable_against_unreadable_external_bytes() {
 
     let reopened = WorkspaceStore::new(state);
     let restored = restore_campaign(&reopened).unwrap().unwrap();
-    let DraftOpen::NeedsReview { conflict } =
-        open_draft(&reopened, restored.workspace.clone(), path.clone()).unwrap()
+    let Err(WorkspaceError::Conflict {
+        path: reported,
+        message,
+    }) = open_draft(&reopened, restored.workspace, path.clone())
     else {
-        panic!("expected a recovered draft");
+        panic!("expected a recovery conflict");
     };
-    let conflict = serde_json::to_value(conflict).unwrap();
-    assert_eq!(conflict["externalMarkdown"], "External\u{fffd}");
-    assert_eq!(conflict["draftMarkdown"], "\u{feff}Draft!\r\nNext\r");
-    let id = serde_json::from_value(conflict["id"].clone()).unwrap();
-    assert!(matches!(
-        apply_conflict_choice(&reopened, campaign.workspace, id, ConflictChoice::PrepVibe),
-        Err(WorkspaceError::InvalidRequest { .. })
-    ));
+    assert_eq!(reported, path);
+    let copy = message.split_once("Recovery copy: ").unwrap().1;
+    assert_eq!(
+        fs::read(copy).unwrap(),
+        "P\u{feff}Draft!\r\nNext\r".as_bytes()
+    );
     assert_eq!(fs::read(&file).unwrap(), b"External\xff");
-
-    apply_conflict_choice(
-        &reopened,
-        restored.workspace.clone(),
-        id,
-        ConflictChoice::PrepVibe,
-    )
-    .unwrap();
-    assert_eq!(
-        fs::read(&file).unwrap(),
-        "\u{feff}Draft!\r\nNext\r".as_bytes()
-    );
-    editable_snapshot(&reopened, restored.workspace, path);
-}
-
-#[test]
-fn keeping_a_recovered_draft_recreates_deleted_parent_directories() {
-    let (area, root) = temporary_campaign("Campaign");
-    let path = NotePath("Sessions/Archive/Session.md".into());
-    let file = root.join(&path.0);
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "\u{feff}Opening\r\nNext\r").unwrap();
-
-    let store = WorkspaceStore::new(area.path().join("last.json"));
-    let campaign = open_campaign(&store, root.clone()).unwrap();
-    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
-    recover_draft(
-        &store,
-        DraftChanges {
-            workspace: campaign.workspace.clone(),
-            path: path.clone(),
-            base: base.revision,
-            steps: vec![EditStep {
-                changes: vec![RangeEdit {
-                    from_utf16: 7,
-                    to_utf16: 7,
-                    insert_lf: "!".into(),
-                    line_endings: vec![],
-                }],
-            }],
-        },
-    )
-    .unwrap();
-    fs::remove_dir_all(root.join("Sessions")).unwrap();
-
-    let DraftOpen::NeedsReview { conflict } =
-        open_draft(&store, campaign.workspace.clone(), path.clone()).unwrap()
-    else {
-        panic!("expected a recovered draft");
-    };
-    let review = serde_json::to_value(conflict).unwrap();
-    assert_eq!(review["externalState"], "missing");
-    let id = serde_json::from_value(review["id"].clone()).unwrap();
-    apply_conflict_choice(
-        &store,
-        campaign.workspace.clone(),
-        id,
-        ConflictChoice::PrepVibe,
-    )
-    .unwrap();
-    assert_eq!(
-        fs::read(&file).unwrap(),
-        "\u{feff}Opening!\r\nNext\r".as_bytes()
-    );
-
-    fs::write(&file, b"Later external edit").unwrap();
-    assert_eq!(
-        editable_snapshot(&store, campaign.workspace, path).markdown_lf,
-        "Later external edit"
-    );
 }
 
 #[test]
@@ -486,57 +419,7 @@ fn a_committed_recovery_copy_stays_retired_after_an_external_edit() {
 }
 
 #[test]
-fn a_repeated_choice_acknowledges_the_original_resolution_without_rewriting() {
-    let (area, root) = temporary_campaign("Campaign");
-    let file = root.join("Session.md");
-    let path = NotePath("Session.md".into());
-    fs::write(&file, b"Opening").unwrap();
-    let store = WorkspaceStore::new(area.path().join("last.json"));
-    let campaign = open_campaign(&store, root).unwrap();
-    let base = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
-    fs::write(&file, b"External").unwrap();
-    let result = save_draft(
-        &store,
-        DraftChanges {
-            workspace: campaign.workspace.clone(),
-            path,
-            base: base.revision,
-            steps: vec![EditStep {
-                changes: vec![RangeEdit {
-                    from_utf16: 7,
-                    to_utf16: 7,
-                    insert_lf: "!".into(),
-                    line_endings: vec![],
-                }],
-            }],
-        },
-    );
-    let Err(WorkspaceError::Conflict { conflict }) = result else {
-        panic!("expected a conflict");
-    };
-    let wire = serde_json::to_value(conflict).unwrap();
-    let id = serde_json::from_value(wire["id"].clone()).unwrap();
-    let accepted = apply_conflict_choice(
-        &store,
-        campaign.workspace.clone(),
-        id,
-        ConflictChoice::PrepVibe,
-    )
-    .unwrap();
-    assert_eq!(fs::read(&file).unwrap(), b"Opening!");
-    fs::write(&file, b"Newer external").unwrap();
-
-    let retry =
-        apply_conflict_choice(&store, campaign.workspace, id, ConflictChoice::External).unwrap();
-    assert_eq!(
-        serde_json::to_value(retry).unwrap(),
-        serde_json::to_value(accepted).unwrap()
-    );
-    assert_eq!(fs::read(&file).unwrap(), b"Newer external");
-}
-
-#[test]
-fn a_legacy_recovery_copy_can_still_be_reviewed_and_kept() {
+fn a_legacy_recovery_conflict_reports_and_preserves_the_copy() {
     let (area, root) = temporary_campaign("Campaign");
     let file = root.join("Session.md");
     let path = NotePath("Session.md".into());
@@ -554,29 +437,44 @@ fn a_legacy_recovery_copy_can_still_be_reviewed_and_kept() {
     let store = WorkspaceStore::new(state.join("last.json"));
     let campaign = open_campaign(&store, root).unwrap();
 
-    let DraftOpen::NeedsReview { conflict } =
-        open_draft(&store, campaign.workspace.clone(), path.clone()).unwrap()
-    else {
-        panic!("expected a legacy recovery review");
-    };
-    let payload = serde_json::to_value(conflict).unwrap();
-    assert_eq!(payload["draftMarkdown"], "\u{feff}Legacy\r\nDraft");
-    let id = serde_json::from_value(payload["id"].clone()).unwrap();
-    apply_conflict_choice(
-        &store,
-        campaign.workspace.clone(),
-        id,
-        ConflictChoice::PrepVibe,
-    )
-    .unwrap();
+    assert!(matches!(
+        open_draft(&store, campaign.workspace, path.clone()),
+        Err(WorkspaceError::Conflict { path: reported, message })
+            if reported == path && message.contains(&legacy.display().to_string())
+    ));
+    assert_eq!(fs::read(&file).unwrap(), b"External");
     assert_eq!(
-        fs::read(&file).unwrap(),
+        fs::read(&legacy).unwrap(),
         "\u{feff}Legacy\r\nDraft".as_bytes()
     );
-    assert_eq!(
-        editable_snapshot(&store, campaign.workspace, path).markdown_lf,
-        "Legacy\nDraft"
-    );
+}
+
+#[test]
+fn opening_a_note_retires_any_recovery_copy_that_matches_its_saved_text() {
+    let (area, root) = temporary_campaign("Campaign");
+    let path = NotePath("Session.md".into());
+    let saved = b"Opening\r\n";
+    fs::write(root.join(&path.0), saved).unwrap();
+    let state = area.path().join("state");
+    let recovery_directory = state.join("recovery").join(digest(
+        fs::canonicalize(&root)
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+    ));
+    fs::create_dir_all(&recovery_directory).unwrap();
+    let store = WorkspaceStore::new(state.join("last.json"));
+    let campaign = open_campaign(&store, root).unwrap();
+
+    for (extension, prefix) in [("md", ""), ("draft", "P"), ("draft", "CSession.md\n")] {
+        let copy = recovery_directory.join(format!("{}.{extension}", digest(path.0.as_bytes())));
+        fs::write(&copy, [prefix.as_bytes(), saved].concat()).unwrap();
+
+        let snapshot = editable_snapshot(&store, campaign.workspace.clone(), path.clone());
+
+        assert_eq!(snapshot.markdown_lf, "Opening\n");
+        assert!(!copy.exists());
+    }
 }
 
 #[test]
@@ -611,17 +509,13 @@ fn a_missing_note_with_a_recovered_draft_reports_recovery_when_creating() {
     let request = new_note_request(&campaign.workspace, Uuid::new_v4());
     assert!(matches!(
         create_note(&store, request),
-        Err(WorkspaceError::RecoveryNeeded { message }) if message.contains("recovered draft")
+        Err(WorkspaceError::Conflict { path: reported, .. }) if reported == path
     ));
     assert!(!file.exists());
-    let DraftOpen::NeedsReview { conflict } = open_draft(&store, campaign.workspace, path).unwrap()
-    else {
-        panic!("expected a recovered draft");
-    };
-    assert_eq!(
-        serde_json::to_value(conflict).unwrap()["draftMarkdown"],
-        "Opening!"
-    );
+    assert!(matches!(
+        open_draft(&store, campaign.workspace, path.clone()),
+        Err(WorkspaceError::Conflict { path: reported, .. }) if reported == path
+    ));
 }
 
 #[test]

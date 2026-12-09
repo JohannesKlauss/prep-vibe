@@ -2,9 +2,10 @@ import MarkdownIt from "markdown-it";
 import reference from "markdown-it/lib/rules_block/reference.mjs";
 import type Token from "markdown-it/lib/token.mjs";
 import link from "markdown-it/lib/rules_inline/link.mjs";
+import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { range, type SourceRange } from "./pfm-tree";
 
-type ResolvedLink = { span: SourceRange; destination: string };
+export type LocatedLink = { span: SourceRange; destination: string; label?: SourceRange };
 
 type LinkDefinition = { href: string; title: string };
 
@@ -14,7 +15,12 @@ type LocatedDefinition = { key: string; value: LinkDefinition; span: SourceRange
 
 type BlockScan = { definitions: LocatedDefinition[]; references: Record<string, LinkDefinition> };
 
-type InlineScan = { links: ResolvedLink[]; references: LinkDefinitions };
+type InlineScan = {
+  links: LocatedLink[];
+  references: LinkDefinitions;
+  offset: number;
+  active?: StateInline;
+};
 
 type InlineLine = { indent: string; from: number; length: number };
 
@@ -34,6 +40,39 @@ markdown.inline.ruler.before("link", "legacy_wikilink", (state, silent) => {
   return true;
 });
 
+function offsetSpan({ offset }: InlineScan, span: SourceRange) {
+  return range(offset + span.fromUtf16, offset + span.toUtf16);
+}
+
+function inlineLinkLabel(state: StateInline, span: SourceRange) {
+  const end = state.md.helpers.parseLinkLabel(state, span.fromUtf16, true);
+
+  if (state.src[end + 1] === "(" && span.toUtf16 > end + 1) return range(span.fromUtf16 + 1, end);
+}
+
+const tokenize = markdown.inline.tokenize.bind(markdown.inline);
+
+markdown.inline.tokenize = (state) => {
+  const scan: InlineScan = state.env;
+  const caller = scan.active;
+  const previous = scan.offset;
+
+  if (caller && caller !== state) {
+    // Image alt text starts a new inline state over the substring after ![.
+    if (!caller.src.startsWith("![", caller.pos)) throw new Error("Unmapped inline source");
+    scan.offset += caller.pos + 2;
+  }
+
+  scan.active = state;
+
+  try {
+    tokenize(state);
+  } finally {
+    scan.active = caller;
+    scan.offset = previous;
+  }
+};
+
 markdown.inline.ruler.at("link", (state, silent) => {
   const start = state.pos;
   const nextToken = state.tokens.length;
@@ -45,15 +84,24 @@ markdown.inline.ruler.at("link", (state, silent) => {
     const token = state.tokens.slice(nextToken).find((token) => token.type === "link_open");
     const destination = token?.attrGet("href");
 
-    if (destination) scan.links.push({ span: range(start, state.pos), destination });
+    if (destination) {
+      const span = range(start, state.pos);
+      const label = inlineLinkLabel(state, span);
+
+      scan.links.push({
+        span: offsetSpan(scan, span),
+        destination,
+        label: label && offsetSpan(scan, label),
+      });
+    }
   }
 
   return true;
 });
 
 export function inlineMarkdownLinks(source: string, references: LinkDefinitions) {
-  const links: ResolvedLink[] = [];
-  const scan: InlineScan = { references, links };
+  const links: LocatedLink[] = [];
+  const scan: InlineScan = { references, links, offset: 0 };
   markdown.parseInline(source, scan);
 
   return links;
@@ -121,7 +169,7 @@ export function multilineMarkdownLinks(
   lines: readonly InlineLine[],
   readableSource: string,
   references: LinkDefinitions,
-): ResolvedLink[] {
+): LocatedLink[] {
   let offset = 0;
 
   const locations = lines.map(({ indent, from, length }) => {
@@ -139,9 +187,10 @@ export function multilineMarkdownLinks(
   };
 
   return inlineMarkdownLinks(locations.map(({ text }) => text).join("\n"), references).map(
-    ({ span, destination }) => ({
+    ({ span, destination, label }) => ({
       span: range(sourceOffset(span.fromUtf16), sourceOffset(span.toUtf16 - 1) + 1),
       destination,
+      label: label && range(sourceOffset(label.fromUtf16 - 1) + 1, sourceOffset(label.toUtf16)),
     }),
   );
 }

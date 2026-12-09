@@ -10,6 +10,8 @@ import type {
   Snapshot,
 } from "../../workspace/campaign-workspace";
 import { editorLineEndings } from "./editor-line-endings";
+import { updateCommittedSource } from "./editor-committed-source";
+import type { CommittedRewrite } from "../../campaign/deletion/note-deletion-contract";
 import {
   deleteEscapedLinkCharacter,
   firstVisiblePosition,
@@ -81,7 +83,6 @@ type EditorCallbacks = {
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: () => void;
   onAnchorMessage: (message: string) => void;
-  onCompositionSettled: () => void;
   canEdit: () => boolean;
   canAnchor: () => boolean;
   embeds: EmbedWorkspace;
@@ -473,6 +474,11 @@ export function mountNoteEditor(
 
   return {
     changeRoomParent,
+    applyCommittedRewrite(rewrite: CommittedRewrite) {
+      const step = updateCommittedSource(view, rewrite);
+
+      if (step) callbacks.onEdit(step, "saved");
+    },
     readDraftSource() {
       return { markdownLf: view.state.sliceDoc(), document: readPfmDocument(view.state) };
     },

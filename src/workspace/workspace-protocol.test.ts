@@ -12,15 +12,10 @@ it("attributes an occupied path to the creation target and a linked edit conflic
       const error = creationError(target, source);
 
       for (const received of [source, target, other]) {
-        const conflict = {
-          id: "80810a9f-d244-46d4-8e15-33afc9df167b",
-          path: received,
-          externalMarkdown: "",
-          draftMarkdown: "",
-        };
-
         expect(v.is(error, { kind: "path-taken", path: received })).toBe(received === target);
-        expect(v.is(error, { kind: "conflict", conflict })).toBe(received === source);
+        expect(
+          v.is(error, { kind: "conflict", path: received, message: "The note changed." }),
+        ).toBe(received === source);
       }
     }),
   );

@@ -24,7 +24,6 @@
     onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: () => void;
     onAnchorMessage: (message: string) => void;
-    onCompositionSettled: () => void;
     canEdit: () => boolean;
     canAnchor: () => boolean;
     embeds: EmbedWorkspace;
@@ -42,7 +41,6 @@
     onCreate,
     onBlockedEdit,
     onAnchorMessage,
-    onCompositionSettled,
     canEdit,
     canAnchor,
     embeds,
@@ -123,6 +121,12 @@
     return editor?.readDraftSource();
   }
 
+  export function applyCommittedRewrite(
+    rewrite: Parameters<ReturnType<typeof mountNoteEditor>["applyCommittedRewrite"]>[0],
+  ) {
+    editor?.applyCommittedRewrite(rewrite);
+  }
+
   export function readEmbedSource(context: NoteContext) {
     return editor?.readEmbedSource(context);
   }
@@ -161,7 +165,6 @@
       onCreate,
       onBlockedEdit,
       onAnchorMessage,
-      onCompositionSettled,
       canEdit,
       canAnchor,
       embeds,

@@ -1,3 +1,7 @@
+## Local file ownership
+
+Prep Vibe is a local app used by one person and is the sole writer for its managed files. Backlink cleanup runs without concurrent edits to the source notes, including edits from other Prep Vibe operations. Design file operations around these guarantees and handle the errors returned by the operations the app actually performs.
+
 ## Agent skills
 
 ### Issue tracker

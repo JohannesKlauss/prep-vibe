@@ -21,7 +21,6 @@ type NewNoteHost = {
   documentPane(): HTMLElement;
   canOpen(): boolean;
   onOpen(): void;
-  onDismiss(): void;
   canSave(): Promise<boolean>;
   onCreate(snapshot: Snapshot, request: NewNoteRequest): void;
   report(message: string): void;
@@ -74,7 +73,6 @@ export function writingNewNote(host: NewNoteHost) {
     open = false;
     restoreFocus?.();
     restoreFocus = undefined;
-    host.onDismiss();
   }
 
   async function settleCurrentNote(): Result.ResultAsync<void, WorkspaceError> {

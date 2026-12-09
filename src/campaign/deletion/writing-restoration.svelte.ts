@@ -23,7 +23,6 @@ type RestorationHost = {
   writingOrder(): Option.Option<number>;
   undoWriting(): void;
   onRestore(target: Snapshot, title: string): void;
-  onDismiss(): void;
 };
 
 function restoredTarget(
@@ -107,14 +106,12 @@ export function writingRestoration(host: RestorationHost) {
       history.pop();
       confirmation = undefined;
       host.onRestore(result.value, entry.title);
-      host.onDismiss();
     }
   }
 
   function dismiss() {
     if (!confirmation || confirmation.kind === "restoring") return;
     confirmation = undefined;
-    host.onDismiss();
   }
 
   function restoreFocus() {

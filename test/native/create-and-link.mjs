@@ -225,7 +225,7 @@ export function registerCreateAndLinkSuite() {
       });
     }
 
-    it("offers the retained query if either file changed during an interruption", async () => {
+    it("reports a conflict after an interrupted creation and preserves both files", async () => {
       await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
         const client = await openFixture();
         const pause = join(fixture, "pause-create-target");
@@ -240,63 +240,11 @@ export function registerCreateAndLinkSuite() {
         writeFileSync(source, external);
         writeFileSync(target, "# External target");
         const reopened = await openFixture("restore");
-        const review = reopened.$("dialog[open]");
-        await review.waitForDisplayed();
-        expect(await review.getText()).toContain("Review recovered changes");
-        expect(await review.getText()).toContain("Record. @Archive");
+        await expect(reopened.$('//*[@role="alert" and contains(., "Link Draft.md")]')).toHaveText(
+          expect.stringContaining("Recovery copy"),
+        );
         expect(readFileSync(source, "utf8")).toBe(external);
         expect(readFileSync(target, "utf8")).toBe("# External target");
-      });
-    });
-
-    it("can restore the retained draft when the source was deleted", async () => {
-      await withCreationFixture(async ({ fixture, root, source, openFixture, interrupt }) => {
-        const client = await openFixture();
-        const pause = join(fixture, "pause-create-target");
-        writeFileSync(pause, "");
-        await startCreate(client, "Archive");
-        await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
-        await interrupt();
-        unlinkSync(pause);
-        unlinkSync(source);
-
-        const reopened = await openFixture("restore");
-        const review = reopened.$("dialog[open]");
-        await review.waitForDisplayed();
-        expect(await review.getText()).toContain("The original note is missing.");
-        expect(existsSync(source)).toBe(false);
-        await reopened.$("button=Restore Recovered Draft").click();
-        await reopened.$(".cm-line=Record. @Archive").waitForDisplayed();
-        expect(readFileSync(source, "utf8")).toBe(
-          pfmHeader + "# Link Draft\r\n\r\nRecord. @Archive",
-        );
-        expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(
-          pfmHeader + "# Archive\n\n",
-        );
-      });
-    });
-
-    it("offers the retained draft when the source path is occupied by a directory", async () => {
-      await withCreationFixture(async ({ fixture, source, openFixture, interrupt }) => {
-        const client = await openFixture();
-        const pause = join(fixture, "pause-create-target");
-        writeFileSync(pause, "");
-        await startCreate(client, "Archive");
-        await client.waitUntil(() => existsSync(join(fixture, "create-target-paused")));
-        await interrupt();
-        unlinkSync(pause);
-        unlinkSync(source);
-        mkdirSync(source);
-        writeFileSync(join(source, "External.md"), "Keep this file");
-
-        const reopened = await openFixture("restore");
-        const review = reopened.$("dialog[open]");
-        await review.waitForDisplayed();
-        expect(await review.getText()).toContain("The original note is unavailable.");
-        expect(await review.getText()).toContain("Record. @Archive");
-        await reopened.$("button=Keep External Change").click();
-        await review.waitForDisplayed({ reverse: true });
-        expect(readFileSync(join(source, "External.md"), "utf8")).toBe("Keep this file");
       });
     });
   });
