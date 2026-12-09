@@ -61,9 +61,12 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
 
+Give both reviewers the product contract in their brief. Prep Vibe has one user working in one isolated campaign folder. Only Prep Vibe reads or writes its managed files. Use the pinned native mdsvex grammar for all Markdown, with Prep Vibe components for its custom blocks. Other Markdown dialects and interoperability are outside scope. Verify failure scenarios reachable through the app’s own operations, including drafts, saves, Undo and actual I/O failures. Scenarios that require another user or another program touching those files are outside scope.
+
 **Standards sub-agent prompt** should include:
 
 - The full diff command and commit list.
+- For document edits, trace who owns the meaning of the changed operation. Check whether each affected consumer uses the same interpretation of the same source revision. If a reader, command or planner decides the rule again, identify the two decision sites and the behavior that can diverge.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
 - For a changed domain rule, ask which invalid state the type excludes, where input acquires that type, and which fast-check property exercises the rule through its public interface. Cite an accepted invalid input or an untested invariant when reporting a gap.
 - Check planner inputs for hidden reads of clocks, random IDs, or mutable runtime state. For an asynchronous write, trace how its receipt identifies the validated request and how the workflow handles an uncertain write.
@@ -74,13 +77,14 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 - The diff command and commit list.
 - The path or fetched contents of the spec.
+- For a changed edit, state its observable contract: when it succeeds, what may change, and what must survive. Exercise a supported edit and the relevant literal, ambiguous or incomplete input through the affected public operations. Check that the test’s expected result is independent of the production decision. For a violation, give the smallest document, action, expected and actual outcome, and reproduction or test location. When the contract leaves the outcome open, report the example as an owner decision.
 - The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings, because the two axes are deliberately separate (see _Why two axes_).
+Return one handoff after both reviews. Keep the Standards and Spec headings. Group verified examples of the same broken rule in one finding and cross-reference it if both reviewers found it. Include the affected consumers and evidence together so the implementer can fix and verify the whole rule in one pass. Distinguish open owner decisions from confirmed defects.
 
 End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
 
