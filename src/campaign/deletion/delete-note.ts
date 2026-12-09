@@ -2,13 +2,12 @@ import { Result } from "@praha/byethrow";
 import type {
   Campaign,
   CampaignWorkspace,
-  LineEnding,
   NotePath,
   Snapshot,
   WorkspaceError,
 } from "../../workspace/campaign-workspace";
 import type { DraftTarget, NoteDraft } from "../../drafts/draft";
-import { stageSourceChanges } from "../../drafts/source-edits";
+import { persistedText, stageSourceChanges, type SourceText } from "../../drafts/source-edits";
 import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion";
 import {
   newDeleteOperationId,
@@ -25,14 +24,13 @@ type DeletionWorkspace = Pick<
   "deletionCatalog" | "readNote" | "openDraft" | "deleteNote" | "saveDraft"
 >;
 
-type DraftSource = {
-  draft: NoteDraft;
-  markdownLf: string;
-};
+type DraftRevision = Pick<NoteDraft, "savedRevision">;
+
+type DraftSource = SourceText & { draft: DraftRevision };
 
 type ApprovedSource = {
   snapshot: Snapshot;
-  draft?: NoteDraft;
+  draft?: DraftRevision;
 };
 
 type Approval = {
@@ -125,7 +123,11 @@ function approveSources(snapshots: readonly Snapshot[], draftSource: DeletionHos
 
     return opened
       ? {
-          snapshot: { ...snapshot, markdownLf: opened.markdownLf },
+          snapshot: {
+            ...snapshot,
+            markdownLf: opened.markdownLf,
+            lineEndings: opened.lineEndings,
+          },
           draft: opened.draft,
         }
       : { snapshot };
@@ -179,8 +181,6 @@ async function settleDrafts(host: DeletionHost) {
 
 type CleanupEdit = DeletionPreview["rewrites"][number];
 
-type SourceText = Pick<Snapshot, "markdownLf" | "lineEndings">;
-
 function planCleanup(before: Snapshot, changes: CleanupEdit["changes"]) {
   const { markdownLf, lineEndings } = stageSourceChanges(
     before,
@@ -229,18 +229,6 @@ function saveCleanup(
       );
     }),
   );
-}
-
-const persistedEnding: Record<LineEnding, string> = { lf: "\n", crlf: "\r\n", cr: "\r" };
-
-function persistedText({ markdownLf, lineEndings }: SourceText) {
-  const lines = markdownLf.split("\n");
-
-  if (lineEndings.length !== lines.length - 1) return;
-
-  for (const [index, ending] of lineEndings.entries()) lines[index] += persistedEnding[ending];
-
-  return lines.join("");
 }
 
 function sameSource(actual: SourceText, expected: SourceText) {

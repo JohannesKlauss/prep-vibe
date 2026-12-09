@@ -3,6 +3,8 @@ import type { EditStep, LineEnding, RangeEdit, Snapshot } from "../workspace/cam
 
 type ChangeRange = { from: number; to: number; fromAfter: number; toAfter: number };
 
+export type SourceText = Pick<Snapshot, "markdownLf" | "lineEndings">;
+
 function removedEndings(doc: Text, ranges: readonly ChangeRange[]) {
   const removed = new Set<number>();
 
@@ -173,10 +175,7 @@ export function applyEndings(before: readonly LineEnding[], doc: Text, step: Edi
   return endings.concat(before.slice(previous));
 }
 
-export function stageSourceChanges(
-  source: Pick<Snapshot, "markdownLf" | "lineEndings">,
-  changes: ChangeSpec,
-) {
+export function stageSourceChanges(source: SourceText, changes: ChangeSpec) {
   const before = Text.of(source.markdownLf.split("\n"));
   const changeSet = ChangeSet.of(changes, before.length);
   const after = changeSet.apply(before);
@@ -188,4 +187,40 @@ export function stageSourceChanges(
   const lineEndings = step ? applyEndings(source.lineEndings, before, step) : source.lineEndings;
 
   return { markdownLf: after.toString(), lineEndings, step };
+}
+
+const persistedEnding: Record<LineEnding, string> = { lf: "\n", crlf: "\r\n", cr: "\r" };
+
+export function persistedText({ markdownLf, lineEndings }: SourceText) {
+  const lines = markdownLf.split("\n");
+
+  if (lineEndings.length !== lines.length - 1) return;
+
+  for (const [index, ending] of lineEndings.entries()) lines[index] += persistedEnding[ending];
+
+  return lines.join("");
+}
+
+export function reopenedText(source: SourceText) {
+  return persistedText(source)?.replace(/\r\n?/g, "\n");
+}
+
+function joinsOnDisk(first: LineEnding | undefined, second: LineEnding | undefined) {
+  return first === "cr" && second === "lf";
+}
+
+export function offsetsAfterReopen({ markdownLf, lineEndings }: SourceText) {
+  const removed: number[] = [];
+  let start = 0;
+
+  for (const [index, line] of markdownLf.split("\n").entries()) {
+    // The disk decoder treats a CR followed immediately by an LF as one ending.
+    if (!line && joinsOnDisk(lineEndings[index - 1], lineEndings[index])) {
+      removed.push(start);
+    }
+
+    start += line.length + 1;
+  }
+
+  return (offset: number) => offset - removed.reduce((shift, at) => shift + Number(at < offset), 0);
 }

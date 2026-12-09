@@ -26,7 +26,7 @@ export function planReferenceLinks(campaign: Campaign, target: NotePath, source:
     document.referencesTo(target),
     Result.andThen(({ links, definitions, embeds }) =>
       Result.pipe(
-        document.planUnlink(links, definitions),
+        document.planUnlink(links, definitions, source.lineEndings),
         Result.map(({ edits, removedDefinitions }) => {
           const references: LocatedReference[] = [
             ...links.map(({ range, form }): LocatedReference => ({

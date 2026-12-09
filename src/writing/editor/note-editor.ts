@@ -9,7 +9,7 @@ import type {
   NotePath,
   Snapshot,
 } from "../../workspace/campaign-workspace";
-import { editorLineEndings } from "./editor-line-endings";
+import { editorLineEndings, endingState } from "./editor-line-endings";
 import { updateCommittedSource } from "./editor-committed-source";
 import type { CommittedRewrite } from "../../campaign/deletion/note-deletion-contract";
 import {
@@ -490,7 +490,11 @@ export function mountNoteEditor(
       if (step) callbacks.onEdit(step, "saved");
     },
     readDraftSource() {
-      return { markdownLf: view.state.sliceDoc(), document: readPfmDocument(view.state) };
+      return {
+        markdownLf: view.state.sliceDoc(),
+        lineEndings: view.state.field(endingState).endings,
+        document: readPfmDocument(view.state),
+      };
     },
     readEmbedSource(context: NoteContext): EmbedSource {
       return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };

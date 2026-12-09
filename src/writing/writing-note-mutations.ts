@@ -151,7 +151,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
     const source = host.editors.get(opened)?.readDraftSource();
 
-    return source && { draft, markdownLf: source.markdownLf };
+    return source && { draft, markdownLf: source.markdownLf, lineEndings: source.lineEndings };
   }
 
   function applyRewrite(rewrite: CommittedRewrite) {

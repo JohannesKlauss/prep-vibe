@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import type { NotePath } from "../../workspace/campaign-workspace";
+import type { LineEnding, NotePath } from "../../workspace/campaign-workspace";
 import { planUnlink, type PfmUnlinkPlan } from "./pfm-unlink-label";
 import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
 import type { PfmSourceError } from "./pfm-syntax";
@@ -320,6 +320,8 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
     return passages;
   }
 
+  const unlinkSource = { source: markdownLf, context, protectedRanges: protection.ranges };
+
   return {
     markdownLf,
     context,
@@ -346,14 +348,12 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
     planUnlink: (
       links: readonly PfmLink[],
       definitions: readonly PfmDefinition[] = [],
+      lineEndings?: readonly LineEnding[],
     ): Result.Result<PfmUnlinkPlan, PfmSourceError | "unsafe-reference"> =>
       Result.pipe(
         syntax,
         Result.andThen((content) =>
-          planUnlink(
-            { source: markdownLf, content, context, protectedRanges: protection.ranges },
-            { links, definitions },
-          ),
+          planUnlink({ ...unlinkSource, content, lineEndings }, { links, definitions }),
         ),
       ),
   } as const;

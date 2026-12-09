@@ -144,6 +144,117 @@ test("reports the previously authored native leaf embeds in the Delete preview",
   });
 });
 
+test.each([
+  { opener: "[", binding: "link" },
+  { opener: "![", binding: "image" },
+] as const)(
+  "retains an unused definition if disk reopening would activate an authored $binding",
+  ({ opener, binding }) => {
+    const source = `> ${opener}a\n[ref]: Gate.md\n> b](Other.md)`;
+
+    const { campaign, sources, target } = fixture({
+      "Gate.md": "Gate",
+      "Other.md": "Other",
+      "Watch.md": source,
+    });
+
+    const path = sources[2].path;
+    const watch: Snapshot = { ...sources[2], lineEndings: ["cr", "lf"] };
+    const context = { campaign, path };
+
+    expect(projectPfm(source, context).readBindings()).toBeSuccess((bindings) => {
+      expect(bindings).toEqual([]);
+    });
+    expect(projectPfm(`> ${opener}a\n> b](Other.md)`, context).readBindings()).toBeSuccess(
+      (bindings) => {
+        expect(bindings).toEqual([
+          expect.objectContaining({ kind: binding, destination: "Other.md" }),
+        ]);
+      },
+    );
+    expect(planNoteDeletion(campaign, target, [...sources.slice(0, 2), watch])).toBeSuccess(
+      ({ occurrences, rewrites }) => {
+        expect(occurrences).toEqual([]);
+        expect(rewrites).toEqual([]);
+      },
+    );
+  },
+);
+
+test("refuses an empty backlink unwrap that would merge two quotes on reopen", () => {
+  const source = "> # A\n[](Gate.md)\n> # B";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": source });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(source, rewrites[0].changes)).toBe("> # A\n\n> # B");
+  });
+
+  const mixed: Snapshot = { ...sources[1], lineEndings: ["cr", "lf"] };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], mixed])).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
+});
+
+test("cleans up a backlink after an already joined disk break", () => {
+  const source = "Earlier 🛰\n\nText\n\n[Gate](Gate.md)";
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": source });
+  const mixed: Snapshot = { ...sources[1], lineEndings: ["cr", "lf", "lf", "lf"] };
+
+  expect(planNoteDeletion(campaign, target, [sources[0], mixed])).toBeSuccess(
+    ({ occurrences, rewrites }) => {
+      expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Gate](Gate.md)"]);
+      expect(applyCleanup(source, rewrites[0].changes)).toBe("Earlier 🛰\n\nText\n\nGate");
+    },
+  );
+});
+
+test("uses the pending draft endings for the read-only Delete preview", async () => {
+  const source = "[Gate](Gate.md)\n\n> [a\n[ref]: Gate.md\n> b](Other.md)";
+
+  const { campaign, sources, target } = fixture({
+    "Gate.md": "Gate",
+    "Other.md": "Other",
+    "Watch.md": source,
+  });
+
+  const persisted = sources[2];
+  const openDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["openDraft"]>();
+  const deleteNote = vi.fn<ReturnType<DeletionHost["workspace"]>["deleteNote"]>();
+  const saveDraft = vi.fn<ReturnType<DeletionHost["workspace"]>["saveDraft"]>();
+
+  const host: DeletionHost = {
+    workspace: () => ({
+      deletionCatalog: async () => Result.succeed(sources.map(({ path }) => path)),
+      readNote: async (_handle, path) =>
+        Result.succeed(sources.find((source) => source.path === path)!),
+      openDraft,
+      deleteNote,
+      saveDraft,
+    }),
+    draftSource: (path) =>
+      path === persisted.path
+        ? {
+            draft: { savedRevision: persisted.revision },
+            markdownLf: source,
+            lineEndings: ["lf", "lf", "cr", "lf"],
+          }
+        : undefined,
+    draftsToSettle: () => [],
+    canSettle: () => true,
+  };
+
+  expect(await prepareDeletion(host, campaign, target)).toBeSuccess(({ occurrences, approval }) => {
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Gate](Gate.md)"]);
+    expect(applyCleanup(source, approval!.preview.rewrites[0].changes)).toBe(
+      "Gate\n\n> [a\n[ref]: Gate.md\n> b](Other.md)",
+    );
+  });
+  expect(openDraft).not.toHaveBeenCalled();
+  expect(deleteNote).not.toHaveBeenCalled();
+  expect(saveDraft).not.toHaveBeenCalled();
+});
+
 test("refuses a preview when a catalog source is missing", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
