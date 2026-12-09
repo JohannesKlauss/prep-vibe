@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type { Cursor } from "@mdsvex/parse/cursor";
-import { kind_to_string } from "@mdsvex/parse/utils";
 import type { PfmRegion, readPfmContent } from "./pfm-content-regions";
+import { fencePosition } from "./pfm-fence-position";
 import { escapedTextStart } from "./pfm-inline";
 import { intersects, range, walk, type SourceRange } from "./pfm-tree";
 
@@ -10,7 +10,6 @@ const nonEditableRegions = new Set([
   "component",
   "definition",
   "field-label",
-  "image",
   "label",
   "literal",
 ]);
@@ -24,31 +23,19 @@ function plainTextPosition(cursor: Cursor) {
   return cursor.start + first + Number(escapedTextStart(cursor));
 }
 
-function fencePosition(cursor: Cursor) {
-  const { source, value_start: from, value_end: to } = cursor;
-
-  if (from > to || source[from - 1] !== "\n") return undefined;
-
-  const body = source.slice(from, to);
-  const contentLine = /^[^\n]*\S[^\n]*/mu.exec(body);
-
-  // The parser's value includes quote and list continuation prefixes. Typing
-  // at the end of a content line leaves those authored prefixes intact.
-  if (contentLine) return from + contentLine.index + contentLine[0].length;
-
-  const firstLineEnd = source.indexOf("\n", from);
-  const blankEnd = firstLineEnd < 0 ? to : Math.min(to, firstLineEnd);
-
-  if (kind_to_string(cursor.parent_kind) === "root") return blankEnd;
-
-  const openingColumn = cursor.start - source.lastIndexOf("\n", cursor.start - 1) - 1;
-
-  // A list may contain an unindented blank line that only remains in it while blank.
-  return blankEnd - from >= openingColumn ? blankEnd : undefined;
+function startsBeforeInlineToken(region: PfmRegion | undefined) {
+  switch (region?.kind) {
+    case "image":
+      return true;
+    case "link":
+      return region.form !== "inline";
+    default:
+      return false;
+  }
 }
 
 function textPosition(cursor: Cursor, kind: string, region: PfmRegion | undefined) {
-  if (region?.kind === "link" && region.form !== "inline") return cursor.start;
+  if (startsBeforeInlineToken(region)) return cursor.start;
 
   switch (kind) {
     case "text":

@@ -11,7 +11,7 @@ export class WritingScreenState {
   goState = $state.raw<EditorGoState>();
   readerJump = $state.raw<{ session: EditingSession; range: SourceRange }>();
   settlingSession = $state.raw<EditingSession>();
-  tabFailure = $state.raw<{ path: NotePath; retry: () => void }>();
+  tabFailure = $state.raw<{ path: NotePath; retry: () => void; sourceRequest?: number }>();
   exitBlocked = $state.raw<DraftTarget>();
   approvedDiscards = new Set<NotePath>();
   cleanupWarnings = new SvelteMap<NotePath, string>();
@@ -25,7 +25,18 @@ export class WritingScreenState {
   changingCampaign = false;
   closing = $state(false);
   exiting = false;
-  noteRequest = 0;
+  #noteRequest = 0;
+  get noteRequest() {
+    return this.#noteRequest;
+  }
+  set noteRequest(request: number) {
+    this.#noteRequest = request;
+
+    const failedRequest = this.tabFailure?.sourceRequest;
+
+    if (failedRequest !== undefined && failedRequest !== request) this.tabFailure = undefined;
+  }
+
   noteTransitions = 0;
   documentPane!: HTMLElement;
   updateBlockedPath = $state<NotePath>();

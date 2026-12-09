@@ -35,7 +35,12 @@ export type WritingTabsHost = {
 };
 
 export function writingTabs(host: WritingTabsHost) {
-  async function settleTab(tab: NoteTab, retry: () => void, retrySave: boolean) {
+  async function settleTab(
+    tab: NoteTab,
+    retry: () => void,
+    retrySave: boolean,
+    sourceRequest?: number,
+  ) {
     const opened = host.tabSessions.find(tab.path);
 
     if (!host.canLeave(opened)) {
@@ -51,14 +56,18 @@ export function writingTabs(host: WritingTabsHost) {
     try {
       const safe = await opened.draft.saveOrRecover(retrySave);
 
-      if (!safe) {
-        host.state.tabFailure = { path: tab.path, retry };
-      }
+      if (!safe) reportTabFailure(tab.path, retry, sourceRequest);
 
       return safe;
     } finally {
       host.state.settlingSession = undefined;
     }
+  }
+
+  function reportTabFailure(path: NotePath, retry: () => void, sourceRequest?: number) {
+    if (sourceRequest !== undefined && sourceRequest !== host.state.noteRequest) return;
+
+    host.state.tabFailure = { path, retry, sourceRequest };
   }
 
   function canChangeTab() {

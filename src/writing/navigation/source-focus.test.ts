@@ -49,6 +49,20 @@ it("uses the current block body after a move and rejects duplicate anchors", () 
 
 it("keeps block syntax intact when typing into the focused body", () => {
   const sectionBodies = [
+    {
+      source: "> - ```text\n> \n>   Clue\n>   ```",
+      expected: "> - ```text\n> \n>   ClueNew\n>   ```",
+    },
+    {
+      source: "> 1. ```text\n>\n>    Clue\n>    ```",
+      expected: "> 1. ```text\n>\n>    ClueNew\n>    ```",
+    },
+    {
+      source: "> > - ```text\n> >\n> >   Clue\n> >   ```",
+      expected: "> > - ```text\n> >\n> >   ClueNew\n> >   ```",
+    },
+    { source: "> - ```text\n>\n>\tClue\n>\t```", expected: "> - ```text\n>\n>\tClueNew\n>\t```" },
+    { source: "> - ```text\n> \n>   \n>   ```", expected: "> - ```text\n> \n>   New\n>   ```" },
     { source: "> ```text\n> Clue\n> ```", expected: "> ```text\n> ClueNew\n> ```" },
     { source: "```text\nClue\n```", expected: "```text\nClueNew\n```" },
     { source: "- ```text\n  Clue\n  ```", expected: "- ```text\n  ClueNew\n  ```" },
@@ -67,6 +81,11 @@ it("keeps block syntax intact when typing into the focused body", () => {
       expected: ":::StatSheet[Relay]\n\n- *Hits:* New7\n\n:::",
     },
     { source: "\\*Clue", expected: "\\*NewClue" },
+    { source: "![Map](floor-plan.png)", expected: "New![Map](floor-plan.png)" },
+    {
+      source: ":::Callout[Alert](kind=warning)\n\n![Map](floor-plan.png)\n\n:::",
+      expected: ":::Callout[Alert](kind=warning)\n\nNew![Map](floor-plan.png)\n\n:::",
+    },
   ];
 
   fc.assert(

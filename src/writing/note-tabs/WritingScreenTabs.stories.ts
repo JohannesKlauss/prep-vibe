@@ -90,7 +90,9 @@ const tabCampaign = {
   })),
 };
 
-function tabSnapshot(path: NotePath) {
+const sourceAnchor = "6a92bca9-6395-46e7-9e1d-33212c6ebc23";
+
+function tabSnapshot(path: NotePath, sourceLinks: boolean) {
   const index = tabCampaign.notes.findIndex((note) => note.path === path);
   const note = tabCampaign.notes[index];
   const next = index === 8 ? tabCampaign.notes[7] : tabCampaign.notes[index + 1];
@@ -99,7 +101,10 @@ function tabSnapshot(path: NotePath) {
     return Result.fail({ kind: "note-unavailable", message: "That note is unavailable." } as const);
   }
 
-  const markdownLf = `${pfmMarker}\n\n# ${note.title}\n\n[Open ${next.title}](${encodeURIComponent(next.path)})`;
+  const fragment = sourceLinks && index === 7 ? `#${sourceAnchor}` : "";
+  const marker = sourceLinks && index === 8 ? `<!-- prep-vibe:block ${sourceAnchor} -->\n` : "";
+
+  const markdownLf = `${pfmMarker}\n\n# ${note.title}\n\n${marker}[Open ${next.title}](${encodeURIComponent(next.path)}${fragment})`;
 
   return Result.succeed({
     path,
@@ -109,7 +114,7 @@ function tabSnapshot(path: NotePath) {
   });
 }
 
-function evictionWorkspace() {
+function evictionWorkspace(sourceLinks = false) {
   let failing = true;
 
   const workspace: CampaignWorkspace = {
@@ -123,10 +128,10 @@ function evictionWorkspace() {
       return Result.fail({ kind: "write-failed", message: "Recovery unavailable." });
     },
     async readNote(_handle, path) {
-      return tabSnapshot(path);
+      return tabSnapshot(path, sourceLinks);
     },
     async openDraft(_handle, path) {
-      const read = tabSnapshot(path);
+      const read = tabSnapshot(path, sourceLinks);
 
       return Result.isSuccess(read)
         ? Result.succeed({ kind: "ready", snapshot: read.value })
@@ -218,6 +223,53 @@ export const ReopenParkedGoOriginAtCapacity: Story = {
     );
     await expect(canvas.getByRole("tab", { name: "Tab 9", selected: true })).toBeVisible();
     await expect(canvas.getByRole("tab", { name: "Tab 1" })).toBeVisible();
+  },
+};
+
+const sourceEviction = evictionWorkspace(true);
+
+export const DismissSupersededSourceRetry: Story = {
+  args: { workspace: sourceEviction.workspace },
+  beforeEach: async () => {
+    sourceEviction.blockSave();
+    await setViewport(1080);
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Tab 1" }));
+
+    for (let index = 2; index <= 8; index += 1) {
+      await commandClick(await canvas.findByRole("link", { name: `Open Tab ${index}` }));
+      await canvas.findByRole("tab", { name: `Tab ${index}`, selected: true });
+    }
+
+    await userEvent.keyboard("{Meta>}1{/Meta}");
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await waitFor(() => expect(editor).toHaveFocus());
+    await userEvent.keyboard("Draft ");
+    await userEvent.keyboard("{Meta>}8{/Meta}");
+    await commandClick(await canvas.findByRole("link", { name: "Open Tab 9" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+      "Couldn’t save or recover “Tab 1”. Its tab is still open.",
+    );
+    await expect(canvas.getByRole("button", { name: "Retry" })).toBeEnabled();
+
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}n{/${mod}}`);
+    await canvas.findByRole("dialog", { name: "New Note" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(canvas.queryByRole("dialog", { name: "New Note" })).toBeNull());
+
+    await expect(canvas.queryByRole("button", { name: "Retry" })).toBeNull();
+    await expect(canvas.getByRole("tab", { name: "Tab 8", selected: true })).toBeVisible();
+    await expect(canvas.queryByRole("tab", { name: "Tab 9" })).toBeNull();
+
+    await commandClick(await canvas.findByRole("link", { name: "Open Tab 9" }));
+    const retry = await canvas.findByRole("button", { name: "Retry" });
+    sourceEviction.allowSave();
+    await userEvent.click(retry);
+
+    await expect(await canvas.findByRole("tab", { name: "Tab 9", selected: true })).toBeVisible();
+    await expect(canvas.queryByRole("tab", { name: "Tab 1" })).toBeNull();
   },
 };
 

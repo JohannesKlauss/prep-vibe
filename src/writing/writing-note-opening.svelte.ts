@@ -57,7 +57,12 @@ export type WritingNoteOpeningHost = {
   readonly workspace: CampaignWorkspace;
   readonly handleSaveStatus: (path: NotePath, opened: EditingSession, status: DraftStatus) => void;
   readonly canNavigate: () => boolean;
-  readonly settleTab: (tab: NoteTab, retry: () => void, retrySave: boolean) => Promise<boolean>;
+  readonly settleTab: (
+    tab: NoteTab,
+    retry: () => void,
+    retrySave: boolean,
+    sourceRequest?: number,
+  ) => Promise<boolean>;
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
   readonly session: EditingSession | undefined;
   readonly focusNote: () => Promise<void>;
@@ -135,7 +140,14 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
           () => void placeNote(path, intent, mount, { ...placement, retry: true }),
         );
 
-      if (!(await host.settleTab(transition.retiring, retryOpen, placement.retry ?? false))) {
+      if (
+        !(await host.settleTab(
+          transition.retiring,
+          retryOpen,
+          placement.retry ?? false,
+          intent.source?.requestId,
+        ))
+      ) {
         return;
       }
     }

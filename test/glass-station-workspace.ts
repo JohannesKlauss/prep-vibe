@@ -85,7 +85,7 @@ export function sourceNavigationWorkspace(): CampaignWorkspace {
 
   const source = gallery
     .replace(heading, `${marker}\n${heading}`)
-    .replace(clue, ["> ```text", "> " + clue, "> ```"].join("\n"));
+    .replace(clue, ["> - ```text", ">", ">   " + clue, ">   ```"].join("\n"));
 
   sources.set(
     "Rooms/The Relay Gallery.md",
