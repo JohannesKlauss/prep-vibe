@@ -3,10 +3,8 @@ import fc from "fast-check";
 import { expect, test, vi } from "vite-plus/test";
 import * as v from "valibot";
 import {
-  defaultCreateDirectories,
   notePath,
   revision,
-  workspaceHandle,
   type Campaign,
   type LineEnding,
   type RangeEdit,
@@ -15,34 +13,10 @@ import {
 import { planNoteDeletion } from "./note-deletion";
 import { commitNoteDeletion, prepareDeletion, type DeletionHost } from "./delete-note";
 import { deletionId } from "./note-deletion-contract";
-import { notePropertiesFromSnapshot } from "../notes/note-properties";
+import { deletionFixture as fixture } from "./deletion-fixture";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
 import { projectPfm } from "../../authoring/pfm/pfm";
 import { projectSearchPassages } from "../search/search-note-passages";
-
-function fixture(files: Record<string, string>) {
-  const sources: Snapshot[] = Object.entries(files).map(([path, markdownLf]) => ({
-    path: v.parse(notePath, path),
-    revision: v.parse(revision, "a".repeat(64)),
-    markdownLf,
-    lineEndings: markdownLf
-      .split("\n")
-      .slice(1)
-      .map(() => "lf"),
-  }));
-
-  const campaign: Campaign = {
-    workspace: v.parse(workspaceHandle, "dc4b7870-49d5-40c6-ad36-f38bd7569855"),
-    notes: sources.map((source) => ({
-      path: source.path,
-      title: "Same title",
-      properties: notePropertiesFromSnapshot(source),
-    })),
-    createDirectories: defaultCreateDirectories,
-  };
-
-  return { campaign, sources, target: sources[0].path };
-}
 
 async function approveDeletion(host: DeletionHost, campaign: Campaign, target: Snapshot["path"]) {
   const reviewed = await prepareDeletion(host, campaign, target);
