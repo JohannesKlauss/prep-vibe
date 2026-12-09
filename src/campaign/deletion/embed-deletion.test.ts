@@ -262,6 +262,20 @@ test("keeps literal inline content and unrelated embeds across a removed list bo
   );
 });
 
+test("keeps an unrelated legacy embed from becoming literal at an item leader", () => {
+  const other = '<NoteEmbed destination="Other.md" />';
+
+  const { campaign, sources, target } = fixture({
+    "Gate.md": "Gate",
+    "Other.md": "Other",
+    "Watch.md": `- ${leaf}\n  ${other}\n  After\n- Sibling`,
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
+});
+
 function quoted(markdown: string, enabled: boolean) {
   return enabled
     ? markdown

@@ -13,6 +13,7 @@ type Syntax =
       extra: number;
       attributes: ReturnType<Cursor["meta"]>;
       children: Syntax[];
+      component?: true;
       layout?: "empty" | "fields" | "markdown";
       anchor?: BlockAnchor;
       ignoreSoftBreaks?: boolean;
@@ -106,10 +107,16 @@ function appendNode(cursor: Cursor, kind: string, meaning: Meaning, output: Synt
   appendContainer(cursor, kind, meaning, output);
 }
 
-function referenceLayout(region: PfmRegion | undefined) {
-  if (region?.kind === "directive" && "reference" in region.block.value) {
-    return region.block.value.reference.kind;
+function regionMeaning(region: PfmRegion | undefined) {
+  if (!region) return {};
+
+  if (region.kind === "component") return { component: true as const };
+
+  if (region.kind === "directive" && "reference" in region.block.value) {
+    return { layout: region.block.value.reference.kind };
   }
+
+  return {};
 }
 
 const leadingBlockSpace = new Set(["paragraph", "heading", "list_item"]);
@@ -247,7 +254,7 @@ function appendContainer(cursor: Cursor, kind: string, meaning: Meaning, output:
     extra: cursor.extra,
     attributes,
     children,
-    layout: referenceLayout(region),
+    ...regionMeaning(region),
     anchor: meaning.anchors.get(cursor.index),
   });
 }
