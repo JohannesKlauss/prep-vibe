@@ -8,7 +8,7 @@ export type SourceTarget =
 
 export function sourceTargetFromLink(path: NotePath, fragment: string): SourceTarget {
   try {
-    const anchor = v.safeParse(blockAnchor, decodeURIComponent(fragment).toLowerCase());
+    const anchor = v.safeParse(blockAnchor, decodeURIComponent(fragment));
 
     if (anchor.success) return { kind: "block", path, anchor: anchor.output };
   } catch {

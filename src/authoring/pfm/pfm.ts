@@ -10,6 +10,7 @@ import { blockPreview } from "../embeds/pfm-embed-preview";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
 import { protectPfm } from "./pfm-protection";
 import { pfmPassages, type PfmPassage } from "./pfm-text";
+import { firstEditableText } from "./pfm-editable-text";
 import { prepareReading } from "./pfm-reading";
 import {
   intersects,
@@ -331,6 +332,7 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
     read: () => readProjection().content,
     readProjection,
     readPassages,
+    editableTextStart: (span: SourceRange) => firstEditableText(syntax, span),
     readBindings: () =>
       Result.pipe(
         syntax,

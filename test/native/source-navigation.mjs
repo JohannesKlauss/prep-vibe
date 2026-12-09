@@ -131,6 +131,33 @@ function editorPosition(client) {
   }, activeEditor);
 }
 
+function observeOpenDraftReply(client, before, path) {
+  return client.execute(
+    (before, path) => {
+      const { callbacks } = window.__TAURI_INTERNALS__;
+      window.sourceDraftReturned = false;
+
+      // The test fixture is holding the open receipt. Observe newly registered
+      // callbacks without changing their delivery to the real frontend.
+      for (const [id, callback] of callbacks) {
+        if (before.includes(id)) continue;
+
+        callbacks.set(id, (reply) => {
+          callback(reply);
+
+          if (reply?.value?.kind === "ready" && reply.value.snapshot.path === path) {
+            setTimeout(() => {
+              window.sourceDraftReturned = true;
+            }, 0);
+          }
+        });
+      }
+    },
+    before,
+    path,
+  );
+}
+
 export function registerSourceNavigationSuite() {
   describe("linked source navigation in WKWebView", () => {
     it("opens a clue and a stat sheet for immediate editing and saves both sources", async () => {
@@ -229,18 +256,21 @@ export function registerSourceNavigationSuite() {
         await client.keys(" Ready.");
         const before = await editorPosition(client);
 
+        const callbacks = await client.execute(() => [
+          ...window.__TAURI_INTERNALS__.callbacks.keys(),
+        ]);
+
         writeFileSync(pause, "");
         await openSource(client, galleryTitle);
         await client.waitUntil(() => existsSync(join(fixture, "open-paused")));
+        await observeOpenDraftReply(client, callbacks, galleryPath);
         const departure = await editorPosition(client);
         expect(departure.scroll).toBeGreaterThan(0);
 
         await client.keys([Key.Command, "2"]);
         await expect(client.$(selectedTab)).toHaveText("Dispatch");
         unlinkSync(pause);
-        await client.executeAsync((done) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => done()));
-        });
+        await client.waitUntil(() => client.execute(() => window.sourceDraftReturned));
         await expect(client.$(selectedTab)).toHaveText("Dispatch");
         expect(await client.$(activeEditor).isFocused()).toBe(true);
 

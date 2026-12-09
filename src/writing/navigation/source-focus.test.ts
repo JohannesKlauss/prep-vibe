@@ -45,3 +45,42 @@ it("uses the current block body after a move and rejects duplicate anchors", () 
     }),
   );
 });
+
+it("keeps block syntax intact when typing into the focused body", () => {
+  const sectionBodies = [
+    { source: "```text\nClue\n```", expected: "```text\nNewClue\n```" },
+    { source: "- [ ] Clue", expected: "- [ ] NewClue" },
+    { source: "| Clue | Time |\n| --- | --- |", expected: "| NewClue | Time |\n| --- | --- |" },
+    {
+      source: ":::Callout[Alert](kind=warning)\n\nClue\n\n:::",
+      expected: ":::Callout[Alert](kind=warning)\n\nNewClue\n\n:::",
+    },
+    { source: ":::Custom[Alert]\n\nClue\n\n:::", expected: ":::Custom[Alert]\n\nNewClue\n\n:::" },
+    { source: "\\*Clue", expected: "\\*NewClue" },
+  ];
+
+  fc.assert(
+    fc.property(
+      fc.uuid(),
+      fc.array(fc.constantFrom("relay", "🛰️", "station")),
+      fc.constantFrom(...sectionBodies),
+      (id, preceding, body) => {
+        const anchor = v.parse(blockAnchor, id);
+        const marker = serializeBlockAnchor(anchor);
+        const prefix = ["# Source", ...preceding, marker + "\n## Opening", ""].join("\n\n");
+        const markdown = prefix + body.source;
+        const source = projectPfm(markdown, context);
+
+        expect(resolveSourceFocus(source, { tab, path, anchor, requestId: 1 })).toBeSuccess(
+          (target) =>
+            expect(target).toBeSome((block) => {
+              const position = sourceFocusPosition(source, block);
+              const typed = markdown.slice(0, position) + "New" + markdown.slice(position);
+
+              expect(typed).toBe(prefix + body.expected);
+            }),
+        );
+      },
+    ),
+  );
+});

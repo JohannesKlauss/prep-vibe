@@ -6,7 +6,7 @@ import * as v from "valibot";
 import type { PfmDocument } from "../pfm/pfm";
 import { range, type DirectiveSpan, type SourceRange } from "../pfm/pfm-tree";
 
-export const blockAnchor = v.pipe(v.string(), v.uuid(), v.brand("BlockAnchor"));
+export const blockAnchor = v.pipe(v.string(), v.uuid(), v.toLowerCase(), v.brand("BlockAnchor"));
 
 export type BlockAnchor = v.InferOutput<typeof blockAnchor>;
 
@@ -23,7 +23,7 @@ export type BlockTarget = {
 
 export function blockAnchorFromComment(comment: string) {
   const match = /^<!-- prep-vibe:block ([0-9a-f-]+) -->$/i.exec(comment);
-  const parsed = v.safeParse(blockAnchor, match?.[1]?.toLowerCase());
+  const parsed = v.safeParse(blockAnchor, match?.[1]);
 
   return parsed.success ? parsed.output : undefined;
 }

@@ -73,17 +73,20 @@ export function roomParentsWorkspace(): CampaignWorkspace {
   return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(sources))), sources);
 }
 
-const sourceNavigationAnchor = "6a92bca9-6395-46e7-9e1d-33212c6ebc23";
+const sourceNavigationAnchor = "6A92BCA9-6395-46E7-9E1D-33212C6EBC23";
 
 export function sourceNavigationWorkspace(): CampaignWorkspace {
   const sources = new Map(notes);
-  const clue = "The access log shows";
+  const heading = "## Features";
+  const clue = "The access log shows a door opening one minute into the future.";
   const destination = "../Rooms/The%20Relay%20Gallery.md";
   const marker = `<!-- prep-vibe:block ${sourceNavigationAnchor} -->`;
-  sources.set(
-    "Rooms/The Relay Gallery.md",
-    `${pfmMarker}\n\n${gallery.replace(clue, `${marker}\n${clue}`)}`,
-  );
+
+  const source = gallery
+    .replace(heading, `${marker}\n${heading}`)
+    .replace(clue, ["```text", clue, "```"].join("\n"));
+
+  sources.set("Rooms/The Relay Gallery.md", `${pfmMarker}\n\n${source}`);
   sources.set(
     "Sessions/Signal at Glass Station.md",
     [

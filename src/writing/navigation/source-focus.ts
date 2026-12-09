@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { resolveBlockAnchor, type BlockTarget, type PfmDocument } from "../../authoring/pfm/pfm";
 import { structuredFields } from "../../authoring/pfm/pfm-field-positions";
-import { range, visibleInlineStart, type SourceRange } from "../../authoring/pfm/pfm-tree";
+import { range } from "../../authoring/pfm/pfm-tree";
 import type { SourceTarget } from "../../authoring/note-links/source-target";
 import type { WorkspaceError } from "../../workspace/campaign-workspace";
 import type { TabId } from "../note-tabs/tab-transitions";
@@ -24,47 +24,32 @@ export function resolveSourceFocus(source: PfmDocument, intent: SourceFocus) {
   );
 }
 
-function firstPassage(source: PfmDocument, body: SourceRange) {
-  return source
-    .readPassages()
-    .find(({ range }) => body.fromUtf16 <= range.fromUtf16 && range.toUtf16 <= body.toUtf16)?.range;
+function sectionBodyPosition(source: PfmDocument, target: BlockTarget) {
+  const newline = source.markdownLf.indexOf("\n", target.focusFromUtf16);
+
+  if (newline >= 0) return source.editableTextStart(range(newline + 1, target.range.toUtf16));
 }
 
-function blockBody(source: PfmDocument, target: BlockTarget) {
-  const { toUtf16 } = target.range;
-
-  if (target.kind === "section") {
-    const newline = source.markdownLf.indexOf("\n", target.focusFromUtf16);
-
-    return newline >= 0 ? firstPassage(source, range(newline + 1, toUtf16)) : undefined;
-  }
-
+function directiveBodyPosition(source: PfmDocument, target: BlockTarget) {
   const directive = source.projection.directives.find(
     ({ title }) => title.fromUtf16 === target.focusFromUtf16,
   );
 
   if (directive && Option.isSome(directive.body)) {
-    return (
-      structuredFields(directive.value)?.rows[0]?.value ??
-      firstPassage(source, directive.body.value)
-    );
+    const field = structuredFields(directive.value)?.rows[0]?.value;
+
+    return field
+      ? (source.editableTextStart(field) ?? field.fromUtf16)
+      : source.editableTextStart(directive.body.value);
   }
 }
 
 export function sourceFocusPosition(source: PfmDocument, target: BlockTarget) {
-  const body = target.kind === "paragraph" ? undefined : blockBody(source, target);
-  const content = body ?? range(target.focusFromUtf16, target.range.toUtf16);
+  if (target.kind === "directive") {
+    return directiveBodyPosition(source, target) ?? target.focusFromUtf16;
+  }
 
-  const opening = source.projection.blocks.find(
-    ({ range }) => range.fromUtf16 === content.fromUtf16,
-  );
+  const body = target.kind === "section" ? sectionBodyPosition(source, target) : undefined;
 
-  const from =
-    opening?.kind === "heading"
-      ? opening.content.fromUtf16
-      : opening?.kind === "list-item"
-        ? (opening.task?.range.toUtf16 ?? opening.marker.toUtf16)
-        : content.fromUtf16;
-
-  return visibleInlineStart(source.projection, range(from, content.toUtf16));
+  return body ?? source.editableTextStart(target.range) ?? target.focusFromUtf16;
 }
