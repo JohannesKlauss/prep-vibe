@@ -281,14 +281,15 @@ function joinRanges(ranges: SourceRange[]) {
 function markdownOccurrences(
   raw: RawReferences,
   blocks: MarkdownBlocks,
-  source: string,
+  { source, marked }: { source: string; marked: boolean },
   { context, target }: BacklinkTarget,
 ) {
   const ignored = joinRanges([
     ...raw.literals,
     ...raw.definitions.map(({ span }) => span),
     ...blocks.definitions,
-    ...blocks.literal,
+    // Marked PFM can read prose inside a CommonMark HTML block.
+    ...(marked ? blocks.fences : blocks.literal),
   ]);
 
   return Result.pipe(
@@ -412,7 +413,13 @@ export function sourceReferences(
 
     const markdown = collectRawReferences(syntax.value, context, target);
     const backlink = { context, target };
-    const supplemental = markdownOccurrences(markdown, blocks, syntax.value.source, backlink);
+
+    const supplemental = markdownOccurrences(
+      markdown,
+      blocks,
+      { source: syntax.value.source, marked },
+      backlink,
+    );
 
     const literalUses = marked ? blocks.literal : [...blocks.literal, ...blocks.code];
 

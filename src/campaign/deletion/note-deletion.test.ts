@@ -518,6 +518,42 @@ test.each([
   );
 });
 
+test.each(["\n", "\n\n"])(
+  "cleans up a marked reader inline link after an HTML tag separated by %j",
+  (separator) => {
+    const inline = "[Label](Target.md)";
+    const literal = "\n\n```md\n[Fenced](Target.md)\n```\n\n`[Code](Target.md)`";
+    const prefix = `${pfmMarker}\n\n<div>${separator}`;
+    const source = prefix + inline + literal;
+
+    const { campaign, sources, target } = fixture({
+      "Target.md": "Target",
+      "Source.md": source,
+    });
+
+    const context = { campaign, path: sources[1].path };
+    const reading = projectPfm(source, context).read();
+
+    if (reading.kind !== "pfm")
+      throw new Error("Expected the note to have a PFM reader projection.");
+
+    expect(
+      projectPfm(reading.safeSource, context).projection.inline.filter(
+        ({ kind }) => kind === "link",
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        target: expect.objectContaining({ kind: "campaign-note", path: target }),
+      }),
+    ]);
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences).toEqual([{ source: "Source.md", kind: "inline-link", excerpt: inline }]);
+      expect(applyCleanup(source, rewrites[0].changes)).toBe(prefix + "Label" + literal);
+    });
+  },
+);
+
 test.each([
   {
     name: "a preceding concealed line",
