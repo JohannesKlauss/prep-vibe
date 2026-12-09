@@ -613,6 +613,22 @@ test.each([
     source: "> [!NOTE]\n> [Archive][ref]\n\n[ref]: Target.md",
     cleaned: "> [!NOTE]\n> Archive\n\n",
   },
+  {
+    name: "callout body with a hidden definition",
+    source: [
+      "> [!NOTE]",
+      "> [Archive][ref]",
+      ">",
+      "> [ref]: Target.md",
+      ">",
+      "> Body",
+      "",
+      "[Other][o]",
+      "",
+      "[o]: Other.md",
+    ].join("\n"),
+    cleaned: "> [!NOTE]\n> Archive\n>\n> \n>\n> Body\n\n[Other][o]\n\n[o]: Other.md",
+  },
 ])("preserves the Obsidian import structure for $name", ({ source, cleaned }) => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
@@ -625,6 +641,33 @@ test.each([
       "[ref]: Target.md",
     ]);
     expect(applyCleanup(source, rewrites[0].changes)).toBe(cleaned);
+  });
+});
+
+test("keeps the format choice when an empty backlink precedes a dormant marker", () => {
+  const backlink = "[](Target.md)";
+  const body = `\n\n${pfmMarker}\n\n[[Other]]\n\n[ref]: Target.md`;
+
+  const { campaign, sources, target } = fixture({
+    "Target.md": "Target",
+    "Source.md": backlink + body,
+    "Other.md": "Other",
+  });
+
+  expect(prepareNote(sources[1], "obsidian")).toBeSuccess(({ preparation }) => {
+    expect(preparation).toBeDefined();
+  });
+  expect(prepareNote({ ...sources[1], markdownLf: body }, "obsidian")).toBeSuccess(
+    ({ preparation }) => expect(preparation).toBeUndefined(),
+  );
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+    expect(occurrences).toEqual([
+      { source: "Source.md", kind: "format-sensitive-link", excerpt: backlink },
+      { source: "Source.md", kind: "reference-definition", excerpt: "[ref]: Target.md" },
+    ]);
+    expect(applyCleanup(sources[1].markdownLf, rewrites[0].changes)).toBe(
+      backlink + body.replace("[ref]: Target.md", ""),
+    );
   });
 });
 

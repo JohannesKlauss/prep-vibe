@@ -8,6 +8,7 @@ import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import type { PfmSourceError } from "../../authoring/pfm/pfm-syntax";
 import { intersects, replaceRanges, type NoteContext } from "../../authoring/pfm/pfm-tree";
 import { protectPfm } from "../../authoring/pfm/pfm-protection";
+import { detectNoteFormat } from "../../authoring/pfm/note-protection";
 import type { Campaign, NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
 import type { ReferenceOccurrence } from "./note-deletion-contract";
 
@@ -111,11 +112,15 @@ function planDefinitions(
 
   if (baseline === undefined) return [];
 
+  const format = detectNoteFormat(markdownLf);
+
   function preservesBindings(definitions: readonly LocatedReference[]) {
     const markdown = applyEdits(markdownLf, usageEdits.concat(definitions.map(removeDefinition)));
 
     return (
-      markdown !== undefined && referenceContent({ markdownLf: markdown }, context) === baseline
+      markdown !== undefined &&
+      detectNoteFormat(markdown) === format &&
+      referenceContent({ markdownLf: markdown }, context) === baseline
     );
   }
 

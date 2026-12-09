@@ -31,6 +31,7 @@ const markdown = new MarkdownIt({ html: false, linkify: false });
 const referenceMarkdown = new MarkdownIt({ html: true, linkify: false });
 const fenceOffsets = v.object({ info_start: v.number(), info_end: v.number() });
 const directiveName = v.object({ name: v.string() });
+const hiddenReferenceNodes = new Set(["definition", "line_break"]);
 
 type NoteSource = Pick<Snapshot, "markdownLf">;
 
@@ -179,7 +180,7 @@ function directiveContentRoles(cursor: Cursor, text: SourceTextSource) {
   return Array.from(cursor.children()).flatMap((index) => {
     const kind = kind_to_string(cursor.buffer.kind_at(index));
 
-    return kind === "line_break"
+    return hiddenReferenceNodes.has(kind)
       ? []
       : [{ kind, text: reader_text(cursor.buffer, text, index, undefined) }];
   });
@@ -269,7 +270,7 @@ export function referenceContent(source: NoteSource, context: NoteContext) {
       reader.kind === "literal"
         ? reader.text
         : labelContent(reader.tree, {
-            ignored: new Set(["definition", "line_break"]),
+            ignored: hiddenReferenceNodes,
             readMetadata: readerMetadata,
           });
 
@@ -422,6 +423,11 @@ function composedReaderProof(
 ) {
   // The legacy parser can approve bracket labels that the reader shows as literal inline syntax.
   const inline = inlineContext(proof, literalInline);
+
+  if (detectNoteFormat(inline.source.markdownLf) !== detectNoteFormat(proof.source.markdownLf)) {
+    return false;
+  }
+
   const original = readerLabelProof(proof.source, inline.original, context);
   const intermediate = readerLabelProof(inline.source, inline.shifted, context);
 
@@ -500,7 +506,9 @@ export function unlinkLabelEdits(
     edits.map((span) => ({ span, replace: () => "" })),
   );
 
-  if (cleaned === undefined) return;
+  if (cleaned === undefined || detectNoteFormat(cleaned) !== detectNoteFormat(source.markdownLf)) {
+    return;
+  }
 
   try {
     const proof = { source, cleaned: { markdownLf: cleaned }, links };
