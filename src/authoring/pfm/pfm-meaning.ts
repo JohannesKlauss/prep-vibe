@@ -166,23 +166,24 @@ function appendAroundEmbeds(cursor: Cursor, kind: string, meaning: Meaning, outp
 
   if (!parts) return false;
 
-  const paragraphs = parts.map((children, index): Syntax => ({
-    tag: "paragraph",
-    extra: 0,
-    attributes: undefined,
-    children,
-    anchor: index === 0 ? meaning.anchors.get(cursor.index) : undefined,
-  }));
-
   if (kind === "list_item") {
+    // Keep block children already emitted by the parser for loose and nested lists.
     output.push({
       tag: kind,
       extra: cursor.extra,
       attributes: semanticAttributes(cursor, kind),
-      children: parts.length === 1 ? parts[0] : paragraphs,
+      children: parts.flat(),
     });
   } else {
-    output.push(...paragraphs);
+    output.push(
+      ...parts.map((children, index): Syntax => ({
+        tag: "paragraph",
+        extra: 0,
+        attributes: undefined,
+        children,
+        anchor: index === 0 ? meaning.anchors.get(cursor.index) : undefined,
+      })),
+    );
   }
 
   return true;

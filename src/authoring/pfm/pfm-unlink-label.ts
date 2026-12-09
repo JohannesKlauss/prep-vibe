@@ -1,4 +1,5 @@
 import { Text } from "@codemirror/state";
+import type { Cursor } from "@mdsvex/parse/cursor";
 import { Result } from "@praha/byethrow";
 import type { NotePath, RangeEdit } from "../../workspace/campaign-workspace";
 import {
@@ -15,6 +16,7 @@ import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-referen
 import {
   intersects,
   range,
+  readEmptyListMarker,
   replaceRanges,
   walk,
   type NoteContext,
@@ -283,18 +285,79 @@ function embedSeparators({ source, reopen }: UnlinkDocument, embeds: readonly So
 
 type VerifyEdits = (edits: readonly RangeEdit[]) => boolean;
 
+function emptyListLine(prefix: string) {
+  return /^[ \t]*(?:>[ \t]*)*$/.test(prefix);
+}
+
+function embedEditAt(cursor: Cursor, lines: ReadonlyMap<number, RangeEdit>) {
+  const edit = lines.get(cursor.start);
+
+  return edit?.toUtf16 === cursor.end ? edit : undefined;
+}
+
+function itemOpening(item: Cursor, lines: ReadonlyMap<number, RangeEdit>) {
+  const root = item.index;
+  const embeds: RangeEdit[] = [];
+  let following: number | undefined;
+
+  for (const index of item.children()) {
+    item.move_to(index);
+    const edit = embedEditAt(item, lines);
+
+    if (!edit) {
+      following = item.start;
+      break;
+    }
+
+    embeds.push(edit);
+  }
+
+  item.move_to(root);
+
+  return { embeds, following };
+}
+
+function listContinuationGaps(source: string, embeds: readonly RangeEdit[], following: number) {
+  return embeds.every(({ toUtf16 }, index) => {
+    const end = embeds[index + 1]?.fromUtf16 ?? following;
+
+    return source.slice(toUtf16, end).split("\n").every(emptyListLine);
+  });
+}
+
+function keepListLeader(document: UnlinkDocument, item: Cursor, lines: Map<number, RangeEdit>) {
+  const { source } = document;
+  const { embeds, following } = itemOpening(item, lines);
+  const first = embeds[0];
+
+  if (!first || following === undefined) return;
+
+  if (!readEmptyListMarker(source.slice(item.start, first.fromUtf16))) return;
+
+  const removal = range(first.fromUtf16, following);
+
+  if (!listContinuationGaps(source, embeds, following) || !outsideProtection(document, removal))
+    return;
+
+  for (const { fromUtf16 } of embeds) lines.delete(fromUtf16);
+
+  lines.set(first.fromUtf16, deleteRange(removal));
+}
+
 function removeListEmbedLines(document: UnlinkDocument, edits: readonly RangeEdit[]) {
   const lines = new Map(edits.map((edit) => [edit.fromUtf16, edit]));
 
-  walk(document.content.tree, (_kind, cursor, parent) => {
+  walk(document.content.tree, (kind, cursor, parent) => {
+    if (kind === "list_item") keepListLeader(document, cursor, lines);
+
     if (parent.kind !== "list_item") return true;
 
-    const edit = lines.get(cursor.start);
+    const edit = embedEditAt(cursor, lines);
 
-    if (edit?.toUtf16 !== cursor.end) return true;
+    if (!edit) return true;
 
     const span = { from: edit.fromUtf16, to: edit.toUtf16 };
-    const expanded = wholeStandaloneLine(document.source, span);
+    const expanded = wholeStandaloneLine(document.source, span, emptyListLine);
 
     if (expanded === span) return false;
 

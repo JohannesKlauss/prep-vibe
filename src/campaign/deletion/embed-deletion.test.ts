@@ -128,6 +128,48 @@ test("keeps a tight list and separates prose in the same cleanup", () => {
   });
 });
 
+const leaf = '::NoteEmbed[Summary](destination="Gate.md")';
+
+test.each([
+  {
+    layout: "a quoted list continuation",
+    watch: `> - Before\n>   ${leaf}\n> - After`,
+    cleaned: "> - Before\n> - After",
+  },
+  {
+    layout: "a quoted list item that opens with an embed",
+    watch: `> 2. ${leaf}\n>    After\n> 3. Sibling`,
+    cleaned: "> 2. After\n> 3. Sibling",
+  },
+  {
+    layout: "an item with consecutive opening embeds",
+    watch: `- ${leaf}\n  ${leaf}\n  After\n- Sibling`,
+    cleaned: "- After\n- Sibling",
+  },
+  {
+    layout: "a loose list with existing paragraphs",
+    watch: `- Before\n  ${leaf}\n  Continued\n\n- After`,
+    cleaned: "- Before\n  \n  Continued\n\n- After",
+  },
+])("preserves $layout when removing embeds", ({ watch, cleaned }) => {
+  const { campaign, sources, target } = fixture({ "Gate.md": "Gate", "Watch.md": watch });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+    expect(applyCleanup(sources[1], rewrites[0].changes)).toBe(cleaned);
+  });
+});
+
+test("reports a list item whose marker would become prose after removing its only content", () => {
+  const { campaign, sources, target } = fixture({
+    "Gate.md": "Gate",
+    "Watch.md": `- ${leaf}\n- Sibling`,
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
+});
+
 function applyCleanup(source: Snapshot, changes: readonly RangeEdit[]) {
   return applySourceEditStep(source, { changes })?.markdownLf;
 }
