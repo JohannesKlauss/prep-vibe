@@ -483,7 +483,7 @@ async function cleanUpSuccessiveTargets() {
     app?.child.kill();
     await app?.exited;
 
-    for (const target of [gate, other]) rmSync(trashPath(target), { force: true });
+    for (const target of [gate, other]) rmSync(join(homedir(), ".Trash", target), { force: true });
 
     rmSync(fixture, { recursive: true, force: true });
   }
