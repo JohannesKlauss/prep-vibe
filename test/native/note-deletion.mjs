@@ -533,7 +533,7 @@ function harborReferenceFixture() {
   const targetBytes = "\uFEFF# Harbor archive\r\n\rOriginal log\n";
   const full = "[**Survey log**][ARCHIVE]";
   const collapsed = "[archive][]";
-  const inline = `[Inline log](${destination})`;
+  const inline = `[Shift[log]](${destination})`;
   const shared = "[Chart notes][chart]";
   const stale = `[archive]: <${destination}#log> "Harbor log"`;
   const shadowed = `[ROUTE]: ${destination}`;
@@ -552,7 +552,7 @@ function harborReferenceFixture() {
 
   const footer = `\r\n\r\n\`[Literal][archive]\`\r\n\r\nWatch`;
   const body = `${full}, ${collapsed}, ${inline}, ${shared}.\r\n\r\n`;
-  const cleanedBody = "**Survey log**, archive, Inline log, Chart notes.\r\n\r\n";
+  const cleanedBody = "**Survey log**, archive, Shift[log], Chart notes.\r\n\r\n";
   const source = `${header}${body}${surviving}\r\n\r\n${definitions.join("\r\n")}${footer}`;
   const cleanedDefinitions = ["", ...definitions.slice(1, 5), "", definitions[6]].join("\r\n");
   const cleaned = `${header}${cleanedBody}${surviving}\r\n\r\n${cleanedDefinitions}${footer}`;

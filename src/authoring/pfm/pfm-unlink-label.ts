@@ -1,4 +1,5 @@
 import { reader_text, SourceTextSource } from "@mdsvex/parse";
+import { ChangeSet, Text } from "@codemirror/state";
 import { Result } from "@praha/byethrow";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import { kind_to_string } from "@mdsvex/parse/utils";
@@ -19,7 +20,11 @@ import {
   walk,
 } from "./pfm-tree";
 
-type InlineBacklink = { span: SourceRange; label: SourceRange };
+export type EditableBacklink = {
+  span: SourceRange;
+  label: SourceRange;
+  kind: "inline" | "reference";
+};
 
 const markdown = new MarkdownIt({ html: false, linkify: false });
 const referenceMarkdown = new MarkdownIt({ html: true, linkify: false });
@@ -27,7 +32,7 @@ const fenceOffsets = v.object({ info_start: v.number(), info_end: v.number() });
 
 type NoteSource = Pick<Snapshot, "markdownLf">;
 
-type UnlinkProof = { source: NoteSource; cleaned: NoteSource; links: readonly InlineBacklink[] };
+type UnlinkProof = { source: NoteSource; cleaned: NoteSource; links: readonly EditableBacklink[] };
 
 type ProofLink = { href: string; markedPfm: boolean };
 
@@ -127,7 +132,7 @@ function pfmContent(source: NoteSource, proofLink?: ProofLink) {
   const cursor = readSyntax(source);
   const unwrapLink = proofLink ? (node: Cursor) => node.meta()?.href === proofLink.href : undefined;
 
-  return JSON.stringify(labelContent(cursor, { unwrapLink }));
+  return JSON.stringify(labelContent(cursor, { unwrapLink, readMetadata: readerMetadata }));
 }
 
 type MarkdownNode = {
@@ -221,7 +226,7 @@ export function referenceContent(source: NoteSource, context: NoteContext) {
   }
 }
 
-function proofLinkEdits({ span, label }: InlineBacklink, href: string, escapeLabel: boolean) {
+function proofLinkEdits({ span, label }: EditableBacklink, href: string, escapeLabel: boolean) {
   const close = { span: range(label.toUtf16, span.toUtf16), replace: () => "](" + href + ")" };
 
   if (!escapeLabel) return [close];
@@ -285,46 +290,131 @@ function visiblyEquivalent(proof: UnlinkProof) {
   return expected.replaceAll("<p></p>", "").trim() === after.trim();
 }
 
-function readerTree(source: NoteSource, context: NoteContext) {
+function readerLabelProof(source: NoteSource, spans: readonly SourceRange[], context: NoteContext) {
   const read = referenceReader(source.markdownLf, context);
 
-  if (Result.isSuccess(read) && read.value.kind === "pfm") return read.value;
-}
+  if (Result.isFailure(read) || read.value.kind !== "pfm") return;
 
-function readerPreservesLabels({ source, cleaned, links }: UnlinkProof, context: NoteContext) {
-  const before = readerTree(source, context);
-  const after = readerTree(cleaned, context);
+  const pending = new Map(
+    spans.map((span, index) => [span.fromUtf16, { end: span.toUtf16, index }]),
+  );
 
-  if (!before || !after) return false;
-
-  const pending = new Map(links.map(({ span }) => [span.fromUtf16, span.toUtf16]));
-  const { toSource, tree } = before;
+  const bindings: (ReturnType<Cursor["meta"]> | undefined)[] = [];
+  const { toSource, tree } = read.value;
 
   function unwrapLink(cursor: Cursor) {
     const { fromUtf16, toUtf16 } = toSource(range(cursor.start, cursor.end));
+    const planned = pending.get(fromUtf16);
 
-    return pending.get(fromUtf16) === toUtf16 && pending.delete(fromUtf16);
+    if (planned?.end !== toUtf16) return false;
+
+    bindings[planned.index] = readerMetadata(cursor);
+
+    return pending.delete(fromUtf16);
   }
 
-  const expected = labelContent(tree, { unwrapLink, readMetadata: readerMetadata });
-  const afterContent = labelContent(after.tree, { readMetadata: readerMetadata });
+  const content = labelContent(tree, { unwrapLink, readMetadata: readerMetadata });
 
-  return pending.size === 0 && JSON.stringify(expected) === JSON.stringify(afterContent);
+  return {
+    content: JSON.stringify(content),
+    bindings: JSON.stringify(bindings),
+    unmatched: [...pending.keys()],
+  };
 }
 
-export function unlinkLabelEdits(
-  source: NoteSource,
-  links: readonly InlineBacklink[],
-  readerContext?: NoteContext,
-): RangeEdit[] | undefined {
-  if (!links.length) return;
-
-  const edits = links
+function linkDelimiters(links: readonly EditableBacklink[]) {
+  return links
     .flatMap(({ span, label }) => [
       range(span.fromUtf16, label.fromUtf16),
       range(label.toUtf16, span.toUtf16),
     ])
     .sort((a, b) => a.fromUtf16 - b.fromUtf16);
+}
+
+function inlineContext({ source, links }: UnlinkProof, literalInline: readonly EditableBacklink[]) {
+  const { markdownLf } = source;
+  const removed = new Set(literalInline);
+  const original = links.flatMap((link) => (removed.has(link) ? [] : [link.span]));
+
+  const changes = ChangeSet.of(
+    linkDelimiters(literalInline).map(({ fromUtf16: from, toUtf16: to }) => ({ from, to })),
+    markdownLf.length,
+  );
+
+  return {
+    original,
+    source: { markdownLf: changes.apply(Text.of(markdownLf.split("\n"))).toString() },
+    shifted: original.map(({ fromUtf16, toUtf16 }) =>
+      range(changes.mapPos(fromUtf16, 1), changes.mapPos(toUtf16, -1)),
+    ),
+  };
+}
+
+function composedReaderProof(
+  proof: UnlinkProof,
+  context: NoteContext,
+  cleaned: string,
+  literalInline: readonly EditableBacklink[],
+) {
+  // The legacy parser can approve bracket labels that the reader shows as literal inline syntax.
+  const inline = inlineContext(proof, literalInline);
+  const original = readerLabelProof(proof.source, inline.original, context);
+  const intermediate = readerLabelProof(inline.source, inline.shifted, context);
+
+  return (
+    intermediate?.content === cleaned &&
+    intermediate.unmatched.length === 0 &&
+    original !== undefined &&
+    original.unmatched.length === 0 &&
+    original.bindings === intermediate.bindings
+  );
+}
+
+function verifiesReaderLabels(proof: UnlinkProof, context: NoteContext, legacyVerified: boolean) {
+  const cleaned = readerLabelProof(proof.cleaned, [], context);
+
+  if (!cleaned) return false;
+
+  const direct = readerLabelProof(
+    proof.source,
+    proof.links.map(({ span }) => span),
+    context,
+  );
+
+  if (!direct) return false;
+
+  if (!direct.unmatched.length) return direct.content === cleaned.content;
+
+  const unmatched = new Set(direct.unmatched);
+
+  const literalInline = proof.links.filter(
+    ({ kind, span }) => kind === "inline" && unmatched.has(span.fromUtf16),
+  );
+
+  if (literalInline.length !== unmatched.size) return false;
+
+  return (
+    (legacyVerified || visiblyEquivalent(proof)) &&
+    composedReaderProof(proof, context, cleaned.content, literalInline)
+  );
+}
+
+function verifiesReferenceLabels(proof: UnlinkProof, context: NoteContext) {
+  if (detectNoteFormat(proof.source.markdownLf) === "marked-pfm") {
+    return verifiesReaderLabels(proof, context, false);
+  }
+
+  return visiblyEquivalent(proof) && verifiesReaderLabels(proof, context, true);
+}
+
+export function unlinkLabelEdits(
+  source: NoteSource,
+  links: readonly EditableBacklink[],
+  context: NoteContext,
+): RangeEdit[] | undefined {
+  if (!links.length) return;
+
+  const edits = linkDelimiters(links);
 
   const { ranges: protectedRanges } = protectPfm(source.markdownLf);
 
@@ -347,8 +437,8 @@ export function unlinkLabelEdits(
   try {
     const proof = { source, cleaned: { markdownLf: cleaned }, links };
 
-    const verified = readerContext
-      ? readerPreservesLabels(proof, readerContext)
+    const verified = links.some(({ kind }) => kind === "reference")
+      ? verifiesReferenceLabels(proof, context)
       : visiblyEquivalent(proof);
 
     if (verified) return edits.map((edit) => ({ ...edit, insertLf: "", lineEndings: [] }));

@@ -1,5 +1,9 @@
 import { Result } from "@praha/byethrow";
-import { referenceContent, unlinkLabelEdits } from "../../authoring/pfm/pfm-unlink-label";
+import {
+  referenceContent,
+  unlinkLabelEdits,
+  type EditableBacklink,
+} from "../../authoring/pfm/pfm-unlink-label";
 import { sourceReferences } from "../../authoring/pfm/pfm-references";
 import type { PfmSourceError } from "../../authoring/pfm/pfm-syntax";
 import { intersects, replaceRanges, type NoteContext } from "../../authoring/pfm/pfm-tree";
@@ -34,13 +38,11 @@ function planUsages(
   if (explicit.some(({ label }) => !label)) return Result.fail(unsafeReference(source.path));
 
   const labels = (links: readonly LocatedReference[]) =>
-    links.flatMap(({ span, label }) => (label ? [{ span, label }] : []));
+    links.flatMap(({ span, label, kind }): EditableBacklink[] =>
+      label ? [{ span, label, kind: kind === "reference-link" ? "reference" : "inline" }] : [],
+    );
 
-  const combined = unlinkLabelEdits(
-    source,
-    labels(references),
-    explicit.length ? context : undefined,
-  );
+  const combined = unlinkLabelEdits(source, labels(references), context);
 
   if (combined) return Result.succeed({ edits: combined, inlineVerified: true });
 

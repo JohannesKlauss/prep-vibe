@@ -335,17 +335,6 @@ test("keeps literal brackets in definition titles and code while unwrapping a ne
   });
 });
 
-test("reports the source when a reference label would become block syntax", () => {
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": "[----][ref]\n\n[ref]: Target.md",
-  });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
-    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
-  );
-});
-
 test("keeps Delete unavailable and reports every source with an unsafe reference", async () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
@@ -498,9 +487,23 @@ test.each([
   );
 });
 
-test("cleans up a reference after a concealed line when the reader and raw binding agree", () => {
-  const header = `${pfmMarker}\n<!-- Private note -->\n`;
-  const source = `${header}[**Label**][ref]\n\n[ref]: Target.md`;
+test.each([
+  {
+    name: "a preceding concealed line",
+    prefix: "<!-- Private note -->\n",
+    label: "**Label**",
+    suffix: "",
+  },
+  {
+    name: "a following checkbox and code fence",
+    prefix: "",
+    label: "Log",
+    suffix: "\n\n- [ ] Keep the watch\n\n```text\nSignal\n```",
+  },
+])("cleans up a reference while preserving $name", ({ prefix, label, suffix }) => {
+  const header = `${pfmMarker}\n${prefix}`;
+  const use = `[${label}][ref]`;
+  const source = `${header}${use}${suffix}\n\n[ref]: Target.md`;
 
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
@@ -508,11 +511,8 @@ test("cleans up a reference after a concealed line when the reader and raw bindi
   });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([
-      "[**Label**][ref]",
-      "[ref]: Target.md",
-    ]);
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}**Label**\n\n`);
+    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual([use, "[ref]: Target.md"]);
+    expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}${label}${suffix}\n\n`);
   });
 });
 
@@ -535,10 +535,28 @@ test.each(["%%hidden%%My label", "My label%%hidden%%"])(
   },
 );
 
-test("keeps Delete unavailable when an unmarked reference label would become PFM subscript", () => {
+test.each([
+  { syntax: "a thematic break", source: "[----][ref]\n\n[ref]: Target.md" },
+  { syntax: "PFM subscript", source: "[~word][ref]~\n\n[ref]: Target.md" },
+  { syntax: "an Obsidian code fence", source: "[~][ref]~~\ninside\n\n[ref]: Target.md" },
+])(
+  "keeps Delete unavailable when an unmarked reference label would become $syntax",
+  ({ source }) => {
+    const { campaign, sources, target } = fixture({
+      "Target.md": "Target",
+      "Source.md": source,
+    });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+      expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Source.md"] }),
+    );
+  },
+);
+
+test("keeps Delete unavailable for an unmarked indented use with a live PFM binding", () => {
   const { campaign, sources, target } = fixture({
     "Target.md": "Target",
-    "Source.md": "[~word][ref]~\n\n[ref]: Target.md",
+    "Source.md": "    [Label][ref]\n\n[ref]: Target.md",
   });
 
   expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
@@ -546,20 +564,28 @@ test("keeps Delete unavailable when an unmarked reference label would become PFM
   );
 });
 
-test("cleans up a reference while preserving the following checkbox and code fence", () => {
-  const body = "\n\n- [ ] Keep the watch\n\n```text\nSignal\n```";
-  const source = `${pfmMarker}\n[Log][ref]${body}\n\n[ref]: Target.md`;
+test.each(["", `${pfmMarker}\n`])(
+  "composes a reference rewrite with a nested bracket inline label after header %j",
+  (header) => {
+    const inline = "[brack[et]](Target.md)";
+    const reference = "[Archive][ref]";
+    const source = `${header}${inline} ${reference}\n\n[ref]: Target.md`;
 
-  const { campaign, sources, target } = fixture({
-    "Target.md": "Target",
-    "Source.md": source,
-  });
+    const { campaign, sources, target } = fixture({
+      "Target.md": "Target",
+      "Source.md": source,
+    });
 
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences.map(({ excerpt }) => excerpt)).toEqual(["[Log][ref]", "[ref]: Target.md"]);
-    expect(applyCleanup(source, rewrites[0].changes)).toBe(`${pfmMarker}\nLog${body}\n\n`);
-  });
-});
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences.map(({ kind, excerpt }) => ({ kind, excerpt }))).toEqual([
+        { kind: "inline-link", excerpt: inline },
+        { kind: "reference-link", excerpt: reference },
+        { kind: "reference-definition", excerpt: "[ref]: Target.md" },
+      ]);
+      expect(applyCleanup(source, rewrites[0].changes)).toBe(`${header}brack[et] Archive\n\n`);
+    });
+  },
+);
 
 test.each([
   {

@@ -403,6 +403,7 @@ export function sourceReferences(
     const markdown = collectRawReferences(syntax.value, context, target);
     const backlink = { context, target };
     const supplemental = markdownOccurrences(markdown, blocks, syntax.value.source, backlink);
+    const literalUses = [...blocks.literal, ...blocks.code];
 
     // The editor's raw parser can bind definitions in CommonMark's indented code blocks.
     const raw = blocks.code.length
@@ -419,7 +420,7 @@ export function sourceReferences(
           raw,
           Result.andThen((references) =>
             Result.pipe(
-              verifiedReferenceLinks(source, references, blocks.literal, backlink),
+              verifiedReferenceLinks(source, references, literalUses, backlink),
               Result.map((links) =>
                 orderedOccurrences([
                   ...links,
