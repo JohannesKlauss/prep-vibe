@@ -32,8 +32,11 @@ function visibleSource({ markdownLf }: NoteSource): NoteSource {
   return { markdownLf: visible ?? markdownLf };
 }
 
-function readSyntax({ markdownLf }: NoteSource) {
-  const parsed = parsePfmSyntax(markdownLf, protectPfm(markdownLf).ranges);
+function readSyntax(
+  { markdownLf }: NoteSource,
+  concealed: readonly SourceRange[] = protectPfm(markdownLf).ranges,
+) {
+  const parsed = parsePfmSyntax(markdownLf, concealed);
 
   if (Result.isSuccess(parsed)) return parsed.value;
 
@@ -104,12 +107,12 @@ function labelContent(
   return output;
 }
 
-function pfmContent(source: NoteSource, proofLink?: ProofLink, ignored = new Set<string>()) {
+function pfmContent(source: NoteSource, proofLink?: ProofLink) {
   const cursor = readSyntax(source);
 
   const removedLinks = new Set(proofLink ? [proofLink.href] : []);
 
-  return JSON.stringify(labelContent(cursor, removedLinks, ignored));
+  return JSON.stringify(labelContent(cursor, removedLinks, new Set()));
 }
 
 type MarkdownNode = {
@@ -130,21 +133,57 @@ function markdownContent(tokens: readonly Token[]): MarkdownNode[] {
   }));
 }
 
+type RawBinding = {
+  kind: "link" | "image";
+  label: string;
+  destination: ReturnType<Cursor["meta"]>;
+};
+
+function rawBindings(syntax: Cursor) {
+  const bindings: RawBinding[] = [];
+
+  walk(syntax, (kind, cursor) => {
+    if (kind === "link" || kind === "image") {
+      bindings.push({ kind, label: cursor.text(), destination: cursor.meta() });
+    }
+
+    return true;
+  });
+
+  return bindings;
+}
+
 export function referenceContent(source: NoteSource) {
   const visible = visibleSource(source);
 
   try {
+    // The editor masks concealed source. Reading can instead omit that text.
+    const masked = readSyntax(source);
+    const raw = rawBindings(masked);
+    const displayed = visible.markdownLf === source.markdownLf ? masked : readSyntax(visible, []);
+
     if (detectNoteFormat(source.markdownLf) === "marked-pfm") {
-      return pfmContent(visible, undefined, new Set(["definition", "line_break"]));
+      const content = labelContent(displayed, new Set(), new Set(["definition", "line_break"]));
+
+      return JSON.stringify([raw, content]);
     }
 
     // Include child bindings in image labels, which are flattened to text in rendered HTML.
     const commonMark = markdownContent(referenceMarkdown.parse(visible.markdownLf, {}));
 
-    return JSON.stringify(commonMark);
+    return JSON.stringify([raw, rawBindings(displayed), commonMark]);
   } catch {
     // Keep definitions when the source cannot prove the surviving bindings.
   }
+}
+
+function proofLinkEdits({ span, label }: InlineBacklink, href: string, escapeLabel: boolean) {
+  const close = { span: range(label.toUtf16, span.toUtf16), replace: () => "](" + href + ")" };
+
+  if (!escapeLabel) return [close];
+
+  // CommonMark accepts nested bracket labels that the PFM parser may leave literal.
+  return [{ span: label, replace: (text: string) => text.replace(/(?<!\\)[[\]]/g, "\\$&") }, close];
 }
 
 function taggedSource({ source, links }: UnlinkProof, { href, markedPfm }: ProofLink) {
@@ -158,23 +197,13 @@ function taggedSource({ source, links }: UnlinkProof, { href, markedPfm }: Proof
       return true;
     });
 
-  return replaceRanges(
-    markdownLf,
-    links.map(({ span, label }) => ({
-      span,
-      replace: () => {
-        const text = markdownLf.slice(label.fromUtf16, label.toUtf16);
+  const edits = links
+    .flatMap((link) =>
+      proofLinkEdits(link, href, markedPfm && !parsedLinks.has(link.span.fromUtf16)),
+    )
+    .sort((a, b) => a.span.fromUtf16 - b.span.fromUtf16);
 
-        // CommonMark accepts nested bracket labels that the PFM parser may leave literal.
-        const authored =
-          markedPfm && !parsedLinks.has(span.fromUtf16)
-            ? text.replace(/(?<!\\)[[\]]/g, "\\$&")
-            : text;
-
-        return "[" + authored + "](" + href + ")";
-      },
-    })),
-  );
+  return replaceRanges(markdownLf, edits);
 }
 
 function visiblyEquivalent(proof: UnlinkProof) {
