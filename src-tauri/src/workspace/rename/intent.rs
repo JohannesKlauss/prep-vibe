@@ -154,13 +154,19 @@ impl PreparedRewrite {
         let (directory, name) = note_directory(&active.root, path).map_err(|_| unreadable(path))?;
         let (permissions, disk) = current_note(&directory, &name).map_err(|_| unreadable(path))?;
         let bytes = self.replacement.to_bytes();
+        let write_failed = |_| WorkspaceError::WriteFailed {
+            message: format!(
+                "Prep Vibe couldn’t finish updating references in “{}”.",
+                path.0
+            ),
+        };
         if disk != bytes {
             if Revision::of(&disk) != self.base {
                 return Err(WorkspaceError::conflict(path.clone()));
             }
-            replace_note(&directory, &name, permissions, &bytes)?;
+            replace_note(&directory, &name, permissions, &bytes).map_err(write_failed)?;
         }
-        sync_directory(&directory)?;
+        sync_directory(&directory).map_err(write_failed)?;
         let snapshot = self
             .replacement
             .clone()

@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 use serde_json::{Value, json};
 
@@ -8,7 +8,7 @@ use crate::workspace::{open_campaign, read_note, restore_campaign};
 const TITLE: &str = "Signal";
 const FROM: &str = "Notes/Signal.MD";
 const TO: &str = "Notes/signal.MD";
-const CLOSED: &str = "Closed.md";
+const CLOSED: &str = "Backlinks/Closed.md";
 const NOTE: &str = "# Original heading\n\n[Self](Signal.MD#anchor)";
 
 struct Fixture {
@@ -23,10 +23,11 @@ impl Fixture {
         let area = tempfile::tempdir().unwrap();
         let root = area.path().join("Campaign");
         fs::create_dir_all(root.join("Notes")).unwrap();
+        fs::create_dir_all(root.join("Backlinks")).unwrap();
         fs::write(root.join(FROM), NOTE).unwrap();
         fs::write(
             root.join(CLOSED),
-            "\u{feff}🛰 [Inbound](Notes/Signal.MD)\r\n\rBody",
+            "\u{feff}🛰 [Inbound](../Notes/Signal.MD)\r\n\rBody",
         )
         .unwrap();
         let store = WorkspaceStore::new(area.path().join("profile/last.json"));
@@ -53,14 +54,15 @@ impl Fixture {
             read_note(&self.store, self.workspace.clone(), NotePath(path.into())).unwrap()
         };
         let moved = read(FROM);
+        let filename = to.rsplit('/').next().unwrap();
         json!({
             "workspace": self.workspace,
             "operationId": Uuid::new_v4(),
             "move": {"from": FROM, "to": to},
             "base": moved.revision,
             "rewrites": [
-                rewrite(&moved, "Signal.MD", "signal.MD"),
-                rewrite(&read(CLOSED), "Signal.MD", "signal.MD")
+                rewrite(&moved, "Signal.MD", filename),
+                rewrite(&read(CLOSED), "Signal.MD", filename)
             ]
         })
     }
@@ -111,7 +113,7 @@ fn reopen_completes_an_interrupted_case_only_move_and_replays_its_receipt() {
     );
     assert_eq!(
         fs::read(fixture.root.join(CLOSED)).unwrap(),
-        "\u{feff}🛰 [Inbound](Notes/Signal.MD)\r\n\rBody".as_bytes()
+        "\u{feff}🛰 [Inbound](../Notes/Signal.MD)\r\n\rBody".as_bytes()
     );
 
     let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
@@ -126,7 +128,7 @@ fn reopen_completes_an_interrupted_case_only_move_and_replays_its_receipt() {
     let closed = fixture.root.join(CLOSED);
     assert_eq!(
         fs::read(&closed).unwrap(),
-        "\u{feff}🛰 [Inbound](Notes/signal.MD)\r\n\rBody".as_bytes()
+        "\u{feff}🛰 [Inbound](../Notes/signal.MD)\r\n\rBody".as_bytes()
     );
 
     payload["workspace"] = json!(campaign.workspace);
@@ -221,4 +223,76 @@ fn reopening_stops_at_unexpected_reference_contents() {
         Err(WorkspaceError::FolderUnavailable { message }) if message.contains(CLOSED)
     ));
     assert_eq!(fs::read(&closed).unwrap(), b"Unexpected");
+}
+
+#[test]
+fn reopening_keeps_an_interrupted_rename_when_the_old_path_reappears() {
+    let fixture = Fixture::open();
+    let destination = "Notes/Beacon.MD";
+    let payload = fixture.request(destination);
+    let interrupted = rename_with_checkpoint(&fixture.store, request(&payload), || {
+        Err(WorkspaceError::recovery_needed())
+    });
+    assert!(matches!(
+        interrupted,
+        Err(RenameError::ResumeRequired { .. })
+    ));
+
+    let recreated = fixture.root.join(FROM);
+    fs::write(&recreated, b"A different note").unwrap();
+    let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
+    assert!(matches!(
+        restore_campaign(&reopened),
+        Err(WorkspaceError::FolderUnavailable { message })
+            if message.contains(FROM) && message.contains(destination)
+    ));
+    assert_eq!(fs::read(&recreated).unwrap(), b"A different note");
+    assert_eq!(
+        fs::read(fixture.root.join(destination)).unwrap(),
+        b"# Original heading\n\n[Self](Beacon.MD#anchor)"
+    );
+    let closed = fixture.root.join(CLOSED);
+    assert_eq!(
+        fs::read(&closed).unwrap(),
+        "\u{feff}🛰 [Inbound](../Notes/Signal.MD)\r\n\rBody".as_bytes()
+    );
+
+    fs::remove_file(recreated).unwrap();
+    restore_campaign(&reopened).unwrap().unwrap();
+    assert_eq!(
+        fs::read(&closed).unwrap(),
+        "\u{feff}🛰 [Inbound](../Notes/Beacon.MD)\r\n\rBody".as_bytes()
+    );
+}
+
+#[test]
+fn a_blocked_reference_write_names_the_note_and_resumes_when_writable() {
+    let fixture = Fixture::open();
+    let payload = fixture.request(TO);
+    let path = fixture.root.join(CLOSED);
+    let folder = path.parent().unwrap();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = rename_note(&fixture.store, request(&payload));
+    let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
+    let opening = restore_campaign(&reopened);
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(matches!(
+        failed,
+        Err(RenameError::ResumeRequired { message, .. }) if message.contains(CLOSED)
+    ));
+    assert!(matches!(
+        opening,
+        Err(WorkspaceError::FolderUnavailable { message }) if message.contains(CLOSED)
+    ));
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        "\u{feff}🛰 [Inbound](../Notes/Signal.MD)\r\n\rBody".as_bytes()
+    );
+
+    restore_campaign(&reopened).unwrap().unwrap();
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        "\u{feff}🛰 [Inbound](../Notes/signal.MD)\r\n\rBody".as_bytes()
+    );
 }

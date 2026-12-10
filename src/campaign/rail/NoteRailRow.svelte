@@ -156,6 +156,7 @@
     <button
       type="button"
       class="more"
+      data-rail-note-actions={note.path}
       aria-label={`Actions for ${note.title}`}
       aria-haspopup="menu"
       aria-expanded={menuOpen}

@@ -46,9 +46,7 @@
     if (reader) reader.scrollTop = 0;
     else editors.get(session)?.scrollToPassage(0);
 
-    pane
-      ?.querySelector<HTMLInputElement>(".editor-session:not([inert]) [data-note-title-input]")
-      ?.focus();
+    pane?.querySelector<HTMLInputElement>("[data-note-title-input]:not([inert] *)")?.focus();
   }
 </script>
 

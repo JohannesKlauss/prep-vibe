@@ -84,7 +84,15 @@ impl MoveDirectory {
 
     fn move_source(&self, base: &Revision, destinations: Vec<OsString>) -> Result<(), ResumeError> {
         if !destinations.is_empty() {
-            return Err(ResumeError::MoveRejected(self.occupied()));
+            let NoteMove { from, to } = &self.note_move;
+            return Err(WorkspaceError::Conflict {
+                path: to.clone(),
+                message: format!(
+                    "Prep Vibe couldn’t resume the rename from “{}” to “{}” because both filenames are occupied.",
+                    from.0, to.0
+                ),
+            }
+            .into());
         }
         self.verify_revision(&self.source, &self.note_move.from, &[base])?;
         rename_exclusive(
@@ -97,7 +105,7 @@ impl MoveDirectory {
             ResumeError::MoveRejected(match error.kind() {
                 io::ErrorKind::AlreadyExists => self.occupied(),
                 _ => WorkspaceError::WriteFailed {
-                    message: "Prep Vibe couldn’t rename that note.",
+                    message: "Prep Vibe couldn’t rename that note.".into(),
                 },
             })
         })

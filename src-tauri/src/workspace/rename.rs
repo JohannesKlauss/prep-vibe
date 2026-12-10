@@ -126,7 +126,8 @@ fn unconfirmed(id: Uuid, error: WorkspaceError) -> RenameError {
     let message = match error {
         WorkspaceError::Conflict { message, .. }
         | WorkspaceError::NoteUnavailable { message }
-        | WorkspaceError::FolderUnavailable { message } => message,
+        | WorkspaceError::FolderUnavailable { message }
+        | WorkspaceError::WriteFailed { message } => message,
         _ => "Prep Vibe couldn’t confirm the note rename. Retry to finish it.".into(),
     };
     RenameError::ResumeRequired {

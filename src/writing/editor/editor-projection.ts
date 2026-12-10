@@ -634,7 +634,6 @@ function formattedDecorations(
   const { toggleTask } = actions ?? {};
 
   const decorations = [
-    ...titleDecorations(state, actions),
     ...blockDecorations(state, toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),
@@ -665,7 +664,7 @@ function formattedDecorations(
     projected.push(...directiveDecorations(state, directive, noteTitle));
   }
 
-  projected.push(...fieldButtons(state, projection, actions));
+  projected.push(...titleDecorations(state, actions), ...fieldButtons(state, projection, actions));
 
   return Decoration.set(projected, true);
 }

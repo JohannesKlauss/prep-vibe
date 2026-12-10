@@ -164,7 +164,7 @@ fn rollback_new_note(
 
 fn new_note_write_failed() -> WorkspaceError {
     WorkspaceError::WriteFailed {
-        message: "Prep Vibe couldn’t create the note. Check that the destination folder is writable and try again.",
+        message: "Prep Vibe couldn’t create the note. Check that the destination folder is writable and try again.".into(),
     }
 }
 

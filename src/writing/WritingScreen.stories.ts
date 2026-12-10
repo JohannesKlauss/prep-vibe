@@ -392,6 +392,46 @@ export const RevealTitleFromTheEndOfANote: Story = {
   },
 };
 
+export const RenameNoteBeginningWithADirective: Story = {
+  args: {
+    workspace: glassStationWorkspace(
+      undefined,
+      new Map([["Notes/Dispatch Notes.md", ":::ReadAloud[Editable]\n\nSignal received.\n\n:::"]]),
+    ),
+  },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Dispatch Notes" }));
+    await expect(await canvas.findByText("Signal received.")).toBeVisible();
+    await expect(
+      await canvas.findByRole("button", { name: "Rename Dispatch Notes" }),
+    ).toBeVisible();
+
+    await userEvent.keyboard("{F6}");
+    const field = await canvas.findByRole("textbox", { name: "Note title" });
+    await expect(field).toHaveFocus();
+    await expect(field).toHaveValue("Dispatch Notes");
+  },
+};
+
+export const RefocusTitleWhileReading: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
+    await userEvent.keyboard(readingShortcut());
+    await canvas.findByRole("article", { name: "Note preview" });
+    await userEvent.keyboard("{F6}");
+    const field = await canvas.findByRole("textbox", { name: "Note title" });
+    await expect(field).toHaveFocus();
+
+    await userEvent.tab();
+    await expect(field).not.toHaveFocus();
+    await userEvent.keyboard("{F6}");
+    await expect(field).toHaveFocus();
+  },
+};
+
 const recoveryWarning = "The note was saved, but Prep Vibe couldn’t retire its recovery copy.";
 
 export const RecoveryWarningClearsAfterSave: Story = {

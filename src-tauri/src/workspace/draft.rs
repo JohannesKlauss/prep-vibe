@@ -168,7 +168,7 @@ fn apply_edit_step(source: &mut Source, step: &EditStep) -> Result<(), Workspace
 
 pub(super) fn write_failed() -> WorkspaceError {
     WorkspaceError::WriteFailed {
-        message: "Prep Vibe couldn’t save this note. Your edits are still open.",
+        message: "Prep Vibe couldn’t save this note. Your edits are still open.".into(),
     }
 }
 

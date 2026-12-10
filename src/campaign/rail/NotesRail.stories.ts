@@ -28,3 +28,20 @@ export const GroupedNotes: Story = {
     await expect(args.onSelect).toHaveBeenCalledWith("Sessions/Signal Under Glass.md");
   },
 };
+
+export const NavigateFromNoteActions: Story = {
+  args: { onRename: fn(() => true) },
+  play: async ({ canvas, userEvent }) => {
+    const actions = canvas.getByRole("button", { name: "Actions for Dispatch Notes" });
+    const previous = canvas.getByRole("button", { name: "Block source fallbacks" });
+    const next = canvas.getByRole("button", { name: "Relay Custodian" });
+
+    actions.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(next).toHaveFocus();
+
+    actions.focus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect(previous).toHaveFocus();
+  },
+};

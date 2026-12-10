@@ -136,6 +136,29 @@ test("changes explicit self-links while preserving fragment-only self-links", ()
   });
 });
 
+test.each([String.raw`"#say\"hi"`, String.raw`'#say\'hi'`])(
+  "preserves the escaped quote in a directive fragment %s",
+  (fragment) => {
+    const from = v.parse(notePath, "Old.md");
+    const to = v.parse(notePath, "New.md");
+    const path = v.parse(notePath, "Encounter.md");
+
+    const wrapped = (filename: string) =>
+      `::NpcStatBlock[Old.md](note=${fragment[0]}${filename}${fragment.slice(1)})\n\nOld.md\n`;
+
+    const source = saved(path, wrapped("Old.md"), "crlf");
+    const expected = saved(path, wrapped("New.md"), "crlf");
+
+    const rename = planReferenceRewrites({ from, to }, [source, saved(from, "# NPC\n")]);
+
+    expect(rename).toBeSuccess(([rewrite]) => {
+      const updated = applySourceEditStep(source, rewrite.edit);
+
+      expect(updated && persistedText(updated)).toBe(persistedText(expected));
+    });
+  },
+);
+
 test("rejects rewriting a Room parent shared by a YAML alias", () => {
   const from = v.parse(notePath, "Old.md");
   const to = v.parse(notePath, "New.md");

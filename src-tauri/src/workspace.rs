@@ -182,7 +182,7 @@ pub enum WorkspaceError {
     RecoveryNeeded { message: &'static str },
     Conflict { path: NotePath, message: String },
     PathTaken { path: NotePath },
-    WriteFailed { message: &'static str },
+    WriteFailed { message: String },
 }
 
 impl WorkspaceError {

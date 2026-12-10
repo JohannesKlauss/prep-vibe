@@ -27,7 +27,7 @@ export function markdownDestinationPath(cursor: Cursor, afterOpener: number, des
 }
 
 const htmlAttribute = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/dg;
-const leafArgument = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,)]+))/dg;
+const leafArgument = /([\w:-]+)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s,)]+))/dgs;
 
 export function componentDestinationPath(
   cursor: Cursor,
