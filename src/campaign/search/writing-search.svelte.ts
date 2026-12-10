@@ -15,13 +15,13 @@ import {
 } from "./note-search";
 import { resolveSearchJump } from "./search-note-passages";
 import type { SourceRange } from "../../authoring/pfm/pfm";
-import { isComposingKey, searchToggleKey } from "./search-shortcuts";
 
 type SearchSession = { snapshot: Snapshot };
 
 type SearchHost<Session extends SearchSession> = {
   campaign(): Campaign | undefined;
   canOpen(): boolean;
+  prepareOpen(): HTMLElement | undefined;
   canRestoreFocus(): boolean;
   destination(): Session | undefined;
   scrollTo(session: Session, range: SourceRange): void;
@@ -140,23 +140,12 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
 
     if (!campaign || !host.canOpen()) return;
 
-    const element = document.activeElement;
+    const element = host.prepareOpen() ?? document.activeElement;
     text.refresh(campaign.workspace);
     origin = {
       element: element instanceof HTMLElement ? element : undefined,
       workspace: campaign.workspace,
     };
-  }
-
-  function toggleFromKey(event: KeyboardEvent, isMac: boolean) {
-    if (!host.campaign() || !searchToggleKey(event, isMac)) return false;
-
-    event.preventDefault();
-    event.stopImmediatePropagation();
-
-    if (!event.repeat && !isComposingKey(event)) toggle();
-
-    return true;
   }
 
   function jumpTo(excerpt?: RankedExcerpt) {
@@ -190,6 +179,5 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
     close,
     dismiss,
     toggle,
-    toggleFromKey,
   };
 }

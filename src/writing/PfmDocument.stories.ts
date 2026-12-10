@@ -92,7 +92,7 @@ export const EditReadAndDeleteShareNativeLinks: Story = {
 
     const mod = primaryModifier();
 
-    await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+    await userEvent.keyboard(`{${mod}>}o{/${mod}}`);
     await userEvent.keyboard("ref");
     const result = await canvas.findByRole("group", { name: "content" });
     await expect(result).toHaveTextContent("[A][ref]: B");

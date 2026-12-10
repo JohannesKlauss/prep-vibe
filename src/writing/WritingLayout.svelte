@@ -60,7 +60,7 @@
       {...props}
       class="window"
       class:with-toolbar={nativeTitleBar ||
-        (compact && campaign && !emptyCampaign) ||
+        campaign ||
         tabs.length ||
         (updates.offer && !updateInRail)}
       class:native-title-bar={nativeTitleBar}
@@ -105,12 +105,23 @@
             class="search-toggle"
             type="button"
             aria-label="Search Notes…"
-            aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
-            title={`Search Notes… (${screen.commandModifier}P)`}
+            aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+O" : "Control+O"}
+            title={`Search Notes… (${screen.commandModifier}O)`}
             onclick={() => {
               if (rename.canLeave()) screen.search.toggle();
             }}><span class="search-icon" aria-hidden="true"></span></button
           >
+          <button
+            class="palette-toggle"
+            type="button"
+            aria-label="Open Command Palette"
+            aria-haspopup="dialog"
+            aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
+            title={`Command Palette (${screen.commandModifier}P)`}
+            onclick={(event) => void screen.palette.toggle(event.currentTarget)}
+          >
+            <kbd aria-hidden="true">{screen.commandModifier}P</kbd>
+          </button>
         {/if}
         {#if updates.offer && !updateInRail}
           <UpdateControls {updates} />
@@ -261,7 +272,8 @@
     width: 27px;
   }
 
-  .search-toggle {
+  .search-toggle,
+  .palette-toggle {
     border: 0;
     color: var(--secondary);
     display: grid;
@@ -270,6 +282,16 @@
     padding: 0 2px 2px 0;
     place-items: center;
     width: 28px;
+  }
+
+  .palette-toggle {
+    padding: 0 5px;
+    width: auto;
+    min-width: 44px;
+  }
+
+  .palette-toggle kbd {
+    font: 600 11px/1 var(--chrome-family);
   }
 
   .search-icon {

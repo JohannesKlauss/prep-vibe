@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     projects: [
       {
+        plugins: [svelte()],
         test: {
           name: "unit",
           include: ["src/**/*.test.ts"],

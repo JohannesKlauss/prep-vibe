@@ -38,6 +38,7 @@ const GO_COMMAND: &str = "go-command";
 const GO_FOLLOW: &str = "go-follow";
 const GO_RETURN: &str = "go-return";
 const GO_SEARCH: &str = "go-search-notes";
+const GO_PALETTE: &str = "go-command-palette";
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -45,6 +46,7 @@ enum GoCommand {
     Follow,
     Return,
     SearchNotes,
+    CommandPalette,
 }
 
 fn emit_go_to_window(window: &WebviewWindow, command: GoCommand) -> tauri::Result<()> {
@@ -78,20 +80,24 @@ fn register_go_shortcuts(app: AppHandle) {
         let modifiers =
             key.modifierFlags() & (Flags::Command | Flags::Control | Flags::Option | Flags::Shift);
 
-        let search = modifiers == Flags::Command
-            && key
-                .charactersIgnoringModifiers()
-                .is_some_and(|characters| characters.to_string().eq_ignore_ascii_case("p"));
-        let command = if search {
-            GoCommand::SearchNotes
-        } else {
-            match key.keyCode() {
-                RETURN_KEY | KEYPAD_ENTER_KEY if modifiers == Flags::Command => GoCommand::Follow,
-                RETURN_KEY | KEYPAD_ENTER_KEY if modifiers == (Flags::Command | Flags::Shift) => {
-                    GoCommand::Return
-                }
-                _ => return event.as_ptr(),
+        let command = match (key.keyCode(), modifiers) {
+            (RETURN_KEY | KEYPAD_ENTER_KEY, Flags::Command) => GoCommand::Follow,
+            (RETURN_KEY | KEYPAD_ENTER_KEY, modifiers)
+                if modifiers == (Flags::Command | Flags::Shift) =>
+            {
+                GoCommand::Return
             }
+            (_, Flags::Command) => {
+                let characters = key
+                    .charactersIgnoringModifiers()
+                    .map(|value| value.to_string());
+                match characters.as_deref() {
+                    Some("p" | "P") => GoCommand::CommandPalette,
+                    Some("o" | "O") => GoCommand::SearchNotes,
+                    _ => return event.as_ptr(),
+                }
+            }
+            _ => return event.as_ptr(),
         };
 
         if !key.isARepeat() {
@@ -474,7 +480,7 @@ fn insert_file_commands(app: &AppHandle, file: &Submenu<tauri::Wry>) -> tauri::R
         OPEN_FOLDER,
         "Open Campaign Folder…",
         true,
-        Some("CmdOrCtrl+O"),
+        None::<&str>,
     )?)?;
     let new_note = MenuItem::with_id(app, NEW_NOTE, "New Note…", false, Some("CmdOrCtrl+N"))?;
     file.prepend(&new_note)?;
@@ -547,10 +553,17 @@ fn go_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     let go = Submenu::new(app, "Go", true)?;
     go.append(&MenuItem::with_id(
         app,
+        GO_PALETTE,
+        "Command Palette…",
+        true,
+        Some("CmdOrCtrl+P"),
+    )?)?;
+    go.append(&MenuItem::with_id(
+        app,
         GO_SEARCH,
         "Search Notes…",
         true,
-        Some("CmdOrCtrl+P"),
+        Some("CmdOrCtrl+O"),
     )?)?;
     go.append(&MenuItem::with_id(
         app,
@@ -641,6 +654,7 @@ fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
         GO_FOLLOW => emit_go_command(app, GoCommand::Follow),
         GO_RETURN => emit_go_command(app, GoCommand::Return),
         GO_SEARCH => emit_go_command(app, GoCommand::SearchNotes),
+        GO_PALETTE => emit_go_command(app, GoCommand::CommandPalette),
         #[cfg(target_os = "macos")]
         UNDO => app.emit_to(tauri::EventTarget::webview_window("main"), UNDO, ()),
         #[cfg(target_os = "macos")]
