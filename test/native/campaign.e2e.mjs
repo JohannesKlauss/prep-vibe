@@ -634,6 +634,74 @@ async function emitGoCommand(command) {
   );
 }
 
+describe("Command Palette in WKWebView", () => {
+  beforeEach(openSharedCampaign);
+
+  it("opens New Note through the Command Palette and restores the launch focus", async () => {
+    await $("button=Signal Under Glass").click();
+    const editor = $(".editor-session:not([inert]) .cm-content");
+    const launcher = $('button[aria-label="Open Command Palette"]');
+    const searchLauncher = $('button[aria-label="Search Notes…"]');
+    const query = () => $('input[role="combobox"][aria-label="Search commands"]');
+    const search = () => $('input[role="combobox"][aria-label="Search Notes"]');
+    const title = () => $(".new-note-dialog input");
+    const newNote = () => $(".command-palette-result");
+
+    await editor.click();
+    await expect(editor).toBeFocused();
+    await expect(launcher).toHaveAttribute("aria-keyshortcuts", "Meta+P");
+    await expect(searchLauncher).toHaveAttribute("aria-keyshortcuts", "Meta+O");
+
+    await emitGoCommand("command-palette");
+    await expect(query()).toBeFocused();
+    await query().setValue("zzzz");
+    await expect($('[role="status"]=No matching commands.')).toBeDisplayed();
+    await browser.keys(Key.Return);
+    await expect(query()).toHaveValue("zzzz");
+    await expect(query()).toBeFocused();
+    await expect(title()).not.toExist();
+    await browser.keys(Key.Escape);
+    await expect(query()).not.toExist();
+    await expect(editor).toBeFocused();
+
+    await emitGoCommand("command-palette");
+    await query().setValue("new");
+    await expect(newNote()).toHaveText(expect.stringContaining("New Note"));
+    await expect(newNote()).toHaveAttribute("aria-selected", "true");
+    captureTestArtifact("command-palette.png");
+    await browser.keys(Key.Return);
+    await expect(query()).not.toExist();
+    await expect(title()).toBeFocused();
+    await emitGoCommand("command-palette");
+    await expect(query()).not.toExist();
+    await expect(title()).toBeFocused();
+    await browser.keys(Key.Escape);
+    await expect(editor).toBeFocused();
+
+    await launcher.click();
+    await expect(query()).toBeFocused();
+    await query().setValue("new");
+    await newNote().click();
+    await expect(query()).not.toExist();
+    await expect(title()).toBeFocused();
+    await browser.keys(Key.Escape);
+    await expect(launcher).toBeFocused();
+
+    await emitGoCommand("search-notes");
+    await expect(search()).toBeFocused();
+    await expect(query()).not.toExist();
+    await emitGoCommand("search-notes");
+    await expect(search()).not.toExist();
+    await expect(launcher).toBeFocused();
+
+    await emitGoCommand("command-palette");
+    await expect(query()).toBeFocused();
+    await emitGoCommand("command-palette");
+    await expect(query()).not.toExist();
+    await expect(launcher).toBeFocused();
+  });
+});
+
 describe("PFM reading and import in WKWebView", () => {
   beforeEach(openSharedCampaign);
 

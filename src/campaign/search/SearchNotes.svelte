@@ -14,7 +14,8 @@
   } from "./note-search";
   import type { SourceRange } from "../../authoring/pfm/pfm";
   import { searchHighlights } from "./search-text-ranking";
-  import { isComposingKey, searchInputOwnsKey, searchResultShortcut } from "./search-shortcuts";
+  import { isComposingKey } from "../../writing/writing-shortcuts";
+  import { searchInputOwnsKey, searchResultShortcut } from "./search-shortcuts";
 
   let {
     campaign,
@@ -429,7 +430,6 @@
     min-width: 0;
     padding: 8px 0;
   }
-
   .field input::placeholder {
     color: var(--secondary);
   }

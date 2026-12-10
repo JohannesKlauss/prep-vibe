@@ -5,11 +5,11 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import type { EditStep, NotePath, WorkspaceError } from "../../workspace/campaign-workspace";
 
-export const nativeGoCommand = v.picklist(["follow", "return", "search-notes"]);
+export const nativeGoCommand = v.picklist(["follow", "return", "search-notes", "command-palette"]);
 
 export type NativeGoCommand = v.InferOutput<typeof nativeGoCommand>;
 
-export type GoCommand = Exclude<NativeGoCommand, "search-notes">;
+export type GoCommand = Extract<NativeGoCommand, "follow" | "return">;
 
 export type SourceSelection = { anchor: number; head: number };
 

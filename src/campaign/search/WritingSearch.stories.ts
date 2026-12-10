@@ -42,7 +42,7 @@ export const SearchFromWriting: Story = {
     const top = scroller.scrollTop;
 
     const mod = primaryModifier();
-    const shortcut = `{${mod}>}p{/${mod}}`;
+    const shortcut = `{${mod}>}o{/${mod}}`;
     await userEvent.keyboard(shortcut);
     const search = await canvas.findByRole("combobox", { name: "Search Notes" });
     await expect(search).toHaveFocus();
@@ -98,7 +98,7 @@ export const JumpToContentInEditAndRead: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
     const mod = primaryModifier();
-    const shortcut = `{${mod}>}p{/${mod}}`;
+    const shortcut = `{${mod}>}o{/${mod}}`;
     await userEvent.keyboard(shortcut);
     await userEvent.keyboard("relay record 008");
     const content = await canvas.findByRole("group", { name: "content" });
@@ -176,7 +176,7 @@ export const DismissDuringTabRestore: Story = {
   play: async ({ canvas, userEvent }) => {
     await canvas.findByRole("tab", { name: "Signal Under Glass", selected: true });
     const mod = primaryModifier();
-    await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+    await userEvent.keyboard(`{${mod}>}o{/${mod}}`);
     await canvas.findByRole("combobox", { name: "Search Notes" });
     await userEvent.keyboard("{Escape}");
     releaseRestore();
@@ -215,7 +215,7 @@ export const SearchUnsavedForegroundAndBackground: Story = {
     await userEvent.keyboard("fluorescent ");
 
     const mod = primaryModifier();
-    await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+    await userEvent.keyboard(`{${mod}>}o{/${mod}}`);
     await userEvent.keyboard("fluorescent");
     await waitFor(() =>
       expect(canvas.getByRole("option", { name: /The Relay Gallery.*fluorescent/i })).toBeVisible(),

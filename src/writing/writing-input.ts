@@ -6,13 +6,21 @@ import { writingRoomParent } from "../campaign/room-parents/writing-room-parent.
 import { writingSearch } from "../campaign/search/writing-search.svelte";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import { GoNavigation, keyboardGoCommand } from "./navigation/go-navigation";
+import type { NativeGoCommand } from "./navigation/go-command";
+import type { writingCommandPalette } from "./command-palette/writing-command-palette.svelte";
 import type { EditorMenuAction } from "./editor/editor-menu";
 import { type NoteTab, type OpenMode, type TabId } from "./note-tabs/tab-transitions";
 import { type NotePath } from "../workspace/campaign-workspace";
 import { sourceTargetFromLink, type SourceTarget } from "../authoring/note-links/source-target";
 import type { SourceFocusOutcome } from "./navigation/source-focus";
 
-import { commandOnly, handleWritingShortcut, undoShortcut } from "./writing-shortcuts";
+import {
+  commandOnly,
+  handleWritingShortcut,
+  isComposingKey,
+  undoShortcut,
+  writingOverlayShortcut,
+} from "./writing-shortcuts";
 
 import type { EditingSession, Editor } from "./writing-screen-types";
 
@@ -30,6 +38,7 @@ export type WritingInputHost = {
   ) => Promise<void>;
   readonly openEmbedSource: (target: SourceTarget) => Promise<SourceFocusOutcome>;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
+  readonly palette: ReturnType<typeof writingCommandPalette>;
   readonly isMac: boolean;
   readonly editor: Editor | undefined;
   readonly goNavigation: GoNavigation<EditingSession>;
@@ -91,25 +100,39 @@ export function writingInput(host: WritingInputHost) {
     }
   }
 
+  function writingOverlayOpen() {
+    return host.search.open || !!host.palette.view;
+  }
+
+  function runGo(command: NativeGoCommand) {
+    if (command === "command-palette") void host.palette.toggle();
+    else if (command === "search-notes") host.search.toggle();
+    else if (!writingOverlayOpen()) void host.goNavigation.run(command);
+  }
+
+  function keyboardCommand(event: KeyboardEvent) {
+    if (host.state.campaign) {
+      const overlay = writingOverlayShortcut(event, host.isMac);
+
+      if (overlay) return overlay;
+    }
+
+    if (writingOverlayOpen() || !host.editor?.goState()) return;
+
+    return keyboardGoCommand(event, host.isMac);
+  }
+
   function handleGoKey(event: KeyboardEvent) {
     if (host.hasNativeGo) return;
 
-    if (host.search.toggleFromKey(event, host.isMac)) return;
+    const command = keyboardCommand(event);
 
-    if (host.search.open || !host.editor?.goState()) return;
-
-    const command = keyboardGoCommand(event, host.isMac);
-
-    if (!command) {
-      return;
-    }
-
-    if (!event.repeat) {
-      void host.goNavigation.run(command);
-    }
+    if (!command) return;
 
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    if (!event.repeat && !isComposingKey(event)) runGo(command);
   }
 
   const shortcuts = {
@@ -129,14 +152,14 @@ export function writingInput(host: WritingInputHost) {
     closeTab: (tab: TabId) => void host.closeNoteTab(tab),
     showNewNote: () => host.newNote.show(),
     toggleReading: () => {
-      if (!host.search.open) void host.reading.toggle();
+      if (!writingOverlayOpen()) void host.reading.toggle();
     },
   };
 
   function handleWindowKey(event: KeyboardEvent) {
     host.state.commandHeld = event.metaKey;
 
-    if (host.search.open || host.noteMutationActive) return;
+    if (writingOverlayOpen() || host.noteMutationActive) return;
 
     host.reading.handleHistory(event);
 
@@ -165,7 +188,7 @@ export function writingInput(host: WritingInputHost) {
   function requestUndo() {
     if (!host.canNavigate()) return;
 
-    if (host.search.open) return;
+    if (writingOverlayOpen()) return;
 
     if (host.editor?.isComposing() || host.editor?.isCreating()) return;
 
@@ -189,7 +212,7 @@ export function writingInput(host: WritingInputHost) {
 
   function editorMenuBlocked() {
     const { state, overlayVisible, readingDocument, reviewingDraft, noteMutationActive } = host;
-    const modalAction = reviewingDraft || noteMutationActive;
+    const modalAction = reviewingDraft || noteMutationActive || !!host.palette.view;
 
     return state.closing || readingDocument || overlayVisible || modalAction;
   }
@@ -203,6 +226,7 @@ export function writingInput(host: WritingInputHost) {
 
   return {
     handleGoKey,
+    runGo,
     handleUndoKey,
     shortcuts,
     applyEditorMenuAction,

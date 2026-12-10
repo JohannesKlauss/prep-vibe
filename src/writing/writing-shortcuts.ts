@@ -15,6 +15,10 @@ export function commandOnly(event: KeyboardEvent | MouseEvent) {
   return event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey;
 }
 
+export function isComposingKey(event: KeyboardEvent) {
+  return event.isComposing || event.key === "Process" || event.keyCode === 229;
+}
+
 function firstPress(event: KeyboardEvent) {
   return !event.repeat && !event.isComposing;
 }
@@ -37,6 +41,18 @@ function handleTabShortcut(host: ShortcutHost, event: KeyboardEvent) {
 
 function primaryModifierOnly(event: KeyboardEvent, isMac: boolean) {
   return isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+export function writingOverlayShortcut(event: KeyboardEvent, isMac: boolean) {
+  const extraModifier = event.altKey || event.shiftKey;
+
+  if (extraModifier || !primaryModifierOnly(event, isMac)) return;
+
+  const key = event.key.toLowerCase();
+
+  if (key === "p") return "command-palette";
+
+  if (key === "o") return "search-notes";
 }
 
 export function undoShortcut(event: KeyboardEvent, isMac: boolean) {

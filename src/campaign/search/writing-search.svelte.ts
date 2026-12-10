@@ -15,7 +15,6 @@ import {
 } from "./note-search";
 import { resolveSearchJump } from "./search-note-passages";
 import type { SourceRange } from "../../authoring/pfm/pfm";
-import { isComposingKey, searchToggleKey } from "./search-shortcuts";
 
 type SearchSession = { snapshot: Snapshot };
 
@@ -148,17 +147,6 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
     };
   }
 
-  function toggleFromKey(event: KeyboardEvent, isMac: boolean) {
-    if (!host.campaign() || !searchToggleKey(event, isMac)) return false;
-
-    event.preventDefault();
-    event.stopImmediatePropagation();
-
-    if (!event.repeat && !isComposingKey(event)) toggle();
-
-    return true;
-  }
-
   function jumpTo(excerpt?: RankedExcerpt) {
     if (!excerpt || origin) return;
 
@@ -190,6 +178,5 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
     close,
     dismiss,
     toggle,
-    toggleFromKey,
   };
 }

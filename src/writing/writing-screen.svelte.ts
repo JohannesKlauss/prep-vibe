@@ -3,6 +3,7 @@ import { writingNoteOpening, type WritingNoteOpeningHost } from "./writing-note-
 import { writingSaveStatus, type WritingSaveStatusHost } from "./writing-save-status";
 import { writingWorkspace, type WritingWorkspaceHost } from "./writing-workspace";
 import { writingInput, type WritingInputHost } from "./writing-input";
+import { writingCommandPalette } from "./command-palette/writing-command-palette.svelte";
 import { writingFocus, type WritingFocusHost } from "./writing-focus";
 import { writingNoteMutations, type WritingNoteMutationsHost } from "./writing-note-mutations";
 import { writingRename } from "./writing-rename.svelte";
@@ -18,7 +19,7 @@ import { Option } from "byenull";
 import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import type { NoteContext } from "../authoring/pfm/pfm";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
-import { flushSync, onMount } from "svelte";
+import { flushSync, onMount, tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation, type GoView } from "./navigation/go-navigation";
@@ -102,6 +103,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     },
     get search() {
       return search;
+    },
+    get palette() {
+      return palette;
     },
     get goNavigation() {
       return goNavigation;
@@ -232,20 +236,14 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const search = writingSearch({
     campaign: () => state.campaign,
-    canOpen: (): boolean => Boolean(canNavigate() && !editor?.isComposing()),
-    canRestoreFocus: (): boolean => Boolean(!changingNotes && !reviewingDraft && !noteChooserOpen),
+    canOpen: (): boolean => canOpenWritingOverlay() && !palette.view,
+    canRestoreFocus: (): boolean => canOpenWritingOverlay() && !palette.view,
     documentPane: () => state.documentPane,
     mounted: () => openEditors,
     readDraft: (opened) => editors.get(opened)?.readDraftSource(),
     destination: () => session,
     scrollTo: focus.scrollToPassage,
     readNote: (handle, path) => workspace.readNote(handle, path),
-  });
-
-  $effect.pre(() => {
-    if (search.open && (state.opening || state.closing || reviewingDraft || newNote.open)) {
-      search.close();
-    }
   });
 
   const embeds = embedWorkspace({
@@ -354,7 +352,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const compact = $derived(rail.compact);
   const railOpen = $derived(rail.open || !!parentChooser.room);
   const overlayVisible = $derived(Boolean(!emptyCampaign && railOpen && (compact || !rail.open)));
-  const focusInOverlay = $derived(overlayVisible || search.open);
 
   function closeRail() {
     if (parentChooser.room) parentChooser.close();
@@ -468,6 +465,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       !noteChooserOpen &&
       !reviewingDraft &&
       !going &&
+      !palette.view &&
       !renameInteractionBlocked(),
     onOpen: () => {
       state.noteRequest += 1;
@@ -478,10 +476,33 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     errorMessage,
   });
 
+  const palette = writingCommandPalette(
+    [{ id: "new-note", label: "New Note", kind: "action", run: newNote.show }],
+    {
+      workspace: () => state.campaign?.workspace,
+      transition: () => state.noteRequest,
+      canOpen: (): boolean => canOpenWritingOverlay() && !search.open,
+      captureFocus: () => {
+        const element = document.activeElement;
+
+        return element instanceof HTMLElement && element !== document.body ? element : undefined;
+      },
+      restoreFocus: (origin) => {
+        const target =
+          origin?.isConnected && !origin.closest("[inert], [hidden]") ? origin : state.documentPane;
+
+        target.focus({ preventScroll: true });
+      },
+      afterClose: tick,
+    },
+  );
+
+  const focusInOverlay = $derived(overlayVisible || search.open || !!palette.view);
+
   const deletion = writingDeletion({
     campaign: () => state.campaign,
     workspace: () => workspace,
-    canStart: () => !!canNavigate() && !search.open && !retainedReturnText,
+    canStart: () => !!canNavigate() && !search.open && !palette.view && !retainedReturnText,
     onStart() {
       state.noteRequest += 1;
     },
@@ -547,12 +568,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   function goInteractionAvailable() {
     return (
-      !search.open &&
+      !focusInOverlay &&
       !changingNotes &&
       !noteChooserOpen &&
       !renameInteractionBlocked() &&
       !readingDocument &&
-      !overlayVisible &&
       !reviewingDraft &&
       !state.savingAgain
     );
@@ -721,9 +741,25 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     return !!state.campaign && !navigationBlocked() && !renameInteractionBlocked();
   }
 
-  function canStartNoteRename() {
-    return !!state.campaign && !navigationBlocked() && !search.open && !retainedReturnText;
+  function canOpenWritingOverlay(): boolean {
+    return canNavigate() && !overlayVisible && !state.exiting && !editor?.isComposing();
   }
+
+  function canStartNoteRename() {
+    return (
+      !!state.campaign &&
+      !navigationBlocked() &&
+      !search.open &&
+      !palette.view &&
+      !retainedReturnText
+    );
+  }
+
+  $effect.pre(() => {
+    if (search.open && !canOpenWritingOverlay()) search.close();
+
+    if (palette.view && (!canOpenWritingOverlay() || search.open)) palette.invalidate();
+  });
 
   onMount(() => {
     const unwatchViewport = rail.watchViewport();
@@ -731,10 +767,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     window.addEventListener("keydown", input.handleUndoKey, true);
 
     const unsubscribe = subscribeToWritingMenu(props(), {
-      go(command) {
-        if (command === "search-notes") search.toggle();
-        else if (!search.open) void goNavigation.run(command);
-      },
+      go: input.runGo,
       openFolder: () => void campaignSession.openFolder(),
       newNote: newNote.show,
       toggleRail,
@@ -748,6 +781,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     void campaignSession.restore().then(() => updates.check("launch"));
 
     return () => {
+      palette.invalidate();
       unwatchViewport();
       window.removeEventListener("keydown", input.handleGoKey, true);
       window.removeEventListener("keydown", input.handleUndoKey, true);
@@ -772,6 +806,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return rename.unconfirmed;
     },
     search,
+    palette,
     openSearchResult: focus.openSearchResult,
     readingJump: focus.readingJump,
     finishReadingJump: focus.finishReadingJump,

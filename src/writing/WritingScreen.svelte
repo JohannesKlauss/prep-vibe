@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import SearchNotes from "../campaign/search/SearchNotes.svelte";
+  import CommandPalette from "./command-palette/CommandPalette.svelte";
   import WritingLayout from "./WritingLayout.svelte";
   import WritingDocument from "./WritingDocument.svelte";
   import WritingNotices from "./WritingNotices.svelte";
@@ -23,6 +24,7 @@
   const {
     campaign,
     search,
+    palette,
     openSearchResult,
     closeBlocked,
     exitBlockedPath,
@@ -45,7 +47,7 @@
   function onWindowKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
 
-    if (rename.draft?.surface === "dialog") return;
+    if (rename.draft?.surface === "dialog" || palette.view) return;
 
     if (handleRenameKey(event.key)) event.preventDefault();
     else handleWindowKey(event);
@@ -98,6 +100,15 @@
   <WritingDocument bind:this={documentPane} {screen} {rename} />
   <WritingNotices {screen} {rename} />
 </WritingLayout>
+
+{#if palette.view}
+  <CommandPalette
+    view={palette.view}
+    onQuery={palette.setQuery}
+    onSubmit={(view, id) => void palette.submit(view, id)}
+    onDismiss={() => void palette.dismiss()}
+  />
+{/if}
 
 <DeleteNoteDialog deletion={screen.deletion} notes={campaign?.notes ?? []} />
 <RestoreNoteDialog restoration={screen.restoration} />
