@@ -492,7 +492,6 @@ export const UnsavedDraftWhenRecoveryFails: Story = {
     await userEvent.keyboard("{Alt>}q{/Alt}");
     const keepEditing = await canvas.findByRole("button", { name: "Keep Editing" });
     await expect(keepEditing).toHaveFocus();
-    await expect(keepEditing).toHaveFocus();
     await expect(args.requestExit).not.toHaveBeenCalled();
     await userEvent.click(keepEditing);
     await expect(editor).toHaveFocus();
