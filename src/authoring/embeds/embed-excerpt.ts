@@ -7,7 +7,7 @@ function plainText(source: EmbedSource, range: SourceRange) {
   return textInRange(source.document.readPassages(), range);
 }
 
-function shortenText(text: string, length: number) {
+export function shortenText(text: string, length: number) {
   const characters = Array.from(text);
 
   if (characters.length <= length) {

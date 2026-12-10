@@ -29,6 +29,8 @@ import {
 import { isHistoryTransaction } from "./editor-commands";
 import { Option } from "byenull";
 import { suppressStatTitle } from "../../authoring/blocks/pfm-block-catalog";
+import { noteLinkDataAttributes } from "../../authoring/note-links/note-destination";
+import type { NotePath } from "../../workspace/campaign-workspace";
 import {
   range,
   visibleInlineEnd,
@@ -394,20 +396,17 @@ function fieldLabelEnds(projection: PfmProjection) {
 function inlineStyle(
   span: PfmProjection["inline"][number],
   labels: ReadonlyMap<number, number>,
+  path: NotePath | undefined,
 ): Parameters<typeof Decoration.mark>[0] {
   const { kind, content } = span;
 
   if (kind === "link") {
+    const attributes = { role: "link", ...noteLinkDataAttributes(path, span.target) };
+
     return {
       class: "note-link",
       attributes:
-        span.target.kind === "campaign-note"
-          ? {
-              role: "link",
-              "data-note-path": span.target.path,
-              "data-note-fragment": span.target.fragment,
-            }
-          : { role: "link", "aria-disabled": "true" },
+        span.target.kind === "inert" ? { ...attributes, "aria-disabled": "true" } : attributes,
     };
   }
 
@@ -418,10 +417,11 @@ function inlineStyle(
 
 function inlineDecorations(state: EditorState, projection: PfmProjection) {
   const labels = fieldLabelEnds(projection);
+  const path = state.facet(noteContext)?.path;
 
   return projection.inline.flatMap((span) => {
     const { content } = span;
-    const style = inlineStyle(span, labels);
+    const style = inlineStyle(span, labels, path);
 
     return [
       Decoration.mark(style).range(content.fromUtf16, content.toUtf16),

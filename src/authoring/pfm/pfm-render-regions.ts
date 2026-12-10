@@ -1,4 +1,6 @@
 import type { NodeHandler, ParsePlugin } from "@mdsvex/parse";
+import { noteLinkDataAttributes } from "../note-links/note-destination";
+import type { NotePath } from "../../workspace/campaign-workspace";
 import type { PfmContent, PfmRegion } from "./pfm-content-regions";
 import { literalKinds } from "./pfm-syntax";
 import type { BlockPreview } from "./pfm-tree";
@@ -45,6 +47,7 @@ export function renderPfmRegions(
   source: string,
   content: PfmContent,
   previews: readonly BlockPreview[],
+  path: NotePath,
 ): ParsePlugin {
   const regions = new Map(
     [...content.regions.values()].map((region) => [region.range.fromUtf16, region]),
@@ -119,12 +122,7 @@ export function renderPfmRegions(
 
     if (region?.kind !== "link") return;
 
-    const { target } = region;
-
-    if (target.kind === "campaign-note") {
-      node.attrs["data-note-path"] = target.path;
-      node.attrs["data-note-fragment"] = target.fragment;
-    }
+    Object.assign(node.attrs, noteLinkDataAttributes(path, region.target));
   }
 
   return {
