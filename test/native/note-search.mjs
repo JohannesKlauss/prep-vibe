@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
 import { launchFixture } from "./webdriver-fixture.mjs";
+import { captureTestArtifact } from "./wdio.conf.mjs";
 
 const passage = "Telemetry checksum confirmed";
 
@@ -53,7 +54,7 @@ export function registerNoteSearchSuite() {
         await expect(editor()).toBeFocused();
 
         await client.keys([Key.Command, "n"]);
-        const modalInput = client.$("dialog[open] input");
+        const modalInput = client.$('[role="dialog"] input');
         await modalInput.waitForDisplayed();
         await emitSearch(client);
         await expect(searchInput(client)).not.toExist();
@@ -63,6 +64,8 @@ export function registerNoteSearchSuite() {
         await emitSearch(client);
         await expect(searchInput(client)).toBeFocused();
         await expect(searchInput(client)).toHaveValue("");
+        await client.keys(Key.Tab);
+        await expect(searchInput(client)).toBeFocused();
         await emitSearch(client);
         await expect(editor()).toBeFocused();
 
@@ -70,6 +73,7 @@ export function registerNoteSearchSuite() {
         await searchInput(client).setValue(passage);
         await expect(client.$('[role="group"][aria-label="content"]')).toBeDisplayed();
         await expect(client.$('[role="group"][aria-label="Notes"]')).not.toExist();
+        captureTestArtifact("search-notes.png");
         await client.keys([Key.Command, "1"]);
         await expect(client.$('[role="tab"][aria-selected="true"]')).toHaveText(
           expect.stringContaining("Archive"),

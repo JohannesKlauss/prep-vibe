@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Dialog, Tabs } from "bits-ui";
   import NotesRail from "../campaign/rail/NotesRail.svelte";
   import NoteTabs from "./note-tabs/NoteTabs.svelte";
   import UpdateControls from "../updates/UpdateControls.svelte";
@@ -29,7 +30,6 @@
     railOpen,
     activeTab,
     overlayVisible,
-    focusInOverlay,
     id,
     railId,
     currentRailNote,
@@ -43,117 +43,152 @@
     selectRoomParent,
   } = $derived(screen);
 
+  let railSheet = $state<HTMLDivElement | null>(null);
+
+  function selectTab(value: string) {
+    const tab = tabs.find(({ id }) => id === value);
+
+    if (tab && rename.canLeave()) activateNoteTab(tab.id);
+  }
+
   const updateInRail = $derived(campaign && !emptyCampaign && railOpen && !parentRoom);
 </script>
 
-<div
-  class="window"
-  class:with-toolbar={nativeTitleBar ||
-    (compact && campaign && !emptyCampaign) ||
-    tabs.length ||
-    (updates.offer && !updateInRail)}
-  class:native-title-bar={nativeTitleBar}
-  class:command-held={commandHeld && !search}
-  class:with-wide-rail={campaign && !emptyCampaign && railOpen && !overlayVisible}
->
-  <header inert={!!search} data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
-    {#if campaign && !emptyCampaign && (compact || tabs.length > 0)}
-      <button
-        class="rail-toggle"
-        type="button"
-        aria-label="Notes rail"
-        aria-controls={railId}
-        aria-expanded={railOpen}
-        bind:this={() => screen.railToggle, (element) => (screen.railToggle = element ?? undefined)}
-        onclick={toggleRail}
-      >
-        <span class="rail-icon" aria-hidden="true"></span>
-      </button>
-    {/if}
-    {#if campaign && tabs.length}
-      <NoteTabs
-        prefix={id}
-        {tabs}
-        active={activeTab?.id}
-        notes={campaign.notes}
-        commandHeld={commandHeld && !search}
-        onActivate={(tab) => {
-          if (rename.canLeave()) activateNoteTab(tab);
-        }}
-        onClose={(tab) => {
-          if (rename.canLeave()) void closeNoteTab(tab);
-        }}
-      />
-    {/if}
-    <div class="titlebar-drag-space" data-tauri-drag-region={nativeTitleBar ? "" : undefined}></div>
-    {#if campaign}
-      <button
-        class="search-toggle"
-        type="button"
-        aria-label="Search Notes…"
-        aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
-        title={`Search Notes… (${screen.commandModifier}P)`}
-        tabindex={overlayVisible ? -1 : undefined}
-        onclick={() => {
-          if (rename.canLeave()) screen.search.toggle();
-        }}><span class="search-icon" aria-hidden="true"></span></button
-      >
-    {/if}
-    {#if updates.offer && !updateInRail}
-      <UpdateControls {updates} />
-    {/if}
-  </header>
-  {#if campaign && !emptyCampaign}
+<Tabs.Root activationMode="manual" loop bind:value={() => activeTab?.id ?? "", selectTab}>
+  {#snippet child({ props })}
     <div
-      id={railId}
-      class="rail"
-      class:overlay={overlayVisible}
-      hidden={!railOpen}
-      inert={!!search}
+      {...props}
+      class="window"
+      class:with-toolbar={nativeTitleBar ||
+        (compact && campaign && !emptyCampaign) ||
+        tabs.length ||
+        (updates.offer && !updateInRail)}
+      class:native-title-bar={nativeTitleBar}
+      class:command-held={commandHeld && !search}
+      class:with-wide-rail={campaign && !emptyCampaign && railOpen && !overlayVisible}
     >
-      <NotesRail
-        hidden={!railOpen}
-        notes={campaign.notes}
-        current={currentRailNote}
-        {parentRoom}
-        onParentSelect={selectRoomParent}
-        onParentDrop={(room, parent) => void changeRoomParent(room, parent)}
-        onSelect={(path) => {
-          if (rename.canLeave()) void openNote(path);
-        }}
-        onDelete={screen.deletion.requestDelete}
-        onRename={(path) => rename.begin(path, "dialog")}
-      />
-      {#if updates.offer && updateInRail}
-        <UpdateControls {updates} inRail />
+      <header data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
+        {#if campaign && !emptyCampaign && (compact || tabs.length > 0)}
+          <button
+            class="rail-toggle"
+            type="button"
+            aria-label="Notes rail"
+            aria-controls={railId}
+            aria-expanded={railOpen}
+            bind:this={
+              () => screen.railToggle, (element) => (screen.railToggle = element ?? undefined)
+            }
+            onclick={toggleRail}
+          >
+            <span class="rail-icon" aria-hidden="true"></span>
+          </button>
+        {/if}
+        {#if campaign && tabs.length}
+          <NoteTabs
+            prefix={id}
+            {tabs}
+            active={activeTab?.id}
+            notes={campaign.notes}
+            commandHeld={commandHeld && !search}
+            onActivate={selectTab}
+            onClose={(tab) => {
+              if (rename.canLeave()) void closeNoteTab(tab);
+            }}
+          />
+        {/if}
+        <div
+          class="titlebar-drag-space"
+          data-tauri-drag-region={nativeTitleBar ? "" : undefined}
+        ></div>
+        {#if campaign}
+          <button
+            class="search-toggle"
+            type="button"
+            aria-label="Search Notes…"
+            aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
+            title={`Search Notes… (${screen.commandModifier}P)`}
+            tabindex={overlayVisible ? -1 : undefined}
+            onclick={() => {
+              if (rename.canLeave()) screen.search.toggle();
+            }}><span class="search-icon" aria-hidden="true"></span></button
+          >
+        {/if}
+        {#if updates.offer && !updateInRail}
+          <UpdateControls {updates} />
+        {/if}
+      </header>
+      {#if campaign && !emptyCampaign}
+        <Dialog.Root
+          bind:open={
+            () => overlayVisible,
+            (open) => {
+              if (!open) closeRail();
+            }
+          }
+        >
+          <Dialog.Overlay>
+            {#snippet child({ props })}
+              <div {...props} class="rail-scrim"></div>
+            {/snippet}
+          </Dialog.Overlay>
+          <Dialog.Content
+            id={railId}
+            forceMount
+            preventScroll={false}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              if (!parentRoom) railSheet?.focus({ preventScroll: true });
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (compact && !search) screen.railToggle?.focus({ preventScroll: true });
+            }}
+            onInteractOutside={(event) => {
+              if (!(event.target instanceof HTMLElement && event.target.matches(".rail-scrim"))) {
+                event.preventDefault();
+              }
+            }}
+          >
+            {#snippet child({ props, open })}
+              <div
+                {...props}
+                class="rail"
+                class:overlay={open}
+                hidden={!railOpen}
+                role={open ? "dialog" : undefined}
+                aria-modal={open || undefined}
+                aria-label={open ? "Notes rail" : undefined}
+                tabindex="-1"
+                bind:this={railSheet}
+              >
+                <NotesRail
+                  hidden={!railOpen}
+                  notes={campaign.notes}
+                  current={currentRailNote}
+                  {parentRoom}
+                  onParentSelect={selectRoomParent}
+                  onParentDrop={(room, parent) => void changeRoomParent(room, parent)}
+                  onSelect={(path) => {
+                    if (rename.canLeave()) void openNote(path);
+                  }}
+                  onDelete={screen.deletion.requestDelete}
+                  onRename={(path) => rename.begin(path, "dialog")}
+                />
+                {#if updates.offer && updateInRail}
+                  <UpdateControls {updates} inRail />
+                {/if}
+              </div>
+            {/snippet}
+          </Dialog.Content>
+        </Dialog.Root>
       {/if}
+      <div class="reading-pane" inert={overlayVisible}>
+        {@render children()}
+      </div>
+      {@render search?.()}
     </div>
-    {#if overlayVisible}
-      <button
-        class="scrim"
-        type="button"
-        aria-label="Close notes rail"
-        tabindex="-1"
-        inert={!!search}
-        onclick={closeRail}
-      ></button>
-    {/if}
-  {/if}
-  <div class="reading-pane" inert={focusInOverlay}>
-    {@render children()}
-  </div>
-  {#if search}
-    <button
-      class="search-scrim"
-      type="button"
-      aria-label="Dismiss Search Notes"
-      tabindex="-1"
-      onmousedown={(event) => event.preventDefault()}
-      onclick={() => void screen.search.dismiss()}
-    ></button>
-    <div class="search-layer">{@render search()}</div>
-  {/if}
-</div>
+  {/snippet}
+</Tabs.Root>
 
 <style>
   .window {
@@ -173,6 +208,7 @@
   }
 
   .with-wide-rail {
+    --search-inline-start: var(--rail-width);
     grid-template-areas: "rail document";
     grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
@@ -248,30 +284,6 @@
     width: 5px;
   }
 
-  button.search-scrim {
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-    cursor: default;
-    inset: 0;
-    position: absolute;
-    z-index: 4;
-  }
-
-  button.search-scrim:hover {
-    background: transparent;
-  }
-
-  .search-layer {
-    grid-area: document;
-    min-height: 0;
-    min-width: 0;
-    overflow: clip;
-    pointer-events: none;
-    position: relative;
-    z-index: 5;
-  }
-
   button {
     border: 1px solid var(--divider);
     border-radius: var(--control-radius);
@@ -313,6 +325,10 @@
     width: var(--rail-width);
   }
 
+  .rail[hidden] {
+    display: none;
+  }
+
   .reading-pane {
     display: flex;
     flex-direction: column;
@@ -335,21 +351,15 @@
 
   .rail.overlay {
     box-shadow: 12px 0 32px rgb(0 0 0 / 30%);
-    inset: var(--window-title-bar-height) auto 0 0;
+    inset: var(--window-title-bar-height, 0px) auto 0 0;
     position: absolute;
     z-index: 2;
   }
 
-  .scrim {
+  .rail-scrim {
     background: rgb(0 0 0 / 24%);
-    border: 0;
-    border-radius: 0;
-    inset: var(--window-title-bar-height) 0 0;
+    inset: var(--window-title-bar-height, 0px) 0 0;
     position: absolute;
     z-index: 1;
-  }
-
-  .scrim:hover {
-    background: rgb(0 0 0 / 24%);
   }
 </style>

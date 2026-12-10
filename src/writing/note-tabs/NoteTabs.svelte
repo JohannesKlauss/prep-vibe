@@ -1,28 +1,29 @@
 <script lang="ts">
+  import { Tabs } from "bits-ui";
   import type { NoteEntry } from "../../workspace/campaign-workspace";
   import type { NoteTab, TabId } from "./tab-transitions";
 
   type Props = {
     prefix: string;
     tabs: readonly NoteTab[];
-    active: TabId | undefined;
     notes: readonly NoteEntry[];
     commandHeld: boolean;
+    active: TabId | undefined;
     onActivate: (tab: TabId) => void;
     onClose: (tab: TabId) => void;
   };
 
   let { prefix, tabs, active, notes, commandHeld, onActivate, onClose }: Props = $props();
-  let tabList: HTMLDivElement;
+  let tabList = $state<HTMLDivElement | null>(null);
 
-  function reveal(tab: HTMLElement) {
-    const bounds = tabList.getBoundingClientRect();
+  function reveal(tab: HTMLElement, list: HTMLDivElement) {
+    const bounds = list.getBoundingClientRect();
     const card = tab.getBoundingClientRect();
 
     if (card.width > bounds.width || card.left < bounds.left) {
-      tabList.scrollLeft += card.left - bounds.left;
+      list.scrollLeft += card.left - bounds.left;
     } else if (card.right > bounds.right) {
-      tabList.scrollLeft += card.right - bounds.right;
+      list.scrollLeft += card.right - bounds.right;
     }
   }
 
@@ -30,69 +31,61 @@
     const tab = document.getElementById(`${prefix}-tab-${active}`);
 
     if (tab && tabList) {
-      reveal(tab);
+      reveal(tab, tabList);
     }
   });
-
-  function arrowStep(key: string) {
-    if (key === "ArrowRight") return 1;
-
-    return key === "ArrowLeft" ? -1 : 0;
-  }
 
   function hasModifiers(event: KeyboardEvent) {
     return event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
   }
-
-  function navigate(event: KeyboardEvent, index: number) {
-    const step = arrowStep(event.key);
-
-    if (!step || hasModifiers(event)) {
-      return;
-    }
-
-    event.preventDefault();
-    const next = tabs[(index + step + tabs.length) % tabs.length];
-    document.getElementById(`${prefix}-tab-${next.id}`)?.focus();
-  }
 </script>
 
-<div
-  class="tabs"
-  class:command-held={commandHeld}
-  role="tablist"
-  aria-label="Open notes"
-  bind:this={tabList}
->
-  {#each tabs as tab, index (tab.id)}
-    {@const title = notes.find((note) => note.path === tab.path)?.title ?? tab.path}
-    <div class="tab-card">
-      <button
-        type="button"
-        role="tab"
-        id={`${prefix}-tab-${tab.id}`}
-        class="tab"
-        aria-selected={tab.id === active}
-        aria-controls={`${prefix}-panel-${tab.id}`}
-        aria-keyshortcuts={`Meta+${index + 1}`}
-        tabindex={tab.id === active ? 0 : -1}
-        {title}
-        onkeydown={(event) => navigate(event, index)}
-        onclick={() => onActivate(tab.id)}
-      >
-        <span class="tab-label">{title}</span>
-        <span class="tab-number" aria-hidden="true">{index + 1}</span>
-      </button>
-      <button
-        type="button"
-        class="tab-close"
-        aria-label={`Close ${title}`}
-        tabindex="-1"
-        onclick={() => onClose(tab.id)}
-      ></button>
+<Tabs.List aria-label="Open notes" bind:ref={tabList}>
+  {#snippet child({ props: listProps })}
+    <div {...listProps} class="tabs" class:command-held={commandHeld}>
+      {#each tabs as tab, index (tab.id)}
+        {@const title = notes.find((note) => note.path === tab.path)?.title ?? tab.path}
+        <div class="tab-card">
+          <Tabs.Trigger value={tab.id} id={`${prefix}-tab-${tab.id}`}>
+            {#snippet child({ props })}
+              <button
+                {...props}
+                type="button"
+                class="tab"
+                aria-keyshortcuts={`Meta+${index + 1}`}
+                {title}
+                onclick={(event) => {
+                  if (tab.id === active) onActivate(tab.id);
+                  else if (typeof props.onclick === "function") props.onclick(event);
+                }}
+                onkeydown={(event) => {
+                  if (hasModifiers(event) || event.isComposing) return;
+
+                  if (tab.id === active && (event.key === "Enter" || event.key === " ")) {
+                    event.preventDefault();
+                    onActivate(tab.id);
+                  } else if (typeof props.onkeydown === "function") {
+                    props.onkeydown(event);
+                  }
+                }}
+              >
+                <span class="tab-label">{title}</span>
+                <span class="tab-number" aria-hidden="true">{index + 1}</span>
+              </button>
+            {/snippet}
+          </Tabs.Trigger>
+          <button
+            type="button"
+            class="tab-close"
+            aria-label={`Close ${title}`}
+            tabindex="-1"
+            onclick={() => onClose(tab.id)}
+          ></button>
+        </div>
+      {/each}
     </div>
-  {/each}
-</div>
+  {/snippet}
+</Tabs.List>
 
 <style>
   .tabs {

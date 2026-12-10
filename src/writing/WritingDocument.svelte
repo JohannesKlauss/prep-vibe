@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Tabs } from "bits-ui";
   import { SvelteMap } from "svelte/reactivity";
   import HeadlineIndicator from "./headlines/HeadlineIndicator.svelte";
   import NoteEditor from "./editor/NoteEditor.svelte";
@@ -94,12 +95,7 @@
   {:else}
     {#each tabs as tab (tab.id)}
       {#if !tabSessions.find(tab.path)}
-        <div
-          id={`${id}-panel-${tab.id}`}
-          role="tabpanel"
-          aria-labelledby={`${id}-tab-${tab.id}`}
-          hidden
-        ></div>
+        <Tabs.Content id={`${id}-panel-${tab.id}`} value={tab.id} hidden />
       {/if}
     {/each}
     {#each editorSessions as opened (opened)}
@@ -111,104 +107,112 @@
       {@const noteType = notePropertiesFromSnapshot(opened.snapshot).type}
       {@const typeLabel = noteTypeLabel(noteType)}
       {@const description = tab && typeLabel ? `${id}-note-type-${tab.id}` : undefined}
-      <div
-        class="editor-session"
-        class:parked={!active}
-        inert={!active}
+      <Tabs.Content
         id={tab ? `${id}-panel-${tab.id}` : undefined}
-        role={tab ? "tabpanel" : undefined}
-        aria-labelledby={tab ? `${id}-tab-${tab.id}` : undefined}
-        aria-describedby={description}
+        value={tab?.id ?? opened.snapshot.path}
       >
-        <div
-          class="note-body"
-          data-note-type={typeLabel}
-          style:--note-type-label={typeLabel && JSON.stringify(typeLabel)}
-        >
-          {#if description}
-            <span id={description} hidden>Note type: {typeLabel}</span>
-          {/if}
-          <div class="note-content" inert={!!reading}>
-            <NoteEditor
-              bind:this={
-                () => editors.get(opened),
-                (instance) => {
-                  if (instance) {
-                    editors.set(opened, instance);
-                  } else {
-                    editors.delete(opened);
-                  }
-                }
-              }
-              snapshot={opened.snapshot}
-              {context}
-              {rename}
-              roomParent={noteType === "room" ? screen : undefined}
-              onPropertiesChange={(properties) =>
-                screen.reconcileProperties(opened.snapshot.path, properties)}
-              onEdit={(step, status) => appendEdit(opened, step, status)}
-              nextActionOrder={screen.restoration.nextActionOrder}
-              onCreate={onCreateLinkedNote}
-              onBlockedEdit={() => {
-                screen.blockedMessage =
-                  "This edit would change hidden metadata. Edit that text in the Markdown file.";
-              }}
-              onAnchorMessage={(message) => {
-                screen.blockedMessage = message;
-              }}
-              onGoState={(state) => {
-                if (opened === session) {
-                  screen.goState = state;
-                }
-              }}
-              canEdit={() => canEditNote(opened)}
-              canAnchor={() => canAnchorNote(opened)}
-              {embeds}
-            />
-          </div>
-          {#snippet roomParent()}
-            <RoomParentByline room={opened.snapshot.path} {screen} />
-          {/snippet}
-          {#snippet titleControl()}
-            <RenameNoteTitle path={opened.snapshot.path} {rename} />
-          {/snippet}
-          {#if reading}
+        {#snippet child({ props })}
+          <div
+            {...props}
+            class="editor-session"
+            class:parked={!active}
+            inert={!active}
+            hidden={undefined}
+            role={tab ? "tabpanel" : undefined}
+            tabindex="-1"
+            aria-describedby={description}
+          >
             <div
-              class="note-preview"
-              tabindex="-1"
-              bind:this={
-                () => readers.get(opened),
-                (element) => {
-                  if (element) readers.set(opened, element);
-                  else readers.delete(opened);
-                }
-              }
+              class="note-body"
+              data-note-type={typeLabel}
+              style:--note-type-label={typeLabel && JSON.stringify(typeLabel)}
             >
-              <NoteReader
-                workspace={screen.workspace()}
-                {embeds}
-                {context}
-                document={reading}
-                jumpFrom={active ? screen.readingJump(opened) : undefined}
-                onJump={() => screen.finishReadingJump(opened)}
-                {titleControl}
-                roomParent={noteType === "room" ? roomParent : undefined}
-                canToggleTasks={canEditNote(opened)}
-                toggleTask={(from) => updateReadingTask(opened, from)}
-              />
+              {#if description}
+                <span id={description} hidden>Note type: {typeLabel}</span>
+              {/if}
+              <div class="note-content" inert={!!reading}>
+                <NoteEditor
+                  bind:this={
+                    () => editors.get(opened),
+                    (instance) => {
+                      if (instance) {
+                        editors.set(opened, instance);
+                      } else {
+                        editors.delete(opened);
+                      }
+                    }
+                  }
+                  snapshot={opened.snapshot}
+                  {context}
+                  {rename}
+                  roomParent={noteType === "room" ? screen : undefined}
+                  onPropertiesChange={(properties) =>
+                    screen.reconcileProperties(opened.snapshot.path, properties)}
+                  onEdit={(step, status) => appendEdit(opened, step, status)}
+                  nextActionOrder={screen.restoration.nextActionOrder}
+                  onCreate={onCreateLinkedNote}
+                  onBlockedEdit={() => {
+                    screen.blockedMessage =
+                      "This edit would change hidden metadata. Edit that text in the Markdown file.";
+                  }}
+                  onAnchorMessage={(message) => {
+                    screen.blockedMessage = message;
+                  }}
+                  onGoState={(state) => {
+                    if (opened === session) {
+                      screen.goState = state;
+                    }
+                  }}
+                  canEdit={() => canEditNote(opened)}
+                  canAnchor={() => canAnchorNote(opened)}
+                  {embeds}
+                />
+              </div>
+              {#snippet roomParent()}
+                <RoomParentByline room={opened.snapshot.path} {screen} />
+              {/snippet}
+              {#snippet titleControl()}
+                <RenameNoteTitle path={opened.snapshot.path} {rename} />
+              {/snippet}
+              {#if reading}
+                <div
+                  class="note-preview"
+                  tabindex="-1"
+                  bind:this={
+                    () => readers.get(opened),
+                    (element) => {
+                      if (element) readers.set(opened, element);
+                      else readers.delete(opened);
+                    }
+                  }
+                >
+                  <NoteReader
+                    workspace={screen.workspace()}
+                    {embeds}
+                    {context}
+                    document={reading}
+                    jumpFrom={active ? screen.readingJump(opened) : undefined}
+                    onJump={() => screen.finishReadingJump(opened)}
+                    {titleControl}
+                    roomParent={noteType === "room" ? roomParent : undefined}
+                    canToggleTasks={canEditNote(opened)}
+                    toggleTask={(from) => updateReadingTask(opened, from)}
+                  />
+                </div>
+              {/if}
             </div>
-          {/if}
-        </div>
-        {#if active}
-          {#key reading}
-            <NoteLinkPreview {pane} {context} read={embeds.read} />
-          {/key}
-          <HeadlineIndicator
-            watchEditor={reading ? undefined : editors.get(opened)?.headlineObserver()}
-            reader={reading ? readers.get(opened) : undefined}
-          />
-        {/if}
-      </div>
+            {#if active}
+              {#key reading}
+                <NoteLinkPreview {pane} {context} read={embeds.read} />
+              {/key}
+              <HeadlineIndicator
+                watchEditor={reading ? undefined : editors.get(opened)?.headlineObserver()}
+                reader={reading ? readers.get(opened) : undefined}
+              />
+            {/if}
+          </div>
+        {/snippet}
+      </Tabs.Content>
     {/each}
     {#if !session}
       {#if emptyCampaign}

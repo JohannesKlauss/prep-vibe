@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, fn } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import { glassStationNotes } from "../../../test/glass-station-workspace";
 import NotesRail from "./NotesRail.svelte";
 
@@ -31,7 +31,7 @@ export const GroupedNotes: Story = {
 
 export const NavigateFromNoteActions: Story = {
   args: { onRename: fn(() => true) },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent, args }) => {
     const actions = canvas.getByRole("button", { name: "Actions for Dispatch Notes" });
     const previous = canvas.getByRole("button", { name: "Block source fallbacks" });
     const next = canvas.getByRole("button", { name: "Relay Custodian" });
@@ -43,5 +43,16 @@ export const NavigateFromNoteActions: Story = {
     actions.focus();
     await userEvent.keyboard("{ArrowUp}");
     await expect(previous).toHaveFocus();
+
+    const menus = within(canvasElement.ownerDocument.body);
+    actions.focus();
+    await userEvent.keyboard("{Enter}");
+    await menus.findByRole("menuitem", { name: "Rename Note…" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(actions).toHaveFocus());
+
+    await userEvent.click(actions);
+    await userEvent.click(await menus.findByRole("menuitem", { name: "Rename Note…" }));
+    await expect(args.onRename).toHaveBeenCalledWith("Notes/Dispatch Notes.md");
   },
 };

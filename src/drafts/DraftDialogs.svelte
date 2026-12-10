@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { AlertDialog } from "bits-ui";
+  import "../ui/note-dialog.css";
+
   let {
     closeBlocked,
     closeBlockedPath,
@@ -11,65 +14,55 @@
     onDiscard: () => void;
   } = $props();
 
-  const id = $props.id();
-  let closeDialog = $state<HTMLDialogElement>();
-
-  $effect(() => {
-    const dialog = closeDialog;
-
-    if (dialog && closeBlocked && !dialog.open) {
-      dialog.showModal();
-      dialog.querySelector("button")?.focus();
-    }
-  });
+  let keepEditing = $state<HTMLButtonElement | null>(null);
 </script>
 
-{#if closeBlocked}
-  <dialog
-    bind:this={closeDialog}
-    class="close-sheet"
-    aria-labelledby={`${id}-close`}
-    aria-describedby={`${id}-close-reason`}
-    oncancel={(event) => {
+<AlertDialog.Root
+  open={closeBlocked}
+  onOpenChange={(open) => {
+    if (!open) onKeepEditing();
+  }}
+>
+  <AlertDialog.Overlay class="note-mutation-overlay" />
+  <AlertDialog.Content
+    class="note-mutation-dialog close-sheet"
+    onOpenAutoFocus={(event) => {
+      if (!keepEditing) return;
+
       event.preventDefault();
-      onKeepEditing();
+      keepEditing.focus({ preventScroll: true });
     }}
+    onCloseAutoFocus={(event) => event.preventDefault()}
   >
-    <h2 id={`${id}-close`}>Couldn’t recover unsaved changes</h2>
-    <p id={`${id}-close-reason`} aria-live="polite">
+    <AlertDialog.Title class="close-sheet-title">Couldn’t recover unsaved changes</AlertDialog.Title
+    >
+    <AlertDialog.Description class="close-sheet-description" aria-live="polite">
       {#if closeBlockedPath}<strong>{closeBlockedPath}</strong> still has unsaved changes.
       {/if}
       Keep editing or discard these changes and close.
-    </p>
+    </AlertDialog.Description>
     <div class="actions">
-      <button type="button" onclick={onKeepEditing}>Keep Editing</button>
+      <AlertDialog.Cancel bind:ref={keepEditing} class="note-mutation-cancel" type="button">
+        Keep Editing
+      </AlertDialog.Cancel>
       <button class="error" type="button" onclick={onDiscard}>Discard Changes and Close</button>
     </div>
-  </dialog>
-{/if}
+  </AlertDialog.Content>
+</AlertDialog.Root>
 
 <style>
-  dialog {
-    background: var(--elevated);
-    border: 1px solid var(--divider);
-    border-radius: 8px;
-    box-shadow: 0 16px 48px rgb(0 0 0 / 40%);
-    color: var(--ink);
-    max-height: calc(100dvh - 32px);
+  :global(.close-sheet) {
     padding: 24px;
-  }
-
-  dialog::backdrop {
-    background: rgb(0 0 0 / 48%);
-  }
-
-  .close-sheet {
     width: min(465px, calc(100% - 32px));
   }
 
-  h2 {
+  :global(.close-sheet-title) {
     font: 600 20px/1.28 var(--chrome-family);
     margin: 0;
+  }
+
+  :global(.close-sheet-description) {
+    margin-block: 1em;
   }
 
   .actions {
@@ -80,7 +73,8 @@
     margin-top: 16px;
   }
 
-  button {
+  button,
+  :global(.close-sheet .note-mutation-cancel) {
     background: transparent;
     border: 1px solid var(--divider);
     border-radius: var(--control-radius);

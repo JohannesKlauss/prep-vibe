@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertDialog } from "bits-ui";
-  import "./note-mutation.css";
+  import "../../ui/note-dialog.css";
   import type { writingRestoration } from "./writing-restoration.svelte";
 
   const { restoration }: { restoration: ReturnType<typeof writingRestoration> } = $props();

@@ -71,11 +71,15 @@ export const OpenLinkedTabs: Story = {
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     const readGallery = await canvas.findByRole("link", { name: "The Relay Gallery" });
     await commandClick(readGallery);
-    await expect(
-      await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true }),
-    ).toBeVisible();
+    const activeTab = await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true });
     await expect(canvas.getAllByRole("tab")).toHaveLength(2);
-    await userEvent.keyboard("{Meta>}1{/Meta}");
+    const originTab = canvas.getByRole("tab", { name: "Signal Under Glass", selected: false });
+    activeTab.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(originTab).toHaveFocus();
+    await expect(activeTab).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Enter}");
+    await expect(originTab).toHaveAttribute("aria-selected", "true");
     await expect(preview).toBeVisible();
   },
 };
@@ -351,7 +355,10 @@ export const ConfirmDiscardForEachBlockedTab: Story = {
     await userEvent.keyboard("Gallery ");
     await userEvent.keyboard("{Alt>}q{/Alt}");
 
-    const dialog = await canvas.findByRole("dialog", { name: "Couldn’t recover unsaved changes" });
+    const dialog = await canvas.findByRole("alertdialog", {
+      name: "Couldn’t recover unsaved changes",
+    });
+
     await expect(dialog).toHaveTextContent("Sessions/Signal Under Glass.md");
     const discard = canvas.getByRole("button", { name: "Discard Changes and Close" });
     await userEvent.click(discard);

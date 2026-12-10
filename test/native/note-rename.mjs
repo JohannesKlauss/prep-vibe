@@ -28,7 +28,7 @@ async function renameThroughRail(client) {
   await row.moveTo();
   await client.$('button[aria-label="Actions for Relay"]').click();
   await client.$('[role="menuitem"]=Rename Note…').click();
-  const field = client.$("dialog input");
+  const field = client.$('[role="dialog"] input');
   await field.waitForDisplayed();
   await field.setValue("Relay Archive");
   await client.keys(Key.Return);

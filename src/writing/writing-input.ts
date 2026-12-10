@@ -39,7 +39,6 @@ export type WritingInputHost = {
   readonly closeNoteTab: (id: TabId, retry?: boolean) => Promise<void>;
   readonly overlayVisible: boolean;
   readonly newNote: ReturnType<typeof writingNewNote>;
-  readonly closeRail: () => void;
   readonly reading: ReturnType<typeof writingReading<EditingSession>>;
   readonly noteMutationActive: boolean;
   readonly parentChooser: ReturnType<typeof writingRoomParent>;
@@ -128,9 +127,6 @@ export function writingInput(host: WritingInputHost) {
     },
     activateTab: (tab: TabId) => host.activateNoteTab(tab),
     closeTab: (tab: TabId) => void host.closeNoteTab(tab),
-    closeOverlay() {
-      if (host.overlayVisible && !host.newNote.open) host.closeRail();
-    },
     showNewNote: () => host.newNote.show(),
     toggleReading: () => {
       if (!host.search.open) void host.reading.toggle();
