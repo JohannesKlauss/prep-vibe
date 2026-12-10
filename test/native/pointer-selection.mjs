@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { launchFixture } from "./webdriver-fixture.mjs";
+import { launchFixture, selectLines } from "./webdriver-fixture.mjs";
 
 export function registerPointerSelectionSuite() {
   describe("pointer placement in WKWebView", () => {
@@ -28,19 +28,7 @@ export function registerPointerSelectionSuite() {
         const heading = client.$('[role="heading"]=First impression');
         await heading.waitForDisplayed();
 
-        const point = await client.execute(() => {
-          const heading = [...document.querySelectorAll('.cm-line[role="heading"]')].find(
-            (line) => line.textContent === "First impression",
-          );
-
-          const range = document.createRange();
-          range.selectNodeContents(heading);
-          const { left, top, height } = range.getBoundingClientRect();
-
-          return { x: Math.round(left + 40), y: Math.round(top + height / 2) };
-        });
-
-        await client.action("pointer").move(point).down({ button: 0 }).up({ button: 0 }).perform();
+        await selectLines("First impression", "First ".length, { client });
 
         const selectedHeading = await client.execute(
           () => getSelection().focusNode?.parentElement?.closest('[role="heading"]')?.textContent,

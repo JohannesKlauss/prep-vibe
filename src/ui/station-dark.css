@@ -316,6 +316,35 @@ aside.note-rich {
   font: 600 18px/1.35 var(--chrome-family);
 }
 
+:is(
+  .cm-editor .cm-line.note-heading:not(.note-rich-stat-sheet),
+  .note-reader [data-note-heading]:not(.note-rich-stat-sheet *)
+) {
+  &:is(.note-h1, h1) {
+    font-size: 30px;
+  }
+
+  &:is(.note-h2, h2) {
+    font-size: 21px;
+  }
+
+  &:is(.note-h3, h3) {
+    font-size: 18px;
+  }
+
+  &:is(.note-h4, h4) {
+    font-size: 16px;
+  }
+
+  &:is(.note-h5, h5) {
+    font-size: 14px;
+  }
+
+  &:is(.note-h6, h6) {
+    font-size: 13px;
+  }
+}
+
 .note-reader .note-rich-stat-sheet .note-rich-body :is(h2, h3, h4, h5, h6),
 .cm-editor .note-rich-stat-sheet.note-heading:not(.note-rich-opening) {
   font: 600 14px/1.35 var(--chrome-family);
