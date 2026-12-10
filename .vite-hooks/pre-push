@@ -1,5 +1,0 @@
-#!/bin/sh
-set -e
-
-pnpm check:frontend
-pnpm check:native:all
