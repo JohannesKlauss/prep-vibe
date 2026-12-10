@@ -3,11 +3,13 @@
   import HeadlineIndicator from "./headlines/HeadlineIndicator.svelte";
   import NoteEditor from "./editor/NoteEditor.svelte";
   import NoteReader from "./reader/NoteReader.svelte";
+  import NoteLinkPreview from "./navigation/NoteLinkPreview.svelte";
   import RoomParentByline from "../campaign/room-parents/RoomParentByline.svelte";
   import { notePropertiesFromSnapshot, noteTypeLabel } from "../campaign/notes/note-properties";
   import type { WritingScreenModel } from "./writing-screen.svelte";
 
   let { screen }: { screen: WritingScreenModel } = $props();
+  let pane = $state<HTMLElement>();
 
   const readers = new SvelteMap<NonNullable<WritingScreenModel["session"]>, HTMLElement>();
 
@@ -38,8 +40,9 @@
 
 <main
   bind:this={
-    () => null,
+    () => pane ?? null,
     (element) => {
+      pane = element ?? undefined;
       if (element) screen.documentPane = element;
     }
   }
@@ -178,6 +181,9 @@
           {/if}
         </div>
         {#if active}
+          {#key reading}
+            <NoteLinkPreview {pane} {context} read={embeds.read} />
+          {/key}
           <HeadlineIndicator
             watchEditor={reading ? undefined : editors.get(opened)?.headlineObserver()}
             reader={reading ? readers.get(opened) : undefined}
@@ -243,6 +249,16 @@
 
   main:focus {
     outline: none;
+  }
+
+  main :global([data-note-missing]) {
+    color: var(--danger);
+    text-decoration-style: dashed;
+  }
+
+  main :global(.note-link[aria-describedby]) {
+    background: var(--selection);
+    border-radius: 3px;
   }
 
   .start {

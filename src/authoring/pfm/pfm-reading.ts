@@ -90,7 +90,7 @@ export function prepareReading(
         kind: "pfm",
         safeSource: syntax.value.tree.source,
         plugins: [
-          renderPfmRegions(markdownLf, syntax.value, projection.blockPreviews),
+          renderPfmRegions(markdownLf, syntax.value, projection.blockPreviews, context.path),
           readingPlugin(readingDecorations(projection, context)),
         ],
       };

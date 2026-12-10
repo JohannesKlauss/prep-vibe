@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import {
   markdownDestination,
+  notePath,
   type Campaign,
   type MarkdownDestination,
   type NotePath,
@@ -46,7 +47,7 @@ function decodePath(path: string) {
   }
 }
 
-function relativePath(from: string, to: string) {
+function relativePath(from: NotePath, to: string) {
   if (!to) {
     return from;
   }
@@ -72,36 +73,66 @@ function relativePath(from: string, to: string) {
   return parts.join("/");
 }
 
+function destinationParts(destination: string) {
+  const hash = destination.indexOf("#");
+
+  return hash < 0
+    ? { rawPath: destination, fragment: "" }
+    : { rawPath: destination.slice(0, hash), fragment: destination.slice(hash + 1) };
+}
+
+function resolveRelativeDestination(
+  from: NotePath,
+  { rawPath, fragment }: ReturnType<typeof destinationParts>,
+) {
+  const decoded = decodePath(rawPath);
+
+  if (decoded === undefined) return undefined;
+
+  const path = relativePath(from, decoded);
+
+  return path === undefined ? undefined : { path, fragment };
+}
+
+type NoteLinkDataAttributes = {
+  "data-note-path"?: NotePath;
+  "data-note-fragment"?: string;
+  "data-note-missing"?: "";
+};
+
+export function noteLinkDataAttributes(
+  from: NotePath | undefined,
+  link: NoteLink,
+): NoteLinkDataAttributes {
+  if (link.kind === "campaign-note") {
+    return { "data-note-path": link.path, "data-note-fragment": link.fragment };
+  }
+
+  if (!from || !link.destination) return {};
+
+  const target = resolveRelativeDestination(from, destinationParts(link.destination));
+
+  return v.is(notePath, target?.path) ? { "data-note-missing": "" } : {};
+}
+
 export function resolveNoteLink(
   context: { campaign: Pick<Campaign, "notes">; path: NotePath },
   destination: string,
 ): NoteLink {
   const inert: NoteLink = { kind: "inert", destination };
-  const hash = destination.indexOf("#");
-  const rawPath = hash < 0 ? destination : destination.slice(0, hash);
-  const decoded = decodePath(rawPath);
 
-  if (decoded === undefined) {
-    return inert;
-  }
+  if (!destination) return inert;
 
-  if (decoded === "" && hash < 0) {
-    return inert;
-  }
+  const target = resolveRelativeDestination(context.path, destinationParts(destination));
 
-  const path = relativePath(context.path, decoded);
+  if (!target) return inert;
 
-  if (path === undefined) {
-    return inert;
-  }
-
+  const { path, fragment } = target;
   const normalized = path.normalize();
 
   const entry =
     context.campaign.notes.find((note) => note.path === path) ??
     context.campaign.notes.find((note) => note.path.normalize() === normalized);
-
-  const fragment = hash < 0 ? "" : destination.slice(hash + 1);
 
   return entry ? { kind: "campaign-note", path: entry.path, fragment } : inert;
 }
