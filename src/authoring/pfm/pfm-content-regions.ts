@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import { readDirectiveSpan } from "./pfm-directives";
-import { readComponentSpan } from "./pfm-components";
+import { readComponentSpan, type ComponentSpan } from "./pfm-components";
 import { readPfmDefinition, readPfmImage, readPfmLink } from "./pfm-references";
 import type { PfmDefinition, PfmImage, PfmLink } from "./pfm-references";
 import { literalKinds, parsePfmSyntax } from "./pfm-syntax";
@@ -17,7 +17,8 @@ import {
 } from "./pfm-tree";
 
 export type PfmRegion =
-  | { kind: "component" | "directive"; block: DirectiveSpan; range: SourceRange }
+  | { kind: "component"; block: ComponentSpan; range: SourceRange }
+  | { kind: "directive"; block: DirectiveSpan; range: SourceRange }
   | { kind: "literal" | "label" | "comment"; range: SourceRange }
   | { kind: "field-label"; range: SourceRange; content: SourceRange }
   | PfmLink
@@ -29,7 +30,7 @@ export type PfmRegions = ReadonlyMap<number, PfmRegion>;
 function authoredBlock(
   kind: "component" | "directive",
   span: SourceRange,
-  block: DirectiveSpan | undefined,
+  block: ComponentSpan | undefined,
 ): PfmRegion {
   return block ? { kind, block, range: span } : { kind: "literal", range: span };
 }

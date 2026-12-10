@@ -1,4 +1,4 @@
-import { markerEnd, metadataEnd, wholeCommentLine } from "./note-protection";
+import { markerEnd, metadataEnd, wholeStandaloneLine } from "./note-protection";
 import { blockAnchorFromComment } from "../blocks/pfm-blocks";
 import { range, type SourceRange } from "./pfm-tree";
 
@@ -8,7 +8,7 @@ function concealedRanges(source: string, marker: number, comments: readonly Sour
   for (const { fromUtf16: start, toUtf16: end } of comments) {
     if (start < marker || blockAnchorFromComment(source.slice(start, end))) continue;
 
-    const { from, to } = wholeCommentLine(source, { from: start, to: end });
+    const { from, to } = wholeStandaloneLine(source, { from: start, to: end });
     ranges.push(range(Math.max(marker, from), to));
   }
 

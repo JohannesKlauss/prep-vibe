@@ -98,26 +98,6 @@ test("plans one occurrence per authored reference across the complete catalog", 
   ]);
 });
 
-test("reports the previously authored native leaf embeds in the Delete preview", () => {
-  const embeds = [
-    '::NoteEmbed[Summary](destination="Gate.md")',
-    '::NoteEmbed[Block](destination="Gate.md", anchor="e61ac0d2-8b78-4fe6-8a11-38d81dca588b")',
-    '::NpcStatBlock[Card](note="Gate.md")',
-  ];
-
-  const { campaign, sources, target } = fixture({
-    "Gate.md": "Gate",
-    "Watch.md": embeds.join("\n\n"),
-  });
-
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual(
-      embeds.map((excerpt) => ({ source: "Watch.md", kind: "embed", excerpt })),
-    );
-    expect(rewrites).toEqual([]);
-  });
-});
-
 test.each([
   { opener: "[", binding: "link" },
   { opener: "![", binding: "image" },

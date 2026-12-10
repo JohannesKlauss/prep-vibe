@@ -73,7 +73,7 @@ export function writingDeletion(host: Host) {
   async function confirm() {
     const dialog = confirmation;
 
-    if (dialog?.kind !== "preview" || !dialog.approval) return;
+    if (dialog?.kind !== "preview") return;
 
     confirmation = { note: dialog.note, kind: "deleting" };
     const result = await commitNoteDeletion(host, dialog.approval);

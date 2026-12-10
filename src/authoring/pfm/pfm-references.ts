@@ -1,6 +1,7 @@
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import type { NotePath } from "../../workspace/campaign-workspace";
+import type { ComponentSpan } from "./pfm-components";
 import type { PfmRegions } from "./pfm-content-regions";
 import { resolveNoteLink, type NoteLink } from "../note-links/note-destination";
 import { range, type Directive, type NoteContext, type SourceRange } from "./pfm-tree";
@@ -23,6 +24,8 @@ export type PfmDefinition = {
   destination: string;
   target: NoteLink;
 };
+
+export type PfmEmbed = { node: number; span: ComponentSpan };
 
 function linkLabel(cursor: Cursor) {
   const { start, end, source, value_start: from, value_end: to } = cursor;
@@ -90,9 +93,9 @@ function reaches(link: NoteLink | undefined, target: NotePath) {
 export function pfmReferencesTo(regions: PfmRegions, context: NoteContext, target: NotePath) {
   const links: PfmLink[] = [];
   const definitions: PfmDefinition[] = [];
-  const embeds: SourceRange[] = [];
+  const embeds: PfmEmbed[] = [];
 
-  for (const region of regions.values()) {
+  for (const [node, region] of regions) {
     switch (region.kind) {
       case "link":
         if (reaches(region.target, target)) links.push(region);
@@ -102,7 +105,7 @@ export function pfmReferencesTo(regions: PfmRegions, context: NoteContext, targe
         break;
       case "component":
         if (reaches(noteTarget(region.block.value, context), target))
-          embeds.push(region.block.range);
+          embeds.push({ node, span: region.block });
         break;
     }
   }

@@ -7,7 +7,7 @@ import type {
   WorkspaceError,
 } from "../../workspace/campaign-workspace";
 import type { DraftTarget, NoteDraft } from "../../drafts/draft";
-import { persistedText, stageSourceChanges, type SourceText } from "../../drafts/source-edits";
+import { applySourceEditStep, persistedText, type SourceText } from "../../drafts/source-edits";
 import { planNoteDeletion, stalePreview, unreadableNotes } from "./note-deletion";
 import {
   newDeleteOperationId,
@@ -39,15 +39,10 @@ type Approval = {
   campaign: Campaign;
 };
 
-export type DeletionReview =
-  | { occurrences: DeletionPreview["occurrences"]; approval?: undefined }
-  | { occurrences: DeletionPreview["occurrences"]; approval: Approval };
-
-const cleanupKinds = new Set<DeletionPreview["occurrences"][number]["kind"]>([
-  "inline-link",
-  "reference-link",
-  "reference-definition",
-]);
+export type DeletionReview = {
+  occurrences: DeletionPreview["occurrences"];
+  approval: Approval;
+};
 
 export type DeletionHost = {
   workspace(): DeletionWorkspace;
@@ -144,11 +139,10 @@ export function prepareDeletion(host: DeletionHost, campaign: Campaign, target: 
         target,
         sources.map(({ snapshot }) => snapshot),
       ),
-      Result.map((preview): DeletionReview =>
-        preview.occurrences.some(({ kind }) => !cleanupKinds.has(kind))
-          ? { occurrences: preview.occurrences }
-          : { occurrences: preview.occurrences, approval: { preview, sources, campaign } },
-      ),
+      Result.map((preview): DeletionReview => ({
+        occurrences: preview.occurrences,
+        approval: { preview, sources, campaign },
+      })),
     );
   }
 
@@ -181,16 +175,7 @@ async function settleDrafts(host: DeletionHost) {
 
 type CleanupEdit = DeletionPreview["rewrites"][number];
 
-function planCleanup(before: Snapshot, changes: CleanupEdit["changes"]) {
-  const { markdownLf, lineEndings, hasBom } = stageSourceChanges(
-    before,
-    changes.map(({ fromUtf16: from, toUtf16: to, insertLf: insert }) => ({ from, to, insert })),
-  );
-
-  return { before, planned: { markdownLf, lineEndings, hasBom }, changes };
-}
-
-type CleanupPlan = ReturnType<typeof planCleanup>;
+type CleanupPlan = { before: Snapshot; planned: SourceText; changes: CleanupEdit["changes"] };
 
 function incompleteCleanup(error: WorkspaceError, fallback: string) {
   return { kind: "incomplete" as const, message: "message" in error ? error.message : fallback };
@@ -211,7 +196,16 @@ function saveCleanup(
     workspace.openDraft(handle, path),
     Result.mapError((error) => incompleteCleanup(error, "Prep Vibe couldn’t open a source note.")),
     Result.andThen(({ snapshot: source }) => {
-      const plan = planCleanup(source, changes);
+      const planned = applySourceEditStep(source, { changes });
+
+      if (!planned) {
+        return Result.fail({
+          kind: "incomplete" as const,
+          message: "Prep Vibe couldn’t apply the approved edits to this source note.",
+        });
+      }
+
+      const plan = { before: source, planned, changes };
 
       return Result.pipe(
         workspace.saveDraft({

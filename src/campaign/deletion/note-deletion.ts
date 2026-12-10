@@ -1,15 +1,28 @@
 import { Result } from "@praha/byethrow";
-import type { Campaign, NotePath, Snapshot } from "../../workspace/campaign-workspace";
-import { mayDecodeDifferently, reopenedText } from "../../drafts/source-edits";
+import { Option } from "byenull";
+import type { Campaign, NotePath, RangeEdit, Snapshot } from "../../workspace/campaign-workspace";
+import {
+  applySourceEditStep,
+  mayDecodeDifferently,
+  reopenedText,
+  stageSourceChanges,
+  type SourceText,
+} from "../../drafts/source-edits";
 import type {
   DeletionPreview,
   DeleteRestoreError,
   ReferenceOccurrence,
 } from "./note-deletion-contract";
 import { readFrontmatter } from "../notes/note-document";
-import { notePropertiesFromSnapshot, readYamlProperties } from "../notes/note-properties";
-import { resolveRoomParent } from "../room-parents/room-parent";
-import { planReferenceLinks, type SourceReferenceError } from "./reference-link-plan";
+import {
+  notePropertiesFromSnapshot,
+  readYamlProperties,
+  sameNoteProperties,
+  type NoteProperties,
+} from "../notes/note-properties";
+import { planRoomParentChange, resolveRoomParent } from "../room-parents/room-parent";
+import { preservesRoomMetadata } from "../room-parents/room-parent-metadata";
+import { planPfmReferenceCleanup, type SourceReferenceError } from "./reference-link-plan";
 
 function roomParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
@@ -63,21 +76,80 @@ function roomParentInEitherView(
   return roomParentReference({ path, markdownLf }, reopened.campaign, target);
 }
 
-function noteReferences(
+type LinkedContentChanges = {
+  occurrences: readonly ReferenceOccurrence[];
+  changes: readonly RangeEdit[];
+};
+
+function unsafeReference(path: NotePath): SourceReferenceError {
+  return { kind: "unsafe-reference", path };
+}
+
+function planRoomParentCleanup(
   source: Snapshot,
   campaign: Campaign,
   target: NotePath,
   reopened?: ReopenedCatalog,
 ) {
-  return Result.pipe(
-    planReferenceLinks(campaign, target, source),
-    Result.map(({ occurrences, changes }) => {
-      const parent = roomParentInEitherView(source, campaign, target, reopened);
+  const occurrence = roomParentInEitherView(source, campaign, target, reopened);
 
-      return {
-        occurrences: parent ? [parent, ...occurrences] : occurrences,
-        rewrite: changes.length ? { path: source.path, changes } : undefined,
-      };
+  if (!occurrence) return Result.succeed(undefined);
+
+  const plan = planRoomParentChange(source.markdownLf, campaign, {
+    room: source.path,
+    parent: Option.none(),
+  });
+
+  if (Result.isFailure(plan)) return Result.fail(unsafeReference(source.path));
+
+  const { step } = stageSourceChanges(source, plan.value.changes);
+
+  return step
+    ? Result.succeed({ occurrence, changes: step.changes, properties: plan.value.properties })
+    : Result.fail(unsafeReference(source.path));
+}
+
+function verifiesRoomCleanup(
+  source: SourceText,
+  rewritten: SourceText,
+  properties: NoteProperties,
+) {
+  const before = reopenedText(source);
+  const markdownLf = reopenedText(rewritten);
+
+  if (before === undefined || markdownLf === undefined) return false;
+
+  if (!sameNoteProperties(notePropertiesFromSnapshot(rewritten), properties)) return false;
+
+  return (
+    sameNoteProperties(notePropertiesFromSnapshot({ markdownLf }), properties) &&
+    preservesRoomMetadata(before, markdownLf)
+  );
+}
+
+function planLinkedContent(
+  source: Snapshot,
+  campaign: Campaign,
+  target: NotePath,
+  reopened?: ReopenedCatalog,
+): Result.Result<LinkedContentChanges, SourceReferenceError> {
+  return Result.pipe(
+    Result.sequence({
+      pfm: planPfmReferenceCleanup(campaign, target, source),
+      room: planRoomParentCleanup(source, campaign, target, reopened),
+    }),
+    Result.andThen(({ pfm, room }) => {
+      if (!room) return Result.succeed({ occurrences: pfm.occurrences, changes: pfm.changes });
+
+      const changes = [...room.changes, ...pfm.changes].sort((a, b) => a.fromUtf16 - b.fromUtf16);
+      const rewritten = applySourceEditStep(source, { changes });
+
+      if (!rewritten || !pfm.verifies(rewritten)) return Result.fail(unsafeReference(source.path));
+
+      if (!verifiesRoomCleanup(source, rewritten, room.properties))
+        return Result.fail(unsafeReference(source.path));
+
+      return Result.succeed({ occurrences: [room.occurrence, ...pfm.occurrences], changes });
     }),
   );
 }
@@ -103,7 +175,7 @@ function reportSourceFailures(errors: readonly SourceReferenceError[]): DeleteRe
       kind: "unsafe-reference",
       paths,
       message:
-        "Prep Vibe couldn’t safely remove a Markdown reference. Remove it manually and try Delete again.",
+        "Prep Vibe couldn’t safely remove a reference. Remove it manually and try Delete again.",
     };
   }
 
@@ -118,7 +190,7 @@ function reportSourceFailures(errors: readonly SourceReferenceError[]): DeleteRe
     kind: "unreadable-notes",
     paths,
     message:
-      "Prep Vibe couldn’t check or safely remove Markdown references from these notes. Check their Markdown and try Delete again.",
+      "Prep Vibe couldn’t check or safely remove references from these notes. Review them and try Delete again.",
     cause,
   };
 }
@@ -204,7 +276,15 @@ function incomingReferences(
   const others = sources.filter(({ path }) => path !== target);
 
   return Result.pipe(
-    Result.collect(others, (source) => noteReferences(source, catalog, target, reopened)),
+    Result.collect(others, (source) =>
+      Result.pipe(
+        planLinkedContent(source, catalog, target, reopened),
+        Result.map(({ occurrences, changes }) => ({
+          occurrences,
+          rewrite: changes.length ? { path: source.path, changes } : undefined,
+        })),
+      ),
+    ),
     Result.mapError(reportSourceFailures),
   );
 }

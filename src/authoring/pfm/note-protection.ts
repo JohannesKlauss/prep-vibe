@@ -17,12 +17,17 @@ export function markerEnd(source: string): number {
   return marker ? after + marker[0].length : 0;
 }
 
-export function wholeCommentLine(source: string, range: HiddenRange): HiddenRange {
+export function wholeStandaloneLine(
+  source: string,
+  range: HiddenRange,
+  emptyPrefix: (prefix: string) => boolean = (prefix) => !prefix.trim(),
+): HiddenRange {
   const from = range.from === 0 ? 0 : source.lastIndexOf("\n", range.from - 1) + 1;
   const next = source.indexOf("\n", range.to);
-  const to = next < 0 ? source.length : next;
+  const following = next < 0 ? source.length : next + 1;
+  const to = source[range.to - 1] === "\n" ? range.to : following;
 
-  return !source.slice(from, range.from).trim() && !source.slice(range.to, to).trim()
-    ? { from, to: Math.min(to + 1, source.length) }
+  return emptyPrefix(source.slice(from, range.from)) && !source.slice(range.to, to).trim()
+    ? { from, to }
     : range;
 }

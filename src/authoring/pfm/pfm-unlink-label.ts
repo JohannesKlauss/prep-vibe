@@ -1,16 +1,18 @@
 import { Text } from "@codemirror/state";
+import type { Cursor } from "@mdsvex/parse/cursor";
+import { kind_to_string } from "@mdsvex/parse/utils";
 import { Result } from "@praha/byethrow";
 import type { NotePath, RangeEdit } from "../../workspace/campaign-workspace";
 import {
-  applyEndings,
+  applySourceEditStep,
   mayDecodeDifferently,
   offsetsAfterReopen,
   reopenedText,
   type SourceText,
 } from "../../drafts/source-edits";
 import { readPfmContent, type PfmContent } from "./pfm-content-regions";
-import { meaningOf } from "./pfm-meaning";
-import { pfmReferencesTo, type PfmDefinition, type PfmLink } from "./pfm-references";
+import { matchesPfmMeaning, meaningOf, type PfmMeaning } from "./pfm-meaning";
+import { pfmReferencesTo, type PfmDefinition, type PfmEmbed, type PfmLink } from "./pfm-references";
 import { intersects, range, replaceRanges, type NoteContext, type SourceRange } from "./pfm-tree";
 
 function deleteRange(span: SourceRange): RangeEdit {
@@ -30,65 +32,45 @@ function wrapperEdits({ range: outer, label }: PfmLink): RangeEdit[] {
     : [];
 }
 
-function matchesMeaning(markdown: string, context: NoteContext, expected: string) {
+function matchesMeaning(markdown: string, context: NoteContext, expected: PfmMeaning) {
   const after = readPfmContent(markdown, context);
 
-  return Result.isSuccess(after) && meaningOf(markdown, after.value) === expected;
+  return Result.isSuccess(after) && matchesPfmMeaning(meaningOf(markdown, after.value), expected);
 }
 
-type UnlinkedMeaning = { staged: string; reopened: string };
+type UnlinkedMeaning = { staged: PfmMeaning; reopened: PfmMeaning };
 
 function preservesReopenedMeaning(
-  { source, context, reopen }: UnlinkDocument,
-  changed: string,
-  edits: readonly RangeEdit[],
+  snapshot: SourceText,
+  context: NoteContext,
   expected: UnlinkedMeaning,
 ) {
-  if (!reopen) return true;
-
-  const endings = applyEndings(reopen.lineEndings, Text.of(source.split("\n")), {
-    changes: edits,
-  });
-
-  const reopened = reopenedText({
-    markdownLf: changed,
-    lineEndings: endings,
-    hasBom: reopen.hasBom,
-  });
+  const reopened = reopenedText(snapshot);
 
   if (reopened === undefined) return false;
 
-  if (reopened === changed && expected.reopened === expected.staged) return true;
+  if (reopened === snapshot.markdownLf && expected.reopened === expected.staged) return true;
 
   return matchesMeaning(reopened, context, expected.reopened);
 }
 
-function exposesByteOrderMarkWithoutProvenance(
-  { source, reopen }: UnlinkDocument,
-  changed: string,
-) {
-  if (reopen) return false;
+function rewrittenSource({ source, reopen }: UnlinkDocument, edits: readonly RangeEdit[]) {
+  if (reopen) {
+    const format = { markdownLf: source, hasBom: reopen.hasBom, lineEndings: reopen.lineEndings };
 
-  return changed.startsWith("\uFEFF") && !source.startsWith("\uFEFF");
-}
+    return applySourceEditStep(format, { changes: edits });
+  }
 
-function compareEdit(
-  document: UnlinkDocument,
-  edits: readonly RangeEdit[],
-  expected: UnlinkedMeaning,
-) {
-  const changed = replaceRanges(
-    document.source,
+  const markdownLf = replaceRanges(
+    source,
     edits.map((span) => ({ span, replace: () => span.insertLf })),
   );
 
-  if (changed === undefined || exposesByteOrderMarkWithoutProvenance(document, changed))
-    return false;
+  if (markdownLf === undefined) return;
 
-  return (
-    matchesMeaning(changed, document.context, expected.staged) &&
-    preservesReopenedMeaning(document, changed, edits, expected)
-  );
+  if (markdownLf.startsWith("\uFEFF") && !source.startsWith("\uFEFF")) return;
+
+  return { markdownLf, lineEndings: [] };
 }
 
 function safeWrappers(
@@ -105,13 +87,13 @@ function safeWrappers(
 
 export type PfmUnlinkPlan = {
   edits: readonly RangeEdit[];
+  links: readonly PfmLink[];
+  embeds: readonly SourceRange[];
   removedDefinitions: readonly PfmDefinition[];
+  verifies: (snapshot: SourceText) => boolean;
 };
 
-type UnlinkRequest = {
-  links: readonly PfmLink[];
-  definitions: readonly PfmDefinition[];
-};
+type UnlinkRequest = ReturnType<typeof pfmReferencesTo>;
 
 function removableDefinitions(
   definitions: readonly PfmDefinition[],
@@ -131,13 +113,14 @@ function removableDefinitions(
   return accepted;
 }
 
-export type UnlinkReopen = Pick<SourceText, "lineEndings" | "hasBom"> & { target: NotePath };
+export type UnlinkReopen = Pick<SourceText, "lineEndings" | "hasBom">;
 
 export type UnlinkDocument = {
   source: string;
   content: PfmContent;
   context: NoteContext;
   protectedRanges: readonly SourceRange[];
+  target: NotePath;
   reopen?: UnlinkReopen;
 };
 
@@ -145,10 +128,11 @@ type DecodedDocument = {
   markdown: string;
   content: PfmContent;
   offset: ReturnType<typeof offsetsAfterReopen>;
+  embeds: readonly PfmEmbed[];
 };
 
-function decodeOriginal(document: UnlinkDocument, linkCount: number) {
-  const { source, context, reopen } = document;
+function decodeOriginal(document: UnlinkDocument, request: UnlinkRequest) {
+  const { source, context, reopen, target } = document;
 
   if (!reopen) return Result.succeed(undefined);
 
@@ -164,12 +148,15 @@ function decodeOriginal(document: UnlinkDocument, linkCount: number) {
 
   return Result.pipe(
     readPfmContent(markdown, context),
-    Result.map((content) => ({ markdown, content, offset: offsetsAfterReopen(authored) })),
-    Result.andThrough((decoded) =>
-      agreesOnTarget(document, decoded, linkCount)
-        ? Result.succeed()
-        : Result.fail("unsafe-reference" as const),
-    ),
+    Result.andThen((content) => {
+      const { links, embeds } = pfmReferencesTo(content.regions, context, target);
+      const offset = offsetsAfterReopen(authored);
+      const sameTargets = links.length === request.links.length;
+
+      return sameTargets && includesReopenedEmbeds(offset, request.embeds, embeds)
+        ? Result.succeed({ markdown, content, offset, embeds })
+        : Result.fail("unsafe-reference" as const);
+    }),
     Result.mapError(() => "unsafe-reference" as const),
   );
 }
@@ -206,63 +193,49 @@ function reopenedLinks({ content, offset }: DecodedDocument, links: readonly Pfm
 }
 
 function includesReopenedEmbeds(
-  decoded: DecodedDocument,
-  authored: readonly SourceRange[],
-  reopened: readonly SourceRange[],
+  offset: DecodedDocument["offset"],
+  authored: readonly PfmEmbed[],
+  reopened: readonly PfmEmbed[],
 ) {
-  const { offset } = decoded;
-
-  return reopened.every((span) =>
+  return reopened.every(({ span: { range } }) =>
     authored.some(
-      ({ fromUtf16, toUtf16 }) =>
-        span.fromUtf16 === offset(fromUtf16) && span.toUtf16 === offset(toUtf16),
+      ({ span }) =>
+        range.fromUtf16 === offset(span.range.fromUtf16) &&
+        range.toUtf16 === offset(span.range.toUtf16),
     ),
-  );
-}
-
-function agreesOnTarget(document: UnlinkDocument, decoded: DecodedDocument, linkCount: number) {
-  const { context, content, reopen } = document;
-
-  if (!reopen) return true;
-
-  const { target } = reopen;
-  const actual = pfmReferencesTo(decoded.content.regions, context, target);
-  const authored = pfmReferencesTo(content.regions, context, target);
-
-  return (
-    actual.links.length === linkCount &&
-    includesReopenedEmbeds(decoded, authored.embeds, actual.embeds)
   );
 }
 
 function unlinkedMeaning(
   document: UnlinkDocument,
-  links: readonly PfmLink[],
+  { links, embeds }: UnlinkRequest,
   decoded: DecodedDocument | undefined,
 ): UnlinkedMeaning | undefined {
-  const staged = meaningOf(document.source, document.content, links);
+  const staged = meaningOf(document.source, document.content, { links, embeds });
 
   if (!decoded) return { staged, reopened: staged };
 
   const matches = reopenedLinks(decoded, links);
 
-  if (matches) return { staged, reopened: meaningOf(decoded.markdown, decoded.content, matches) };
+  if (!matches) return;
+
+  return {
+    staged,
+    reopened: meaningOf(decoded.markdown, decoded.content, {
+      links: matches,
+      embeds: decoded.embeds,
+    }),
+  };
 }
 
 function definitionCandidates(document: UnlinkDocument, definitions: readonly PfmDefinition[]) {
-  const authored = new Set(document.content.regions.values());
-
-  return definitions.filter(
-    (definition) =>
-      authored.has(definition) &&
-      document.protectedRanges.every((hidden) => !intersects(hidden, definition.range)),
+  return definitions.filter((definition) =>
+    document.protectedRanges.every((hidden) => !intersects(hidden, definition.range)),
   );
 }
 
 function validateWrappers(document: UnlinkDocument, links: readonly PfmLink[]) {
-  const authored = new Set(document.content.regions.values());
-
-  if (links.some((link) => !link.label || !authored.has(link))) {
+  if (links.some((link) => !link.label)) {
     return Result.fail("unsafe-reference" as const);
   }
 
@@ -273,48 +246,235 @@ function validateWrappers(document: UnlinkDocument, links: readonly PfmLink[]) {
     : Result.fail("unsafe-reference" as const);
 }
 
-function preserveBindings(
+function outsideProtection(document: UnlinkDocument, span: SourceRange) {
+  return document.protectedRanges.every((hidden) => !intersects(hidden, span));
+}
+
+function unprotectedEmbeds(document: UnlinkDocument, embeds: readonly PfmEmbed[]) {
+  return embeds.every(({ span }) => outsideProtection(document, span.range))
+    ? Result.succeed()
+    : Result.fail("unsafe-reference" as const);
+}
+
+function preserveEmbedSeparator({ source, reopen }: UnlinkDocument) {
+  const doc = Text.of(source.split("\n"));
+
+  function separator({ span: { range: span } }: PfmEmbed): RangeEdit {
+    const consumesEnding = source[span.toUtf16 - 1] === "\n";
+    const before = doc.lineAt(span.fromUtf16).number - 2;
+    const last = doc.lineAt(span.toUtf16).number - 1 - Number(consumesEnding);
+    const ending = reopen?.lineEndings[last] ?? "lf";
+    const joinsOnDisk = reopen?.lineEndings[before] === "cr" && ending === "lf";
+
+    if (!consumesEnding && !joinsOnDisk) return deleteRange(span);
+
+    // Keep two breaks if removing the embed would join a retained CR and LF on disk.
+    const expandedEnding = consumesEnding ? "crlf" : "cr";
+    const separator = joinsOnDisk ? expandedEnding : ending;
+
+    return { ...span, insertLf: "\n", lineEndings: [separator] };
+  }
+
+  return separator;
+}
+
+type VerifyEdits = (edits: readonly RangeEdit[]) => boolean;
+
+function emptyListLine(prefix: string) {
+  return /^[ \t]*(?:>[ \t]*)*$/.test(prefix);
+}
+
+const listSeparators = new Set(["line_break", "soft_break"]);
+
+function itemOpening(tree: Cursor, item: number, embeds: ReadonlyMap<number, PfmEmbed>) {
+  const root = tree.index;
+  const opening: PfmEmbed[] = [];
+  let following: number | undefined;
+
+  tree.move_to(item);
+
+  for (const node of tree.children()) {
+    tree.move_to(node);
+
+    if (listSeparators.has(kind_to_string(tree.kind))) continue;
+
+    const embed = embeds.get(node);
+
+    if (!embed) {
+      following = tree.start;
+      break;
+    }
+
+    opening.push(embed);
+  }
+
+  tree.move_to(root);
+
+  return { opening, following };
+}
+
+function listContinuationGaps(source: string, embeds: readonly PfmEmbed[], following: number) {
+  return embeds.every(({ span }, index) => {
+    const end = embeds[index + 1]?.span.range.fromUtf16 ?? following;
+
+    return source.slice(span.range.toUtf16, end).split("\n").every(emptyListLine);
+  });
+}
+
+function keepListLeader(
   document: UnlinkDocument,
-  { links, definitions }: UnlinkRequest,
+  item: number,
+  embeds: ReadonlyMap<number, PfmEmbed>,
+) {
+  const { source } = document;
+  const { opening, following } = itemOpening(document.content.tree, item, embeds);
+  const first = opening[0];
+
+  if (!first || following === undefined) return;
+
+  if (!first.span.line?.list?.opensItem) return;
+
+  const removal = range(first.span.range.fromUtf16, following);
+
+  if (!outsideProtection(document, removal)) return;
+
+  if (!listContinuationGaps(source, opening, following)) return;
+
+  return { opening, removal };
+}
+
+function tightItemLine(document: UnlinkDocument, { span }: PfmEmbed) {
+  const line = span.line;
+
+  if (!line?.list?.tight || line.list.opensItem) return;
+
+  if (outsideProtection(document, line.range)) return deleteRange(line.range);
+}
+
+function removeListEmbedLines(
+  document: UnlinkDocument,
+  embeds: readonly PfmEmbed[],
+  separator: (embed: PfmEmbed) => RangeEdit,
+) {
+  const byNode = new Map(embeds.map((embed) => [embed.node, embed]));
+
+  const lines = new Map(
+    embeds.map((embed) => [embed.node, tightItemLine(document, embed) ?? separator(embed)]),
+  );
+
+  const items = new Set(
+    embeds.flatMap(({ span }) => (span.line?.list?.opensItem ? [span.line.list.item] : [])),
+  );
+
+  for (const item of items) {
+    const plan = keepListLeader(document, item, byNode);
+
+    if (!plan) continue;
+
+    for (const { node } of plan.opening) lines.delete(node);
+
+    lines.set(plan.opening[0].node, deleteRange(plan.removal));
+  }
+
+  return [...lines.values()];
+}
+
+function requiredEdits(
+  document: UnlinkDocument,
+  embeds: readonly PfmEmbed[],
   wrappers: readonly RangeEdit[],
+  verifies: VerifyEdits,
+) {
+  const removal = orderedEdits([...wrappers, ...embeds.map(({ span }) => deleteRange(span.range))]);
+
+  if (!removal.length || verifies(removal)) return Result.succeed(removal);
+
+  if (!embeds.length) return Result.fail("unsafe-reference" as const);
+
+  const separator = preserveEmbedSeparator(document);
+  const separated = orderedEdits([...wrappers, ...embeds.map(separator)]);
+
+  if (verifies(separated)) return Result.succeed(separated);
+
+  const withoutEmbedLines = orderedEdits([
+    ...wrappers,
+    ...removeListEmbedLines(document, embeds, separator),
+  ]);
+
+  return verifies(withoutEmbedLines)
+    ? Result.succeed(withoutEmbedLines)
+    : Result.fail("unsafe-reference" as const);
+}
+
+function cleanupVerifier(
+  document: UnlinkDocument,
+  request: UnlinkRequest,
   decoded: DecodedDocument | undefined,
 ) {
-  const candidates = definitionCandidates(document, definitions);
-  const unchanged = { edits: [], removedDefinitions: [] };
+  let expected: UnlinkedMeaning | undefined;
 
-  if (!wrappers.length && !candidates.length) {
-    return Result.succeed(unchanged);
+  return (snapshot: SourceText) => {
+    expected ??= unlinkedMeaning(document, request, decoded);
+
+    return Boolean(
+      expected &&
+      matchesMeaning(snapshot.markdownLf, document.context, expected.staged) &&
+      (!document.reopen || preservesReopenedMeaning(snapshot, document.context, expected)),
+    );
+  };
+}
+
+function preserveBindings(
+  document: UnlinkDocument,
+  request: UnlinkRequest,
+  wrappers: readonly RangeEdit[],
+  decoded: DecodedDocument | undefined,
+): Result.Result<PfmUnlinkPlan, "unsafe-reference"> {
+  const { links, embeds, definitions } = request;
+  const verifies = cleanupVerifier(document, request, decoded);
+
+  function verifiesEdits(edits: readonly RangeEdit[]) {
+    const rewritten = rewrittenSource(document, edits);
+
+    return !!rewritten && verifies(rewritten);
   }
 
-  function editsFor(entries: readonly PfmDefinition[]) {
-    return orderedEdits([...wrappers, ...entries.map(({ range }) => deleteRange(range))]);
-  }
+  return Result.pipe(
+    requiredEdits(document, embeds, wrappers, verifiesEdits),
+    Result.map((required) => {
+      function editsFor(entries: readonly PfmDefinition[]) {
+        return orderedEdits([...required, ...entries.map(({ range }) => deleteRange(range))]);
+      }
 
-  const expected = unlinkedMeaning(document, links, decoded);
+      const candidates = definitionCandidates(document, definitions);
 
-  if (!expected) {
-    return wrappers.length ? Result.fail("unsafe-reference" as const) : Result.succeed(unchanged);
-  }
+      const removedDefinitions = removableDefinitions(candidates, (entries) =>
+        verifiesEdits(editsFor(entries)),
+      );
 
-  const preservesMeaning = (entries: readonly PfmDefinition[]) =>
-    compareEdit(document, editsFor(entries), expected);
-
-  if (wrappers.length && !preservesMeaning([])) return Result.fail("unsafe-reference" as const);
-
-  const removedDefinitions = removableDefinitions(candidates, preservesMeaning);
-
-  return Result.succeed({ edits: editsFor(removedDefinitions), removedDefinitions });
+      return {
+        edits: editsFor(removedDefinitions),
+        links,
+        embeds: embeds.map(({ span }) => span.range),
+        removedDefinitions,
+        verifies,
+      };
+    }),
+  );
 }
 
 export function planUnlink(
   document: UnlinkDocument,
-  request: UnlinkRequest,
 ): Result.Result<PfmUnlinkPlan, "unsafe-reference"> {
+  const { content, context, target } = document;
+  const request = pfmReferencesTo(content.regions, context, target);
+
   return Result.pipe(
     validateWrappers(document, request.links),
+    Result.andThrough(() => unprotectedEmbeds(document, request.embeds)),
     Result.andThen((wrappers) =>
       Result.pipe(
-        decodeOriginal(document, request.links.length),
+        decodeOriginal(document, request),
         Result.andThen((decoded) => preserveBindings(document, request, wrappers, decoded)),
       ),
     ),

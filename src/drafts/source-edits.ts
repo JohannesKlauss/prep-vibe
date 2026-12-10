@@ -189,6 +189,30 @@ export function stageSourceChanges(source: SourceText, changes: ChangeSpec) {
   return { markdownLf: after.toString(), lineEndings, hasBom: source.hasBom, step };
 }
 
+export function applySourceEditStep(source: SourceText, step: EditStep): SourceText | undefined {
+  const before = Text.of(source.markdownLf.split("\n"));
+
+  if (source.lineEndings.length !== before.lines - 1) return;
+
+  const edits: ChangeSpec[] = [];
+  let end = 0;
+
+  for (const { fromUtf16: from, toUtf16: to, insertLf: insert } of step.changes) {
+    if (from < end || to < from) return;
+
+    if (to > before.length) return;
+
+    edits.push({ from, to, insert });
+    end = to;
+  }
+
+  return {
+    markdownLf: ChangeSet.of(edits, before.length).apply(before).toString(),
+    lineEndings: applyEndings(source.lineEndings, before, step),
+    hasBom: source.hasBom,
+  };
+}
+
 const byteOrderMark = "\uFEFF";
 const persistedEnding: Record<LineEnding, string> = { lf: "\n", crlf: "\r\n", cr: "\r" };
 

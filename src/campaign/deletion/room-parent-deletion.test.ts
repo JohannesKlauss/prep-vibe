@@ -1,41 +1,54 @@
 import { Result } from "@praha/byethrow";
 import { expect, test, vi } from "vite-plus/test";
 import { prepareDeletion, type DeletionHost } from "./delete-note";
+import { planNoteDeletion } from "./note-deletion";
 import { deletionFixture } from "./deletion-fixture";
+import { stageSourceChanges } from "../../drafts/source-edits";
 
 test.each([
-  { note: "Room", roomMarker: "\uFEFF", locationMarker: "", hasBom: false, blocked: true },
-  { note: "Location", roomMarker: "", locationMarker: "\uFEFF", hasBom: false, blocked: true },
+  { note: "Room", roomMarker: "\uFEFF", hasBom: false, expected: "unsafe" },
+  { note: "Location", locationMarker: "\uFEFF", hasBom: false, expected: "clear" },
   {
     note: "both notes",
     roomMarker: "\uFEFF",
     locationMarker: "\uFEFF",
     hasBom: false,
-    blocked: true,
+    expected: "unsafe",
   },
   {
     note: "BOM-prefixed source",
     roomMarker: "\uFEFF",
-    locationMarker: "",
     hasBom: true,
-    blocked: false,
+    expected: "unrelated",
   },
-  { note: "ordinary Room", roomMarker: "", locationMarker: "", hasBom: false, blocked: true },
+  { note: "ordinary Room", hasBom: false, expected: "clear" },
+  {
+    note: "Room whose parent has a shared YAML anchor",
+    parentLine: "parent: &old ../Gate.md\nother: *old",
+    hasBom: false,
+    expected: "unsafe",
+  },
   {
     note: "Room with a joined ending",
-    roomMarker: "",
-    locationMarker: "",
     hasBom: false,
-    blocked: true,
+    expected: "unsafe",
     roomType: ">-\n\n  room",
-    roomEndings: ["lf", "cr", "lf", "lf", "lf"] as const,
+    roomEndings: ["lf", "cr", "lf", "lf", "lf", "lf", "lf"] as const,
   },
-])("checks room-parent refs when reopening the $note", async (scenario) => {
-  const { roomMarker, locationMarker, hasBom, blocked, roomType = "room", roomEndings } = scenario;
+])("prepares Room parent cleanup with $note", async (scenario) => {
+  const {
+    roomMarker = "",
+    locationMarker = "",
+    parentLine = "parent: ../Gate.md",
+    hasBom,
+    expected,
+    roomType = "room",
+    roomEndings,
+  } = scenario;
 
   const { campaign, sources, target } = deletionFixture({
     "Gate.md": `${locationMarker}---\ntype: location\n---`,
-    "Rooms/Watch.md": `${roomMarker}---\ntype: ${roomType}\nparent: ../Gate.md # keep the authored key\n---`,
+    "Rooms/Watch.md": `${roomMarker}---\ntype: ${roomType}\n# Watch metadata\n${parentLine}\nkeep: true\n---`,
   });
 
   const watch = sources[1].path;
@@ -62,13 +75,92 @@ test.each([
     canSettle: () => true,
   };
 
-  expect(await prepareDeletion(host, campaign, target)).toBeSuccess(({ occurrences, approval }) => {
-    expect(occurrences).toEqual(
-      blocked ? [{ source: watch, kind: "room-parent", excerpt: "parent: ../Gate.md" }] : [],
+  const review = await prepareDeletion(host, campaign, target);
+
+  if (expected === "unsafe") {
+    expect(review).toBeFailure((error) =>
+      expect(error).toMatchObject({ kind: "unsafe-reference", paths: [watch] }),
     );
-    expect(Boolean(approval)).toBe(!blocked);
-  });
+  } else {
+    expect(review).toBeSuccess(({ occurrences, approval }) => {
+      expect(occurrences).toEqual(
+        expected === "clear" ? [{ source: watch, kind: "room-parent", excerpt: parentLine }] : [],
+      );
+      expect(approval).toBeDefined();
+
+      const rewrites = approval.preview.rewrites;
+
+      if (expected === "unrelated") {
+        expect(rewrites).toEqual([]);
+      } else {
+        const changes = rewrites[0].changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
+          from: fromUtf16,
+          to: toUtf16,
+          insert: insertLf,
+        }));
+
+        const cleaned = stageSourceChanges(sources[1], changes);
+        expect(cleaned.markdownLf).toBe("---\ntype: room\n# Watch metadata\nkeep: true\n---");
+      }
+    });
+  }
+
   expect(openDraft).not.toHaveBeenCalled();
   expect(saveDraft).not.toHaveBeenCalled();
   expect(deleteNote).not.toHaveBeenCalled();
+});
+
+test.each([
+  {
+    key: "parent:",
+    before: "---\n{type: room, # preserve room type\n ",
+    after: " # preserve the key\n keep: true}\n---\n\nWatch.",
+  },
+  {
+    key: "? !!str parent :",
+    before: "---\n{",
+    after: " false: true, type: room}\n---\n\nWatch.",
+  },
+  {
+    key: "? !!str &association parent :",
+    before: "---\n{type: room, # preserve room type\n ",
+    after: " false: true}\n---\n\nWatch.",
+  },
+  {
+    key: "parent:",
+    before: "---\n{type: room, # preserve room type\n ",
+    beforeComma: "\n # preserve next field\n ",
+    after: " keep: true}\n---\n\nWatch.",
+  },
+])(
+  "preserves unrelated flow YAML when clearing a Room's $key",
+  ({ key, before, beforeComma = "", after }) => {
+    const authored = before + key + " ../Gate.md" + beforeComma + "," + after;
+
+    const { campaign, sources, target } = deletionFixture({
+      "Gate.md": "---\ntype: location\n---",
+      "Rooms/Watch.md": authored,
+    });
+
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ rewrites }) => {
+      const changes = rewrites[0].changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
+        from: fromUtf16,
+        to: toUtf16,
+        insert: insertLf,
+      }));
+
+      expect(stageSourceChanges(sources[1], changes).markdownLf).toBe(before + beforeComma + after);
+    });
+  },
+);
+
+test("blocks Room parent cleanup when it would change a neighboring YAML scalar", () => {
+  const { campaign, sources, target } = deletionFixture({
+    "Gate.md": "---\ntype: location\n---",
+    "Watch.md": "---\ntype: room\nkeep: |+\n  a\nparent: Gate.md\n\nother: true\n---\n",
+  });
+
+  expect(planNoteDeletion(campaign, target, sources)).toBeFailure((error) =>
+    expect(error).toMatchObject({ kind: "unsafe-reference", paths: ["Watch.md"] }),
+  );
 });
