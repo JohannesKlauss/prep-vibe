@@ -27,6 +27,24 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
+export const SearchFromCompactRail: Story = {
+  beforeEach: () => setViewport(700),
+  play: async ({ canvas, userEvent }) => {
+    const toggle = await canvas.findByRole("button", { name: "Notes rail", expanded: false });
+    await userEvent.click(toggle);
+    await expect(await canvas.findByRole("dialog", { name: "Notes rail" })).toBeVisible();
+
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}o{/${mod}}`);
+    const search = await canvas.findByRole("combobox", { name: "Search Notes" });
+    await expect(search).toHaveFocus();
+    await expect(canvas.queryByRole("dialog", { name: "Notes rail" })).toBeNull();
+
+    await userEvent.keyboard("{Escape}");
+    await expect(toggle).toHaveFocus();
+  },
+};
+
 export const SearchFromWriting: Story = {
   beforeEach: () => setViewport(1080, 360),
   play: async ({ canvas, userEvent }) => {

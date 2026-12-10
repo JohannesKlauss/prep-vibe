@@ -21,6 +21,7 @@ type SearchSession = { snapshot: Snapshot };
 type SearchHost<Session extends SearchSession> = {
   campaign(): Campaign | undefined;
   canOpen(): boolean;
+  prepareOpen(): HTMLElement | undefined;
   canRestoreFocus(): boolean;
   destination(): Session | undefined;
   scrollTo(session: Session, range: SourceRange): void;
@@ -139,7 +140,7 @@ export function writingSearch<Session extends SearchSession>(host: SearchHost<Se
 
     if (!campaign || !host.canOpen()) return;
 
-    const element = document.activeElement;
+    const element = host.prepareOpen() ?? document.activeElement;
     text.refresh(campaign.workspace);
     origin = {
       element: element instanceof HTMLElement ? element : undefined,

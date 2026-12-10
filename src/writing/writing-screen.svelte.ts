@@ -236,8 +236,15 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const search = writingSearch({
     campaign: () => state.campaign,
-    canOpen: (): boolean => canOpenWritingOverlay() && !palette.view,
-    canRestoreFocus: (): boolean => canOpenWritingOverlay() && !palette.view,
+    canOpen: canOpenSearch,
+    prepareOpen() {
+      if (!overlayVisible) return;
+
+      rail.close();
+
+      return rail.toggleButton;
+    },
+    canRestoreFocus: canRestoreSearchFocus,
     documentPane: () => state.documentPane,
     mounted: () => openEditors,
     readDraft: (opened) => editors.get(opened)?.readDraftSource(),
@@ -481,7 +488,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     {
       workspace: () => state.campaign?.workspace,
       transition: () => state.noteRequest,
-      canOpen: (): boolean => canOpenWritingOverlay() && !search.open,
+      canOpen: canOpenPalette,
       captureFocus: () => {
         const element = document.activeElement;
 
@@ -742,7 +749,19 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   function canOpenWritingOverlay(): boolean {
-    return canNavigate() && !overlayVisible && !state.exiting && !editor?.isComposing();
+    return canNavigate() && !state.exiting && !editor?.isComposing();
+  }
+
+  function canOpenSearch(): boolean {
+    return canOpenWritingOverlay() && !palette.view;
+  }
+
+  function canRestoreSearchFocus(): boolean {
+    return canOpenSearch() && !overlayVisible;
+  }
+
+  function canOpenPalette(): boolean {
+    return canOpenWritingOverlay() && !overlayVisible && !search.open;
   }
 
   function canStartNoteRename() {
@@ -756,9 +775,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   }
 
   $effect.pre(() => {
-    if (search.open && !canOpenWritingOverlay()) search.close();
+    if (search.open && !canRestoreSearchFocus()) search.close();
 
-    if (palette.view && (!canOpenWritingOverlay() || search.open)) palette.invalidate();
+    if (palette.view && !canOpenPalette()) palette.invalidate();
   });
 
   onMount(() => {
