@@ -1,8 +1,12 @@
 <script lang="ts">
   import type { WritingScreenModel } from "./writing-screen.svelte";
+  import type { NoteRename } from "./rename/note-rename.svelte";
 
-  let { screen, beforeDocument = false }: { screen: WritingScreenModel; beforeDocument?: boolean } =
-    $props();
+  let {
+    screen,
+    rename,
+    beforeDocument = false,
+  }: { screen: WritingScreenModel; rename?: NoteRename; beforeDocument?: boolean } = $props();
 
   const {
     updates,
@@ -155,10 +159,20 @@
   {/if}
   {#if parentRoom}
     <footer aria-label="Parent location shortcuts"><span><kbd>Esc</kbd> Cancel</span></footer>
-  {:else if showGo && (goState?.target || goView.canReturn)}
-    <footer aria-label="Go shortcuts">
-      {#if goState?.target}<span><kbd>{commandModifier}↵</kbd> Follow</span>{/if}
-      {#if goView.canReturn}<span><kbd>{commandModifier}⇧↵</kbd> Return</span>{/if}
+  {:else if snapshot}
+    <footer aria-label="Active shortcuts">
+      {#if rename?.draft?.surface === "inline"}
+        {#if rename.submitting}
+          <span role="status">Renaming…</span>
+        {:else}
+          <span><kbd>Enter</kbd> {rename.locked ? "Retry Rename" : "Rename"}</span>
+          {#if !rename.locked}<span><kbd>Esc</kbd> Revert</span>{/if}
+        {/if}
+      {:else}
+        <span><kbd>Fn+F6</kbd> Rename Note</span>
+        {#if showGo && goState?.target}<span><kbd>{commandModifier}↵</kbd> Follow</span>{/if}
+        {#if showGo && goView.canReturn}<span><kbd>{commandModifier}⇧↵</kbd> Return</span>{/if}
+      {/if}
     </footer>
   {/if}
 {/if}

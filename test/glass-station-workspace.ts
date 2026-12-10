@@ -4,15 +4,19 @@ import * as v from "valibot";
 import {
   defaultCreateDirectories,
   notePath,
+  noteTitleFromPath,
   revision,
   workspaceHandle,
   type Campaign,
   type CampaignWorkspace,
   type OpenOutcome,
+  type RenameReceipt,
+  type RenameRequest,
+  type Revision,
+  type Snapshot,
 } from "../src/workspace/campaign-workspace";
 import { deletionId, type DeletionId } from "../src/campaign/deletion/note-deletion-contract";
-import { projectPfm } from "../src/authoring/pfm/pfm";
-import { textInRange } from "../src/authoring/pfm/pfm-text";
+import { applySourceEditStep } from "../src/drafts/source-edits";
 import { notePropertiesFromSnapshot } from "../src/campaign/notes/note-properties";
 import { pfmMarker } from "../src/authoring/pfm/note-protection";
 import stationCommand from "./fixtures/glass-station/Factions/Station Command.md?raw";
@@ -48,13 +52,10 @@ function campaignFrom(documents: ReadonlyMap<string, string>): Campaign {
     ...context,
     notes: Array.from(documents, ([filename, markdownLf]) => {
       const path = v.parse(notePath, filename);
-      const document = projectPfm(markdownLf, { campaign: context, path });
-      const heading = document.titleHeading;
-      const title = heading && textInRange(document.readPassages(), heading.range);
 
       return {
         path,
-        title: title || filename.slice(filename.lastIndexOf("/") + 1, -3),
+        title: noteTitleFromPath(path),
         properties: notePropertiesFromSnapshot({ markdownLf }),
       };
     }),
@@ -120,13 +121,91 @@ export function glassStationWorkspace(
   const documents = new Map(sources);
   const revisions = new Map<string, number>();
   const trash = new Map<DeletionId, { path: string; markdownLf: string }>();
+  const renames = new Map<string, RenameReceipt>();
 
-  const noteRevision = (path: string) =>
-    v.parse(revision, (revisions.get(path) ?? 0).toString(16).padStart(64, "0"));
+  function revisionFor(version: number): Revision {
+    return v.parse(revision, version.toString(16).padStart(64, "0"));
+  }
+
+  const noteRevision = (path: string) => revisionFor(revisions.get(path) ?? 0);
+
+  function updateSource(snapshot: Snapshot, version: number) {
+    documents.set(snapshot.path, snapshot.markdownLf);
+    revisions.set(snapshot.path, version);
+  }
+
+  const listSources = () =>
+    Result.succeed(Array.from(documents.keys(), (path) => v.parse(notePath, path)));
+
+  async function stageRewrites(
+    { workspace, move, rewrites }: RenameRequest,
+    read: CampaignWorkspace["readNote"],
+  ) {
+    const staged = [];
+
+    for (const { source, base, edit } of rewrites) {
+      const saved = await read(workspace, source);
+
+      if (Result.isFailure(saved) || saved.value.revision !== base) return;
+
+      const next = applySourceEditStep(saved.value, edit);
+
+      if (!next) return;
+
+      const path = source === move.from ? move.to : source;
+      const version = (revisions.get(source) ?? 0) + 1;
+      const snapshot = { ...next, path, revision: revisionFor(version) };
+      staged.push({ source, snapshot, version });
+    }
+
+    return staged;
+  }
 
   return {
     async deletionCatalog() {
-      return Result.succeed(Array.from(documents.keys(), (path) => v.parse(notePath, path)));
+      return listSources();
+    },
+    async listReferenceSources() {
+      return listSources();
+    },
+    async renameNote(request) {
+      const { workspace, operationId, move, base } = request;
+      const previous = renames.get(operationId);
+
+      if (previous) return Result.succeed(previous);
+
+      const rejected = () =>
+        Result.fail({
+          kind: "rejected" as const,
+          cause: { kind: "write-failed" as const, message: "The source or destination changed." },
+        });
+
+      const original = await this.readNote(workspace, move.from);
+
+      if (Result.isFailure(original) || original.value.revision !== base) return rejected();
+
+      if (documents.has(move.to)) return rejected();
+
+      const staged = await stageRewrites(request, (handle, path) => this.readNote(handle, path));
+
+      if (!staged) return rejected();
+
+      updateSource({ ...original.value, path: move.to }, revisions.get(move.from) ?? 0);
+      documents.delete(move.from);
+      revisions.delete(move.from);
+
+      for (const { snapshot, version } of staged) updateSource(snapshot, version);
+
+      const receipt = {
+        operationId,
+        move,
+        revision: noteRevision(move.to),
+        rewritten: staged.map(({ source, snapshot }) => ({ source, snapshot })),
+      };
+
+      renames.set(operationId, receipt);
+
+      return Result.succeed(receipt);
     },
     async deleteNote({ target, observed, rewrites }) {
       if (rewrites.length)

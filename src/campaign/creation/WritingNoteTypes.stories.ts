@@ -14,7 +14,11 @@ export default meta;
 
 const locationTitle = "Glass Station and the outlying relay platforms";
 
-function titleLayout(title: HTMLElement) {
+function titleLayout(button: HTMLElement) {
+  const title = button.closest("h1");
+
+  if (!title) throw new Error("Missing note title heading.");
+
   const { left, height } = title.getBoundingClientRect();
   const lineHeight = parseFloat(getComputedStyle(title).lineHeight);
   const label = getComputedStyle(title, "::before");
@@ -38,7 +42,7 @@ export const WrappedTitle: StoryObj<typeof meta> = {
       await userEvent.click(await canvas.findByRole("button", { name: "Notes rail" }));
       await userEvent.click(await canvas.findByRole("button", { name }));
 
-      return canvas.findByRole("heading", { name });
+      return canvas.findByRole("button", { name: `Rename ${name}` });
     };
 
     const edit = titleLayout(await open(locationTitle));
@@ -47,7 +51,11 @@ export const WrappedTitle: StoryObj<typeof meta> = {
     await expect(edit.left).toBeGreaterThanOrEqual(62);
 
     await userEvent.keyboard(readingShortcut());
-    const read = titleLayout(await canvas.findByRole("heading", { name: locationTitle }));
+
+    const read = titleLayout(
+      await canvas.findByRole("button", { name: `Rename ${locationTitle}` }),
+    );
+
     await expect(read).toMatchObject(locationLabel);
     await expect(read.lines).toBeGreaterThan(1.9);
     await expect(read.left).toBeCloseTo(edit.left);
@@ -59,7 +67,7 @@ export const WrappedTitle: StoryObj<typeof meta> = {
     await userEvent.keyboard(readingShortcut());
 
     const generalRead = titleLayout(
-      await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
+      await canvas.findByRole("button", { name: "Rename Signal at Glass Station" }),
     );
 
     await expect(generalRead.label).toBe("none");

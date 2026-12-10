@@ -2,7 +2,6 @@
   import type { ParsePlugin } from "@mdsvex/parse";
   import Markdown from "mdsvex/Markdown.svelte";
   import { setContext, type Snippet } from "svelte";
-  import ReaderRoomTitle from "../../campaign/room-parents/ReaderRoomTitle.svelte";
   import type { CampaignWorkspace } from "../../workspace/campaign-workspace";
   import PfmLiteral from "./PfmLiteral.svelte";
   import ReaderLink from "./ReaderLink.svelte";
@@ -21,10 +20,10 @@
 
   type Props = {
     roomParent?: Snippet;
+    titleControl?: Snippet;
     workspace: CampaignWorkspace;
     context: NoteContext;
     document: PfmDocument;
-    typed: boolean;
     canToggleTasks: boolean;
     toggleTask: (from: number) => void;
     embeds: EmbedWorkspace;
@@ -35,10 +34,10 @@
 
   let {
     roomParent,
+    titleControl,
     workspace,
     context,
     document,
-    typed,
     canToggleTasks,
     toggleTask,
     embeds,
@@ -48,9 +47,6 @@
   }: Props = $props();
 
   setContext(readerContext, {
-    get roomParent() {
-      return roomParent;
-    },
     get workspace() {
       return workspace;
     },
@@ -103,30 +99,21 @@
     return () => observer.disconnect();
   });
 
-  const hasTitle = $derived(content.kind === "pfm" && currentDocument.titleHeading !== undefined);
-
-  function markHeadings(wrapTitle: boolean): ParsePlugin {
-    return {
-      name: "prep-vibe-reader-headings",
-      heading: {
-        parse(node, { scratch }) {
-          node.attrs["data-note-heading"] = true;
-
-          if (wrapTitle && !scratch.roomTitleWrapped) {
-            scratch.roomTitleWrapped = true;
-            node.wrap_from("directive_container", { name: "ReaderRoomTitle" }).close();
-          }
-        },
+  const markHeadings: ParsePlugin = {
+    name: "prep-vibe-reader-headings",
+    heading: {
+      parse(node) {
+        node.attrs["data-note-heading"] = true;
       },
-    };
-  }
+    },
+  };
 
   const plugins = $derived(
     content.kind === "pfm"
       ? [
           ...(content.plugins ?? []),
           ...(renderedJump !== undefined ? [searchPassageMarker(renderedJump)] : []),
-          ...(embedTrail ? [] : [markHeadings(!!roomParent && hasTitle)]),
+          ...(embedTrail ? [] : [markHeadings]),
         ]
       : [],
   );
@@ -142,7 +129,6 @@
     StatSheet: NoteCallout,
     InfoBox: NoteCallout,
     NoteEmbed,
-    ReaderRoomTitle,
     PrepVibeFields: NoteFields,
     PrepVibeField: NoteField,
     PrepVibeFieldGroup: NoteField,
@@ -155,8 +141,8 @@
   class:embedded={embedTrail}
   aria-label={embedTrail ? undefined : "Note preview"}
 >
-  {#if typed && !hasTitle && context.title}
-    <h1 class="note-document-title">{context.title}</h1>
+  {#if titleControl}
+    <div class="note-document-title">{@render titleControl()}</div>
     {@render roomParent?.()}
   {/if}
   {#if content.kind === "pfm"}
@@ -182,6 +168,12 @@
   .note-reader :global(h1) {
     font: 500 var(--title-size)/1.17 var(--title-family);
     letter-spacing: -0.032em;
+  }
+
+  .note-document-title {
+    font: 500 var(--title-size)/1.17 var(--title-family);
+    letter-spacing: -0.032em;
+    padding-block-end: 0.55em;
   }
 
   .embedded {

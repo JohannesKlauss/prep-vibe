@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    draft::RangeEdit, is_markdown, read_markdown, recovery, visit_notes,
+    draft::RangeEdit, read_markdown, recovery, reference_source_paths,
 };
 
 mod journal;
@@ -173,32 +173,8 @@ impl DeleteNoteRequest {
     }
 }
 
-fn catalog_paths(active: &ActiveWorkspace) -> std::io::Result<HashSet<NotePath>> {
-    let mut paths = HashSet::new();
-    visit_notes(&active.root, Path::new("."), true, &mut |path| {
-        if !is_markdown(path) {
-            return Ok(());
-        }
-        let note = path
-            .to_str()
-            .map(|name| NotePath(name.to_owned()))
-            .filter(NotePath::is_valid)
-            .ok_or_else(|| {
-                std::io::Error::other(format!("{path:?}: the Markdown path cannot be represented"))
-            })?;
-        paths.insert(note);
-        Ok(())
-    })?;
-    Ok(paths)
-}
-
 fn strict_catalog(active: &ActiveWorkspace) -> Result<HashSet<NotePath>, DeleteRestoreError> {
-    catalog_paths(active).map_err(|error| {
-        WorkspaceError::FolderUnavailable {
-            message: format!("Prep Vibe couldn’t verify the campaign catalog at {error}"),
-        }
-        .into()
-    })
+    reference_source_paths(&active.root).map_err(Into::into)
 }
 
 pub fn deletion_catalog(

@@ -24,6 +24,7 @@ pub(super) use directories::{CreateDirectories, NoteType, create_directories};
 use journal::Journal;
 use plan::CreatePlan;
 use title::NoteTitle;
+pub(super) use title::query_title;
 
 #[derive(Deserialize)]
 #[serde(transparent)]
@@ -112,7 +113,7 @@ pub(super) fn create_note_with_sync(
     }
     let folder = &active.create_directories[&note_type];
     title.validate_target(&target, folder)?;
-    title.validate_starter(note_type, &initial_markdown_lf)?;
+    NoteTitle::validate_starter(note_type, &initial_markdown_lf)?;
 
     let _lock = store.lock_note_writes(active)?;
     let directory = notes_directory(active, &target, Some(note_type), true)
@@ -163,7 +164,7 @@ fn rollback_new_note(
 
 fn new_note_write_failed() -> WorkspaceError {
     WorkspaceError::WriteFailed {
-        message: "Prep Vibe couldn’t create the note. Check that the destination folder is writable and try again.",
+        message: "Prep Vibe couldn’t create the note. Check that the destination folder is writable and try again.".into(),
     }
 }
 

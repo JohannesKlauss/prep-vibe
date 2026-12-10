@@ -80,7 +80,7 @@ export function planNoteIn(campaign: Campaign, sourcePath?: NotePath) {
       Result.parse(notePath, path),
       Result.mapError((cause) => new InvalidNoteTargetError({ cause })),
       Result.andThen(availableTarget),
-      Result.map((target) => ({ title, target, ...noteStarter(type, title) })),
+      Result.map((target) => ({ title, target, ...noteStarter(type) })),
     );
   };
 }

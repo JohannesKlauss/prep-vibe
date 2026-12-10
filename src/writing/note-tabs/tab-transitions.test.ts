@@ -1,7 +1,8 @@
 import fc from "fast-check";
 import * as v from "valibot";
-import { expect, it } from "vitest";
-import { notePath, type NotePath } from "../../workspace/campaign-workspace";
+import { expect, it, vi } from "vitest";
+import { campaignKey, notePath, type NotePath } from "../../workspace/campaign-workspace";
+import { readTabLayout, writeTabLayout } from "./tab-layout";
 import {
   activeTab,
   commitTabLayout,
@@ -68,6 +69,32 @@ it("restores only distinct available notes and activates the next surviving note
   const [a, b, c] = notes;
   const tabs = [a, b, b, c];
   expect(restoreLayout({ tabs, active: b.path }, [a, c])).toEqual({ tabs: [a, c], active: c.path });
+});
+
+it("restores the same tab slot from a pending move and the reopened catalog", () => {
+  const storage = new Map<string, string>();
+  const campaign = v.parse(campaignKey, "b".repeat(64));
+  const from = v.parse(notePath, "Notes/Écho.md");
+  const to = v.parse(notePath, "Notes/écho.md");
+  const actual = v.parse(notePath, to.normalize("NFD"));
+  const sibling = v.parse(notePath, "Notes/Dispatch.md");
+  const layout = { tabs: [{ path: sibling }, { path: from }], active: from };
+
+  vi.stubGlobal("localStorage", {
+    setItem: (key: string, value: string) => storage.set(key, value),
+    getItem: (key: string) => storage.get(key) ?? null,
+  });
+
+  try {
+    expect(writeTabLayout(campaign, layout, { from, to })).toBe(true);
+    expect(readTabLayout(campaign, [{ path: from, title: "Écho" }])).toEqual(layout);
+    expect(readTabLayout(campaign, [{ path: actual, title: "écho" }])).toEqual({
+      tabs: [{ path: sibling }, { path: actual }],
+      active: actual,
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("rejects a stale transition after a competing tab opens", () => {

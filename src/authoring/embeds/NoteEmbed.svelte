@@ -92,7 +92,6 @@
           document={result.document}
           embeds={context.embeds}
           embedTrail={result.trail}
-          typed={false}
           canToggleTasks={false}
           toggleTask={() => {}}
         />

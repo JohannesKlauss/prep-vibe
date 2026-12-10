@@ -21,16 +21,14 @@ impl NoteTitle {
     }
 
     pub(super) fn validate_starter(
-        &self,
         note_type: NoteType,
         markdown: &str,
     ) -> Result<(), WorkspaceError> {
-        let heading = escape_pfm(&self.0).replace('#', "\\#");
-        let heading = format!("<!-- prep-vibe: pfm-v1 -->\n\n# {heading}\n\n");
+        let marker = "<!-- prep-vibe: pfm-v1 -->\n\n";
         let preamble = if note_type == NoteType::General {
-            heading
+            marker.to_owned()
         } else {
-            format!("---\ntype: {}\n---\n{heading}", note_type.slug())
+            format!("---\ntype: {}\n---\n{marker}", note_type.slug())
         };
         (markdown.starts_with(&preamble) && !markdown.contains('\r'))
             .then_some(())
@@ -38,7 +36,7 @@ impl NoteTitle {
     }
 }
 
-pub(super) fn query_title(query: &str) -> Option<&str> {
+pub(in crate::workspace) fn query_title(query: &str) -> Option<&str> {
     let title = query.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     let valid_title = !title.is_empty() && !title.starts_with('.');
     let invalid_char = query

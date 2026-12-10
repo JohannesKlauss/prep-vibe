@@ -13,6 +13,7 @@
     parentRoom?: NotePath;
     onSelect: (path: NotePath) => void;
     onDelete?: (path: NotePath, origin: HTMLButtonElement) => void;
+    onRename?: (path: NotePath) => boolean;
     onParentSelect?: (path: NotePath) => void;
     onParentDrop?: (room: NotePath, parent: NotePath) => void;
   };
@@ -25,6 +26,7 @@
     parentRoom,
     onSelect,
     onDelete,
+    onRename,
     onParentSelect,
     onParentDrop,
   }: Props = $props();
@@ -111,13 +113,20 @@
   });
 
   function moveBetweenNotes(event: KeyboardEvent) {
-    if (!(event.target instanceof HTMLButtonElement) && event.target !== rail) return;
+    const target = event.target;
+
+    const path =
+      target instanceof HTMLButtonElement
+        ? (target.dataset.railNote ?? target.dataset.railNoteActions)
+        : undefined;
+
+    if (!path && target !== rail) return;
 
     const buttons = Array.from(
       rail?.querySelectorAll<HTMLButtonElement>("button[data-rail-note]") ?? [],
     );
 
-    const index = buttons.findIndex((button) => button === event.target);
+    const index = buttons.findIndex((button) => button.dataset.railNote === path);
 
     const directions = new Map([
       ["ArrowUp", index < 0 ? buttons.length - 1 : index - 1],
@@ -222,6 +231,7 @@
     {destination}
     {onSelect}
     {onDelete}
+    {onRename}
   />
 {/snippet}
 

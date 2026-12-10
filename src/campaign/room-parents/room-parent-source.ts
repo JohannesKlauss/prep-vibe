@@ -192,8 +192,20 @@ function parentScalar(destination: MarkdownDestination) {
   return destination.startsWith("%") ? JSON.stringify(destination) : destination;
 }
 
+function parentPair(yaml: YamlNoteProperties) {
+  return yaml.items.find(({ key }) => isScalar(key) && key.value === "parent");
+}
+
+export function editableRoomParentScalar(yaml: YamlNoteProperties) {
+  const pair = parentPair(yaml);
+
+  if (!pair || !isScalar(pair.value)) return;
+
+  if (!sharedParentAnchor(yaml, pair)) return pair.value.srcToken;
+}
+
 export function parentPropertyEdits(source: YamlSource, destination?: MarkdownDestination) {
-  const pair = source.yaml.items.find(({ key }) => isScalar(key) && key.value === "parent");
+  const pair = parentPair(source.yaml);
 
   if (!destination) return pair && existingParent(source, pair)?.remove();
 

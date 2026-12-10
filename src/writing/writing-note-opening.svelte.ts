@@ -112,14 +112,21 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
       recoveryWarning: warning,
     });
 
+    let snapshot = $state.raw(opened);
+
     const mounted: EditingSession = {
-      snapshot: opened,
+      get snapshot() {
+        return snapshot;
+      },
+      set snapshot(next) {
+        snapshot = next;
+      },
       draft: new NoteDraft(
         host.workspace,
         host.state.campaign.workspace,
         opened.path,
         opened.revision,
-        (status) => host.handleSaveStatus(opened.path, mounted, status),
+        (status) => host.handleSaveStatus(mounted.snapshot.path, mounted, status),
         () => (view.settlementFailed = false),
       ),
       view,

@@ -232,6 +232,27 @@ async fn read_note(
 }
 
 #[tauri::command]
+async fn list_reference_sources(
+    app: AppHandle,
+    workspace: WorkspaceHandle,
+) -> Outcome<Vec<NotePath>> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    run_workspace(move || workspace::list_reference_sources(&store, workspace)).await
+}
+
+#[tauri::command]
+async fn rename_note(
+    app: AppHandle,
+    request: workspace::RenameRequest,
+) -> Result<workspace::RenameOutcome, String> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    spawn_blocking(move || workspace::rename_note(&store, request))
+        .await
+        .map(Into::into)
+        .map_err(|_| "Prep Vibe couldn’t confirm the note rename.".into())
+}
+
+#[tauri::command]
 async fn deletion_catalog(
     app: AppHandle,
     workspace: WorkspaceHandle,
@@ -708,6 +729,8 @@ fn main() {
             choose_and_open,
             read_note,
             deletion_catalog,
+            list_reference_sources,
+            rename_note,
             delete_note,
             restore_note,
             open_draft,

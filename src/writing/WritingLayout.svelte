@@ -4,13 +4,16 @@
   import UpdateControls from "../updates/UpdateControls.svelte";
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { Snippet } from "svelte";
+  import type { NoteRename } from "./rename/note-rename.svelte";
 
   let {
     screen,
+    rename,
     children,
     search,
   }: {
     screen: WritingScreenModel;
+    rename: NoteRename;
     children: Snippet;
     search?: Snippet;
   } = $props();
@@ -74,8 +77,12 @@
         active={activeTab?.id}
         notes={campaign.notes}
         commandHeld={commandHeld && !search}
-        onActivate={activateNoteTab}
-        onClose={(tab) => void closeNoteTab(tab)}
+        onActivate={(tab) => {
+          if (rename.canLeave()) activateNoteTab(tab);
+        }}
+        onClose={(tab) => {
+          if (rename.canLeave()) void closeNoteTab(tab);
+        }}
       />
     {/if}
     <div class="titlebar-drag-space" data-tauri-drag-region={nativeTitleBar ? "" : undefined}></div>
@@ -87,7 +94,9 @@
         aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
         title={`Search Notes… (${screen.commandModifier}P)`}
         tabindex={overlayVisible ? -1 : undefined}
-        onclick={screen.search.toggle}><span class="search-icon" aria-hidden="true"></span></button
+        onclick={() => {
+          if (rename.canLeave()) screen.search.toggle();
+        }}><span class="search-icon" aria-hidden="true"></span></button
       >
     {/if}
     {#if updates.offer && !updateInRail}
@@ -109,8 +118,11 @@
         {parentRoom}
         onParentSelect={selectRoomParent}
         onParentDrop={(room, parent) => void changeRoomParent(room, parent)}
-        onSelect={(path) => openNote(path)}
+        onSelect={(path) => {
+          if (rename.canLeave()) void openNote(path);
+        }}
         onDelete={screen.deletion.requestDelete}
+        onRename={(path) => rename.begin(path, "dialog")}
       />
       {#if updates.offer && updateInRail}
         <UpdateControls {updates} inRail />

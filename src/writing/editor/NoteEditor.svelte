@@ -12,13 +12,15 @@
   import type { EditorMenuAction } from "./editor-menu";
   import type { ReturnPoint } from "../navigation/go-command";
   import { mountNoteEditor, type CreatedLink, type EditorGoState } from "./note-editor";
+  import type { NoteRename } from "../rename/note-rename.svelte";
+  import RenameNoteTitle from "../rename/RenameNoteTitle.svelte";
 
   type Props = {
     roomParent?: WritingScreenModel;
     onPropertiesChange?: (properties: NoteProperties) => void;
     snapshot: Snapshot;
     context: NoteContext;
-    title: string | undefined;
+    rename: NoteRename;
     onEdit: (step: EditStep, status: "pending" | "saved") => void;
     nextActionOrder: () => number;
     onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
@@ -35,7 +37,7 @@
     onPropertiesChange,
     snapshot,
     context,
-    title,
+    rename,
     onEdit,
     nextActionOrder,
     onCreate,
@@ -154,14 +156,37 @@
   });
 
   function mountRoomParent(screen: WritingScreenModel, target: HTMLElement) {
-    const component = mount(RoomParentByline, { target, props: { screen, room: snapshot.path } });
+    const component = mount(RoomParentByline, {
+      target,
+      props: {
+        screen,
+        get room() {
+          return snapshot.path;
+        },
+      },
+    });
+
+    return () => void unmount(component);
+  }
+
+  function mountTitle(target: HTMLElement) {
+    const component = mount(RenameNoteTitle, {
+      target,
+      props: {
+        rename,
+        get path() {
+          return snapshot.path;
+        },
+      },
+    });
 
     return () => void unmount(component);
   }
 
   onMount(() => {
     const screen = roomParent;
-    editor = mountNoteEditor(host, id, snapshot, context, title, {
+    editor = mountNoteEditor(host, id, snapshot, context, context.title, {
+      mountNoteTitle: mountTitle,
       mountRoomParent: screen ? (target) => mountRoomParent(screen, target) : undefined,
       onPropertiesChange,
       onEdit,

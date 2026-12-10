@@ -124,7 +124,7 @@ fn recovery_directory(
 
 fn recovery_failed() -> WorkspaceError {
     WorkspaceError::WriteFailed {
-        message: "Prep Vibe couldn’t make a local recovery copy.",
+        message: "Prep Vibe couldn’t make a local recovery copy.".into(),
     }
 }
 
@@ -219,7 +219,9 @@ pub(super) fn check_recovery(
         return match RecoveryCommit::prepare(store, active, path, &bytes)?
             .and_then(RecoveryCommit::finish)
         {
-            Some(message) => Err(WorkspaceError::WriteFailed { message }),
+            Some(message) => Err(WorkspaceError::WriteFailed {
+                message: message.into(),
+            }),
             None => Ok(()),
         };
     }

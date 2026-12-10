@@ -156,6 +156,31 @@ export type WorkspaceError =
   | { kind: "path-taken"; path: NotePath }
   | { kind: "folder-unavailable" | "note-unavailable"; message: string };
 
+export type NoteMove = { from: NotePath; to: NotePath };
+
+export type ReferenceRewrite = { source: NotePath; base: Revision; edit: EditStep };
+
+export type RenameOperationId = string;
+
+export type RenameRequest = {
+  workspace: WorkspaceHandle;
+  operationId: RenameOperationId;
+  move: NoteMove;
+  base: Revision;
+  rewrites: readonly ReferenceRewrite[];
+};
+
+export type RenameReceipt = {
+  operationId: RenameOperationId;
+  move: NoteMove;
+  revision: Revision;
+  rewritten: readonly { source: NotePath; snapshot: Snapshot }[];
+};
+
+export type RenameError =
+  | { kind: "rejected"; cause: WorkspaceError }
+  | { kind: "resume-required"; operationId: RenameOperationId; message: string };
+
 export type SaveOutcome = Result.Result<SaveReceipt, WorkspaceError>;
 
 export type NoteGroup = { label: string; notes: readonly NoteEntry[] };
@@ -172,6 +197,10 @@ export interface CampaignWorkspace {
   ): Result.ResultAsync<readonly NotePath[], DeleteRestoreError>;
   deleteNote(input: DeleteNoteRequest): Result.ResultAsync<DeleteReceipt, DeleteRestoreError>;
   restoreNote(input: RestoreNoteRequest): Result.ResultAsync<RestoreReceipt, DeleteRestoreError>;
+  listReferenceSources(
+    workspace: WorkspaceHandle,
+  ): Result.ResultAsync<readonly NotePath[], WorkspaceError>;
+  renameNote(input: RenameRequest): Result.ResultAsync<RenameReceipt, RenameError>;
   createNote(input: NewNoteRequest): Result.ResultAsync<Snapshot, WorkspaceError>;
   createAndLink(input: TypedCreateRequest): Result.ResultAsync<CreateReceipt, WorkspaceError>;
   recoverDraft(input: DraftChanges): Result.ResultAsync<void, RecoveryError>;
@@ -183,6 +212,10 @@ export interface CampaignWorkspace {
     workspace: WorkspaceHandle,
     path: NotePath,
   ): Result.ResultAsync<Snapshot, WorkspaceError>;
+}
+
+export function noteTitleFromPath(path: NotePath) {
+  return path.slice(path.lastIndexOf("/") + 1, -3);
 }
 
 export function restoreLastCampaign(workspace: CampaignWorkspace): Promise<OpenOutcome> {

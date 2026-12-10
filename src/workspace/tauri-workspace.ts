@@ -6,6 +6,8 @@ import {
   type CampaignWorkspace,
   type NotePath,
   type RecoveryError,
+  type RenameError,
+  type RenameOperationId,
   notePath,
 } from "./campaign-workspace";
 import * as protocol from "./workspace-protocol";
@@ -16,6 +18,8 @@ type CommandArgs =
   | { request: v.InferOutput<typeof protocol.createRequest> }
   | { request: v.InferOutput<typeof protocol.deleteRequest> }
   | { request: v.InferOutput<typeof protocol.restoreRequest> }
+  | { request: v.InferOutput<typeof protocol.renameRequest> }
+  | v.InferOutput<typeof protocol.referenceSourcesRequest>
   | { draft: v.InferOutput<typeof protocol.draftRequest> };
 
 type InvokeCommand = (command: string, args?: CommandArgs) => ReturnType<typeof invoke>;
@@ -166,6 +170,46 @@ function deletionCommands(
   };
 }
 
+function unconfirmedRename(operationId: RenameOperationId): RenameError {
+  return {
+    kind: "resume-required",
+    operationId,
+    message: "Prep Vibe couldn’t confirm the rename. Try again to finish it.",
+  };
+}
+
+function renameCommands(
+  call: ReturnType<typeof nativeCommand>,
+): Pick<CampaignWorkspace, "listReferenceSources" | "renameNote"> {
+  return {
+    listReferenceSources: (workspace) =>
+      sendRequest(Result.parse(protocol.referenceSourcesRequest, { workspace }), (request) =>
+        call("list_reference_sources", protocol.referenceSources, protocol.workspaceError, request),
+      ),
+    renameNote: (input) =>
+      Result.pipe(
+        Result.parse(protocol.renameRequest, input),
+        Result.mapError((): RenameError => ({ kind: "rejected", cause: invalidReply })),
+        Result.andThen((request) => {
+          const unconfirmed = unconfirmedRename(request.operationId);
+
+          return Result.pipe(
+            call(
+              "rename_note",
+              protocol.renameReceiptFor(request),
+              protocol.renameErrorFor(request),
+              { request },
+              unconfirmed,
+            ),
+            Result.mapError((error) =>
+              error.kind === "rejected" || error.kind === "resume-required" ? error : unconfirmed,
+            ),
+          );
+        }),
+      ),
+  };
+}
+
 export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): CampaignWorkspace {
   const call = nativeCommand(invokeCommand);
 
@@ -180,6 +224,7 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
     openLast: () => open("open_last"),
     chooseAndOpen: () => open("choose_and_open"),
     ...deletionCommands(call),
+    ...renameCommands(call),
     createNote: (input) =>
       sendRequest(Result.parse(protocol.newNoteRequest, input), (request) =>
         call(

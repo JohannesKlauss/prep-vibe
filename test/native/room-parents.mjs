@@ -111,8 +111,9 @@ async function expectParent(client, room, parent) {
           (button) => button.dataset.railNote === room,
         );
 
-        const owningLocation =
-          matches[0]?.closest("ul.rooms")?.previousElementSibling?.dataset.railNote;
+        const groupRow = matches[0]?.closest("ul.rooms")?.previousElementSibling;
+        const location = groupRow?.querySelector("button[data-rail-note]") ?? groupRow;
+        const owningLocation = location?.dataset.railNote;
 
         return matches.length === 1 && (owningLocation ?? null) === parent;
       },

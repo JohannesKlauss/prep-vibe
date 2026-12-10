@@ -394,7 +394,7 @@ export const FollowBackToParkedEditor: Story = {
     await expect(original).not.toHaveTextContent("Draft Tab 8");
     await userEvent.keyboard(`{${mod}>}{Shift>}{Enter}{/Shift}{/${mod}}`);
     await expect(await canvas.findByRole("tab", { name: "Tab 9", selected: true })).toBeVisible();
-    await expect(await canvas.findByRole("heading", { name: "Tab 9" })).toBeVisible();
+    await expect(await canvas.findByRole("button", { name: "Rename Tab 9" })).toBeVisible();
   },
 };
 
@@ -405,7 +405,9 @@ export const CloseUnmarkedTab: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
     await canvas.findByRole("tab", { name: "Signal Under Glass" });
     await userEvent.click(canvas.getByRole("button", { name: "Dispatch Notes" }));
-    await expect(await canvas.findByRole("heading", { name: "Dispatch Notes" })).toBeVisible();
+    await expect(
+      await canvas.findByRole("button", { name: "Rename Dispatch Notes" }),
+    ).toBeVisible();
     await userEvent.keyboard("{Meta>}w{/Meta}");
 
     await expect(await canvas.findByText("Choose a note to edit.")).toBeVisible();

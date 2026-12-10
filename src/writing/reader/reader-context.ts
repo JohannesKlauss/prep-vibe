@@ -1,4 +1,3 @@
-import type { Snippet } from "svelte";
 import { Result } from "@praha/byethrow";
 import type { CampaignWorkspace } from "../../workspace/campaign-workspace";
 import { resolveNoteLink, type NoteContext } from "../../authoring/pfm/pfm";
@@ -7,7 +6,6 @@ import type { EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
 export const readerContext = Symbol();
 
 export type ReaderContext = {
-  roomParent?: Snippet;
   workspace: CampaignWorkspace;
   note: NoteContext;
   canToggleTasks: boolean;

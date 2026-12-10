@@ -7,6 +7,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::workspace::record;
+
 use super::{
     ActiveWorkspace, DeleteCheckpoint, DeleteEffects, DeleteNoteRequest, DeleteReceipt,
     DeleteRestoreError, NotePath, Revision, WorkspaceError, WorkspaceHandle, WorkspaceStore,
@@ -269,35 +271,16 @@ impl DeleteJournal {
     }
 
     pub(super) fn persist(&self, intent: &Intent) -> Result<(), WorkspaceError> {
-        let failed = WorkspaceError::recovery_needed;
-        let directory = self.0.parent().ok_or_else(failed)?;
         let path = if intent.restore.is_some() {
             self.restore_path()
         } else {
             self.0.clone()
         };
-        fs::create_dir_all(directory).map_err(|_| failed())?;
-        let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|_| failed())?;
-        serde_json::to_writer(&mut file, intent).map_err(|_| failed())?;
-        file.as_file().sync_all().map_err(|_| failed())?;
-        if intent.completed() {
-            file.persist(path).map_err(|_| failed())?;
-        } else {
-            file.persist_noclobber(path).map_err(|_| failed())?;
-        }
-        self.sync_publication()
+        record::persist(&path, intent, intent.completed())
     }
 
     pub(super) fn sync_publication(&self) -> Result<(), WorkspaceError> {
-        let failed = WorkspaceError::recovery_needed;
-        let directory = self.0.parent().ok_or_else(failed)?;
-        fs::File::open(directory)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| failed())?;
-        let parent = directory.parent().ok_or_else(failed)?;
-        fs::File::open(parent)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| failed())
+        record::sync_publication(&self.0)
     }
 
     pub(super) fn move_to_trash(

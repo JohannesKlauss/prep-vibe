@@ -64,13 +64,7 @@ function passageLabel(source: EmbedSource, target: BlockTarget) {
 }
 
 export function embedPassages(source: EmbedSource) {
-  const { projection, titleHeading } = source.document;
-
-  return projection.passages.targets.flatMap((target) => {
-    if (target.range.fromUtf16 === titleHeading?.range.fromUtf16) {
-      return [];
-    }
-
+  return source.document.projection.passages.targets.flatMap((target) => {
     const { label, detail } = passageLabel(source, target);
 
     return label ? [{ target, label: shortenText(label, 140), detail }] : [];
@@ -105,10 +99,6 @@ function collectProse(source: EmbedSource, section?: BlockTarget) {
   }
 
   return prose;
-}
-
-export function embedTitleText(source: EmbedSource, range: SourceRange) {
-  return shortenText(plainText(source, range), 220);
 }
 
 export function embedExcerpt(source: EmbedSource) {

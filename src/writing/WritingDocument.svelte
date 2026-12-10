@@ -7,8 +7,10 @@
   import RoomParentByline from "../campaign/room-parents/RoomParentByline.svelte";
   import { notePropertiesFromSnapshot, noteTypeLabel } from "../campaign/notes/note-properties";
   import type { WritingScreenModel } from "./writing-screen.svelte";
+  import type { NoteRename } from "./rename/note-rename.svelte";
+  import RenameNoteTitle from "./rename/RenameNoteTitle.svelte";
 
-  let { screen }: { screen: WritingScreenModel } = $props();
+  let { screen, rename }: { screen: WritingScreenModel; rename: NoteRename } = $props();
   let pane = $state<HTMLElement>();
 
   const readers = new SvelteMap<NonNullable<WritingScreenModel["session"]>, HTMLElement>();
@@ -36,6 +38,16 @@
     emptyCampaign,
     commandModifier,
   } = $derived(screen);
+
+  export function revealTitle() {
+    if (!session) return;
+    const reader = readers.get(session);
+
+    if (reader) reader.scrollTop = 0;
+    else editors.get(session)?.scrollToPassage(0);
+
+    pane?.querySelector<HTMLInputElement>("[data-note-title-input]:not([inert] *)")?.focus();
+  }
 </script>
 
 <main
@@ -48,8 +60,12 @@
   }
   tabindex="-1"
   aria-label="Campaign document"
-  onbeforeinputcapture={goNavigation.bufferReturnInput}
-  onkeydowncapture={goNavigation.handleReturnKey}
+  onbeforeinputcapture={(event) => {
+    if (!(event.target instanceof HTMLInputElement)) goNavigation.bufferReturnInput(event);
+  }}
+  onkeydowncapture={(event) => {
+    if (!(event.target instanceof HTMLInputElement)) goNavigation.handleReturnKey(event);
+  }}
   oncompositionstartcapture={goNavigation.interruptReturn}
   onpointerdowncapture={goNavigation.interruptReturn}
   onmousedowncapture={linkedNote}
@@ -126,7 +142,7 @@
               }
               snapshot={opened.snapshot}
               {context}
-              {title}
+              {rename}
               roomParent={noteType === "room" ? screen : undefined}
               onPropertiesChange={(properties) =>
                 screen.reconcileProperties(opened.snapshot.path, properties)}
@@ -153,6 +169,9 @@
           {#snippet roomParent()}
             <RoomParentByline room={opened.snapshot.path} {screen} />
           {/snippet}
+          {#snippet titleControl()}
+            <RenameNoteTitle path={opened.snapshot.path} {rename} />
+          {/snippet}
           {#if reading}
             <div
               class="note-preview"
@@ -172,8 +191,8 @@
                 document={reading}
                 jumpFrom={active ? screen.readingJump(opened) : undefined}
                 onJump={() => screen.finishReadingJump(opened)}
+                {titleControl}
                 roomParent={noteType === "room" ? roomParent : undefined}
-                typed={typeLabel !== undefined}
                 canToggleTasks={canEditNote(opened)}
                 toggleTask={(from) => updateReadingTask(opened, from)}
               />

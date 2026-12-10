@@ -9,6 +9,9 @@ import { GoNavigation, type GoView } from "./navigation/go-navigation";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
 import { type NoteTab, type TabTransition } from "./note-tabs/tab-transitions";
 import {
+  noteTitleFromPath,
+  type RenameReceipt,
+  type RenameRequest,
   type TypedCreatePlan,
   type NewNoteRequest,
   type NotePath,
@@ -221,6 +224,42 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     host.embeds.refresh();
   }
 
+  function applyRenamedNote(request: RenameRequest, receipt: RenameReceipt) {
+    const campaign = host.state.campaign;
+
+    if (!campaign) return;
+
+    const { from, to } = receipt.move;
+    const moved = host.tabSessions.find(from);
+
+    host.state.campaign = {
+      ...campaign,
+      notes: campaign.notes.map((note) =>
+        note.path === from ? { ...note, path: to, title: noteTitleFromPath(to) } : note,
+      ),
+    };
+
+    if (moved) {
+      moved.snapshot = { ...moved.snapshot, path: to, revision: receipt.revision };
+      moved.draft.relocate(to, receipt.revision);
+      moved.view.recoveryWarning = "";
+    }
+
+    host.tabSessions.rekey(from, to);
+    host.state.cleanupWarnings.delete(from);
+
+    const edits = new Map(request.rewrites.map(({ source, edit }) => [source, edit.changes]));
+
+    for (const { source, snapshot } of receipt.rewritten) {
+      const changes = edits.get(source);
+
+      if (changes) applyRewrite({ snapshot, changes });
+    }
+
+    host.goNavigation.relocateReturn(receipt.move);
+    host.embeds.refresh();
+  }
+
   return {
     removeDeletedNote,
     draftSource,
@@ -228,6 +267,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
     showCreatedNote,
     applyDeletedNote,
     applyRestoredNote,
+    applyRenamedNote,
     onCreateLinkedNote,
   };
 }

@@ -28,7 +28,7 @@ impl RangeEdit {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EditStep {
     pub(super) changes: Vec<RangeEdit>,
@@ -51,6 +51,16 @@ pub(super) struct Source {
 }
 
 impl Source {
+    pub(super) fn is_well_formed(&self) -> bool {
+        !self.markdown_lf.contains('\r')
+            && self
+                .markdown_lf
+                .bytes()
+                .filter(|byte| *byte == b'\n')
+                .count()
+                == self.line_endings.len()
+    }
+
     pub(super) fn from_bytes(bytes: &[u8]) -> Result<Self, WorkspaceError> {
         let raw = std::str::from_utf8(bytes).map_err(|_| WorkspaceError::note_unavailable())?;
         let (markdown_lf, line_endings) = normalize_line_endings(raw);
@@ -158,7 +168,7 @@ fn apply_edit_step(source: &mut Source, step: &EditStep) -> Result<(), Workspace
 
 pub(super) fn write_failed() -> WorkspaceError {
     WorkspaceError::WriteFailed {
-        message: "Prep Vibe couldn’t save this note. Your edits are still open.",
+        message: "Prep Vibe couldn’t save this note. Your edits are still open.".into(),
     }
 }
 

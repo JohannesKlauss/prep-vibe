@@ -2,6 +2,8 @@ use std::{fs, path::PathBuf};
 
 use uuid::Uuid;
 
+use crate::workspace::record;
+
 use super::{
     ActiveWorkspace, CreateIntent, Phase, WorkspaceError, WorkspaceStore, draft, metadata,
     notes_directory, sync_directory,
@@ -45,24 +47,7 @@ impl Journal {
         intent: &CreateIntent,
         replace: bool,
     ) -> Result<(), WorkspaceError> {
-        let failed = WorkspaceError::recovery_needed;
-        let directory = self.0.parent().ok_or_else(failed)?;
-        fs::create_dir_all(directory).map_err(|_| failed())?;
-        let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|_| failed())?;
-        serde_json::to_writer(&mut file, intent).map_err(|_| failed())?;
-        file.as_file().sync_all().map_err(|_| failed())?;
-        if replace {
-            file.persist(&self.0).map_err(|_| failed())?;
-        } else {
-            file.persist_noclobber(&self.0).map_err(|_| failed())?;
-        }
-        fs::File::open(directory)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|_| failed())?;
-        let parent = directory.parent().ok_or_else(failed)?;
-        fs::File::open(parent)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|_| failed())
+        record::persist(&self.0, intent, replace)
     }
 
     pub(super) fn retire(

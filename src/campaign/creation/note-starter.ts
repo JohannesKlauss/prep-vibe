@@ -1,7 +1,6 @@
-import type { NoteStarter, NoteTitle } from "../../workspace/campaign-workspace";
+import type { NoteStarter } from "../../workspace/campaign-workspace";
 import type { NoteType } from "../notes/note-properties";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
-import { escapePfmText } from "../../authoring/pfm/pfm-serialization";
 
 type StarterSection = { heading: string; fields?: readonly string[] };
 
@@ -16,7 +15,7 @@ const starters: Readonly<Record<NoteType, readonly StarterSection[]>> = {
 };
 
 export function starterSummary(type: NoteType): string {
-  return starters[type].map(({ heading }) => heading).join(", ") || "Title, blank paragraph";
+  return starters[type].map(({ heading }) => heading).join(", ") || "Blank paragraph";
 }
 
 function starterBody(type: NoteType): string {
@@ -27,9 +26,8 @@ function starterBody(type: NoteType): string {
     .join("\n\n");
 }
 
-export function noteStarter(type: NoteType, title: NoteTitle): NoteStarter {
-  const heading = escapePfmText(title).replaceAll("#", "\\#");
-  const markdown = `${pfmMarker}\n\n# ${heading}\n\n`;
+export function noteStarter(type: NoteType): NoteStarter {
+  const markdown = `${pfmMarker}\n\n`;
 
   const initialMarkdownLf =
     type === "general" ? markdown : `---\ntype: ${type}\n---\n${markdown}${starterBody(type)}\n\n`;

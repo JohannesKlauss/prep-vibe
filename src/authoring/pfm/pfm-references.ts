@@ -4,7 +4,8 @@ import type { NotePath } from "../../workspace/campaign-workspace";
 import type { ComponentSpan } from "./pfm-components";
 import type { PfmRegions } from "./pfm-content-regions";
 import { resolveNoteLink, type NoteLink } from "../note-links/note-destination";
-import { range, type Directive, type NoteContext, type SourceRange } from "./pfm-tree";
+import { markdownDestinationPath } from "./pfm-destination-path";
+import { range, type Directive, type PfmReferenceContext, type SourceRange } from "./pfm-tree";
 
 export type PfmLink = {
   kind: "link";
@@ -12,6 +13,7 @@ export type PfmLink = {
   range: SourceRange;
   label?: SourceRange;
   destination: string;
+  destinationPath?: SourceRange;
   target: NoteLink;
 };
 
@@ -22,6 +24,7 @@ export type PfmDefinition = {
   range: SourceRange;
   identifier: string;
   destination: string;
+  destinationPath?: SourceRange;
   target: NoteLink;
 };
 
@@ -39,16 +42,22 @@ function linkLabel(cursor: Cursor) {
   if (suffix.startsWith("][")) return { form: "reference" as const, label: range(from, to) };
 }
 
-export function readPfmLink(cursor: Cursor, context: NoteContext): PfmLink | undefined {
+export function readPfmLink(cursor: Cursor, context: PfmReferenceContext): PfmLink | undefined {
   const destination = cursor.meta()?.href;
 
   if (!v.is(v.string(), destination)) return;
 
+  const label = linkLabel(cursor);
+
   return {
-    ...(linkLabel(cursor) ?? { form: "autolink" }),
+    ...(label ?? { form: "autolink" }),
     kind: "link",
     range: range(cursor.start, cursor.end),
     destination,
+    destinationPath:
+      label?.form === "inline"
+        ? markdownDestinationPath(cursor, cursor.value_end + 2, destination)
+        : undefined,
     target: resolveNoteLink(context, destination),
   };
 }
@@ -63,7 +72,10 @@ export function readPfmImage(cursor: Cursor): PfmImage | undefined {
 
 const definitionMeta = v.object({ label: v.string(), href: v.string() });
 
-export function readPfmDefinition(cursor: Cursor, context: NoteContext): PfmDefinition | undefined {
+export function readPfmDefinition(
+  cursor: Cursor,
+  context: PfmReferenceContext,
+): PfmDefinition | undefined {
   const parsed = v.safeParse(definitionMeta, cursor.meta());
 
   if (parsed.success) {
@@ -72,12 +84,13 @@ export function readPfmDefinition(cursor: Cursor, context: NoteContext): PfmDefi
       range: range(cursor.start, cursor.end),
       identifier: parsed.output.label,
       destination: parsed.output.href,
+      destinationPath: markdownDestinationPath(cursor, cursor.value_end + 2, parsed.output.href),
       target: resolveNoteLink(context, parsed.output.href),
     };
   }
 }
 
-function noteTarget(value: Directive, context: NoteContext) {
+function noteTarget(value: Directive, context: PfmReferenceContext) {
   switch (value.kind) {
     case "note-embed":
       return resolveNoteLink(context, value.embed.destination);
@@ -90,7 +103,11 @@ function reaches(link: NoteLink | undefined, target: NotePath) {
   return link?.kind === "campaign-note" && link.path === target;
 }
 
-export function pfmReferencesTo(regions: PfmRegions, context: NoteContext, target: NotePath) {
+export function pfmReferencesTo(
+  regions: PfmRegions,
+  context: PfmReferenceContext,
+  target: NotePath,
+) {
   const links: PfmLink[] = [];
   const definitions: PfmDefinition[] = [];
   const embeds: PfmEmbed[] = [];

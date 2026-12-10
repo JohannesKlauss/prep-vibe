@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ContextMenu } from "bits-ui";
+  import { Ellipsis } from "@lucide/svelte";
   import { pointerIntersection } from "@dnd-kit/collision";
   import { createDraggable, createDroppable } from "@dnd-kit/svelte";
   import type { NoteEntry, NotePath } from "../../workspace/campaign-workspace";
@@ -14,6 +15,7 @@
     destination,
     onSelect,
     onDelete,
+    onRename,
   }: {
     note: NoteEntry;
     current: boolean;
@@ -24,6 +26,7 @@
     destination?: NotePath;
     onSelect: (path: NotePath) => void;
     onDelete?: (path: NotePath, origin: HTMLButtonElement) => void;
+    onRename?: (path: NotePath) => boolean;
   } = $props();
 
   const drag = createDraggable({
@@ -62,23 +65,28 @@
     if (!event.repeat) onDelete(note.path, button);
   }
 
-  function openMenuOnSecondaryClick(event: PointerEvent & { currentTarget: HTMLButtonElement }) {
-    if (!onDelete) return;
-
-    if (event.button !== 2) return;
-
-    if (menuOpen) return;
+  function openMenuOnSecondaryClick(event: PointerEvent) {
+    if ((!onDelete && !onRename) || event.button !== 2 || menuOpen) return;
 
     // WKWebView can deliver secondary pointer events without a contextmenu event.
-    event.currentTarget.dispatchEvent(
+    openMenuAt(event.clientX, event.clientY);
+  }
+
+  function openMenuAt(clientX: number, clientY: number) {
+    button.dispatchEvent(
       new MouseEvent("contextmenu", {
         bubbles: true,
         cancelable: true,
-        button: event.button,
-        clientX: event.clientX,
-        clientY: event.clientY,
+        button: 2,
+        clientX,
+        clientY,
       }),
     );
+  }
+
+  function openActions(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    const anchor = event.currentTarget.getBoundingClientRect();
+    openMenuAt(anchor.left, anchor.bottom);
   }
 </script>
 
@@ -105,7 +113,7 @@
   </button>
 {/snippet}
 
-{#if onDelete}
+{#snippet menu()}
   <ContextMenu.Root bind:open={menuOpen}>
     <ContextMenu.Trigger tabindex={0}>
       {#snippet child({ props })}
@@ -120,21 +128,84 @@
           handingOffFocus = false;
         }}
       >
-        <ContextMenu.Item
-          class="note-row-delete"
-          onSelect={() => {
-            handingOffFocus = true;
-            onDelete?.(note.path, button);
-          }}>Delete</ContextMenu.Item
-        >
+        {#if onRename}
+          <ContextMenu.Item
+            class="note-row-action"
+            onSelect={() => {
+              handingOffFocus = onRename?.(note.path) ?? false;
+            }}>Rename Note…</ContextMenu.Item
+          >
+        {/if}
+        {#if onDelete}
+          <ContextMenu.Item
+            class="note-row-action note-row-delete"
+            onSelect={() => {
+              handingOffFocus = true;
+              onDelete?.(note.path, button);
+            }}>Delete</ContextMenu.Item
+          >
+        {/if}
       </ContextMenu.Content>
     </ContextMenu.Portal>
   </ContextMenu.Root>
+{/snippet}
+
+{#if onRename}
+  <div class="note-actions">
+    {@render menu()}
+    <button
+      type="button"
+      class="more"
+      data-rail-note-actions={note.path}
+      aria-label={`Actions for ${note.title}`}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
+      onclick={openActions}><Ellipsis size={15} aria-hidden="true" /></button
+    >
+  </div>
+{:else if onDelete}
+  {@render menu()}
 {:else}
   {@render row()}
 {/if}
 
 <style>
+  .note-actions {
+    position: relative;
+  }
+
+  .note-actions .rail-note {
+    padding-inline-end: 30px;
+  }
+
+  .more {
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-radius: var(--control-radius);
+    color: var(--secondary);
+    cursor: pointer;
+    display: flex;
+    inset: 2px 2px 2px auto;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    width: 26px;
+  }
+
+  .note-actions:hover .more,
+  .note-actions:has(:focus-visible) .more,
+  .more[aria-expanded="true"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .more:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
   :global(.note-row-menu) {
     background: var(--elevated);
     border: 1px solid var(--divider);
@@ -145,14 +216,18 @@
     z-index: 20;
   }
 
-  :global(.note-row-delete) {
+  :global(.note-row-action) {
     border-radius: var(--control-radius);
-    color: var(--danger);
+    color: var(--ink);
     cursor: default;
     padding: 5px 8px;
   }
 
-  :global(.note-row-delete[data-highlighted]) {
+  :global(.note-row-delete) {
+    color: var(--danger);
+  }
+
+  :global(.note-row-action[data-highlighted]) {
     background: var(--selection);
   }
 

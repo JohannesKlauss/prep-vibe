@@ -5,6 +5,7 @@ import { writingWorkspace, type WritingWorkspaceHost } from "./writing-workspace
 import { writingInput, type WritingInputHost } from "./writing-input";
 import { writingFocus, type WritingFocusHost } from "./writing-focus";
 import { writingNoteMutations, type WritingNoteMutationsHost } from "./writing-note-mutations";
+import { writingRename } from "./writing-rename.svelte";
 import { WritingScreenState } from "./writing-screen-state.svelte";
 import { writingNewNote } from "../campaign/creation/writing-new-note.svelte";
 import { writingDeletion } from "../campaign/deletion/writing-deletion.svelte";
@@ -25,7 +26,7 @@ import type { EditorGoState } from "./editor/note-editor";
 import { firstBlockedDraft } from "../drafts/draft";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
 import { writeTabLayout } from "./note-tabs/tab-layout";
-import { type EditStep, type NotePath } from "../workspace/campaign-workspace";
+import { type EditStep, type NoteMove, type NotePath } from "../workspace/campaign-workspace";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
 import { appUpdateControls } from "../updates/app-update-controls.svelte";
@@ -196,6 +197,12 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const input = writingInput(host);
   const focus = writingFocus(host);
   const noteMutations = writingNoteMutations(host);
+  let renameInteractionBlocked = () => false;
+
+  function setRenameInteractionBlocked(blocked: () => boolean) {
+    renameInteractionBlocked = blocked;
+  }
+
   const workspace = $derived(props().workspace);
   const initialTabLayout = $derived(props().initialTabLayout);
   const nativeTitleBar = $derived(props().nativeTitleBar ?? false);
@@ -291,7 +298,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return !!state.campaign && !emptyCampaign;
     },
     get toggleBlocked() {
-      return newNote.open || parentEdits.loading || noteMutationActive;
+      return (
+        newNote.open || parentEdits.loading || noteMutationActive || renameInteractionBlocked()
+      );
     },
     focusDocument: (options) => state.documentPane.focus(options),
   });
@@ -438,10 +447,14 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const editorSessions = $derived(tabSessions.mountedSessions);
 
+  function saveTabLayout(move?: NoteMove) {
+    const key = state.campaign?.key;
+
+    return !key || writeTabLayout(key, tabSessions.layout, move);
+  }
+
   $effect(() => {
-    if (state.campaign?.key) {
-      writeTabLayout(state.campaign.key, tabSessions.layout);
-    }
+    saveTabLayout(rename.pendingMove);
   });
 
   const newNote = writingNewNote({
@@ -450,7 +463,12 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     editor: () => editor,
     documentPane: () => state.documentPane,
     canOpen: (): boolean =>
-      !!state.campaign && !changingNotes && !noteChooserOpen && !reviewingDraft && !going,
+      !!state.campaign &&
+      !changingNotes &&
+      !noteChooserOpen &&
+      !reviewingDraft &&
+      !going &&
+      !renameInteractionBlocked(),
     onOpen: () => {
       state.noteRequest += 1;
     },
@@ -484,16 +502,40 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     onRestore: noteMutations.applyRestoredNote,
   });
 
-  const noteMutationActive = $derived(deletion.active || restoration.active);
+  const rename = writingRename({
+    campaign: () => state.campaign,
+    workspace: () => workspace,
+    canStart: canStartNoteRename,
+    onStart() {
+      state.noteRequest += 1;
+    },
+    draftsToSettle,
+    canSettle: (path) => canLeave(tabSessions.find(path)),
+    saveLayout: saveTabLayout,
+    applyReceipt(request, receipt) {
+      noteMutations.applyRenamedNote(request, receipt);
+      search.text.refresh(request.workspace);
+    },
+    errorMessage,
+  });
+
+  const noteMutationActive = $derived(deletion.active || restoration.active || rename.active);
   const changingNotes = $derived(state.opening || state.closing || settlingTab);
   const noteChooserOpen = $derived(newNote.open || parentChooser.busy || noteMutationActive);
   const reviewingDraft = $derived(state.closeBlocked);
 
   const changingWorkspaceBlocked = $derived(
-    changingNotes || newNote.open || parentEdits.loading || going || noteMutationActive,
+    changingNotes ||
+      newNote.open ||
+      parentEdits.loading ||
+      going ||
+      noteMutationActive ||
+      renameInteractionBlocked(),
   );
 
-  const retryBlocked = $derived(state.savingAgain || state.closing || state.closeBlocked || going);
+  const retryBlocked = $derived(
+    state.savingAgain || state.closing || state.closeBlocked || going || rename.active,
+  );
 
   const draftToRetry = $derived.by(() => {
     const status = actionableDraft?.status;
@@ -508,6 +550,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       !search.open &&
       !changingNotes &&
       !noteChooserOpen &&
+      !renameInteractionBlocked() &&
       !readingDocument &&
       !overlayVisible &&
       !reviewingDraft &&
@@ -530,7 +573,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     focusNote: focus.focusNote,
   });
 
-  const installTransitionBlocked = $derived(changingNotes || noteChooserOpen || going);
+  const installTransitionBlocked = $derived(
+    changingNotes || noteChooserOpen || going || renameInteractionBlocked(),
+  );
 
   const installDraftBlocked = $derived(
     state.savingAgain || state.closeBlocked || retainedReturnText,
@@ -668,11 +713,16 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     );
   }
 
-  function canNavigate() {
-    const blocked =
-      changingNotes || noteChooserOpen || reviewingDraft || going || state.savingAgain;
+  function navigationBlocked() {
+    return changingNotes || noteChooserOpen || reviewingDraft || going || state.savingAgain;
+  }
 
-    return !!state.campaign && !blocked;
+  function canNavigate() {
+    return !!state.campaign && !navigationBlocked() && !renameInteractionBlocked();
+  }
+
+  function canStartNoteRename() {
+    return !!state.campaign && !navigationBlocked() && !search.open && !retainedReturnText;
   }
 
   onMount(() => {
@@ -715,6 +765,12 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     goNavigation,
     deletion,
     restoration,
+    renameNote: rename.renameNote,
+    canStartNoteRename,
+    setRenameInteractionBlocked,
+    get renameUnconfirmed() {
+      return rename.unconfirmed;
+    },
     search,
     openSearchResult: focus.openSearchResult,
     readingJump: focus.readingJump,

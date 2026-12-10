@@ -139,7 +139,7 @@ export const ReadTasksAcrossTabs: Story = {
     ).toBeVisible();
     await userEvent.keyboard(readingShortcut());
     await userEvent.click(canvas.getByRole("tab", { name: "Block catalog" }));
-    await expect(canvas.getByRole("heading", { name: "Block catalog" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Rename Block catalog" })).toBeVisible();
     await expect(check()).toBeChecked();
     const mod = primaryModifier();
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);

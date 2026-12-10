@@ -11,7 +11,10 @@ use super::{
     ActiveWorkspace, DeleteRestoreError, NotePath, TrashTarget, WorkspaceError, blocked,
     folder_unavailable, incomplete, occupied, unavailable,
 };
-use crate::workspace::draft::{note_directory, sync_directory};
+use crate::workspace::{
+    draft::{note_directory, sync_directory},
+    file_move::rename_exclusive,
+};
 
 pub(super) struct TrashTransfer<'a> {
     item: TrashTarget<'a>,
@@ -175,26 +178,4 @@ fn publish_staged(
             _ => blocked(path, "Prep Vibe couldn’t move this note back from Trash."),
         },
     )
-}
-
-#[cfg(target_os = "macos")]
-fn rename_exclusive(source: &Dir, from: &Path, destination: &Dir, to: &Path) -> io::Result<()> {
-    use rustix::fs::{RenameFlags, renameat_with};
-
-    // Darwin sys/stdio.h defines RENAME_NOFOLLOW_ANY and RENAME_RESOLVE_BENEATH.
-    const NOFOLLOW_ANY: RenameFlags = RenameFlags::from_bits_retain(0x10);
-    const RESOLVE_BENEATH: RenameFlags = RenameFlags::from_bits_retain(0x20);
-    renameat_with(
-        source,
-        from,
-        destination,
-        to,
-        RenameFlags::NOREPLACE | NOFOLLOW_ANY | RESOLVE_BENEATH,
-    )
-    .map_err(io::Error::from)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn rename_exclusive(_source: &Dir, _from: &Path, _destination: &Dir, _to: &Path) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
 }

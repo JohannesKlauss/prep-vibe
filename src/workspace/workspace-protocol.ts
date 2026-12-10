@@ -3,6 +3,7 @@ import * as v from "valibot";
 
 import {
   type NotePath,
+  type RenameRequest,
   type TypedNoteEntry,
   campaignKey,
   defaultCreateDirectories,
@@ -59,6 +60,12 @@ export const catalog = v.nullable(
 );
 
 export const readRequest = v.strictObject({ workspace: workspaceHandle, path: notePath });
+export const referenceSourcesRequest = v.strictObject({ workspace: workspaceHandle });
+
+export const referenceSources = v.pipe(
+  v.array(notePath),
+  v.check((paths) => new Set(paths).size === paths.length),
+);
 
 const utf16Offset = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffffffff));
 
@@ -141,6 +148,58 @@ const snapshot = v.pipe(
 
 const noteVersion = v.strictObject({ path: notePath, revision });
 
+const noteMove = v.strictObject({ from: notePath, to: notePath });
+
+const referenceRewrite = v.strictObject({ source: notePath, base: revision, edit: editStep });
+
+export const renameRequest = v.pipe(
+  v.strictObject({
+    workspace: workspaceHandle,
+    operationId,
+    move: noteMove,
+    base: revision,
+    rewrites: v.array(referenceRewrite),
+  }),
+  v.check(({ rewrites }) => new Set(rewrites.map(({ source }) => source)).size === rewrites.length),
+);
+
+const renameReceipt = v.strictObject({
+  operationId,
+  move: noteMove,
+  revision,
+  rewritten: v.array(v.strictObject({ source: notePath, snapshot })),
+});
+
+type RenameReceiptWire = v.InferOutput<typeof renameReceipt>;
+
+function rewriteSetMatches(receipt: RenameReceiptWire, request: RenameRequest) {
+  const expected = new Set(request.rewrites.map(({ source }) => source));
+
+  return (
+    receipt.rewritten.length === expected.size &&
+    receipt.rewritten.every(({ source, snapshot }) => {
+      if (!expected.delete(source)) return false;
+
+      return source === receipt.move.from
+        ? snapshot.path === receipt.move.to && snapshot.revision === receipt.revision
+        : snapshot.path === source;
+    })
+  );
+}
+
+export function renameReceiptFor(request: RenameRequest) {
+  return v.pipe(
+    renameReceipt,
+    v.check(
+      (receipt) =>
+        receipt.operationId === request.operationId &&
+        receipt.move.from === request.move.from &&
+        receipt.move.to.normalize() === request.move.to.normalize() &&
+        rewriteSetMatches(receipt, request),
+    ),
+  );
+}
+
 export const deleteRequest = v.pipe(
   v.strictObject({
     workspace: workspaceHandle,
@@ -192,6 +251,16 @@ export const workspaceError = v.union([
   v.strictObject({ kind: v.literal("path-taken"), path: notePath }),
   v.strictObject({ kind: v.picklist(["folder-unavailable", "note-unavailable"]), message }),
 ]);
+
+export function renameErrorFor(request: RenameRequest) {
+  return v.variant("kind", [
+    v.strictObject({ kind: v.literal("rejected"), cause: workspaceError }),
+    v.pipe(
+      v.strictObject({ kind: v.literal("resume-required"), operationId, message }),
+      v.check((failure) => failure.operationId === request.operationId),
+    ),
+  ]);
+}
 
 export const deleteError = v.union([
   workspaceError,

@@ -77,7 +77,7 @@ export const PointerDrop: StoryObj<typeof meta> = {
     await dropRoom(room, location);
 
     const grouped = await canvas.findByRole("button", { name: "The Relay Gallery" });
-    await expect(grouped.closest("ul")?.previousElementSibling).toBe(location);
+    await expect(grouped.closest("ul")?.previousElementSibling?.contains(location)).toBe(true);
   },
 };
 
