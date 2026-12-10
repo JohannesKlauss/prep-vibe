@@ -4,6 +4,10 @@ Prep Vibe is a local app used by one person and is the sole writer for its manag
 
 ## Agent skills
 
+### UI prototypes
+
+Start Prep Vibe UI prototypes from the [shared app preview](docs/design/preview/README.md). Use its production writing screen, design tokens, and Glass Station fixture for every variant. Add the proposed interaction in a prototype worktree. Build the first runnable draft with `pnpm design:build` and publish it to Paradev Pages for pinned feedback. Reuse that Page for revisions.
+
 ### Issue tracker
 
 Issues and specs are tracked as GitHub issues in `JohannesKlauss/prep-vibe` using the `gh` CLI. See `docs/agents/issue-tracker.md`.
