@@ -136,7 +136,7 @@ export const CreateFirstNote: Story = {
     },
   },
   beforeEach: () => setViewport(1280),
-  play: async ({ args, canvas, userEvent }) => {
+  play: async ({ args, canvas, canvasElement, userEvent }) => {
     const createNote = mocked(args.workspace.createNote);
     createNote.mockImplementationOnce(async () =>
       Result.fail({ kind: "write-failed", message: "The Notes folder is read-only." }),
@@ -159,10 +159,13 @@ export const CreateFirstNote: Story = {
     const bounds = dialog.getBoundingClientRect();
     await expect(Math.abs(bounds.left + bounds.right - window.innerWidth)).toBeLessThan(2);
     await expect(Math.abs(bounds.top + bounds.bottom - window.innerHeight)).toBeLessThan(2);
-    await expect(getComputedStyle(dialog, "::backdrop").backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    const overlay = canvasElement.querySelector("[data-dialog-overlay]");
+    await expect(overlay && getComputedStyle(overlay).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     await expect(canvas.queryByRole("button", { name: /^Create/ })).toBeNull();
     await userEvent.keyboard("Invalid/title");
     await expect(canvas.getByRole("alert")).toHaveTextContent("without slashes");
+    await fireEvent.keyDown(title, { key: "Escape", isComposing: true });
+    await expect(dialog).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect(canvas.getByRole("main")).toHaveFocus();
     await expect(createNote).not.toHaveBeenCalled();
@@ -336,7 +339,7 @@ export const CompactRailWithFolderError: Story = {
     retry.focus();
     await userEvent.keyboard("{Alt>}r{/Alt}");
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(toggle).toHaveFocus();
+    await expect(canvas.getByRole("dialog", { name: "Notes rail" })).toHaveFocus();
 
     await userEvent.keyboard("{Alt>}o{/Alt}");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");

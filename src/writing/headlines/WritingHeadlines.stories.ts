@@ -32,6 +32,15 @@ export const EditHeadlines: Story = {
       "The gallery lights pulse as the station repeats the recording.",
     );
 
+    jump.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    const next = navigation.getByRole("button", { name: "Jump to Relay Record 007" });
+    await expect(next).toHaveFocus();
+    await expect(await navigation.findByRole("tooltip")).toHaveTextContent("Relay Record 007");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(navigation.queryByRole("tooltip")).toBeNull());
+    await expect(next).toHaveFocus();
+
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     const scroller = editorScroller(editor);
     await userEvent.click(jump);

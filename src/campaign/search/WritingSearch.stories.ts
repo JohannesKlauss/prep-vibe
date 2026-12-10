@@ -48,6 +48,11 @@ export const SearchFromWriting: Story = {
     await expect(search).toHaveFocus();
     await expect(search).toHaveAttribute("placeholder", "search everything...");
     await expect(canvas.queryByRole("listbox")).toBeNull();
+    const dialog = canvas.getByRole("dialog", { name: "Search Notes" });
+    const documentPane = editor.closest(".reading-pane");
+    await expect(dialog.getBoundingClientRect().left).toBe(
+      documentPane?.getBoundingClientRect().left,
+    );
 
     await userEvent.keyboard(`{${mod}>}0{/${mod}}`);
     await expect(search).toHaveFocus();
@@ -58,6 +63,10 @@ export const SearchFromWriting: Story = {
       await expect(titles).toBeVisible();
       await expect(text).toBeVisible();
     });
+    await userEvent.keyboard("{Home}");
+    await expect(search).toHaveProperty("selectionStart", 0);
+    await userEvent.keyboard("{End}");
+    await expect(search).toHaveProperty("selectionStart", 5);
     await userEvent.keyboard("{ArrowDown}");
     await expect(canvas.getByRole("option", { selected: true })).toHaveAttribute(
       "aria-keyshortcuts",
@@ -69,6 +78,18 @@ export const SearchFromWriting: Story = {
     await expect(getSelection()?.toString()).toBe("Draft");
     await expect(scroller.scrollTop).toBe(top);
     await expect(canvas.getAllByRole("tab")).toHaveLength(1);
+
+    await userEvent.keyboard(shortcut);
+    const reopened = await canvas.findByRole("dialog", { name: "Search Notes" });
+    const bounds = reopened.getBoundingClientRect();
+    const clientX = bounds.right - 8;
+    const clientY = bounds.bottom - 20;
+    const target = document.elementFromPoint(clientX, clientY);
+
+    if (!target) throw new Error("Missing search backdrop");
+
+    await userEvent.pointer({ keys: "[MouseLeft]", target, coords: { clientX, clientY } });
+    await waitFor(() => expect(editor).toHaveFocus());
   },
 };
 

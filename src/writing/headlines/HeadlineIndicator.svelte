@@ -1,37 +1,22 @@
 <script lang="ts">
+  import { Tooltip } from "bits-ui";
   import { observeHeadlines, type VisibleHeadlines, type WatchHeadlines } from "./note-headlines";
 
   let { watchEditor, reader }: { watchEditor?: WatchHeadlines; reader?: HTMLElement } = $props();
 
-  const id = $props.id();
+  const preview = Tooltip.createTether<number>();
   let view = $state.raw<VisibleHeadlines>();
-  let preview = $state<{ index: number; anchor: number }>();
   let focused = $state<number>();
   let navigation = $state<HTMLElement>();
-  const headline = $derived(preview && view?.headings[preview.index]);
-  const excerpt = $derived(headline?.excerpt());
 
   $effect(() => {
     view = undefined;
-    preview = undefined;
     focused = undefined;
 
     const publish = (result: VisibleHeadlines) => (view = result);
 
     return reader ? observeHeadlines({ reader }, publish) : watchEditor?.(publish);
   });
-
-  function showPreview(index: number, button: HTMLButtonElement) {
-    if (!navigation) return;
-
-    const { top, height } = button.getBoundingClientRect();
-    preview = { index, anchor: top + height / 2 - navigation.getBoundingClientRect().top };
-  }
-
-  function jump(index: number) {
-    preview = undefined;
-    view?.jump(index);
-  }
 
   function moveFocus(event: KeyboardEvent, index: number) {
     if (!view) return;
@@ -61,52 +46,50 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === "Escape") preview = undefined;
-  }}
-/>
-
 {#if view?.headings.length}
-  <nav
-    class="headline-navigation"
-    aria-label="Note headings"
-    bind:this={navigation}
-    onpointerleave={() => (preview = undefined)}
-  >
-    <div class="headline-buttons">
-      {#each view.headings as heading, index}
-        <button
-          type="button"
-          class:in-view={view.inView.has(index)}
-          class:previewed={preview?.index === index}
-          aria-label={`Jump to ${heading.title}`}
-          aria-current={view.current === index ? "location" : undefined}
-          aria-describedby={preview?.index === index ? id : undefined}
-          tabindex={(focused ?? view.current) === index ? 0 : -1}
-          onpointerenter={(event) => showPreview(index, event.currentTarget)}
-          onfocus={(event) => {
-            focused = index;
-            if (event.currentTarget.matches(":focus-visible"))
-              showPreview(index, event.currentTarget);
-          }}
-          onblur={() => {
-            focused = undefined;
-            if (preview?.index === index) preview = undefined;
-          }}
-          onkeydown={(event) => moveFocus(event, index)}
-          onclick={() => jump(index)}
-        >
-          <span aria-hidden="true"></span>
-        </button>
-      {/each}
-    </div>
-    {#if preview && headline}
-      <div {id} role="tooltip" class="headline-preview" style:--anchor={`${preview.anchor}px`}>
-        <strong>{headline.title}</strong>
-        {#if excerpt}<p>{excerpt}</p>{/if}
-      </div>
-    {/if}
+  <nav class="headline-navigation" aria-label="Note headings" bind:this={navigation}>
+    <Tooltip.Provider delayDuration={0} ignoreNonKeyboardFocus>
+      <Tooltip.Root tether={preview}>
+        {#snippet children({ open, payload })}
+          <div class="headline-buttons">
+            {#each view?.headings ?? [] as heading, index}
+              <Tooltip.Trigger
+                payload={index}
+                tabindex={(focused ?? view?.current) === index ? 0 : -1}
+                aria-label={`Jump to ${heading.title}`}
+                aria-current={view?.current === index ? "location" : undefined}
+                onfocus={() => (focused = index)}
+                onblur={() => (focused = undefined)}
+                onkeydown={(event) => moveFocus(event, index)}
+                onclick={() => view?.jump(index)}
+              >
+                {#snippet child({ props })}
+                  <button {...props} class:in-view={view?.inView.has(index)}>
+                    <span aria-hidden="true"></span>
+                  </button>
+                {/snippet}
+              </Tooltip.Trigger>
+            {/each}
+          </div>
+          <Tooltip.Content
+            role="tooltip"
+            class="headline-preview"
+            side="right"
+            sideOffset={4}
+            collisionPadding={8}
+          >
+            {#if open && payload !== null}
+              {@const headline = view?.headings[payload]}
+              {#if headline}
+                {@const excerpt = headline.excerpt()}
+                <strong>{headline.title}</strong>
+                {#if excerpt}<p>{excerpt}</p>{/if}
+              {/if}
+            {/if}
+          </Tooltip.Content>
+        {/snippet}
+      </Tooltip.Root>
+    </Tooltip.Provider>
   </nav>
 {/if}
 
@@ -160,17 +143,17 @@
     width: 10px;
   }
 
-  button.previewed + button + button span,
-  button:has(+ button + button.previewed) span {
+  .headline-buttons :global(button[data-state$="-open"] + button + button span),
+  .headline-buttons :global(button:has(+ button + button[data-state$="-open"]) span) {
     --line-scale: var(--outer-scale);
   }
 
-  button.previewed + button span,
-  button:has(+ button.previewed) span {
+  .headline-buttons :global(button[data-state$="-open"] + button span),
+  .headline-buttons :global(button:has(+ button[data-state$="-open"]) span) {
     --line-scale: var(--neighbor-scale);
   }
 
-  button.previewed span {
+  button[data-state$="-open"] span {
     --line-scale: var(--hover-scale);
     background: var(--secondary);
   }
@@ -179,26 +162,14 @@
     background: var(--ink);
   }
 
-  .headline-preview {
+  .headline-navigation :global(.headline-preview) {
     background: var(--elevated);
     border: 1px solid var(--divider);
     border-radius: 8px;
     color: var(--ink);
     font: 13px/1.45 var(--chrome-family);
-    inset-inline-start: calc(var(--marker-width) + 4px);
     padding: 10px 12px;
-    pointer-events: auto;
-    position: absolute;
-    top: clamp(56px, var(--anchor), max(56px, calc(100% - 56px)));
-    translate: 0 -50%;
-    width: min(328px, calc(100% - var(--marker-width) - 16px));
-  }
-
-  .headline-preview::before {
-    content: "";
-    inset: 0 100% 0 auto;
-    position: absolute;
-    width: 6px;
+    width: min(328px, calc(100vw - var(--marker-width) - 16px));
   }
 
   strong {

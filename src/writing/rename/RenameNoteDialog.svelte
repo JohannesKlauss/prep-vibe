@@ -1,19 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { Dialog } from "bits-ui";
+  import "../../ui/note-dialog.css";
   import type { NoteRename } from "./note-rename.svelte";
 
   let { rename }: { rename: NoteRename } = $props();
   const id = $props.id();
-  let dialog: HTMLDialogElement;
   let field: HTMLInputElement;
-
-  onMount(() => {
-    dialog.showModal();
-    field.focus();
-    field.select();
-
-    return () => dialog.close();
-  });
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -30,62 +22,59 @@
     event.preventDefault();
     void confirm();
   }
-
-  function onDialogKey(event: KeyboardEvent) {
-    if (event.isComposing || event.key !== "Escape") return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    rename.cancel();
-  }
 </script>
 
-<dialog
-  bind:this={dialog}
-  aria-labelledby={`${id}-heading`}
-  onkeydown={onDialogKey}
-  oncancel={(event) => {
-    event.preventDefault();
-    rename.cancel();
+<Dialog.Root
+  open
+  onOpenChange={(open) => {
+    if (!open) rename.cancel();
   }}
 >
-  <form onsubmit={submit}>
-    <h2 id={`${id}-heading`}>Rename Note</h2>
-    <label for={`${id}-title`}>Note title</label>
-    <input
-      bind:this={field}
-      id={`${id}-title`}
-      type="text"
-      value={rename.draft?.title ?? ""}
-      aria-invalid={Boolean(rename.error)}
-      aria-describedby={rename.error ? `${id}-error` : undefined}
-      readonly={rename.locked}
-      oninput={(event) => rename.input(event.currentTarget.value)}
-      onkeydown={onTitleKey}
-    />
-    {#if rename.error}<p id={`${id}-error`} class="error" role="alert">{rename.error}</p>{/if}
-    <div class="actions">
-      <button type="button" disabled={rename.locked} onclick={rename.cancel}>Cancel</button>
-      <button type="submit" class="primary" disabled={rename.submitting}>Rename</button>
-    </div>
-  </form>
-</dialog>
+  <Dialog.Overlay class="note-mutation-overlay" />
+  <Dialog.Content
+    class="note-mutation-dialog rename-note-dialog"
+    interactOutsideBehavior="ignore"
+    onEscapeKeydown={(event) => {
+      if (rename.locked || event.isComposing) event.preventDefault();
+    }}
+    onOpenAutoFocus={(event) => {
+      event.preventDefault();
+      field.focus({ preventScroll: true });
+      field.select();
+    }}
+  >
+    <form onsubmit={submit}>
+      <Dialog.Title class="rename-note-heading">Rename Note</Dialog.Title>
+      <label for={`${id}-title`}>Note title</label>
+      <input
+        bind:this={field}
+        id={`${id}-title`}
+        type="text"
+        value={rename.draft?.title ?? ""}
+        aria-invalid={Boolean(rename.error)}
+        aria-describedby={rename.error ? `${id}-error` : undefined}
+        readonly={rename.locked}
+        oninput={(event) => rename.input(event.currentTarget.value)}
+        onkeydown={onTitleKey}
+      />
+      {#if rename.error}<p id={`${id}-error`} class="error" role="alert">{rename.error}</p>{/if}
+      <div class="actions">
+        <Dialog.Close class="note-mutation-cancel" type="button" disabled={rename.locked}>
+          Cancel
+        </Dialog.Close>
+        <button type="submit" class="primary" disabled={rename.submitting}>Rename</button>
+      </div>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>
 
 <style>
-  dialog {
+  :global(.rename-note-dialog) {
     width: min(380px, calc(100vw - 32px));
     padding: 24px;
-    color: var(--ink);
-    background: var(--elevated);
-    border: 1px solid var(--divider);
-    border-radius: 8px;
   }
 
-  dialog::backdrop {
-    background: rgb(0 0 0 / 48%);
-  }
-
-  h2 {
+  :global(.rename-note-heading) {
     font: 600 20px/1.28 var(--chrome-family);
     margin: 0 0 14px;
   }
@@ -97,7 +86,8 @@
   }
 
   input,
-  button {
+  button,
+  :global(.rename-note-dialog .note-mutation-cancel) {
     border: 1px solid var(--divider);
     border-radius: var(--control-radius);
     color: var(--ink);
@@ -110,16 +100,13 @@
     width: 100%;
   }
 
-  button {
+  :global(.rename-note-dialog .note-mutation-cancel) {
     background: transparent;
   }
 
-  button:enabled {
+  button:enabled,
+  :global(.rename-note-dialog .note-mutation-cancel:enabled) {
     cursor: pointer;
-  }
-
-  button:enabled:hover {
-    background: var(--hover);
   }
 
   button.primary {

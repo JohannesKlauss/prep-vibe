@@ -71,12 +71,62 @@ export const OpenLinkedTabs: Story = {
     const preview = await canvas.findByRole("article", { name: "Note preview" });
     const readGallery = await canvas.findByRole("link", { name: "The Relay Gallery" });
     await commandClick(readGallery);
-    await expect(
-      await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true }),
-    ).toBeVisible();
+    const activeTab = await canvas.findByRole("tab", { name: "The Relay Gallery", selected: true });
     await expect(canvas.getAllByRole("tab")).toHaveLength(2);
-    await userEvent.keyboard("{Meta>}1{/Meta}");
+    const originTab = canvas.getByRole("tab", { name: "Signal Under Glass", selected: false });
+    activeTab.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect(originTab).toHaveFocus();
+    await expect(activeTab).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("[Space>]");
+    await expect(originTab).toHaveFocus();
+    await expect(activeTab).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("[/Space]");
+    await expect(originTab).toHaveAttribute("aria-selected", "true");
+
+    originTab.focus();
+    await userEvent.keyboard("[Space>]");
+    await expect(originTab).toHaveFocus();
+    await userEvent.keyboard("[/Space]");
+
+    await userEvent.click(activeTab);
+    activeTab.focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.keyboard("{Enter}");
+    await expect(originTab).toHaveAttribute("aria-selected", "true");
     await expect(preview).toBeVisible();
+  },
+};
+
+export const CompactRailBlocksBackgroundTabs: Story = {
+  args: {
+    workspace: glassStationWorkspace(),
+    initialTabLayout: {
+      active: v.parse(notePath, "Sessions/Signal Under Glass.md"),
+      tabs: [
+        { path: v.parse(notePath, "Rooms/The Relay Gallery.md") },
+        { path: v.parse(notePath, "Sessions/Signal Under Glass.md") },
+      ],
+    },
+  },
+  beforeEach: () => setViewport(700),
+  play: async ({ canvas, userEvent }) => {
+    const inactive = await canvas.findByRole("tab", { name: "The Relay Gallery", selected: false });
+    const toggle = canvas.getByRole("button", { name: "Notes rail" });
+    await userEvent.click(toggle);
+    const rail = await canvas.findByRole("dialog", { name: "Notes rail" });
+    const { left, top, width, height } = inactive.getBoundingClientRect();
+    const clientX = left + width / 2;
+    const clientY = top + height / 2;
+    const target = document.elementFromPoint(clientX, clientY);
+
+    if (!target) throw new Error("Missing toolbar click target");
+
+    await userEvent.pointer({ keys: "[MouseLeft]", target, coords: { clientX, clientY } });
+    await expect(inactive).toHaveAttribute("aria-selected", "false");
+    await expect(rail).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Close notes rail" }));
+    await expect(toggle).toHaveFocus();
   },
 };
 
@@ -351,7 +401,10 @@ export const ConfirmDiscardForEachBlockedTab: Story = {
     await userEvent.keyboard("Gallery ");
     await userEvent.keyboard("{Alt>}q{/Alt}");
 
-    const dialog = await canvas.findByRole("dialog", { name: "Couldn’t recover unsaved changes" });
+    const dialog = await canvas.findByRole("alertdialog", {
+      name: "Couldn’t recover unsaved changes",
+    });
+
     await expect(dialog).toHaveTextContent("Sessions/Signal Under Glass.md");
     const discard = canvas.getByRole("button", { name: "Discard Changes and Close" });
     await userEvent.click(discard);

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Result } from "@praha/byethrow";
-  import { onMount } from "svelte";
+  import { Dialog } from "bits-ui";
+  import { tick } from "svelte";
+  import "../../ui/note-dialog.css";
   import NoteTypeOptions from "./NoteTypeOptions.svelte";
   import type { Campaign, NewNoteRequest } from "../../workspace/campaign-workspace";
   import { parseNoteTitle } from "./note-creation";
@@ -29,7 +31,6 @@
   let { campaign, creating, onCreate, onDismiss }: Props = $props();
   const id = $props.id();
   const listId = `${id}-types`;
-  let dialog: HTMLDialogElement;
   let titleInput: HTMLInputElement;
   let title = $state("");
   let selected = $state<NoteType>("general");
@@ -49,18 +50,6 @@
       (option.collision && `${option.collision}. Edit the title or choose another type.`) ||
       writeError,
   );
-
-  onMount(() => {
-    dialog.showModal();
-    titleInput.focus();
-  });
-
-  function dismiss() {
-    if (!creating) {
-      dialog.close();
-      onDismiss();
-    }
-  }
 
   function select(type: NoteType) {
     if (!creating && selected !== type) {
@@ -110,87 +99,87 @@
   }
 </script>
 
-<dialog
-  class="general-note-panel"
-  bind:this={dialog}
-  aria-labelledby={`${id}-heading`}
-  oncancel={(event) => {
-    event.preventDefault();
-    dismiss();
-  }}
-  onkeydown={(event) => {
-    if (event.key === "Escape" && !event.isComposing) {
-      event.preventDefault();
-      event.stopPropagation();
-      dismiss();
-    }
+<Dialog.Root
+  open
+  onOpenChange={async (open) => {
+    if (open) return;
+
+    await tick();
+    onDismiss();
   }}
 >
-  <h2 id={`${id}-heading`}>New Note</h2>
-  <form onsubmit={submit}>
-    <div class="title-field">
-      <label for={`${id}-title`}>Title</label>
-      <input
-        id={`${id}-title`}
-        bind:this={titleInput}
-        bind:value={title}
-        autocomplete="off"
-        readonly={creating}
-        aria-invalid={invalidTitle}
-        aria-describedby={error ? `${id}-error` : undefined}
-        aria-controls={listId}
-        aria-activedescendant={noteTypeOptionId(listId, selected)}
-        oninput={() => (writeError = "")}
-        onkeydown={onTitleKeydown}
+  <Dialog.Overlay class="note-mutation-overlay new-note-overlay" />
+  <Dialog.Content
+    class="note-mutation-dialog general-note-panel new-note-dialog"
+    interactOutsideBehavior="ignore"
+    onEscapeKeydown={(event) => {
+      if (creating || event.isComposing) event.preventDefault();
+    }}
+    onOpenAutoFocus={(event) => {
+      event.preventDefault();
+      titleInput.focus({ preventScroll: true });
+    }}
+    onCloseAutoFocus={(event) => event.preventDefault()}
+  >
+    <Dialog.Title class="new-note-heading">New Note</Dialog.Title>
+    <form onsubmit={submit}>
+      <div class="title-field">
+        <label for={`${id}-title`}>Title</label>
+        <input
+          id={`${id}-title`}
+          bind:this={titleInput}
+          bind:value={title}
+          autocomplete="off"
+          readonly={creating}
+          aria-invalid={invalidTitle}
+          aria-describedby={error ? `${id}-error` : undefined}
+          aria-controls={listId}
+          aria-activedescendant={noteTypeOptionId(listId, selected)}
+          oninput={() => (writeError = "")}
+          onkeydown={onTitleKeydown}
+        />
+      </div>
+      <NoteTypeOptions
+        {listId}
+        {options}
+        {selected}
+        disabled={creating}
+        onChoose={(type) => {
+          select(type);
+          titleInput.focus();
+        }}
       />
-    </div>
-    <NoteTypeOptions
-      {listId}
-      {options}
-      {selected}
-      disabled={creating}
-      onChoose={(type) => {
-        select(type);
-        titleInput.focus();
-      }}
-    />
-    {#if error}
-      <p class="error" id={`${id}-error`} role="alert">{error}</p>
-    {/if}
-    <div class="actions">
-      <span class="hint" aria-hidden="true"><kbd>↑↓</kbd> Select type</span>
-      <button class="cancel" type="button" disabled={creating} onclick={dismiss}>
-        <kbd aria-hidden="true">Esc</kbd> Cancel
-      </button>
-      {#if option.plan}
-        <button class="create" type="submit" disabled={creating} aria-keyshortcuts="Enter">
-          {#if creating}Creating…{:else}<kbd aria-hidden="true">↵</kbd> Create{/if}
-        </button>
+      {#if error}
+        <p class="error" id={`${id}-error`} role="alert">{error}</p>
       {/if}
-    </div>
-  </form>
-</dialog>
+      <div class="actions">
+        <span class="hint" aria-hidden="true"><kbd>↑↓</kbd> Select type</span>
+        <Dialog.Close class="cancel" type="button" disabled={creating}>
+          <kbd aria-hidden="true">Esc</kbd> Cancel
+        </Dialog.Close>
+        {#if option.plan}
+          <button class="create" type="submit" disabled={creating} aria-keyshortcuts="Enter">
+            {#if creating}Creating…{:else}<kbd aria-hidden="true">↵</kbd> Create{/if}
+          </button>
+        {/if}
+      </div>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>
 
 <style>
-  dialog {
-    inset: 0;
-    margin: auto;
-    max-height: calc(100dvh - 32px);
+  :global(.new-note-dialog.general-note-panel) {
+    display: flex;
+    flex-direction: column;
     padding: 12px 4px;
-    position: fixed;
     width: min(364px, calc(100% - 32px));
   }
 
-  dialog::backdrop {
+  :global(.note-mutation-overlay.new-note-overlay) {
     background: transparent;
   }
 
-  dialog[open] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  h2 {
+  :global(.new-note-heading) {
     font: 600 16px/1.28 var(--chrome-family);
     margin: 3px 8px 12px;
   }
@@ -238,7 +227,7 @@
   }
 
   .hint,
-  .cancel {
+  :global(.new-note-dialog .cancel) {
     color: var(--secondary);
     font-size: 11px;
   }
@@ -250,19 +239,20 @@
     margin-inline-end: 2px;
   }
 
-  button {
+  button,
+  :global(.new-note-dialog .cancel) {
     border-radius: var(--control-radius);
     cursor: pointer;
   }
 
-  .cancel {
+  :global(.new-note-dialog .cancel) {
     background: none;
     border: 0;
     margin-inline-start: auto;
     padding: 4px 0;
   }
 
-  .cancel:hover:not(:disabled) {
+  :global(.new-note-dialog .cancel:hover:not(:disabled)) {
     color: var(--ink);
   }
 
@@ -274,7 +264,8 @@
     padding: 4px 10px;
   }
 
-  button:disabled {
+  button:disabled,
+  :global(.new-note-dialog .cancel:disabled) {
     cursor: default;
     opacity: 0.65;
   }

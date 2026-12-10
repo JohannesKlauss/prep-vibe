@@ -120,25 +120,26 @@ describe("installed campaign workspace in WKWebView", () => {
         expect.stringContaining("⌘N"),
       );
       await client.keys([Key.Command, "n"]);
-      await client.$("dialog[open]").waitForDisplayed();
+      const dialog = client.$('[role="dialog"]');
+      await dialog.waitForDisplayed();
 
       mkdirSync(notes);
       const existing = join(notes, "Existing.md");
       writeFileSync(existing, "# External note\n");
       await client.keys("Existing");
-      await client.$('dialog button[type="submit"]').click();
-      await expect(client.$("dialog [role=alert]")).toHaveText(
+      await dialog.$('button[type="submit"]').click();
+      await expect(dialog.$('[role="alert"]')).toHaveText(
         expect.stringContaining("Notes/Existing.md"),
       );
       expect(readFileSync(existing, "utf8")).toBe("# External note\n");
       unlinkSync(existing);
       rmSync(notes, { recursive: true });
 
-      const title = client.$("dialog input");
+      const title = dialog.$("input");
       await expect(title).toHaveValue("Existing");
       await client.keys([Key.Command, "a"]);
       await client.keys("Opening Scene");
-      await client.$('dialog button[type="submit"]').click();
+      await dialog.$('button[type="submit"]').click();
       await expect(client.$("button=Opening Scene")).toHaveAttribute("aria-current", "true");
       await expect(client.$(".cm-content")).toBeFocused();
       await client.keys("The crew arrives.");
@@ -172,10 +173,11 @@ describe("installed campaign workspace in WKWebView", () => {
       await open.click();
       await client.$("h1=No notes yet").waitForDisplayed();
 
-      const selected = () => client.$('dialog [role="option"][aria-selected="true"]');
+      const dialog = client.$('[role="dialog"]');
+      const selected = () => dialog.$('[role="option"][aria-selected="true"]');
       const editor = client.$(".editor-session:not([inert]) .cm-content");
       await client.keys([Key.Command, "n"]);
-      const npcTitle = client.$("dialog input");
+      const npcTitle = dialog.$("input");
       await npcTitle.waitForDisplayed();
       await npcTitle.setValue(npc);
       await client.keys([Key.ArrowDown, Key.ArrowDown]);
@@ -185,7 +187,7 @@ describe("installed campaign workspace in WKWebView", () => {
       await expect(editor).toBeFocused();
 
       await client.keys([Key.Command, "n"]);
-      const title = client.$("dialog input");
+      const title = dialog.$("input");
       await title.waitForDisplayed();
       await title.setValue("Taken");
       await client.keys([Key.ArrowDown, Key.ArrowDown, Key.ArrowDown]);
@@ -194,7 +196,7 @@ describe("installed campaign workspace in WKWebView", () => {
       );
       writeFileSync(claimed, "# Claimed by another writer\n");
       await client.keys(Key.Return);
-      await expect(client.$("dialog [role=alert]")).toHaveText(
+      await expect(dialog.$('[role="alert"]')).toHaveText(
         expect.stringContaining("rooms/Taken.md"),
       );
       await expect(title).toHaveValue("Taken");
@@ -995,7 +997,7 @@ describe("save recovery and external edits in bundled WKWebView", () => {
 
     await $("button=Retry").click();
     await expectBytes(path, before.replace("Opening", "OpeningX"));
-    await expect($("dialog[open]")).not.toBeDisplayed();
+    await expect($('[aria-modal="true"]')).not.toBeDisplayed();
   });
 
   it("reports a recovered draft and blocks close when a fresh recovery copy fails", async () => {

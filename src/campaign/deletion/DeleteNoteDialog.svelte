@@ -1,6 +1,6 @@
 <script lang="ts">
   import { AlertDialog } from "bits-ui";
-  import "./note-mutation.css";
+  import "../../ui/note-dialog.css";
   import type { NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
   import type { ReferenceOccurrence } from "./note-deletion-contract";
   import type { writingDeletion } from "./writing-deletion.svelte";

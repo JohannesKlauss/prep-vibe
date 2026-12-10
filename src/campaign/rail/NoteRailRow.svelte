@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ContextMenu } from "bits-ui";
+  import { ContextMenu, DropdownMenu } from "bits-ui";
   import { Ellipsis } from "@lucide/svelte";
   import { pointerIntersection } from "@dnd-kit/collision";
   import { createDraggable, createDroppable } from "@dnd-kit/svelte";
@@ -49,7 +49,7 @@
   });
 
   let button: HTMLButtonElement;
-  let menuOpen = $state(false);
+  let contextMenuOpen = $state(false);
   let handingOffFocus = false;
 
   function deleteFromKeyboard(event: KeyboardEvent) {
@@ -66,27 +66,23 @@
   }
 
   function openMenuOnSecondaryClick(event: PointerEvent) {
-    if ((!onDelete && !onRename) || event.button !== 2 || menuOpen) return;
+    if ((!onDelete && !onRename) || event.button !== 2 || contextMenuOpen) return;
 
     // WKWebView can deliver secondary pointer events without a contextmenu event.
-    openMenuAt(event.clientX, event.clientY);
-  }
-
-  function openMenuAt(clientX: number, clientY: number) {
     button.dispatchEvent(
       new MouseEvent("contextmenu", {
         bubbles: true,
         cancelable: true,
         button: 2,
-        clientX,
-        clientY,
+        clientX: event.clientX,
+        clientY: event.clientY,
       }),
     );
   }
 
-  function openActions(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
-    const anchor = event.currentTarget.getBoundingClientRect();
-    openMenuAt(anchor.left, anchor.bottom);
+  function restoreMenuFocus(event: Event) {
+    if (handingOffFocus) event.preventDefault();
+    handingOffFocus = false;
   }
 </script>
 
@@ -113,38 +109,36 @@
   </button>
 {/snippet}
 
-{#snippet menu()}
-  <ContextMenu.Root bind:open={menuOpen}>
+{#snippet actions(Item: typeof ContextMenu.Item)}
+  {#if onRename}
+    <Item
+      class="note-row-action"
+      onSelect={() => {
+        handingOffFocus = onRename?.(note.path) ?? false;
+      }}>Rename Note…</Item
+    >
+  {/if}
+  {#if onDelete}
+    <Item
+      class="note-row-action note-row-delete"
+      onSelect={() => {
+        handingOffFocus = true;
+        onDelete?.(note.path, button);
+      }}>Delete</Item
+    >
+  {/if}
+{/snippet}
+
+{#snippet contextMenu()}
+  <ContextMenu.Root bind:open={contextMenuOpen}>
     <ContextMenu.Trigger tabindex={0}>
       {#snippet child({ props })}
         {@render row(props)}
       {/snippet}
     </ContextMenu.Trigger>
     <ContextMenu.Portal>
-      <ContextMenu.Content
-        class="note-row-menu"
-        onCloseAutoFocus={(event) => {
-          if (handingOffFocus) event.preventDefault();
-          handingOffFocus = false;
-        }}
-      >
-        {#if onRename}
-          <ContextMenu.Item
-            class="note-row-action"
-            onSelect={() => {
-              handingOffFocus = onRename?.(note.path) ?? false;
-            }}>Rename Note…</ContextMenu.Item
-          >
-        {/if}
-        {#if onDelete}
-          <ContextMenu.Item
-            class="note-row-action note-row-delete"
-            onSelect={() => {
-              handingOffFocus = true;
-              onDelete?.(note.path, button);
-            }}>Delete</ContextMenu.Item
-          >
-        {/if}
+      <ContextMenu.Content class="note-row-menu" onCloseAutoFocus={restoreMenuFocus}>
+        {@render actions(ContextMenu.Item)}
       </ContextMenu.Content>
     </ContextMenu.Portal>
   </ContextMenu.Root>
@@ -152,19 +146,37 @@
 
 {#if onRename}
   <div class="note-actions">
-    {@render menu()}
-    <button
-      type="button"
-      class="more"
-      data-rail-note-actions={note.path}
-      aria-label={`Actions for ${note.title}`}
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      onclick={openActions}><Ellipsis size={15} aria-hidden="true" /></button
-    >
+    {@render contextMenu()}
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
+        onkeydown={(event) => {
+          if (event.key === "ArrowDown") event.preventDefault();
+        }}
+      >
+        {#snippet child({ props })}
+          <button
+            {...props}
+            class="more"
+            data-rail-note-actions={note.path}
+            aria-label={`Actions for ${note.title}`}
+            ><Ellipsis size={15} aria-hidden="true" /></button
+          >
+        {/snippet}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="start"
+          sideOffset={2}
+          class="note-row-menu"
+          onCloseAutoFocus={restoreMenuFocus}
+        >
+          {@render actions(DropdownMenu.Item)}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   </div>
 {:else if onDelete}
-  {@render menu()}
+  {@render contextMenu()}
 {:else}
   {@render row()}
 {/if}
