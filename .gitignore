@@ -8,3 +8,4 @@ src-tauri/gen/
 .vite-hooks/_/
 .native-vm/
 .deliver-pr/
+.codex/pstack-for-codex-agent-receipt.json
