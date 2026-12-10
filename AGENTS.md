@@ -4,6 +4,10 @@ Prep Vibe is a local app used by one person and is the sole writer for its manag
 
 ## Agent skills
 
+### UI implementation
+
+Before implementing or changing a UI component or interaction, check the [shadcn-svelte component catalog](https://www.shadcn-svelte.com/docs/components) for a suitable component. Reuse an existing Prep Vibe implementation when available. Otherwise, prefer a suitable shadcn-svelte component or its Bits UI primitives, styled with Prep Vibe’s existing tokens.
+
 ### UI prototypes
 
 Start Prep Vibe UI prototypes from the [shared app preview](docs/design/preview/README.md). Use its production writing screen, design tokens, and Glass Station fixture for every variant. Add the proposed interaction in a prototype worktree. Build the first runnable draft with `pnpm design:build` and publish it to Paradev Pages for pinned feedback. Reuse that Page for revisions.
