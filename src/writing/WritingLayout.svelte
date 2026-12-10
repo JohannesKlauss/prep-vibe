@@ -67,7 +67,7 @@
       class:command-held={commandHeld && !search}
       class:with-wide-rail={campaign && !emptyCampaign && railOpen && !overlayVisible}
     >
-      <header data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
+      <header inert={overlayVisible} data-tauri-drag-region={nativeTitleBar ? "" : undefined}>
         {#if campaign && !emptyCampaign && (compact || tabs.length > 0)}
           <button
             class="rail-toggle"
@@ -107,7 +107,6 @@
             aria-label="Search Notes…"
             aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
             title={`Search Notes… (${screen.commandModifier}P)`}
-            tabindex={overlayVisible ? -1 : undefined}
             onclick={() => {
               if (rename.canLeave()) screen.search.toggle();
             }}><span class="search-icon" aria-hidden="true"></span></button
@@ -176,6 +175,15 @@
                 />
                 {#if updates.offer && updateInRail}
                   <UpdateControls {updates} inRail />
+                {/if}
+                {#if open}
+                  <Dialog.Close aria-label="Close notes rail">
+                    {#snippet child({ props: closeProps })}
+                      <button {...closeProps} class="rail-toggle rail-close" type="button">
+                        <span class="rail-icon" aria-hidden="true"></span>
+                      </button>
+                    {/snippet}
+                  </Dialog.Close>
                 {/if}
               </div>
             {/snippet}
@@ -354,6 +362,12 @@
     inset: var(--window-title-bar-height, 0px) auto 0 0;
     position: absolute;
     z-index: 2;
+  }
+
+  .rail .rail-close {
+    inset-block-start: 2px;
+    inset-inline-end: 6px;
+    position: absolute;
   }
 
   .rail-scrim {

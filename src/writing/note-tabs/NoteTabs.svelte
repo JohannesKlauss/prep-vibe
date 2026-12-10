@@ -59,9 +59,11 @@
                   else if (typeof props.onclick === "function") props.onclick(event);
                 }}
                 onkeydown={(event) => {
+                  if (event.key === " ") return;
+
                   if (hasModifiers(event) || event.isComposing) return;
 
-                  if (tab.id === active && (event.key === "Enter" || event.key === " ")) {
+                  if (tab.id === active && event.key === "Enter") {
                     event.preventDefault();
                     onActivate(tab.id);
                   } else if (typeof props.onkeydown === "function") {
