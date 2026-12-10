@@ -635,6 +635,42 @@ async function emitGoCommand(command) {
 describe("PFM reading and import in WKWebView", () => {
   beforeEach(openSharedCampaign);
 
+  it("renders six Markdown heading sizes in writing and reading modes", async () => {
+    await $("button=Transmission Log").click();
+    const sizes = ["30px", "21px", "18px", "16px", "14px", "13px"];
+    const editor = $(".editor-session:not([inert]) .cm-content");
+    const writingTitle = editor.$(".note-document-title h1");
+    const preview = $('[aria-label="Note preview"]');
+
+    async function fontSizes(heading) {
+      return Promise.all(
+        sizes.map(async (_, index) => {
+          const element = heading(index + 1);
+          await element.waitForDisplayed();
+
+          return (await element.getCSSProperty("font-size")).value;
+        }),
+      );
+    }
+
+    await writingTitle.waitForDisplayed();
+    await expect((await writingTitle.getCSSProperty("font-size")).value).toBe("36px");
+    await expect(
+      await fontSizes((level) => editor.$(`[role="heading"][aria-level="${level}"]`)),
+    ).toEqual(sizes);
+    captureTestArtifact("markdown-headings-writing.png");
+
+    await toggleReading();
+    const readingTitle = preview.$(".note-document-title h1");
+    await readingTitle.waitForDisplayed();
+    await expect((await readingTitle.getCSSProperty("font-size")).value).toBe("36px");
+    await expect(await fontSizes((level) => preview.$(`h${level}[data-note-heading]`))).toEqual(
+      sizes,
+    );
+    captureTestArtifact("markdown-headings-reading.png");
+    await toggleReading();
+  });
+
   it("follows an escaped destination and leaves a missing link in the draft", async () => {
     const draft = $("button=Signal Under Glass");
     const shortcuts = () => $('footer[aria-label="Active shortcuts"]');

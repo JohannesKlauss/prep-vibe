@@ -187,7 +187,7 @@ Station Dark uses a full-height charcoal rail beside an ink-dark writing canvas.
 
 ## Typography
 
-- **Note title and headings.** Use Avenir Next Medium at 36 pt for the note title. Use SF Pro Semibold at 18 pt for section headings and 20 pt for sheet titles.
+- **Note title and headings.** Use Avenir Next Medium at 36 px for the note title and 30 px for Markdown H1. Use SF Pro Semibold for H2 through H6 at 21, 18, 16, 14, and 13 px. Apply the same Markdown scale in writing and reading mode. Use SF Pro Semibold at 20 pt for sheet titles.
 - **Chrome and shortcuts.** SF Pro is the native system face for menus, controls, note rows, and labels. Keep shortcut keys and their labels at 11 pt. Give keys semibold weight and the main ink color. Use secondary ink for their labels.
 - **Prose.** Start with 18 pt Charter and offer 21 pt for reading across the table. Offer SF Pro under **System sans**. Keep the prose left aligned with 1.57 line height and a moderate measure that adapts to the face, size, and available width.
 - **Code.** Use SF Mono for Markdown source (14 pt with 1.6 line height) and inline code (0.78 em). Use the canvas tone for source and a subtle tinted fill around inline code.
