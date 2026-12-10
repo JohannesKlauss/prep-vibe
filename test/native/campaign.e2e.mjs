@@ -32,6 +32,7 @@ import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
 import { registerNoteDeletionSuite } from "./note-deletion.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
 import { registerNoteLinkPreviewSuite } from "./note-link-preview.mjs";
+import { registerNoteRenameSuite } from "./note-rename.mjs";
 import { registerSourceNavigationSuite } from "./source-navigation.mjs";
 import { registerNoteSearchSuite } from "./note-search.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
@@ -143,9 +144,9 @@ describe("installed campaign workspace in WKWebView", () => {
       await client.keys("The crew arrives.");
       const created = join(notes, "Opening Scene.md");
       await client.waitUntil(
-        () => readFileSync(created, "utf8") === `${pfmHeader}# Opening Scene\n\nThe crew arrives.`,
+        () => readFileSync(created, "utf8") === `${pfmHeader}The crew arrives.`,
       );
-      await expect(client.$('.cm-line[role="heading"]')).toHaveText("Opening Scene");
+      await expect(client.$(".note-document-title")).toHaveText("Opening Scene");
     } finally {
       app?.child.kill();
       await app?.exited;
@@ -227,7 +228,7 @@ describe("installed campaign workspace in WKWebView", () => {
           label,
         );
         expect(readFileSync(join(root, directory, `${name}.md`))).toEqual(
-          Buffer.from(`---\ntype: ${type}\n---\n${pfmHeader}# ${name}\n\n${body}`),
+          Buffer.from(`---\ntype: ${type}\n---\n${pfmHeader}${body}`),
         );
       }
     } finally {
@@ -636,6 +637,7 @@ describe("PFM reading and import in WKWebView", () => {
 
   it("follows an escaped destination and leaves a missing link in the draft", async () => {
     const draft = $("button=Signal Under Glass");
+    const shortcuts = () => $('footer[aria-label="Active shortcuts"]');
     await draft.click();
     await expect(draft).toHaveAttribute("aria-current", "true");
     await expect($(".cm-line=Signal Under Glass")).toBeDisplayed();
@@ -644,19 +646,19 @@ describe("PFM reading and import in WKWebView", () => {
     await selectLines(missing, missing.indexOf("Missing log") + 2);
     await emitGoCommand("follow");
     await expect(draft).toHaveAttribute("aria-current", "true");
-    await expect($("footer=⌘↵ Follow")).not.toExist();
+    await expect(shortcuts()).not.toHaveText(expect.stringContaining("⌘↵ Follow"));
     await expect($(".cm-line=" + missing)).toBeDisplayed();
 
     const original = "See The Relay Gallery.";
     const head = original.indexOf("Relay");
     await selectLines(original, head + 5, { focusOffset: head });
     const before = await selection();
-    await expect($('footer[aria-label="Go shortcuts"]')).toHaveText("⌘↵ Follow");
+    await expect(shortcuts()).toHaveText(expect.stringContaining("⌘↵ Follow"));
     await emitGoCommand("follow");
 
     await expect($("button=The Relay Gallery")).toHaveAttribute("aria-current", "true");
     await expect($(".cm-line=The Relay Gallery")).toBeDisplayed();
-    await expect($('footer[aria-label="Go shortcuts"]')).toHaveText("⌘⇧↵ Return");
+    await expect(shortcuts()).toHaveText(expect.stringContaining("⌘⇧↵ Return"));
 
     await emitGoCommand("return");
     await expect(draft).toHaveAttribute("aria-current", "true");
@@ -1042,6 +1044,8 @@ registerRoomParentSuite();
 registerNoteEmbedsSuite();
 
 registerNoteLinkPreviewSuite();
+
+registerNoteRenameSuite();
 
 registerSourceNavigationSuite();
 

@@ -3,6 +3,7 @@ import { Option } from "byenull";
 import type {
   CampaignWorkspace,
   EditStep,
+  NoteMove,
   NotePath,
   Snapshot,
   WorkspaceHandle,
@@ -154,6 +155,12 @@ export class GoNavigation<Session extends object> {
   clearReturn() {
     this.origin = undefined;
     this.publish();
+  }
+
+  relocateReturn({ from, to }: NoteMove) {
+    const point = this.origin?.position.point;
+
+    if (point?.path === from) point.path = to;
   }
 
   dismissRetainedText() {

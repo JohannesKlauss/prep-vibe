@@ -10,6 +10,8 @@ export type SourceRange = { readonly fromUtf16: number; readonly toUtf16: number
 
 export type NoteContext = { campaign: Campaign; path: NotePath; title?: string };
 
+export type PfmReferenceContext = { campaign: Pick<Campaign, "notes">; path: NotePath };
+
 export type InlineSpan =
   | { kind: "strong" | "emphasis" | "code"; range: SourceRange; content: SourceRange }
   | { kind: "link"; range: SourceRange; content: SourceRange; target: NoteLink };

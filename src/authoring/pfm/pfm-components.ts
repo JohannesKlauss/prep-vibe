@@ -3,8 +3,9 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import { parseEmbedReference } from "../embeds/embed-reference";
 import { resolveNoteLink } from "../note-links/note-destination";
-import { range, type DirectiveSpan, type NoteContext } from "./pfm-tree";
+import { range, type DirectiveSpan, type PfmReferenceContext, type SourceRange } from "./pfm-tree";
 import { readComponentLine, type ComponentLine } from "./pfm-component-line";
+import { componentDestinationPath } from "./pfm-destination-path";
 
 const componentName = v.picklist(["NoteEmbed", "NpcStatBlock"]);
 const componentArgs = v.record(v.string(), v.string());
@@ -26,11 +27,11 @@ type ComponentHeader = {
   label?: string;
 };
 
-export type ComponentSpan = DirectiveSpan & { line?: ComponentLine };
+export type ComponentSpan = DirectiveSpan & { line?: ComponentLine; destinationPath?: SourceRange };
 
 function componentValue(
   { name, args, label }: ComponentHeader,
-  context: NoteContext,
+  context: PfmReferenceContext,
 ): DirectiveSpan["value"] | undefined {
   if (!label?.trim()) return;
 
@@ -78,7 +79,7 @@ function leafHeader(cursor: Cursor): ComponentHeader | undefined {
 export function readComponentSpan(
   cursor: Cursor,
   kind: "html" | "directive_leaf",
-  context: NoteContext,
+  context: PfmReferenceContext,
 ): ComponentSpan | undefined {
   const header = kind === "html" ? elementHeader(cursor) : leafHeader(cursor);
   const value = header && componentValue(header, context);
@@ -93,6 +94,12 @@ export function readComponentSpan(
       value,
       range: source,
       line,
+      destinationPath:
+        value.kind === "note-embed"
+          ? componentDestinationPath(cursor, kind, "destination", value.embed.destination)
+          : value.kind === "npc-stat-block"
+            ? componentDestinationPath(cursor, kind, "note", value.destination)
+            : undefined,
       opening: source,
       title: source,
       body: Option.none(),

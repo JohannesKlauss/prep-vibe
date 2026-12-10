@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt::Write as _,
     fs,
     io::{self, Read, Write},
@@ -11,7 +11,6 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, File},
 };
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -20,6 +19,9 @@ mod commit;
 mod create;
 mod deletion;
 mod draft;
+mod file_move;
+mod record;
+mod rename;
 pub use deletion::{
     DeleteNoteRequest, DeleteReceipt, NoteMutationOutcome, RestoreNoteRequest, RestoreReceipt,
     delete_note, deletion_catalog, restore_note,
@@ -33,6 +35,7 @@ pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, 
 pub use deletion::delete_with_trash_failure;
 pub use draft::DraftChanges;
 pub use recovery::{discard_recovery, recover_draft};
+pub use rename::{RenameOutcome, RenameRequest, list_reference_sources, rename_note};
 
 #[cfg(test)]
 mod tests;
@@ -105,18 +108,9 @@ pub struct NoteEntry {
 
 impl NoteEntry {
     fn from_markdown(path: NotePath, source: Option<&str>) -> Self {
-        let source = source.unwrap_or("");
-        let frontmatter = read_catalog_properties(source);
-        let body = frontmatter
-            .as_ref()
-            .map_or(source, |metadata| metadata.body);
-        let title = leading_heading(body).unwrap_or_else(|| {
-            let name = path.0.rsplit('/').next().unwrap_or(&path.0);
-            name[..name.len() - 3].to_owned()
-        });
-        let yaml_frontmatter_lf = frontmatter
-            .and_then(|metadata| metadata.yaml_header)
-            .map(str::to_owned);
+        let name = path.0.rsplit('/').next().unwrap_or(&path.0);
+        let title = name[..name.len() - 3].to_owned();
+        let yaml_frontmatter_lf = source.and_then(read_catalog_properties).map(str::to_owned);
 
         Self {
             path,
@@ -147,7 +141,7 @@ enum LineEnding {
     Cr,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     path: NotePath,
@@ -183,7 +177,7 @@ impl<T> From<Result<T, WorkspaceError>> for Outcome<T> {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum WorkspaceError {
     FolderUnavailable { message: String },
-    NoteUnavailable { message: &'static str },
+    NoteUnavailable { message: String },
     InvalidRequest { message: &'static str },
     RecoveryNeeded { message: &'static str },
     Conflict { path: NotePath, message: String },
@@ -202,7 +196,8 @@ impl WorkspaceError {
 
     fn note_unavailable() -> Self {
         Self::NoteUnavailable {
-            message: "Prep Vibe couldn’t read that note. It may have moved or become inaccessible.",
+            message: "Prep Vibe couldn’t read that note. It may have moved or become inaccessible."
+                .into(),
         }
     }
 
@@ -381,6 +376,7 @@ fn load_campaign(
         deletion_session: None,
     };
     create::resume_on_open(store, &active)?;
+    rename::resume_on_open(store, &mut active)?;
     active.create_directories = create::create_directories(&active.root);
 
     let mut notes = Vec::new();
@@ -406,6 +402,28 @@ fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::R
         notes.extend(catalog_entry(root, path));
         Ok(())
     })
+}
+
+fn reference_source_paths(root: &Dir) -> Result<HashSet<NotePath>, WorkspaceError> {
+    let mut paths = HashSet::new();
+    visit_notes(root, Path::new("."), true, &mut |path| {
+        if !is_markdown(path) {
+            return Ok(());
+        }
+        let note = path
+            .to_str()
+            .map(|name| NotePath(name.to_owned()))
+            .filter(NotePath::is_valid)
+            .ok_or_else(|| {
+                io::Error::other(format!("{path:?}: the Markdown path cannot be represented"))
+            })?;
+        paths.insert(note);
+        Ok(())
+    })
+    .map_err(|error| WorkspaceError::FolderUnavailable {
+        message: format!("Prep Vibe couldn’t verify the campaign catalog at {error}"),
+    })?;
+    Ok(paths)
 }
 
 fn catalog_scan_error(path: &Path, error: io::Error) -> io::Error {
@@ -494,87 +512,26 @@ fn catalog_entry(root: &Dir, relative: &Path) -> Option<NoteEntry> {
     Some(NoteEntry::from_markdown(path, source.as_deref()))
 }
 
-fn leading_heading(body: &str) -> Option<String> {
-    let mut parser = Parser::new(body);
-    while let Some(event) = parser.next() {
-        match event {
-            Event::Start(Tag::HtmlBlock) => {
-                skip_comment_block(&mut parser)?;
-            }
-            Event::Start(Tag::Heading { .. }) => return heading_text(parser),
-            _ => return None,
-        }
-    }
-
-    None
-}
-
-fn skip_comment_block(parser: &mut Parser<'_>) -> Option<()> {
-    let Event::Html(html) = parser.next()? else {
-        return None;
-    };
-    if !html.trim_start().starts_with("<!--") {
-        return None;
-    }
-    // Keep consuming the block before looking for the heading.
-    parser.find(|event| matches!(event, Event::End(TagEnd::HtmlBlock)));
-    Some(())
-}
-
-fn heading_text(parser: Parser<'_>) -> Option<String> {
-    let mut title = String::new();
-    for event in parser {
-        match event {
-            Event::End(TagEnd::Heading(_)) => break,
-            Event::Text(text) | Event::Code(text) | Event::InlineHtml(text) => {
-                title.push_str(&text)
-            }
-            Event::SoftBreak | Event::HardBreak => title.push(' '),
-            _ => {}
-        }
-    }
-    let title = title.trim();
-    (!title.is_empty()).then(|| title.to_owned())
-}
-
-struct CatalogFrontmatter<'a> {
-    body: &'a str,
-    yaml_header: Option<&'a str>,
-}
-
-// Match the editor's leading frontmatter rules, including blank lines after the opener.
-fn read_catalog_properties(markdown: &str) -> Option<CatalogFrontmatter<'_>> {
+fn read_catalog_properties(markdown: &str) -> Option<&str> {
     let (opening, content) = frontmatter_opening(markdown)?;
-    let yaml = match opening {
-        "---" => true,
-        "+++" => false,
-        _ => return None,
-    };
-
-    let (header, body) = frontmatter_parts(content, opening, yaml)?;
-    Some(CatalogFrontmatter {
-        body,
-        yaml_header: yaml.then_some(header),
-    })
+    if opening != "---" {
+        return None;
+    }
+    frontmatter_header(content)
 }
 
-fn frontmatter_parts<'a>(
-    content: &'a str,
-    opening: &str,
-    yaml: bool,
-) -> Option<(&'a str, &'a str)> {
+fn frontmatter_header(content: &str) -> Option<&str> {
     let mut offset = 0;
     for line in content.split_inclusive('\n') {
         let marker = line.trim_end_matches([' ', '\n']);
-        let yaml_end = yaml && marker == "...";
-        if marker == opening || yaml_end {
+        if matches!(marker, "---" | "...") {
             let first_property = content[..offset]
                 .lines()
                 .map(str::trim)
                 .find(|line| !line.is_empty() && !line.starts_with('#'));
             return first_property
-                .filter(|property| starts_with_metadata_property(property, yaml))
-                .map(|_| (&content[..offset], &content[offset + line.len()..]));
+                .filter(|property| starts_with_metadata_property(property))
+                .map(|_| &content[..offset]);
         }
         offset += line.len();
     }
@@ -592,15 +549,10 @@ fn frontmatter_opening(mut remaining: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn starts_with_metadata_property(line: &str, yaml: bool) -> bool {
-    if yaml {
-        line.match_indices(':')
-            .find(|(index, _)| matches!(line.as_bytes().get(index + 1), None | Some(b' ' | b'\t')))
-            .is_some_and(|(index, _)| index > 0)
-    } else {
-        line.find('=').is_some_and(|index| index > 0)
-            || (line.starts_with('[') && line.ends_with(']'))
-    }
+fn starts_with_metadata_property(line: &str) -> bool {
+    line.match_indices(':')
+        .find(|(index, _)| matches!(line.as_bytes().get(index + 1), None | Some(b' ' | b'\t')))
+        .is_some_and(|(index, _)| index > 0)
 }
 
 fn read_markdown(root: &Dir, path: &NotePath) -> io::Result<Vec<u8>> {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import SearchNotes from "../campaign/search/SearchNotes.svelte";
   import WritingLayout from "./WritingLayout.svelte";
   import WritingDocument from "./WritingDocument.svelte";
@@ -8,10 +9,16 @@
   import DraftDialogs from "../drafts/DraftDialogs.svelte";
   import NewNoteSheet from "../campaign/creation/NewNoteSheet.svelte";
   import { writingScreen, type WritingScreenProps } from "./writing-screen.svelte";
+  import { createNoteRename } from "./rename/note-rename.svelte";
+  import RenameNoteDialog from "./rename/RenameNoteDialog.svelte";
 
   const props: WritingScreenProps = $props();
   const id = $props.id();
   const screen = writingScreen(id, () => props);
+  const rename = createNoteRename(screen);
+  let documentPane: WritingDocument;
+
+  screen.setRenameInteractionBlocked(() => rename.blocksNavigation);
 
   const {
     campaign,
@@ -24,10 +31,51 @@
     newNote,
     handleWindowKey,
   } = $derived(screen);
+
+  $effect(() => {
+    const activePath = screen.snapshot?.path;
+
+    untrack(() => {
+      if (rename.draft?.surface === "inline" && rename.draft.path !== activePath) {
+        rename.canLeave();
+      }
+    });
+  });
+
+  function onWindowKey(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing) return;
+
+    if (rename.draft?.surface === "dialog") return;
+
+    if (handleRenameKey(event.key)) event.preventDefault();
+    else handleWindowKey(event);
+  }
+
+  function handleRenameKey(key: string) {
+    if (key === "Escape" && rename.draft?.surface === "inline") {
+      rename.cancel();
+
+      return true;
+    }
+
+    return key === "F6" && beginInlineRename();
+  }
+
+  function beginInlineRename() {
+    const path = screen.snapshot?.path;
+
+    if (!path) return false;
+
+    if (!rename.begin(path, "inline") && rename.draft?.surface !== "inline") return false;
+
+    documentPane?.revealTitle();
+
+    return true;
+  }
 </script>
 
 <svelte:window
-  onkeydown={handleWindowKey}
+  onkeydown={onWindowKey}
   onkeyup={(event) => (screen.commandHeld = event.metaKey)}
   onblur={() => (screen.commandHeld = false)}
 />
@@ -45,14 +93,18 @@
   {/if}
 {/snippet}
 
-<WritingLayout {screen} search={search.open ? searchOverlay : undefined}>
+<WritingLayout {screen} {rename} search={search.open ? searchOverlay : undefined}>
   <WritingNotices {screen} beforeDocument />
-  <WritingDocument {screen} />
-  <WritingNotices {screen} />
+  <WritingDocument bind:this={documentPane} {screen} {rename} />
+  <WritingNotices {screen} {rename} />
 </WritingLayout>
 
 <DeleteNoteDialog deletion={screen.deletion} notes={campaign?.notes ?? []} />
 <RestoreNoteDialog restoration={screen.restoration} />
+
+{#if rename.draft?.surface === "dialog"}
+  <RenameNoteDialog {rename} />
+{/if}
 
 <DraftDialogs
   {closeBlocked}

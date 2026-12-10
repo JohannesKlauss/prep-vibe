@@ -10,6 +10,7 @@ import type {
   Snapshot,
 } from "../../workspace/campaign-workspace";
 import { editorLineEndings, endingState } from "./editor-line-endings";
+import type { MountNoteTitle } from "./editor-note-title";
 import { updateCommittedSource } from "./editor-committed-source";
 import type { CommittedRewrite } from "../../campaign/deletion/note-deletion-contract";
 import {
@@ -78,6 +79,7 @@ export type { CreatedLink } from "./editor-transactions";
 export type EditorGoState = { available: boolean; target?: NotePath };
 
 type EditorCallbacks = {
+  mountNoteTitle: MountNoteTitle;
   mountRoomParent?: MountRoomParent;
   onPropertiesChange?: (properties: NoteProperties) => void;
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
@@ -380,7 +382,7 @@ export function mountNoteEditor(
 
     return {
       available: true,
-      target: path === snapshot.path ? undefined : path,
+      target: path === target.state.facet(noteContext)?.path ? undefined : path,
     };
   }
 
@@ -415,7 +417,12 @@ export function mountNoteEditor(
         ...defaultKeymap,
       ]),
       contextSlot.of(noteContext.of(context)),
-      formattedNote(title, { toggleTask, addField, mountRoomParent: callbacks.mountRoomParent }),
+      formattedNote(title, {
+        toggleTask,
+        addField,
+        mountNoteTitle: callbacks.mountNoteTitle,
+        mountRoomParent: callbacks.mountRoomParent,
+      }),
       pointerSelection,
       picker.extensions,
       slash.extensions,
@@ -476,7 +483,7 @@ export function mountNoteEditor(
   }
 
   function changeRoomParent(campaign: NoteContext["campaign"], change: RoomParentChange) {
-    if (!callbacks.canAnchor() || change.room !== snapshot.path) {
+    if (!callbacks.canAnchor()) {
       return Result.fail("stale-source" as const);
     }
 
@@ -504,14 +511,15 @@ export function mountNoteEditor(
     watchHeadlines,
     goState: () => goState(view),
     updateContext(context: NoteContext) {
-      if (
-        view.state.facet(noteContext)?.campaign !== context.campaign ||
-        view.state.facet(noteContext)?.title !== context.title
-      ) {
+      const current = view.state.facet(noteContext);
+      const sameNote = current?.path === context.path && current.title === context.title;
+
+      if (!sameNote || current?.campaign !== context.campaign) {
         view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
       }
     },
-    captureReturnPoint: () => captureReturnPoint(view, snapshot.path),
+    captureReturnPoint: () =>
+      captureReturnPoint(view, view.state.facet(noteContext)?.path ?? context.path),
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
     focusReturnPoint: (point: ReturnPoint) => focusRestoredPosition(view, point),
     focusSourceTarget: (target: BlockTarget) =>

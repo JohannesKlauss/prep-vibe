@@ -10,6 +10,8 @@ import {
   type DraftChanges,
   type EditStep,
   type LineEnding,
+  type RenameReceipt,
+  type RenameRequest,
   type Snapshot,
   type TypedCreateRequest,
 } from "./campaign-workspace";
@@ -66,6 +68,75 @@ const editStep = fc.tuple(line, markdown, markdown).map(([prefix, first, second]
 const draft = fc
   .array(editStep, { minLength: 1 })
   .map((steps): DraftChanges => ({ workspace: handle, path, base, steps }));
+
+it("accepts a rename receipt only for the requested move and exact rewrite set", async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.uuid(), snapshot, editStep, async (id, saved, edit) => {
+      const requestedPath = v.parse(notePath, "Notes/Café.md");
+      const diskPath = v.parse(notePath, "Notes/Cafe\u0301.md");
+
+      const request: RenameRequest = {
+        workspace: handle,
+        operationId: id,
+        move: { from: path, to: requestedPath },
+        base,
+        rewrites: [{ source: path, base, edit }],
+      };
+
+      const receipt: RenameReceipt = {
+        operationId: id,
+        move: { from: path, to: diskPath },
+        revision: nextRevision,
+        rewritten: [
+          { source: path, snapshot: { ...saved, path: diskPath, revision: nextRevision } },
+        ],
+      };
+
+      const invoke = vi.fn(async () => ({ status: "ok", value: receipt }));
+      const workspace = createCampaignWorkspace(invoke);
+
+      expect(await workspace.renameNote(request)).toBeSuccess((value) =>
+        expect(value).toEqual(receipt),
+      );
+      expect(invoke.mock.calls).toEqual([["rename_note", { request }]]);
+
+      for (const mismatch of [
+        { ...receipt, operationId: handle },
+        { ...receipt, move: { from: path, to: otherPath } },
+        { ...receipt, revision: base },
+        { ...receipt, rewritten: [] },
+        { ...receipt, rewritten: [...receipt.rewritten, ...receipt.rewritten] },
+        { ...receipt, rewritten: [{ source: otherPath, snapshot: receipt.rewritten[0].snapshot }] },
+      ]) {
+        invoke.mockResolvedValueOnce({ status: "ok", value: mismatch });
+        expect(await workspace.renameNote(request)).toBeFailure((error) =>
+          expect(error).toMatchObject({ kind: "resume-required", operationId: id }),
+        );
+      }
+
+      invoke.mockRejectedValueOnce(new Error("Lost reply"));
+      expect(await workspace.renameNote(request)).toBeFailure((error) =>
+        expect(error).toMatchObject({ kind: "resume-required", operationId: id }),
+      );
+    }),
+  );
+});
+
+it("returns a confirmed rename rejection with its workspace error", async () => {
+  const cause = { kind: "path-taken", path: otherPath };
+  const invoke = vi.fn(async () => ({ status: "error", error: { kind: "rejected", cause } }));
+  const workspace = createCampaignWorkspace(invoke);
+
+  const result = await workspace.renameNote({
+    workspace: handle,
+    operationId: handle,
+    move: { from: path, to: otherPath },
+    base,
+    rewrites: [],
+  });
+
+  expect(result).toBeFailure((error) => expect(error).toEqual({ kind: "rejected", cause }));
+});
 
 it("sends the exact ordered draft to save and recovery and decodes each acknowledgement", async () => {
   await fc.assert(

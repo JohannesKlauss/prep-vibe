@@ -12,7 +12,7 @@ import {
   walk,
   type DirectiveSpan,
   type FieldRow,
-  type NoteContext,
+  type PfmReferenceContext,
   type SourceRange,
 } from "./pfm-tree";
 
@@ -35,7 +35,7 @@ function authoredBlock(
   return block ? { kind, block, range: span } : { kind: "literal", range: span };
 }
 
-function inlineRegion(cursor: Cursor, kind: string, context: NoteContext) {
+function inlineRegion(cursor: Cursor, kind: string, context: PfmReferenceContext) {
   const span = range(cursor.start, cursor.end);
 
   switch (kind) {
@@ -50,7 +50,7 @@ function inlineRegion(cursor: Cursor, kind: string, context: NoteContext) {
   }
 }
 
-function region(cursor: Cursor, kind: string, context: NoteContext): PfmRegion | undefined {
+function region(cursor: Cursor, kind: string, context: PfmReferenceContext): PfmRegion | undefined {
   const span = range(cursor.start, cursor.end);
 
   switch (kind) {
@@ -98,7 +98,7 @@ function fieldLabel(cursor: Cursor, labels: ReadonlyMap<number, FieldRow>): PfmR
   }
 }
 
-function readRegions(tree: Cursor, context: NoteContext) {
+function readRegions(tree: Cursor, context: PfmReferenceContext) {
   const regions = new Map<number, PfmRegion>();
   const inertDefinitions: SourceRange[] = [];
   const labels = new Map<number, FieldRow>();
@@ -133,7 +133,7 @@ function neutralizeDefinitions(source: string, definitions: readonly SourceRange
   );
 }
 
-export function readPfmContent(source: string, context: NoteContext) {
+export function readPfmContent(source: string, context: PfmReferenceContext) {
   const metadata = [range(0, metadataEnd(source))];
   const parsed = parsePfmSyntax(source, metadata);
 

@@ -49,26 +49,9 @@ import { separateOrphanedAnchors } from "../../authoring/blocks/editor-blocks";
 import { fieldNavigation, selectionForFieldBoundaryDeletion } from "./editor-field-navigation";
 import { structuredFields } from "../../authoring/pfm/pfm-field-positions";
 import type { ReferenceBlock } from "../../authoring/pfm/pfm-tree";
+import { noteTitleWidget, type MountNoteTitle } from "./editor-note-title";
 
 export const blockedEdit = StateEffect.define<null>();
-
-class NoteTitle extends WidgetType {
-  constructor(private readonly title: string) {
-    super();
-  }
-
-  eq(other: NoteTitle) {
-    return this.title === other.title;
-  }
-
-  toDOM(view: EditorView) {
-    const heading = view.dom.ownerDocument.createElement("h1");
-    heading.className = "note-heading note-title note-document-title";
-    heading.textContent = this.title;
-
-    return heading;
-  }
-}
 
 class HeadingPlaceholder extends WidgetType {
   constructor(private readonly level: number) {
@@ -135,6 +118,7 @@ class DirectiveLabel extends WidgetType {
 }
 
 type BlockEditorActions = {
+  mountNoteTitle?: MountNoteTitle;
   mountRoomParent?: MountRoomParent;
   toggleTask: ToggleTask;
   addField: (view: EditorView, openingFrom: number) => boolean;
@@ -308,26 +292,20 @@ function structuredLists(projection: PfmProjection) {
 
 function titleDecorations(
   state: EditorState,
-  fallbackTitle?: string,
-  mountRoomParent?: MountRoomParent,
+  {
+    mountNoteTitle,
+    mountRoomParent,
+  }: Pick<BlockEditorActions, "mountNoteTitle" | "mountRoomParent"> = {},
 ) {
   const decorations: Range<Decoration>[] = [];
-  const { protection, titleHeading } = readPfmDocument(state);
+  const { visibleStart } = readPfmDocument(state).protection;
 
-  if (fallbackTitle && !titleHeading) {
-    decorations.push(
-      Decoration.widget({ widget: new NoteTitle(fallbackTitle), block: true, side: -2 }).range(
-        protection.visibleStart,
-      ),
-    );
+  if (mountNoteTitle) {
+    decorations.push(noteTitleWidget(mountNoteTitle, visibleStart));
   }
 
   if (mountRoomParent) {
-    const position = titleHeading
-      ? state.doc.lineAt(titleHeading.range.toUtf16 - 1).to
-      : protection.visibleStart;
-
-    decorations.push(roomParentWidget(mountRoomParent, position, !!titleHeading));
+    decorations.push(roomParentWidget(mountRoomParent, visibleStart, false));
   }
 
   return decorations;
@@ -335,7 +313,7 @@ function titleDecorations(
 
 function blockDecorations(state: EditorState, toggleTask?: ToggleTask) {
   const decorations: Range<Decoration>[] = [];
-  const { projection, titleHeading } = readPfmDocument(state);
+  const projection = readPfmProjection(state);
   const fieldLists = structuredLists(projection);
 
   for (const block of projection.blocks) {
@@ -349,10 +327,9 @@ function blockDecorations(state: EditorState, toggleTask?: ToggleTask) {
 
     const level = String(block.level);
     const line = state.doc.lineAt(block.range.fromUtf16);
-    const titleClass = block === titleHeading ? " note-document-title" : "";
     decorations.push(
       Decoration.line({
-        class: `note-heading note-h${level}${titleClass}`,
+        class: `note-heading note-h${level}`,
         attributes: { role: "heading", "aria-level": level },
       }).range(line.from),
     );
@@ -654,10 +631,10 @@ function formattedDecorations(
   const hidden = projection.protected;
   const noteTitle = state.facet(noteContext)?.title ?? fallbackTitle;
 
-  const { mountRoomParent, toggleTask } = actions ?? {};
+  const { toggleTask } = actions ?? {};
 
   const decorations = [
-    ...titleDecorations(state, fallbackTitle, mountRoomParent),
+    ...titleDecorations(state, actions),
     ...blockDecorations(state, toggleTask),
     ...inlineDecorations(state, projection),
     ...projection.escapes.map(({ fromUtf16, toUtf16 }) => hide(state, fromUtf16, toUtf16)),

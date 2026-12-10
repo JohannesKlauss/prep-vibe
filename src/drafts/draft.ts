@@ -29,7 +29,7 @@ export class NoteDraft {
   constructor(
     private readonly workspace: CampaignWorkspace,
     private readonly handle: WorkspaceHandle,
-    private readonly path: NotePath,
+    private path: NotePath,
     base: Revision,
     private readonly onStatus: (status: DraftStatus) => void,
     private readonly onDurable?: () => void,
@@ -104,6 +104,11 @@ export class NoteDraft {
   accept(revision: Revision) {
     this.state = { kind: "ready", base: revision, pending: [] };
     this.onDurable?.();
+  }
+
+  relocate(path: NotePath, revision: Revision) {
+    this.path = path;
+    this.accept(revision);
   }
 
   finishRecovery() {

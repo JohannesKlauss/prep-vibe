@@ -72,11 +72,7 @@ body {
 }
 
 /* A zero-width inline box shares the first line's baseline even when the title wraps. */
-.note-body[data-note-type]
-  :is(
-    .cm-content > .note-document-title,
-    .note-reader > :first-child:is(.note-document-title, [data-note-heading])
-  )::before {
+.note-body[data-note-type] .note-document-title h1::before {
   content: var(--note-type-label) / "";
   display: inline-block;
   inline-size: 0;
@@ -367,8 +363,8 @@ aside.note-rich {
   overflow-wrap: anywhere;
 }
 
-.note-reader > :is(.note-document-title, [data-note-heading]):has(+ .room-parent-details) {
-  margin-block-end: 0;
+.note-reader > .note-document-title:has(+ .room-parent-details) {
+  padding-block-end: 0;
 }
 
 .note-body .cm-editor .note-title:has(+ .room-parent-widget) {

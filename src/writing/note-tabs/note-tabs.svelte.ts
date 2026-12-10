@@ -106,6 +106,20 @@ export class TabSessions<Session extends SessionWithPath> {
     this.#sessions.delete(path);
   }
 
+  rekey(from: NotePath, to: NotePath) {
+    const session = this.#sessions.get(from);
+
+    if (session) {
+      this.#sessions.delete(from);
+      this.#sessions.set(to, session);
+    }
+
+    this.#state = {
+      ...this.#state,
+      tabs: this.tabs.map((tab) => (tab.path === from ? { ...tab, path: to } : tab)),
+    };
+  }
+
   #prune() {
     for (const [path, session] of this.#sessions) {
       if (!this.tabs.some((tab) => tab.path === path) && !this.#parked.includes(session)) {

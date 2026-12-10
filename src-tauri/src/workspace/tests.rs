@@ -50,12 +50,12 @@ fn a_new_store_restores_a_campaign_from_markdown_and_reports_lost_access() {
             },
             NoteEntry {
                 path: NotePath("Sessions/session.md".into()),
-                title: "Signal at Glass Station".into(),
+                title: "session".into(),
                 yaml_frontmatter_lf: Some("type: session\n".into()),
             },
             NoteEntry {
                 path: NotePath("Setext.md".into()),
-                title: "First <span>Second</span>".into(),
+                title: "Setext".into(),
                 yaml_frontmatter_lf: None,
             },
         ],
@@ -116,7 +116,6 @@ fn the_catalog_distinguishes_frontmatter_from_thematic_breaks() {
     struct Case {
         name: String,
         source: String,
-        title: Option<String>,
     }
 
     let cases: Vec<Case> =
@@ -137,7 +136,15 @@ fn the_catalog_distinguishes_frontmatter_from_thematic_breaks() {
             .iter()
             .find(|entry| entry.path.0 == path)
             .unwrap();
-        assert_eq!(entry.title, case.title.unwrap_or(case.name), "{path}");
+        assert_eq!(entry.title, case.name, "{path}");
+        assert_eq!(
+            entry
+                .yaml_frontmatter_lf
+                .as_deref()
+                .is_some_and(|header| header.contains("type: session\n")),
+            case.name.starts_with("YAML"),
+            "{path}"
+        );
     }
 }
 
@@ -647,7 +654,7 @@ fn new_note_sync_failure_leaves_the_folder_empty_and_allows_retry() {
     create_note(&store, new_note_request(&campaign.workspace, id)).unwrap();
     assert_eq!(
         fs::read(root.join("Notes/Opening Scene.md")).unwrap(),
-        b"<!-- prep-vibe: pfm-v1 -->\n\n# Opening Scene\n\n"
+        b"<!-- prep-vibe: pfm-v1 -->\n\n"
     );
     assert_eq!(fs::read_dir(root.join("Notes")).unwrap().count(), 1);
 }
@@ -680,7 +687,7 @@ fn new_note_request(workspace: &WorkspaceHandle, id: Uuid) -> NewNoteRequest {
         "title": "Opening Scene",
         "target": "Notes/Opening Scene.md",
         "noteType": "general",
-        "initialMarkdownLf": "<!-- prep-vibe: pfm-v1 -->\n\n# Opening Scene\n\n"
+        "initialMarkdownLf": "<!-- prep-vibe: pfm-v1 -->\n\n"
     }))
     .unwrap()
 }
@@ -691,8 +698,7 @@ fn new_note_validates_typed_target_and_preserves_a_late_collision() {
     fs::create_dir(root.join("rooms")).unwrap();
     let store = WorkspaceStore::new(area.path().join("last.json"));
     let campaign = open_campaign(&store, root.clone()).unwrap();
-    let starter =
-        "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n# Dépôt 冷蔵\n\n## Features\n\n";
+    let starter = "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n## Features\n\n";
     let request = serde_json::json!({
         "operationId": Uuid::new_v4(),
         "workspace": campaign.workspace,
@@ -764,7 +770,7 @@ fn unicode_room_request(store: &WorkspaceStore, root: &Path) -> (serde_json::Val
         campaign.workspace.clone(),
         NotePath("Sessions/Draft.md".into()),
     );
-    const STARTER: &str = "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n# Écho \\[船\\] \\#2?\n\n## First impression\n\nTypeScript owns this body.\n";
+    const STARTER: &str = "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n## First impression\n\nTypeScript owns this body.\n";
     let request = serde_json::json!({
         "operationId": Uuid::new_v4().to_string(),
         "draft": {"workspace": campaign.workspace, "path": snapshot.path, "base": snapshot.revision, "steps": []},
@@ -805,10 +811,6 @@ fn create_and_link_rejects_an_inconsistent_room_plan() {
         (
             "initialMarkdownLf",
             serde_json::json!(starter.replace("pfm-v1", "pfm-v2")),
-        ),
-        (
-            "initialMarkdownLf",
-            serde_json::json!(starter.replace("# Écho", "# Other")),
         ),
     ] {
         let mut invalid = request.clone();
@@ -861,8 +863,8 @@ fn create_and_link_writes_the_exact_room_starter_and_relative_destination() {
 
 const CREATE_QUERY: &str = "Opening @Archive";
 const ROOM_STARTER: &str =
-    "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n# Archive\n\n## First impression\n\n";
-const GENERAL_STARTER: &str = "<!-- prep-vibe: pfm-v1 -->\n\n# Archive\n\n";
+    "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n## First impression\n\n";
+const GENERAL_STARTER: &str = "<!-- prep-vibe: pfm-v1 -->\n\n";
 
 fn archive_request(store: &WorkspaceStore, root: &Path, legacy: bool) -> (CreateRequest, String) {
     let path = NotePath("Draft.md".into());

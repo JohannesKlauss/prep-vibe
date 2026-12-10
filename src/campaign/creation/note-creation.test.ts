@@ -4,7 +4,6 @@ import * as v from "valibot";
 import {
   defaultCreateDirectories,
   notePath,
-  noteTitle,
   workspaceHandle,
   type Campaign,
 } from "../../workspace/campaign-workspace";
@@ -12,7 +11,6 @@ import { planLinkedNote, parseNoteTitle } from "./note-creation";
 import { noteTypeOptions, presentNoteTypes } from "./typed-note";
 import { noteStarter } from "./note-starter";
 import { projectPfm } from "../../authoring/pfm/pfm";
-import { textInRange } from "../../authoring/pfm/pfm-text";
 import { notePropertiesFromSnapshot, noteType } from "../notes/note-properties";
 
 const campaign: Campaign = {
@@ -35,7 +33,7 @@ test("plans a Room using the campaign directory and its built-in starter", () =>
     expect(value.target).toBe("rooms/Écho [船] #2?.md");
     expect(value.destination).toBe("../rooms/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md");
     expect(value.initialMarkdownLf).toBe(
-      "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n# Écho \\[船\\] \\#2?\n\n## First impression\n\n## Features\n\n## Complications\n\n",
+      "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n## First impression\n\n## Features\n\n## Complications\n\n",
     );
   });
 });
@@ -225,28 +223,16 @@ test("an existing title in another directory can be created from the sheet and l
   );
 });
 
-test("starter Markdown round-trips the chosen title and note type", () => {
-  const part = fc.string({
-    unit: fc.constantFrom("Ω", "🧭", "船", "e\u0301", "#", "[", "]", "*", "`", "&amp;"),
+test.each(noteType.options)("creates a %s starter without a title heading", (type) => {
+  const starter = noteStarter(type);
+
+  const document = projectPfm(starter.initialMarkdownLf, {
+    campaign,
+    path: v.parse(notePath, "Draft.md"),
   });
 
-  fc.assert(
-    fc.property(part, fc.constantFrom(...noteType.options), (name, type) => {
-      const title = v.parse(noteTitle, `Relay ${name} #2`);
-      const starter = noteStarter(type, title);
-
-      const document = projectPfm(starter.initialMarkdownLf, {
-        campaign: { ...campaign, notes: [] },
-        path: v.parse(notePath, "Draft.md"),
-      });
-
-      const heading = document.titleHeading;
-      expect(heading && textInRange(document.readPassages(), heading.range)).toBe(
-        title.replace(/\s+/gu, " "),
-      );
-      expect(notePropertiesFromSnapshot({ markdownLf: starter.initialMarkdownLf }).type).toBe(type);
-    }),
-  );
+  expect(document.titleHeading?.level).not.toBe(1);
+  expect(notePropertiesFromSnapshot({ markdownLf: starter.initialMarkdownLf }).type).toBe(type);
 });
 
 test("an invalid target directory returns its schema failure to the linked-note caller", () => {

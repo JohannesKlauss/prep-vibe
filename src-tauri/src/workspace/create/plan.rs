@@ -42,8 +42,7 @@ impl CreatePlan {
             return Err(invalid());
         }
         self.title.validate_target(&self.target, directory)?;
-        self.title
-            .validate_starter(self.note_type, &self.initial_markdown_lf)?;
+        NoteTitle::validate_starter(self.note_type, &self.initial_markdown_lf)?;
 
         let destination = relative_destination(source, &self.target);
         if destination != self.destination.0 || !self.matches_link() {

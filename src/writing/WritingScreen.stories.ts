@@ -51,7 +51,7 @@ export const Wide: Story = {
     note.focus();
     await userEvent.keyboard("{Enter}");
     await expect(
-      await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
+      await canvas.findByRole("button", { name: "Rename Signal at Glass Station" }),
     ).toBeVisible();
 
     await userEvent.keyboard("{Alt>}o{/Alt}");
@@ -91,7 +91,7 @@ export const Compact: Story = {
 
     await userEvent.keyboard("{End}{ArrowUp}{Enter}");
     await expect(
-      await canvas.findByRole("heading", { name: "Signal at Glass Station" }),
+      await canvas.findByRole("button", { name: "Rename Signal at Glass Station" }),
     ).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(canvas.getByRole("textbox", { name: "Campaign note" })).toHaveFocus();
@@ -279,7 +279,7 @@ export const ReadErrorWhileScrolled: Story = {
     const toggle = await canvas.findByRole("button", { name: "Notes rail" });
     await userEvent.click(toggle);
     await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
-    await canvas.findByRole("heading", { name: "Signal at Glass Station" });
+    await canvas.findByRole("button", { name: "Rename Signal at Glass Station" });
 
     const documentPane = canvas.getByRole("main").querySelector(".cm-scroller");
 
@@ -320,7 +320,7 @@ export const CompactRailWithFolderError: Story = {
     const toggle = await canvas.findByRole("button", { name: "Notes rail" });
     await userEvent.click(toggle);
     await userEvent.click(canvas.getByRole("button", { name: "Signal at Glass Station" }));
-    await canvas.findByRole("heading", { name: "Signal at Glass Station" });
+    await canvas.findByRole("button", { name: "Rename Signal at Glass Station" });
 
     await userEvent.keyboard("{Alt>}o{/Alt}");
     const retry = await canvas.findByRole("button", { name: "Choose Folder…" });
@@ -355,11 +355,40 @@ export const DraftAndReopen: Story = {
     editor.focus();
     await userEvent.keyboard("Draft ");
     await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
-    await canvas.findByRole("heading", { name: "The Relay Gallery" });
+    await canvas.findByRole("button", { name: "Rename The Relay Gallery" });
     await userEvent.click(session);
     await expect(await canvas.findByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
       "Draft Signal at Glass Station",
     );
+  },
+};
+
+export const RevealTitleFromTheEndOfANote: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1080, 430),
+  play: async ({ canvas, userEvent }) => {
+    const title = "Signal at Glass Station";
+    await userEvent.click(await canvas.findByRole("button", { name: title }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = editorScroller(editor);
+    scroller.scrollTop = scroller.scrollHeight;
+    await waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
+    editor.focus({ preventScroll: true });
+
+    await userEvent.keyboard("{F6}");
+    const field = await canvas.findByRole("textbox", { name: "Note title" });
+    await waitFor(() => expect(field).toHaveFocus());
+    await expect(field).toHaveValue(title);
+    await expect(getComputedStyle(field).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    await expect(scroller.scrollTop).toBe(0);
+
+    const heading = editor.querySelector('[role="heading"][aria-level="1"]');
+    const top = heading?.getBoundingClientRect().top;
+    await userEvent.clear(field);
+    await userEvent.keyboard("A proposed rename{Escape}");
+    await expect(canvas.getByRole("button", { name: `Rename ${title}` })).toHaveFocus();
+    await expect(heading).toHaveTextContent(title);
+    await expect(heading?.getBoundingClientRect().top).toBeCloseTo(top ?? 0);
   },
 };
 
@@ -580,7 +609,7 @@ export const OpenUnmarkedNote: Story = {
   play: async ({ canvas, userEvent }) => {
     const note = await canvas.findByRole("button", { name: "Dispatch Notes" });
     await userEvent.click(note);
-    const heading = await canvas.findByRole("heading", { name: "Dispatch Notes" });
+    const heading = await canvas.findByRole("button", { name: "Rename Dispatch Notes" });
     await expect(heading).toBeVisible();
     const opened = await unmarkedWorkspace.openLast();
 
@@ -606,7 +635,7 @@ export const OpenUnmarkedNote: Story = {
     editor.focus();
     await userEvent.keyboard("X");
     await userEvent.click(canvas.getByRole("button", { name: "The Relay Gallery" }));
-    await canvas.findByRole("heading", { name: "The Relay Gallery" });
+    await canvas.findByRole("button", { name: "Rename The Relay Gallery" });
     const saved = await readSource();
     await expect(saved).toBe(original.replace("# Dispatch Notes", "# XDispatch Notes"));
     await userEvent.click(note);
@@ -622,7 +651,7 @@ export const PfmScene: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    await expect(canvas.getByRole("heading", { name: "Signal Under Glass" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Rename Signal Under Glass" })).toBeVisible();
     await expect(editor.querySelector(".note-bold")).toHaveTextContent("relay crew");
     await expect(editor.querySelector(".note-italic")).toHaveTextContent("unlit");
     await expect(editor.querySelector(".note-link")).toHaveTextContent("Gallery observation glass");
@@ -659,10 +688,13 @@ export const FormatReversedSelection: Story = {
   beforeEach: () => setViewport(1280),
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
-    const heading = await canvas.findByRole("heading", { name: "Signal at Glass Station" });
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const heading = editor.querySelector('[role="heading"][aria-level="1"]');
+
+    if (!heading) throw new Error("Missing authored heading.");
     const text = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT).nextNode();
 
-    canvas.getByRole("textbox", { name: "Campaign note" }).focus();
+    editor.focus();
     selectNodeText(text, 6, 0);
     await waitFor(() => expect(getSelection()?.toString()).toBe("Signal"));
     const modifier = primaryModifier();
@@ -677,8 +709,11 @@ const createWorkspace = glassStationWorkspace();
 let finishCreate: (() => Promise<void>) | undefined;
 
 function endOfDraftLine(editor: HTMLElement) {
+  const scroller = editorScroller(editor);
+  scroller.scrollTop = scroller.scrollHeight;
+
   return waitFor(() => {
-    const line = Array.from(editor.querySelectorAll(".cm-line")).findLast((line) =>
+    const line = Array.from(editor.querySelectorAll<HTMLElement>(".cm-line")).findLast((line) =>
       line.textContent?.includes("Ask who recorded the transmission."),
     );
 
@@ -870,9 +905,13 @@ export const LinkExistingNotesWithMatchingNames: Story = {
               ...campaign,
               notes: [
                 ...campaign.notes,
-                { ...template, title: "Archive Logs", path: v.parse(notePath, "Notes/Logs.md") },
-                { ...template, title: "A/B", path: v.parse(notePath, "Notes/Archive.md") },
-                { ...template, title: "A/B", path: v.parse(notePath, "NPCs/Other.md") },
+                {
+                  ...template,
+                  title: "Archive Logs",
+                  path: v.parse(notePath, "Notes/Archive Logs.md"),
+                },
+                { ...template, title: "Archive", path: v.parse(notePath, "Notes/Archive.md") },
+                { ...template, title: "Archive", path: v.parse(notePath, "NPCs/Archive.md") },
               ],
             }),
           );
@@ -886,13 +925,13 @@ export const LinkExistingNotesWithMatchingNames: Story = {
     const mod = primaryModifier();
 
     await userEvent.click(await endOfDraftLine(editor));
-    await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @A/B{ArrowDown}{Enter}`);
-    await expect(await canvas.findByRole("link", { name: "A/B" })).toHaveAttribute(
+    await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @Archive{ArrowDown}{Enter}`);
+    await expect(await canvas.findByRole("link", { name: "Archive" })).toHaveAttribute(
       "data-note-path",
-      "NPCs/Other.md",
+      "NPCs/Archive.md",
     );
     await userEvent.keyboard(" @Archive{Enter}");
-    const links = await canvas.findAllByRole("link", { name: "A/B" });
+    const links = await canvas.findAllByRole("link", { name: "Archive" });
     await expect(links[1]).toHaveAttribute("data-note-path", "Notes/Archive.md");
   },
 };
@@ -901,18 +940,17 @@ export const FindNotesWhileTyping: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const mod = primaryModifier();
     await userEvent.click(await endOfDraftLine(editor));
-    await userEvent.keyboard("{End} @Rel");
+    await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @Rel`);
     await expect(canvas.getByRole("button", { name: /Link to Relay Custodian/ })).toBeVisible();
     await expect(canvas.getByRole("button", { name: /Link to The Relay Gallery/ })).toBeVisible();
     await userEvent.keyboard("{Backspace}{Backspace}{Backspace}Gal");
     await expect(canvas.getByRole("button", { name: /Link to The Relay Gallery/ })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: /Link to Relay Custodian/ })).toBeNull();
     await userEvent.keyboard("{Enter}");
-    const links = await canvas.findAllByRole("link", { name: "The Relay Gallery" });
-
-    await expect(links).toHaveLength(2);
-    await expect(links.at(-1)).toHaveAttribute("data-note-path", "Rooms/The Relay Gallery.md");
+    const link = await canvas.findByRole("link", { name: "The Relay Gallery" });
+    await expect(link).toHaveAttribute("data-note-path", "Rooms/The Relay Gallery.md");
     await userEvent.keyboard(" @Relay New");
     await userEvent.keyboard("{Backspace}{Backspace}{Backspace}{Backspace}");
     await expect(canvas.getByRole("button", { name: /Create.*Relay/ })).toBeVisible();
@@ -954,7 +992,9 @@ export const FollowAndReturn: Story = {
     await expect(top).toBeGreaterThan(0);
 
     await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
-    await expect(await canvas.findByRole("heading", { name: "The Relay Gallery" })).toBeVisible();
+    await expect(
+      await canvas.findByRole("button", { name: "Rename The Relay Gallery" }),
+    ).toBeVisible();
     await expect(await canvas.findByText("Return", { exact: true })).toBeVisible();
     const destination = canvas.getByRole("textbox", { name: "Campaign note" });
     await userEvent.keyboard("{End} @Shift Log");

@@ -94,9 +94,8 @@ export function registerCreateAndLinkSuite() {
         renameSync(join(root, "Notes"), join(root, "Staging"));
         renameSync(join(root, "Staging"), join(root, folder));
         const target = join(root, folder, title + ".md");
-        const targetText = pfmHeader + "# Écho \\[船\\] \\#2?\n\n";
+        const targetText = pfmHeader;
         const npcText = pfmHeader + "# An existing NPC";
-        writeFileSync(npc, npcText);
         const client = await openFixture();
 
         await startCreate(client, title);
@@ -114,9 +113,9 @@ export function registerCreateAndLinkSuite() {
 
         await client.waitUntil(() => readFileSync(source, "utf8") === sourceText);
         expect(readFileSync(target)).toEqual(Buffer.from(targetText));
-        expect(readFileSync(npc, "utf8")).toBe(npcText);
 
         await interrupt();
+        writeFileSync(npc, npcText);
         const reopened = await openFixture("restore");
         await toggleReading(reopened);
         await reopened
@@ -124,6 +123,7 @@ export function registerCreateAndLinkSuite() {
           .waitForDisplayed();
         expect(readFileSync(source)).toEqual(Buffer.from(sourceText));
         expect(readFileSync(target)).toEqual(Buffer.from(targetText));
+        expect(readFileSync(npc, "utf8")).toBe(npcText);
       });
     });
 
@@ -154,13 +154,13 @@ export function registerCreateAndLinkSuite() {
         expect(readFileSync(source)).toEqual(Buffer.from(linked));
         expect(readdirSync(root).sort()).toEqual(["Notes", "Sessions", "npcs", "rooms"]);
 
-        for (const [path, title, type, body] of [
-          [npcPath, npc, "npc", "## At a glance\n\n**Role:**\n\n**Wants:**\n\n## Notes\n\n"],
-          [roomPath, room, "room", "## First impression\n\n## Features\n\n## Complications\n\n"],
+        for (const [path, type, body] of [
+          [npcPath, "npc", "## At a glance\n\n**Role:**\n\n**Wants:**\n\n## Notes\n\n"],
+          [roomPath, "room", "## First impression\n\n## Features\n\n## Complications\n\n"],
         ]) {
           await reopened.$(`.note-reader [data-note-path="${path}"]`).waitForDisplayed();
           expect(readFileSync(join(root, path))).toEqual(
-            Buffer.from(`---\ntype: ${type}\n---\n${pfmHeader}# ${title}\n\n${body}`),
+            Buffer.from(`---\ntype: ${type}\n---\n${pfmHeader}${body}`),
           );
         }
 
@@ -218,9 +218,7 @@ export function registerCreateAndLinkSuite() {
             pfmHeader + "# Link Draft\r\n\r\nRecord. [Archive](<../Notes/Archive.md>)",
           );
           expect(readdirSync(join(root, "Notes"))).toEqual(["Archive.md"]);
-          expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(
-            pfmHeader + "# Archive\n\n",
-          );
+          expect(readFileSync(join(root, "Notes", "Archive.md"), "utf8")).toBe(pfmHeader);
         });
       });
     }

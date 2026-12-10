@@ -1,5 +1,5 @@
 import type { EmbedSource } from "../../authoring/embeds/embed-content";
-import { embedTitleText, shortenText } from "../../authoring/embeds/embed-excerpt";
+import { shortenText } from "../../authoring/embeds/embed-excerpt";
 import type { PfmProjection } from "../../authoring/pfm/pfm";
 import { notePropertiesFromSnapshot, type NoteType } from "../../campaign/notes/note-properties";
 
@@ -113,9 +113,7 @@ function summaryText(
   return { fields: selected.fields, excerpt: shortenText(excerpt, 220) };
 }
 
-export function summarizeLinkedNote(source: EmbedSource, fallbackTitle: string): LinkedNoteSummary {
-  const heading = source.document.titleHeading;
-  const title = (heading?.level === 1 && embedTitleText(source, heading.range)) || fallbackTitle;
+export function summarizeLinkedNote(source: EmbedSource, title: string): LinkedNoteSummary {
   const noteType = notePropertiesFromSnapshot({ markdownLf: source.markdown }).type;
 
   return { kind: "note", title, noteType, ...summaryText(noteType, noteProse(source)) };

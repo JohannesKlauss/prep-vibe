@@ -45,7 +45,7 @@ it("keeps NPC fields in display order and excludes them from the prose excerpt",
 
       expect(summarize(source)).toEqual({
         kind: "note",
-        title: "Relay Custodian",
+        title: "Linked",
         noteType: "npc",
         fields,
         excerpt,
@@ -61,14 +61,14 @@ it("uses the room's first impression without repeating it as an excerpt", () => 
     ),
   ).toEqual({
     kind: "note",
-    title: "Relay Gallery",
+    title: "Linked",
     noteType: "room",
     fields: [{ label: "First impression", text: "The glass glows red." }],
     excerpt: "",
   });
 });
 
-it("uses available prose when a typed section is empty and catalog title when absent", () => {
+it("uses the available prose when a typed section is empty", () => {
   expect(
     summarize("---\ntype: room\n---\n\n## First impression\n\n## Features\n\nAn access log."),
   ).toEqual({

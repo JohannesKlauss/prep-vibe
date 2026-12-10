@@ -76,7 +76,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     host.restoration.reset();
 
     const startingTabs =
-      host.initialTabLayout ?? (opened.key ? readTabLayout(opened.key) : undefined);
+      host.initialTabLayout ?? (opened.key ? readTabLayout(opened.key, opened.notes) : undefined);
 
     host.tabSessions.reset(startingTabs, opened.notes);
     host.state.updateBlockedPath = undefined;

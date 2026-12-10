@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { NotePath, Revision } from "../../workspace/campaign-workspace";
 import type { EmbedReference } from "./embed-reference";
-import { embedExcerpt, embedPassages, embedTitleText, withDefinitions } from "./embed-excerpt";
+import { embedExcerpt, embedPassages, withDefinitions } from "./embed-excerpt";
 import { notePropertiesFromSnapshot, type NoteType } from "../../campaign/notes/note-properties";
 import { projectPfm, resolveBlockAnchor, resolveNoteLink, type NoteContext } from "../pfm/pfm";
 import type { BlockTarget, BlockAnchor } from "../blocks/pfm-blocks";
@@ -96,23 +96,15 @@ function loadLinkedBlock(
     : { kind: "unavailable", reason: "missing-block", title };
 }
 
-function embedTitle(source: EmbedSource, fallback: string) {
-  const title = source.document.titleHeading;
-
-  return title?.level === 1 ? embedTitleText(source, title.range) || fallback : fallback;
-}
-
 function sourceContent(
   source: EmbedSource,
   target: EmbedReference["target"],
-  fallbackTitle: string,
+  title: string,
   trail: readonly string[],
 ): EmbedContent {
   if (source.document.projection.failed) {
-    return { kind: "unavailable", reason: "read-failed", title: fallbackTitle };
+    return { kind: "unavailable", reason: "read-failed", title };
   }
-
-  const title = embedTitle(source, fallbackTitle);
 
   if (target.kind === "block") {
     return loadLinkedBlock(source, target.anchor, title, trail);

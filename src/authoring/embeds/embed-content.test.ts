@@ -7,7 +7,8 @@ import {
   notePath,
   workspaceHandle,
 } from "../../workspace/campaign-workspace";
-import { embedSource, loadEmbed } from "./embed-content";
+import { embedPassages, embedSource, loadEmbed } from "./embed-content";
+import { noteStarter } from "../../campaign/creation/note-starter";
 import { parseEmbedReference } from "./embed-reference";
 import { blockAnchor, projectPfm, type NoteContext } from "../pfm/pfm";
 import { serializeBlockAnchor } from "../blocks/pfm-blocks";
@@ -89,7 +90,7 @@ it("resolves current blocks and reports detached and duplicate anchors", async (
   });
 });
 
-it("keeps live titles and reference-style links from elsewhere in the source note", async () => {
+it("uses the catalog title and preserves reference-style links from the source note", async () => {
   const markdown = `[keys]: <../Notes/Keys.md>\n\n# Updated Custodian\n\n${marker}\nHolds the [archive key][keys].`;
 
   const linkedNote = {
@@ -104,7 +105,7 @@ it("keeps live titles and reference-style links from elsewhere in the source not
 
   await expect(loadEmbed(summary, { ...host, campaign: catalog }, [], read)).resolves.toMatchObject(
     {
-      card: { title: "Updated Custodian", text: "Holds the archive key." },
+      card: { title: "The Custodian", text: "Holds the archive key." },
     },
   );
   const result = await loadEmbed(passage, { ...host, campaign: catalog }, [], read);
@@ -119,6 +120,16 @@ it("keeps live titles and reference-style links from elsewhere in the source not
       }),
     );
   }
+});
+
+it("offers every starter section as an embed target", () => {
+  const starter = embedSource(noteStarter("session").initialMarkdownLf, source);
+
+  expect(embedPassages(starter).map(({ label }) => label)).toEqual([
+    "Recap",
+    "Scenes",
+    "Open threads",
+  ]);
 });
 
 it("rejects unsafe and unknown references before rendering", async () => {

@@ -101,7 +101,7 @@ export function registerNoteDeletionSuite() {
         });
 
         await client.action("pointer").move(box).down({ button: 2 }).up({ button: 2 }).perform();
-        const item = client.$('[role="menuitem"]');
+        const item = client.$('[role="menuitem"]=Delete');
         await expect(item).toHaveText("Delete");
         await item.click();
         const sheet = client.$(dialog);
@@ -171,8 +171,9 @@ export function registerNoteDeletionSuite() {
       try {
         app = await launchFixture(fixture);
         const { client } = app;
+        const targetRow = () => client.$(`button[data-rail-note="${filename}"]`);
         await openCampaign(client);
-        await client.$("button=Delete target").click();
+        await targetRow().click();
         await client.$(activeEditor).waitForDisplayed();
         await commandClick(client, `${activeEditor} [data-note-path]`);
         await expect(client.$('[role="tab"][aria-selected="true"]')).toHaveText(
@@ -186,7 +187,7 @@ export function registerNoteDeletionSuite() {
         const move = sheet.$("button=Move to Trash");
         await move.waitForDisplayed();
         await sheet.$("button=Cancel").click();
-        await expect(client.$("button=Delete target")).toBeFocused();
+        await expect(targetRow()).toBeFocused();
         expect(readFileSync(target, "utf8")).toBe(source);
 
         writeFileSync(pause, "");
@@ -200,7 +201,7 @@ export function registerNoteDeletionSuite() {
         unlinkSync(pause);
 
         await client.waitUntil(() => !existsSync(target));
-        await expect(client.$("button=Delete target")).not.toExist();
+        await expect(targetRow()).not.toExist();
         await expect(client.$('[role="tab"][aria-selected="true"]')).toHaveText(
           expect.stringContaining("Keep"),
         );
@@ -226,7 +227,7 @@ export function registerNoteDeletionSuite() {
 
         await client.keys([Key.Command, "z"]);
         await sheet.$("button=Restore").click();
-        await expect(client.$("button=Delete target")).toBeDisplayed();
+        await expect(targetRow()).toBeDisplayed();
         await expect(client.$('[role="tab"][aria-selected="true"]')).toHaveText(
           expect.stringContaining("Keep"),
         );
@@ -489,6 +490,7 @@ function linkedContentFixture() {
     booth,
     annex,
     target,
+    targetTitle: name.slice(0, -3),
     targetBytes,
     trashed: join(homedir(), ".Trash", name),
     cleaned,
@@ -502,7 +504,7 @@ async function expectRoomPlacement(client, path, parent) {
   const row = `button[data-rail-note="${path}"]`;
   const group = parent ? `ul[aria-label="Rooms in ${parent}"]` : "ul";
   const rooms = '//nav[@aria-label="Campaign notes"]/section[h2="Rooms"]';
-  const directRoom = `${rooms}/ul/li/button[@data-rail-note="${path}"]`;
+  const directRoom = `${rooms}/ul/li[not(ul)]//button[@data-rail-note="${path}"]`;
 
   await expect(client.$$(row)).toBeElementsArrayOfSize(1);
   await expect(client.$(parent ? `${group} ${row}` : directRoom)).toBeDisplayed();
@@ -527,8 +529,8 @@ async function cleanUpLinkedContent() {
     app = await launchFixture(fixture);
     const { client } = app;
     await openCampaign(client);
-    await expectRoomPlacement(client, gallery, "Calibration Deck");
-    await expectRoomPlacement(client, booth, "Calibration Deck");
+    await expectRoomPlacement(client, gallery, files.targetTitle);
+    await expectRoomPlacement(client, booth, files.targetTitle);
     await client.$(row(gallery)).click();
     await client.$(activeEditor).waitForDisplayed();
     await toggleReading(client);
