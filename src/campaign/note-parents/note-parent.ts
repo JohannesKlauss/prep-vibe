@@ -7,6 +7,7 @@ import type {
   NotePath,
   Snapshot,
   TypedNoteEntry,
+  WorkspaceHandle,
 } from "../../workspace/campaign-workspace";
 import { readFrontmatter } from "../notes/note-document";
 import {
@@ -25,16 +26,35 @@ import { parentPropertyEdits } from "./note-parent-source";
 
 export type NoteParentChange = { child: NotePath; parent: Option.Option<NotePath> };
 
+export type PendingParent = {
+  path: NotePath;
+  workspace: WorkspaceHandle;
+  properties: NoteProperties;
+};
+
+function introducesCycle(campaign: Campaign | undefined, child: NotePath) {
+  return campaign ? buildNoteHierarchy(campaign.notes).placementFor(child).kind === "cycle" : false;
+}
+
+function applyPendingParent(campaign: Campaign | undefined, pending?: PendingParent) {
+  return pending && pending.workspace === campaign?.workspace
+    ? withNoteProperties(campaign, pending.path, pending.properties)
+    : undefined;
+}
+
 export function wouldRestoreParentCycle(
   campaign: Campaign | undefined,
   child: NotePath,
   properties: NoteProperties,
+  pending?: PendingParent,
 ) {
   if (properties.parent === undefined) return false;
 
   const updated = withNoteProperties(campaign, child, properties);
 
-  return updated ? buildNoteHierarchy(updated.notes).placementFor(child).kind === "cycle" : false;
+  return (
+    introducesCycle(updated, child) || introducesCycle(applyPendingParent(updated, pending), child)
+  );
 }
 
 type ParentRuleError = "not-parentable" | "not-location" | "would-cycle";

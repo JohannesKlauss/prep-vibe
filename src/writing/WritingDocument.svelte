@@ -6,7 +6,6 @@
   import NoteReader from "./reader/NoteReader.svelte";
   import NoteLinkPreview from "./navigation/NoteLinkPreview.svelte";
   import NoteParentByline from "../campaign/note-parents/NoteParentByline.svelte";
-  import { wouldRestoreParentCycle } from "../campaign/note-parents/note-parent";
   import {
     canHaveParent,
     notePropertiesFromSnapshot,
@@ -157,7 +156,7 @@
                   nextActionOrder={screen.restoration.nextActionOrder}
                   onCreate={onCreateLinkedNote}
                   wouldRestoreParentCycle={(properties) =>
-                    wouldRestoreParentCycle(screen.campaign, opened.snapshot.path, properties)}
+                    screen.wouldRestoreParentCycle(opened.snapshot.path, properties)}
                   onBlockedEdit={(reason) => {
                     screen.blockedMessage =
                       reason === "parent-cycle"

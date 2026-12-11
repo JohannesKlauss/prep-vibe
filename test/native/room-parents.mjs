@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Key } from "webdriverio";
@@ -338,7 +346,45 @@ async function checkParentHistory(client, root) {
   expect(hasParent(annex, "parent:")).toBe(false);
 }
 
+async function checkPendingParentHistory(client, root) {
+  const annexFile = join(root, annex);
+  const relayFile = join(root, relay);
+  const retry = client.$("button=Retry");
+
+  await client.$(row(annex)).click();
+  await client.$(choose).click();
+  await client.$(row(relay)).click();
+  await expectParent(client, annex, relay);
+  await client.waitUntil(() => readFileSync(annexFile, "utf8").includes(relayParent));
+  await client.$(`${active} [aria-label="Detach from Location"]`).click();
+  await expectParent(client, annex);
+  await client.waitUntil(() => !readFileSync(annexFile, "utf8").includes("parent:"));
+
+  chmodSync(dirname(relayFile), 0o555);
+
+  try {
+    await dragNote(client, relay, annex, annex);
+    await expect(retry).toBeDisplayed();
+    await expectParent(client, relay);
+    await client.keys([Key.Command, "z"]);
+    await expectParent(client, annex);
+    await expect(client.$('[role="status"]=That parent would create a cycle.')).toBeDisplayed();
+    expect(readFileSync(annexFile, "utf8")).not.toContain("parent:");
+  } finally {
+    chmodSync(dirname(relayFile), 0o755);
+  }
+
+  await retry.click();
+  await expectParent(client, relay, annex);
+  await client.waitUntil(() => readFileSync(relayFile, "utf8").includes(annexParent));
+  expect(readFileSync(annexFile, "utf8")).not.toContain("parent:");
+}
+
 export function registerRoomParentSuite() {
+  it("includes a pending closed Location parent edit when checking Undo for cycles", async () => {
+    await withCampaign(checkPendingParentHistory);
+  });
+
   it("blocks cyclic parent Undo and Redo and allows retry after the parent moves", async () => {
     const linkedAnnex = note(
       "type: location\n",

@@ -11,7 +11,13 @@ import { stageSourceChanges } from "../../drafts/source-edits";
 import type { EditorChange } from "../../writing/editor/editor-commands";
 import type { NoteProperties } from "../notes/note-properties";
 import { buildNoteHierarchy } from "./note-hierarchy";
-import { planNoteParentChange, type ParentError, type NoteParentChange } from "./note-parent";
+import {
+  planNoteParentChange,
+  wouldRestoreParentCycle,
+  type ParentError,
+  type NoteParentChange,
+  type PendingParent,
+} from "./note-parent";
 
 type MountedNote = {
   draft: NoteDraft;
@@ -30,10 +36,9 @@ type Host = {
 };
 
 type Pending = {
-  path: NotePath;
   draft: NoteDraft;
   status: DraftStatus;
-};
+} & ({ kind: "mounted"; path: NotePath } | ({ kind: "closed" } & PendingParent));
 
 type ClosedNote = { workspace: CampaignWorkspace; handle: WorkspaceHandle; path: NotePath };
 
@@ -106,7 +111,14 @@ export function noteParentEdits(host: Host) {
       trackStatus(path, status);
     });
 
-    pending = { path, draft, status: { kind: "ready" } };
+    pending = {
+      kind: "closed",
+      path,
+      workspace: handle,
+      properties,
+      draft,
+      status: { kind: "ready" },
+    };
     draft.append(step);
   }
 
@@ -147,7 +159,12 @@ export function noteParentEdits(host: Host) {
         if (Result.isFailure(accepted)) {
           host.report(parentError[accepted.error]);
         } else if (!accepted.value.changes.empty) {
-          pending = { path: request.child, draft: mounted.draft, status: { kind: "ready" } };
+          pending = {
+            kind: "mounted",
+            path: request.child,
+            draft: mounted.draft,
+            status: { kind: "ready" },
+          };
         }
       } else {
         await editClosedNote(campaign.workspace, request);
@@ -159,9 +176,16 @@ export function noteParentEdits(host: Host) {
     }
   }
 
+  function historyCreatesParentCycle(path: NotePath, properties: NoteProperties) {
+    const closed = pending?.kind === "closed" ? pending : undefined;
+
+    return wouldRestoreParentCycle(host.campaign(), path, properties, closed);
+  }
+
   return {
     change,
     trackStatus,
+    wouldRestoreParentCycle: historyCreatesParentCycle,
     reset() {
       pending = undefined;
     },

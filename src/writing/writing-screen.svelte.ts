@@ -970,6 +970,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     selectNoteParent: parentChooser.select,
     detachNoteParent: parentChooser.detach,
     canChangeNoteParent: parentChooser.canChange,
+    wouldRestoreParentCycle: parentEdits.wouldRestoreParentCycle,
     reconcileProperties,
     closeRail,
     toggleRail,
