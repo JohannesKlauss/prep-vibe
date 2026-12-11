@@ -30,6 +30,7 @@ const starterText = {
   loot: "1 item",
   "read-aloud": "Write what the party sees or hears.",
   "stat-sheet": "2",
+  "random-table": "",
 };
 
 it.each(slashActions)("inserts $label with the correct editing selection", ({ id }) => {

@@ -170,7 +170,7 @@ function projectRegion(
       projection.directives.push(region.block);
       projection.blockPreviews.push(blockPreview(region.block, context));
 
-      return region.kind === "directive";
+      return region.kind === "directive" && region.block.value.kind !== "random-table";
     case "image":
     case "comment":
       return false;

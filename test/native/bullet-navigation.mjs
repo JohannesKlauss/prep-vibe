@@ -3,7 +3,7 @@ import { selectLines } from "./webdriver-fixture.mjs";
 
 export async function expectWrappedBulletNavigation() {
   await $("button=Bullet Navigation").click();
-  await selectLines("Background Events", 0);
+  await selectLines("Background Events", "Background".length);
 
   const { rows, firstBulletRows } = await browser.execute(() => {
     const content = document.querySelector(".editor-session:not([inert]) .cm-content");

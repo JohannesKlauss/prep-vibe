@@ -101,6 +101,30 @@ async function expectFieldBoundaryEditing(label, value) {
   await expect($(`.note-field-label=${label}`)).toBeDisplayed();
 }
 
+async function paintedCaretOnLine(prose, preceding = false) {
+  return browser.execute(
+    (prose, preceding) => {
+      const editor = document.querySelector(".editor-session:not([inert])");
+
+      const line = [...editor.querySelectorAll(".cm-content > .cm-line")].find(
+        (line) => line.textContent === prose,
+      );
+
+      const target = preceding ? line.previousElementSibling : line;
+      const cursor = editor.querySelector(".cm-cursor-primary")?.getBoundingClientRect();
+
+      if (!target || !cursor?.height) return false;
+
+      const bounds = target.getBoundingClientRect();
+      const y = cursor.top + cursor.height / 2;
+
+      return target.textContent === (preceding ? "" : prose) && y > bounds.top && y < bounds.bottom;
+    },
+    prose,
+    preceding,
+  );
+}
+
 describe("installed campaign workspace in WKWebView", () => {
   it("creates the first note in an empty campaign and opens it ready to write", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-first-note-"));
@@ -707,6 +731,39 @@ describe("Command Palette in WKWebView", () => {
 
 describe("PFM reading and import in WKWebView", () => {
   beforeEach(openSharedCampaign);
+
+  it("keeps the blank row after a random table reachable and rolls the table in reading mode", async () => {
+    await $("button=Block catalog").click();
+    const activeEditor = ".editor-session:not([inert])";
+    const table = '[data-random-table][aria-label="Relay signals"]';
+    await expect($(`${activeEditor} .note-document-title h1`)).toHaveText("Block catalog");
+    await browser.execute(() => {
+      document.querySelector(".editor-session:not([inert]) .cm-content").focus();
+    });
+    await browser.keys([Key.Command, Key.ArrowDown]);
+    await $(table).waitForDisplayed();
+    const prose = "The crew records the signal.";
+    await $(`.cm-line=${prose}`).scrollIntoView({ block: "center" });
+    await clickTextEdge(`${activeEditor} .cm-line`, prose);
+
+    await browser.waitUntil(() => paintedCaretOnLine(prose), {
+      timeoutMsg: "The click missed the prose after the table.",
+    });
+    await browser.keys(Key.ArrowUp);
+    await browser.waitUntil(() => paintedCaretOnLine(prose, true), {
+      timeoutMsg: "Up skipped the blank row after the table.",
+    });
+
+    await toggleReading();
+    const preview = $('[aria-label="Note preview"]');
+    const readerTable = preview.$(table);
+    await readerTable.$('button[aria-label="Roll d12"]').click();
+    await expect(readerTable.$('[role="status"]')).toHaveText(expect.stringMatching(/^\d+\. /));
+    await expect(preview.$(".pfm-literal")).toHaveText(
+      expect.stringContaining(":::RandomTable[Random table]"),
+    );
+    await toggleReading();
+  });
 
   it("renders six Markdown heading sizes in writing and reading modes", async () => {
     await $("button=Transmission Log").click();

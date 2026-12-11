@@ -3,7 +3,7 @@ import { noteLinkDataAttributes } from "../note-links/note-destination";
 import type { NotePath } from "../../workspace/campaign-workspace";
 import type { PfmContent, PfmRegion } from "./pfm-content-regions";
 import { literalKinds } from "./pfm-syntax";
-import type { BlockPreview } from "./pfm-tree";
+import type { BlockPreview, DirectiveSpan } from "./pfm-tree";
 
 type ParseNode = Parameters<NodeHandler["parse"]>[0];
 
@@ -33,6 +33,20 @@ function renderComponent(
   if (value.kind === "npc-stat-block") {
     replaceNode(node, "NpcStatBlock", { note: value.destination, heading: value.label });
   }
+}
+
+function renderDirective(node: ParseNode, { value, range }: DirectiveSpan, source: string) {
+  if (value.kind !== "random-table") return;
+
+  const { fromUtf16, toUtf16 } = range;
+
+  if (value.state === "starter") {
+    replaceNode(node, "PfmLiteral", { text: source.slice(fromUtf16, toUtf16) });
+
+    return;
+  }
+
+  replaceNode(node, "RandomTable", { fromUtf16: String(fromUtf16) });
 }
 
 function readRange(node: ParseNode) {
@@ -78,7 +92,11 @@ export function renderPfmRegions(
       return;
     }
 
-    if (region?.kind === "directive" && node.type === "directive_container") return;
+    if (region?.kind === "directive" && node.type === "directive_container") {
+      renderDirective(node, region.block, source);
+
+      return;
+    }
 
     replaceNode(node, "PfmLiteral", { text: source.slice(span.start, span.end) });
   }

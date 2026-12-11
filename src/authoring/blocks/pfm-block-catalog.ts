@@ -1,10 +1,11 @@
 import type { Directive, SourceRange } from "../pfm/pfm-tree";
+import { randomTableStarter } from "../random-tables/random-table-markdown";
 
 export type PlainBlockKind = "wants-and-requests" | "faction-stance" | "clue" | "loot" | "lore";
 
 export type RichBlockKind = "read-aloud" | "stat-sheet" | "info-box";
 
-export type BuiltInBlockKind = PlainBlockKind | RichBlockKind;
+export type BuiltInBlockKind = PlainBlockKind | RichBlockKind | "random-table";
 
 export type MarkdownBlock =
   | { kind: "starter"; source: string; selection: SourceRange }
@@ -46,6 +47,7 @@ const sourceByKind = {
     "\n- *Combat:* —\n- *Instinct:* —\n- *Armor:* —\n\n:::",
   ),
   "info-box": authoredBlock(":::InfoBox[Details]\n\n- *Location:* ", "Unknown", "\n\n:::"),
+  "random-table": authoredBlock(randomTableStarter, ""),
 } satisfies Record<BuiltInBlockKind, ReturnType<typeof authoredBlock>>;
 
 export function builtInBlockSource(kind: BuiltInBlockKind) {

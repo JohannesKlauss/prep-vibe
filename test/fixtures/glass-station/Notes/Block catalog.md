@@ -52,3 +52,75 @@ Blue status lamps flicker in the observation glass.
 - *Power:* Emergency only
 
 :::
+
+:::StatSheet[Unfinished stats]
+
+Check the probe before publishing these stats.
+
+:::
+
+:::InfoBox[Unconfirmed access]
+
+Ask the watch officer which hatches still open.
+
+:::
+
+:::Callout[Relay hazard](kind="warning")
+
+Do not touch the tower.
+
+:::
+
+:::Timeline[Shift change]
+
+The relay changes hands at noon.
+
+:::
+
+The custodian left an inventory.
+
+<NpcStatBlock label="Mara" note="../NPCs/Relay%20Custodian.md" />
+
+<!-- prep-vibe:block bc54f294-04ef-4c79-9f06-75568328ae96 -->
+The crew checks the gallery.
+
+<NoteEmbed destination="../Rooms/The%20Relay%20Gallery.md" />
+
+The access log has one more entry.
+
+<NoteEmbed destination="./Block%20catalog.md" anchor="bc54f294-04ef-4c79-9f06-75568328ae96" />
+
+The crew plans the next watch.
+
+:::RandomTable[Random table]
+
+:::
+
+The relief shuttle departs.
+
+- The watch officer logs the signal and asks station control to confirm whether the maintenance crew is still aboard the relay platform before the last relief shuttle departs.
+  - The crew stores the reply.
+
+1. Pick up the key.
+2. Open the hatch.
+
+:::RandomTable[Relay signals]
+
+Layout: 3
+
+1. A clear tone
+2. The low hum
+3. Three short taps
+4. An echo
+5. A burst of static
+6. A steady pulse
+7. An open carrier
+8. A rising tone
+9. A broken transmission
+10. A distant voice
+11. A warning chime
+12. Silence
+
+:::
+
+The crew records the signal.

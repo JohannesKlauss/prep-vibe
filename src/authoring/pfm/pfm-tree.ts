@@ -5,6 +5,7 @@ import type { Option } from "byenull";
 import type { BlockIndex } from "../blocks/pfm-blocks";
 import type { Campaign, NotePath } from "../../workspace/campaign-workspace";
 import type { EmbedReference } from "../embeds/embed-reference";
+import type { RandomTable } from "../random-tables/random-table";
 
 export type SourceRange = { readonly fromUtf16: number; readonly toUtf16: number };
 
@@ -67,8 +68,14 @@ export type AuthoredDirective =
   | { kind: "read-aloud"; label: string; body: SourceRange }
   | ReferenceBlock;
 
+export type RandomTableDirective = { kind: "random-table"; label: string } & (
+  | { state: "starter" }
+  | { state: "complete"; table: RandomTable; layout: SourceRange }
+);
+
 export type Directive =
   | AuthoredDirective
+  | RandomTableDirective
   | { kind: "note-embed"; label: string; embed: EmbedReference }
   | { kind: "npc-stat-block"; label: string; note: NoteLink; destination: string }
   | { kind: "callout"; label: string; tone: "info" | "warning" }

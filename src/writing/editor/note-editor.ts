@@ -17,6 +17,7 @@ import {
   deleteEscapedLinkCharacter,
   firstVisiblePosition,
   formattedNote,
+  moveBetweenEditableRows,
   movePastLinkForDeletion,
   movePastLinkForEnter,
 } from "./editor-projection";
@@ -45,6 +46,7 @@ import { type EmbedSource } from "../../authoring/embeds/embed-content";
 import { type EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
 import { editorNoteEmbeds } from "../../authoring/embeds/editor-note-embeds";
 import { slashPicker } from "../../authoring/blocks/slash-picker.svelte";
+import { editorRandomTables } from "../../authoring/random-tables/editor-random-tables.svelte";
 import { pointerSelection } from "./editor-pointer-selection";
 import { fieldTabTarget } from "./editor-field-navigation";
 import { focusSourceTarget } from "./editor-source-focus";
@@ -118,6 +120,7 @@ const editorTheme = EditorView.theme(
       caretColor: "var(--accent)",
     },
     ".cm-line": { padding: "0", paddingInlineStart: "var(--note-bullet-prefix-width, 0px)" },
+    ".cm-content > [contenteditable='false']": { display: "flow-root" },
     ".cm-cursor": { borderLeftColor: "var(--accent)" },
     ".cm-selectionLayer, .projected-selection-layer": {
       "--selection-right-inset":
@@ -138,8 +141,8 @@ const editorTheme = EditorView.theme(
       { visibility: "hidden" },
     ".projected-caret-layer": { visibility: "hidden" },
     "&.cm-focused .projected-caret-layer": { visibility: "visible" },
-    ".projected-caret": { borderInlineStart: "1px solid var(--accent)" },
-    ".projected-selection": { backgroundColor: "var(--selection)" },
+    ".projected-caret": { borderInlineStart: "1px solid var(--accent)", pointerEvents: "none" },
+    ".projected-selection": { backgroundColor: "var(--selection)", pointerEvents: "none" },
     ".cm-placeholder": { color: "var(--secondary)" },
     ".note-heading": {
       fontFamily: "var(--chrome-family)",
@@ -428,6 +431,8 @@ export function mountNoteEditor(
           preventDefault: shortcut.startsWith("Mod-"),
         })),
         { key: "Mod-Alt-l", run: makePassageLinkable, preventDefault: true },
+        { key: "ArrowUp", run: (view) => moveBetweenEditableRows(view, false) },
+        { key: "ArrowDown", run: (view) => moveBetweenEditableRows(view, true) },
         ...historyKeymap,
         ...defaultKeymap,
       ]),
@@ -442,6 +447,7 @@ export function mountNoteEditor(
       picker.extensions,
       slash.extensions,
       editorNoteEmbeds(callbacks.embeds),
+      editorRandomTables((target) => transactions.canFormat(target) && !transactions.isCreating()),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && update.changes.touchesRange(0, Math.max(0, frontmatterEnd - 1))) {
           const markdownLf = update.state.sliceDoc();

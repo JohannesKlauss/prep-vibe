@@ -1,7 +1,7 @@
 /* Preserve the browser defaults under Pages’ low-specificity document theme. */
 :where(.design-preview) :where(
   body, h1, h2, h3, h4, h5, h6, p, ul, ol, dl, li, a, strong, b, small, hr,
-  blockquote, code, kbd, samp, pre, table, th, td, img, svg, video, canvas,
+  blockquote, code, kbd, samp, pre, table, th, td, img, video, canvas,
   iframe, figure, figcaption, details, summary, button, input, select, textarea
 ) {
   all: revert;

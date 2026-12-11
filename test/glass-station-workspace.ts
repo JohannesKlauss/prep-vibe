@@ -64,6 +64,21 @@ function campaignFrom(documents: ReadonlyMap<string, string>): Campaign {
 
 const campaign = campaignFrom(notes);
 
+export function glassStationWorkspaceFromNotes(documents: ReadonlyMap<string, string>) {
+  return glassStationWorkspace(Result.succeed(Option.some(campaignFrom(documents))), documents);
+}
+
+export function glassStationWorkspaceWithNote(path: string, update: (source: string) => string) {
+  const sources = new Map(notes);
+  const source = sources.get(path);
+
+  if (source === undefined) throw new Error(`Unknown Glass Station note: ${path}`);
+
+  sources.set(path, update(source));
+
+  return glassStationWorkspace(undefined, sources);
+}
+
 export function roomParentsWorkspace(): CampaignWorkspace {
   const sources = new Map(notes);
   sources.set(

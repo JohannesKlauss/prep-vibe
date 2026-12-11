@@ -13,6 +13,7 @@
   import ReaderListItem from "./ReaderListItem.svelte";
   import NoteTimeline from "./NoteTimeline.svelte";
   import NoteEmbed from "../../authoring/embeds/NoteEmbed.svelte";
+  import RandomTable from "../../authoring/random-tables/RandomTableReader.svelte";
   import { projectPfmInContext, type NoteContext, type PfmDocument } from "../../authoring/pfm/pfm";
   import type { EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
   import { searchPassageMarker } from "../../authoring/pfm/pfm-reading-plugin";
@@ -62,6 +63,13 @@
     },
     get embedTrail() {
       return embedTrail;
+    },
+    randomTableAt(fromUtf16: number) {
+      const { projection } = currentDocument;
+      const directive = projection.directives.find(({ range }) => range.fromUtf16 === fromUtf16);
+      const value = directive?.value;
+
+      if (value?.kind === "random-table" && value.state === "complete") return value.table;
     },
   });
 
@@ -129,6 +137,7 @@
     StatSheet: NoteCallout,
     InfoBox: NoteCallout,
     NoteEmbed,
+    RandomTable,
     PrepVibeFields: NoteFields,
     PrepVibeField: NoteField,
     PrepVibeFieldGroup: NoteField,
