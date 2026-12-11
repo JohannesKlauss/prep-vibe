@@ -638,10 +638,15 @@ describe("Command Palette in WKWebView", () => {
   beforeEach(openSharedCampaign);
 
   it("opens New Note through the Command Palette and restores the launch focus", async () => {
+    await expect($('button[aria-label="Open Command Palette"]')).not.toExist();
+    await expect($('button[aria-label="Search Notes…"]')).not.toExist();
+    const shortcuts = $('footer[aria-label="Active shortcuts"]');
+    await expect(shortcuts).toBeDisplayed();
+    await expect(shortcuts).toHaveText(expect.stringContaining("⌘P Command Palette"));
+    await expect(shortcuts).toHaveText(expect.stringContaining("⌘O Search Notes"));
+
     await $("button=Signal Under Glass").click();
     const editor = $(".editor-session:not([inert]) .cm-content");
-    const launcher = $('button[aria-label="Open Command Palette"]');
-    const searchLauncher = $('button[aria-label="Search Notes…"]');
     const query = () => $('input[role="combobox"][aria-label="Search commands"]');
     const search = () => $('input[role="combobox"][aria-label="Search Notes"]');
     const title = () => $(".new-note-dialog input");
@@ -649,8 +654,6 @@ describe("Command Palette in WKWebView", () => {
 
     await editor.click();
     await expect(editor).toBeFocused();
-    await expect(launcher).toHaveAttribute("aria-keyshortcuts", "Meta+P");
-    await expect(searchLauncher).toHaveAttribute("aria-keyshortcuts", "Meta+O");
 
     await emitGoCommand("command-palette");
     await expect(query()).toBeFocused();
@@ -678,27 +681,27 @@ describe("Command Palette in WKWebView", () => {
     await browser.keys(Key.Escape);
     await expect(editor).toBeFocused();
 
-    await launcher.click();
+    await emitGoCommand("command-palette");
     await expect(query()).toBeFocused();
     await query().setValue("new");
     await newNote().click();
     await expect(query()).not.toExist();
     await expect(title()).toBeFocused();
     await browser.keys(Key.Escape);
-    await expect(launcher).toBeFocused();
+    await expect(editor).toBeFocused();
 
     await emitGoCommand("search-notes");
     await expect(search()).toBeFocused();
     await expect(query()).not.toExist();
     await emitGoCommand("search-notes");
     await expect(search()).not.toExist();
-    await expect(launcher).toBeFocused();
+    await expect(editor).toBeFocused();
 
     await emitGoCommand("command-palette");
     await expect(query()).toBeFocused();
     await emitGoCommand("command-palette");
     await expect(query()).not.toExist();
-    await expect(launcher).toBeFocused();
+    await expect(editor).toBeFocused();
   });
 });
 

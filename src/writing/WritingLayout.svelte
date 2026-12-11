@@ -100,29 +100,6 @@
           class="titlebar-drag-space"
           data-tauri-drag-region={nativeTitleBar ? "" : undefined}
         ></div>
-        {#if campaign}
-          <button
-            class="search-toggle"
-            type="button"
-            aria-label="Search Notes…"
-            aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+O" : "Control+O"}
-            title={`Search Notes… (${screen.commandModifier}O)`}
-            onclick={() => {
-              if (rename.canLeave()) screen.search.toggle();
-            }}><span class="search-icon" aria-hidden="true"></span></button
-          >
-          <button
-            class="palette-toggle"
-            type="button"
-            aria-label="Open Command Palette"
-            aria-haspopup="dialog"
-            aria-keyshortcuts={screen.commandModifier === "⌘" ? "Meta+P" : "Control+P"}
-            title={`Command Palette (${screen.commandModifier}P)`}
-            onclick={(event) => void screen.palette.toggle(event.currentTarget)}
-          >
-            <kbd aria-hidden="true">{screen.commandModifier}P</kbd>
-          </button>
-        {/if}
         {#if updates.offer && !updateInRail}
           <UpdateControls {updates} />
         {/if}
@@ -270,48 +247,6 @@
     padding: 0;
     place-items: center;
     width: 27px;
-  }
-
-  .search-toggle,
-  .palette-toggle {
-    border: 0;
-    color: var(--secondary);
-    display: grid;
-    flex: none;
-    height: 28px;
-    padding: 0 2px 2px 0;
-    place-items: center;
-    width: 28px;
-  }
-
-  .palette-toggle {
-    padding: 0 5px;
-    width: auto;
-    min-width: 44px;
-  }
-
-  .palette-toggle kbd {
-    font: 600 11px/1 var(--chrome-family);
-  }
-
-  .search-icon {
-    border: 1.5px solid currentColor;
-    border-radius: 50%;
-    height: 11px;
-    position: relative;
-    width: 11px;
-  }
-
-  .search-icon::after {
-    background: currentColor;
-    border-radius: 1px;
-    bottom: -2px;
-    content: "";
-    height: 1.5px;
-    position: absolute;
-    right: -4px;
-    transform: rotate(45deg);
-    width: 5px;
   }
 
   button {
