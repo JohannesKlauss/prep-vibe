@@ -15,16 +15,21 @@ export default meta;
 export const CreateFromPalette: StoryObj<typeof meta> = {
   beforeEach: () => setViewport(1080),
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
-    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const launcher = canvas.getByRole("button", { name: "Open Command Palette" });
-    const search = canvas.getByRole("button", { name: "Search Notes…" });
+    const note = await canvas.findByRole("button", { name: "Signal Under Glass" });
     const mod = primaryModifier();
+    const keyLabel = mod === "Meta" ? "⌘" : "Ctrl+";
     const paletteShortcut = `{${mod}>}p{/${mod}}`;
     const searchShortcut = `{${mod}>}o{/${mod}}`;
 
-    await expect(launcher).toHaveAttribute("aria-keyshortcuts", `${mod}+P`);
-    await expect(search).toHaveAttribute("aria-keyshortcuts", `${mod}+O`);
+    await expect(canvas.queryByRole("button", { name: "Open Command Palette" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Search Notes…" })).toBeNull();
+    const shortcuts = canvas.getByLabelText("Active shortcuts");
+    await expect(shortcuts).toBeVisible();
+    await expect(shortcuts).toHaveTextContent(`${keyLabel}P Command Palette`);
+    await expect(shortcuts).toHaveTextContent(`${keyLabel}O Search Notes`);
+
+    await userEvent.click(note);
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     editor.focus();
     await userEvent.keyboard(paletteShortcut);
     const dialog = within(await canvas.findByRole("dialog", { name: "Command Palette" }));
@@ -54,23 +59,21 @@ export const CreateFromPalette: StoryObj<typeof meta> = {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(editor).toHaveFocus());
 
-    await userEvent.click(launcher);
+    await userEvent.keyboard(paletteShortcut);
     await expect(await canvas.findByRole("combobox", { name: "Search commands" })).toHaveFocus();
     await userEvent.click(await canvas.findByRole("option", { name: "New Note" }));
     await expect(await canvas.findByRole("textbox", { name: "Title" })).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    await waitFor(() => expect(launcher).toHaveFocus());
+    await waitFor(() => expect(editor).toHaveFocus());
 
     await userEvent.keyboard(paletteShortcut);
     await canvas.findByRole("dialog", { name: "Command Palette" });
     await userEvent.keyboard(paletteShortcut);
-    await waitFor(() => expect(launcher).toHaveFocus());
+    await waitFor(() => expect(editor).toHaveFocus());
 
     await userEvent.keyboard(searchShortcut);
     await expect(await canvas.findByRole("combobox", { name: "Search Notes" })).toHaveFocus();
     await userEvent.keyboard(searchShortcut);
-    await waitFor(() => expect(launcher).toHaveFocus());
-    await userEvent.click(search);
-    await expect(await canvas.findByRole("combobox", { name: "Search Notes" })).toHaveFocus();
+    await waitFor(() => expect(editor).toHaveFocus());
   },
 };
