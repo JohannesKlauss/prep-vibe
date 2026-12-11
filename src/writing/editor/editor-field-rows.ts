@@ -51,20 +51,39 @@ type VerticalFieldMove = {
   defaultDistance: number;
 };
 
+type FieldPosition = { vertical: number; horizontal: number };
+
+function closerField(next: FieldPosition, previous: FieldPosition | undefined) {
+  if (!previous) return true;
+
+  const difference = next.vertical - previous.vertical;
+
+  return Math.abs(difference) <= sameRowTolerance
+    ? next.horizontal < previous.horizontal
+    : difference < 0;
+}
+
 function nearestFieldCaret(view: EditorView, fields: Iterable<Element>, move: VerticalFieldMove) {
-  let nearest = move.defaultDistance;
+  let nearest: FieldPosition | undefined;
   let result: SelectionRange | undefined;
 
   for (const { field, bounds } of fieldRects(view, fields)) {
-    const distance = move.distanceFromStart(bounds);
+    const vertical = move.distanceFromStart(bounds);
+    const horizontal = Math.max(bounds.left - move.goal, move.goal - bounds.right, 0);
 
-    if (distance <= sameRowTolerance || distance >= nearest - sameRowTolerance) continue;
+    if (vertical <= sameRowTolerance || vertical >= move.defaultDistance - sameRowTolerance) {
+      continue;
+    }
+
+    const position = { vertical, horizontal };
+
+    if (!closerField(position, nearest)) continue;
 
     const candidate = caretInField(view, field, bounds, move.goal);
 
     if (!candidate) continue;
 
-    nearest = distance;
+    nearest = position;
     result = candidate;
   }
 

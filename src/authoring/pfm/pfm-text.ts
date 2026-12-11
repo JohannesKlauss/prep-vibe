@@ -103,10 +103,18 @@ export function pfmPassages(markdownLf: string, { tree, regions }: PfmContent, t
     const current = regions.get(cursor.index);
 
     switch (current?.kind) {
-      case "directive":
-        directives.set(cursor.start, current.block.value);
+      case "directive": {
+        const { value } = current.block;
+
+        if (value.kind === "random-table" && value.state === "complete") {
+          add(value.table.name, cursor.start, cursor.end);
+        }
+
+        directives.set(cursor.start, value);
 
         return true;
+      }
+
       case "component":
       case "comment":
       case "definition":

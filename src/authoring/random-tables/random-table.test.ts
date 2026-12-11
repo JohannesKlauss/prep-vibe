@@ -88,6 +88,19 @@ describe("random tables", () => {
 
   const valid = { name: "Signals", die: 4, columns: 2, entries: ["A", "B", "C", "D"] };
 
+  it("makes the complete table name searchable at the table source range", () => {
+    expect(makeRandomTable({ ...valid, name: "Relay disturbances" })).toBeSuccess((table) => {
+      const prefix = "A quiet signal\n\n";
+      const source = randomTableSource(table);
+      const document = projectPfm(prefix + source, context);
+
+      expect(document.readPassages()).toContainEqual({
+        text: table.name,
+        range: { fromUtf16: prefix.length, toUtf16: prefix.length + source.length },
+      });
+    });
+  });
+
   it("uses the first and last outcomes at the limits of the sample range", () => {
     expect(makeRandomTable(valid)).toBeSuccess((table) => {
       expect(selectRandomTableOutcome(table, 0)).toBeSuccess((outcome) => {

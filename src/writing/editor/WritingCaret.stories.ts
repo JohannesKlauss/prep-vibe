@@ -1,10 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, within } from "storybook/test";
-import { glassStationWorkspace } from "../../../test/glass-station-workspace";
+import {
+  glassStationWorkspace,
+  glassStationWorkspaceFromNotes,
+} from "../../../test/glass-station-workspace";
 import { setViewport } from "../../../test/writing-screen";
 import WritingScreen from "../WritingScreen.svelte";
 import type { BuiltInBlockKind } from "../../authoring/blocks/pfm-block-catalog";
 import type { BlockSpan, Directive } from "../../authoring/pfm/pfm-tree";
+import { pfmMarker } from "../../authoring/pfm/note-protection";
 
 const meta = {
   title: "Campaign/Writing Caret",
@@ -130,3 +134,98 @@ function blockCatalogSweep(width: number): Story {
 
 export const NarrowBlockCatalog = blockCatalogSweep(620);
 export const WideBlockCatalog = blockCatalogSweep(1280);
+
+const longNoteTitle =
+  "Relay inventory for the maintenance crew and watch officers assigned to Glass Station after the last shuttle departs";
+
+const longFieldLabel =
+  "Emergency exit during decompression and after the platform loses its main power";
+
+const longFieldValue =
+  "Service corridor beyond the observation wing and down the stairs beside the abandoned freight lift";
+
+const wrappedBlocksWorkspace = () =>
+  glassStationWorkspaceFromNotes(
+    new Map([
+      [
+        `Notes/${longNoteTitle}.md`,
+        [
+          pfmMarker,
+          "",
+          "The relay is quiet.",
+          "",
+          `:::StatSheet[${longNoteTitle}]`,
+          "",
+          "- *Deck:* 02",
+          "",
+          ":::",
+          "",
+          ":::InfoBox[Gallery access]",
+          "",
+          `- *${longFieldLabel}:* [${longFieldValue}](https://example.test/corridor)`,
+          "- *Power:* Emergency only",
+          "",
+          ":::",
+        ].join("\n"),
+      ],
+    ]),
+  );
+
+export const WrappedFieldValue: Story = {
+  args: { workspace: wrappedBlocksWorkspace() },
+  beforeEach: () => setViewport(900, 1400),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: longNoteTitle }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+
+    const value = await canvas.findByText(longFieldValue, {
+      selector: ".note-field-value .note-link",
+    });
+
+    if (import.meta.env.MODE !== "test") return;
+
+    const { clickAtViewportPoint, editableRows, expectCaretOn, pressArrow } =
+      await import("../../../test/writing-caret");
+
+    const rows = editableRows(editor).filter(({ text }) => text.includes(longFieldLabel));
+    await expect(rows.length).toBeGreaterThan(1);
+
+    value.scrollIntoView({ block: "center" });
+    const range = document.createRange();
+    range.selectNodeContents(value);
+    const first = range.getClientRects()[0];
+
+    await clickAtViewportPoint(first.left + 8, (first.top + first.bottom) / 2);
+    await expectCaretOn(editor, rows[0], "Click field value");
+    await pressArrow("Down");
+    await expectCaretOn(editor, rows[1], "Down within field value");
+    await expect(value.contains(getSelection()?.focusNode ?? null)).toBe(true);
+  },
+};
+
+export const ExpandedWrappedStatTitle: Story = {
+  args: { workspace: wrappedBlocksWorkspace() },
+  beforeEach: () => setViewport(900, 1400),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: longNoteTitle }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    await userEvent.click(
+      await canvas.findByText("Stat sheet", { selector: ".note-directive-label" }),
+    );
+    await expect(
+      await within(editor).findByText(longNoteTitle, { selector: ".note-directive-label" }),
+    ).toBeVisible();
+
+    if (import.meta.env.MODE !== "test") return;
+
+    const { clickVisualRow, editableRows, expectCaretOn, pressArrow } =
+      await import("../../../test/writing-caret");
+
+    const rows = editableRows(editor).filter(({ text }) => text === longNoteTitle);
+    await expect(rows.length).toBeGreaterThan(1);
+    await clickVisualRow(rows[1]);
+    await expectCaretOn(editor, rows[1], "Click wrapped title");
+    await pressArrow("Up");
+    await expectCaretOn(editor, rows[0], "Up within the expanded title");
+  },
+};

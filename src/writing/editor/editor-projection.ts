@@ -518,11 +518,14 @@ function directiveWidgetLine(state: EditorState, position: number) {
   return readPfmProjection(state).directives.some((directive) => {
     const { opening, closing, value } = directive;
 
-    return (
-      (opening.fromUtf16 === from &&
-        !showsAuthoredTitle(directive, "outside", directiveDisplayLabel(value, noteTitle))) ||
-      (Option.isSome(closing) && closing.value.fromUtf16 === from)
-    );
+    if (opening.fromUtf16 === from) {
+      const mode = titleSelectionMode(state.selection.main, directive);
+      const label = directiveDisplayLabel(value, noteTitle);
+
+      return mode === "outside" && !showsAuthoredTitle(directive, mode, label);
+    }
+
+    return Option.isSome(closing) && closing.value.fromUtf16 === from;
   });
 }
 

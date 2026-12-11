@@ -72,13 +72,7 @@ export function editableRows(editor: HTMLElement) {
   return Array.from(editor.querySelectorAll<HTMLElement>(":scope > .cm-line")).flatMap(visualRows);
 }
 
-export async function clickVisualRow(row: EditableRow) {
-  row.line.scrollIntoView({ block: "center" });
-  const current = visualRows(row.line, row.lineIndex)[row.wrapIndex];
-
-  if (!current)
-    throw new Error(`Editable row ${row.lineIndex + 1}.${row.wrapIndex + 1} is no longer visible.`);
-
+export async function clickAtViewportPoint(x: number, y: number) {
   const frame = window.frameElement;
 
   if (!frame) throw new Error("Missing browser test frame.");
@@ -86,8 +80,8 @@ export async function clickVisualRow(row: EditableRow) {
   const bounds = frame.getBoundingClientRect();
 
   const point = {
-    x: bounds.left + current.left * (bounds.width / frame.clientWidth),
-    y: bounds.top + current.y * (bounds.height / frame.clientHeight),
+    x: bounds.left + x * (bounds.width / frame.clientWidth),
+    y: bounds.top + y * (bounds.height / frame.clientHeight),
   };
 
   const browser = cdp();
@@ -103,6 +97,16 @@ export async function clickVisualRow(row: EditableRow) {
     button: "left",
     clickCount: 1,
   });
+}
+
+export async function clickVisualRow(row: EditableRow) {
+  row.line.scrollIntoView({ block: "center" });
+  const current = visualRows(row.line, row.lineIndex)[row.wrapIndex];
+
+  if (!current)
+    throw new Error(`Editable row ${row.lineIndex + 1}.${row.wrapIndex + 1} is no longer visible.`);
+
+  await clickAtViewportPoint(current.left, current.y);
 }
 
 export async function expectCaretOn(editor: HTMLElement, expected: EditableRow, action: string) {
