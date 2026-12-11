@@ -329,7 +329,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       if (!opened || !mounted) return undefined;
 
       return {
-        draft: opened.draft,
         change: (catalog, request) => {
           const result = mounted.changeNoteParent(catalog, request);
 
@@ -353,6 +352,17 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   function reconcileProperties(path: NotePath, properties: NoteProperties) {
     state.campaign = withNoteProperties(state.campaign, path, properties);
+  }
+
+  function reconcileEditorProperties(opened: EditingSession, properties: NoteProperties) {
+    const { path } = opened.snapshot;
+    const current = noteHierarchy.noteAt(path);
+
+    if (current && current.properties.parent !== properties.parent) {
+      parentEdits.trackMounted({ path, draft: opened.draft, status: opened.view.status });
+    }
+
+    reconcileProperties(path, properties);
   }
 
   const currentRailNote = $derived(snapshot?.path);
@@ -970,8 +980,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     selectNoteParent: parentChooser.select,
     detachNoteParent: parentChooser.detach,
     canChangeNoteParent: parentChooser.canChange,
-    wouldRestoreParentCycle: parentEdits.wouldRestoreParentCycle,
-    reconcileProperties,
+    parentHistoryBlock: parentEdits.parentHistoryBlock,
+    reconcileEditorProperties,
     closeRail,
     toggleRail,
     activateNoteTab: noteTabs.activateNoteTab,

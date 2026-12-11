@@ -69,7 +69,7 @@ export function writingNoteParent(host: Host) {
   }
 
   function canOpenNote(path: NotePath, mounted: boolean) {
-    if (mounted || edits.pending?.path !== path) return true;
+    if (mounted || !edits.blocksOpening(path)) return true;
 
     host.report("Retry saving the parent Location before opening it.");
 

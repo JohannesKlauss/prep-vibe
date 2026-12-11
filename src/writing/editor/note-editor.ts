@@ -91,7 +91,7 @@ type EditorCallbacks = {
   nextActionOrder: () => number;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: (reason?: BlockedEditReason) => void;
-  wouldRestoreParentCycle: (properties: NoteProperties) => boolean;
+  parentHistoryBlock: (properties: NoteProperties) => BlockedEditReason | undefined;
   onAnchorMessage: (message: string) => void;
   canEdit: () => boolean;
   canAnchor: () => boolean;
@@ -219,18 +219,18 @@ export function mountNoteEditor(
   const contextSlot = new Compartment();
   let frontmatterEnd = metadataEnd(snapshot.markdownLf);
 
-  function historyCreatesParentCycle(tr: Transaction) {
-    if (!tr.changes.touchesRange(0, Math.max(0, frontmatterEnd - 1))) return false;
+  function parentHistoryBlock(tr: Transaction) {
+    if (!tr.changes.touchesRange(0, Math.max(0, frontmatterEnd - 1))) return;
 
     const before = notePropertiesFromSnapshot({ markdownLf: tr.startState.sliceDoc() });
     const after = notePropertiesFromSnapshot({ markdownLf: tr.newDoc.toString() });
 
-    return !sameNoteProperties(before, after) && callbacks.wouldRestoreParentCycle(after);
+    return sameNoteProperties(before, after) ? undefined : callbacks.parentHistoryBlock(after);
   }
 
   const transactions = editorTransactions(context, contextSlot, {
     ...callbacks,
-    historyCreatesParentCycle,
+    parentHistoryBlock,
     onInputStateChange: (target) => callbacks.onGoState(goState(target)),
   });
 

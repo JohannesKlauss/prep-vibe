@@ -15,12 +15,11 @@ import {
   planNoteParentChange,
   wouldRestoreParentCycle,
   type ParentError,
+  type ParentHistoryBlock,
   type NoteParentChange,
-  type PendingParent,
 } from "./note-parent";
 
 type MountedNote = {
-  draft: NoteDraft;
   change: (
     campaign: Campaign,
     change: NoteParentChange,
@@ -36,9 +35,11 @@ type Host = {
 };
 
 type Pending = {
+  kind: "mounted" | "closed";
+  path: NotePath;
   draft: NoteDraft;
   status: DraftStatus;
-} & ({ kind: "mounted"; path: NotePath } | ({ kind: "closed" } & PendingParent));
+};
 
 type ClosedNote = { workspace: CampaignWorkspace; handle: WorkspaceHandle; path: NotePath };
 
@@ -73,23 +74,29 @@ function parentChangeError(reason: ParentError) {
   return { kind: "parent-change" as const, message: parentError[reason] };
 }
 
+function saveConflict(status: DraftStatus) {
+  return status.kind === "failed" && status.error.kind === "conflict" ? status.error : undefined;
+}
+
 export function noteParentEdits(host: Host) {
-  let loading = $state(false);
+  let loading = $state<NotePath>();
   let pending = $state.raw<Pending>();
 
-  function trackStatus(path: NotePath, status: DraftStatus) {
-    if (pending?.path !== path) return;
+  function trackStatus(draft: NoteDraft, status: DraftStatus) {
+    if (pending?.draft !== draft) return;
 
-    if (status.kind === "failed" && status.error.kind === "conflict") {
-      host.report(status.error.message);
-      pending = undefined;
+    const conflict = saveConflict(status);
 
-      return;
-    }
+    if (conflict) host.report(conflict.message);
 
     const settled = status.kind === "saved" && status.settled;
 
-    pending = settled ? undefined : { ...pending, status };
+    pending =
+      settled || (pending.kind === "closed" && conflict) ? undefined : { ...pending, status };
+  }
+
+  function trackMounted(target: Omit<Pending, "kind">) {
+    pending ??= { kind: "mounted", ...target };
   }
 
   function reconcileSavedParent({ handle, path }: ClosedNote, properties: NoteProperties) {
@@ -108,14 +115,12 @@ export function noteParentEdits(host: Host) {
     const draft = new NoteDraft(workspace, handle, path, revision, (status) => {
       if (status.kind === "saved" && status.settled) reconcileSavedParent(note, properties);
 
-      trackStatus(path, status);
+      trackStatus(draft, status);
     });
 
     pending = {
       kind: "closed",
       path,
-      workspace: handle,
-      properties,
       draft,
       status: { kind: "ready" },
     };
@@ -149,7 +154,7 @@ export function noteParentEdits(host: Host) {
 
     if (!campaign || busy) return;
 
-    loading = true;
+    loading = request.child;
     const mounted = host.mountedNote(request.child);
 
     try {
@@ -158,13 +163,6 @@ export function noteParentEdits(host: Host) {
 
         if (Result.isFailure(accepted)) {
           host.report(parentError[accepted.error]);
-        } else if (!accepted.value.changes.empty) {
-          pending = {
-            kind: "mounted",
-            path: request.child,
-            draft: mounted.draft,
-            status: { kind: "ready" },
-          };
         }
       } else {
         await editClosedNote(campaign.workspace, request);
@@ -172,25 +170,37 @@ export function noteParentEdits(host: Host) {
 
       await pending?.draft.flush();
     } finally {
-      loading = false;
+      loading = undefined;
     }
   }
 
-  function historyCreatesParentCycle(path: NotePath, properties: NoteProperties) {
-    const closed = pending?.kind === "closed" ? pending : undefined;
+  function parentHistoryBlock(
+    path: NotePath,
+    properties: NoteProperties,
+  ): ParentHistoryBlock | undefined {
+    const owner = pending?.path ?? loading;
 
-    return wouldRestoreParentCycle(host.campaign(), path, properties, closed);
+    if (owner && owner !== path) return "parent-save-pending";
+
+    return wouldRestoreParentCycle(host.campaign(), path, properties) ? "parent-cycle" : undefined;
   }
 
   return {
     change,
+    trackMounted,
     trackStatus,
-    wouldRestoreParentCycle: historyCreatesParentCycle,
+    parentHistoryBlock,
+    blocksOpening(path: NotePath) {
+      return pending?.path === path && !saveConflict(pending.status);
+    },
+    releaseReopenedConflict(path: NotePath) {
+      if (pending?.path === path && saveConflict(pending.status)) pending = undefined;
+    },
     reset() {
       pending = undefined;
     },
     get loading() {
-      return loading;
+      return loading !== undefined;
     },
     get pending() {
       return pending;

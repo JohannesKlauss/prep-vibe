@@ -28,6 +28,7 @@ import {
 } from "../../campaign/creation/note-type-picker.svelte";
 import type { NoteContext } from "../../authoring/pfm/pfm";
 import { authorNoteLink } from "../../authoring/note-links/author-note-link";
+import type { ParentHistoryBlock } from "../../campaign/note-parents/note-parent";
 
 type Composition = {
   start: EditorState;
@@ -43,13 +44,13 @@ type Creation = {
   result?: { link: CreatedLink | undefined };
 };
 
-export type BlockedEditReason = "parent-cycle";
+export type BlockedEditReason = ParentHistoryBlock;
 
 type TransactionCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
   onBlockedEdit: (reason?: BlockedEditReason) => void;
-  historyCreatesParentCycle: (transaction: Transaction) => boolean;
+  parentHistoryBlock: (transaction: Transaction) => ParentHistoryBlock | undefined;
   canEdit: () => boolean;
   canAnchor: () => boolean;
   onInputStateChange: (view: EditorView) => void;
@@ -350,6 +351,14 @@ export function editorTransactions(
     return managedEdit ? callbacks.canAnchor() : callbacks.canEdit();
   }
 
+  function blockedParentHistory(transactions: readonly Transaction[]) {
+    for (const transaction of transactions.filter(isHistoryTransaction)) {
+      const reason = callbacks.parentHistoryBlock(transaction);
+
+      if (reason) return reason;
+    }
+  }
+
   function dispatch(transactions: readonly Transaction[], target: EditorView) {
     // The pending request owns the next history entry. Undo and Redo resume
     // when the link or retained query is back in the live history.
@@ -361,10 +370,10 @@ export function editorTransactions(
       return;
     }
 
-    if (
-      transactions.some((tr) => isHistoryTransaction(tr) && callbacks.historyCreatesParentCycle(tr))
-    ) {
-      callbacks.onBlockedEdit("parent-cycle");
+    const blocked = blockedParentHistory(transactions);
+
+    if (blocked) {
+      callbacks.onBlockedEdit(blocked);
 
       return;
     }

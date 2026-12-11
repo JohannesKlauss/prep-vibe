@@ -90,8 +90,11 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
       return false;
     }
 
-    if (opened)
+    if (opened) {
       host.reconcileProperties(opened.snapshot.path, notePropertiesFromSnapshot(opened.snapshot));
+      host.parentChooser.edits.releaseReopenedConflict(opened.snapshot.path);
+    }
+
     host.embeds.refresh();
     host.state.noteError = "";
     host.state.blockedMessage = "";

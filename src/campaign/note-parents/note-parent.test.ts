@@ -11,7 +11,7 @@ import {
   type Campaign,
 } from "../../workspace/campaign-workspace";
 import { editorLineEndings, endingState } from "../../writing/editor/editor-line-endings";
-import { notePropertiesFromSnapshot, withNoteProperties } from "../notes/note-properties";
+import { notePropertiesFromSnapshot } from "../notes/note-properties";
 import { noteRail } from "../rail/note-rail";
 import { buildNoteHierarchy } from "./note-hierarchy";
 import {
@@ -104,27 +104,6 @@ it("blocks a restored parent that now resolves to a descendant", () => {
       parent: "../Locations/Outer%20Relay.md",
     }),
   ).toBe(false);
-});
-
-it("keeps history safe both before and after a closed parent edit is saved", () => {
-  const campaign = campaignFor("---\ntype: location\n---\n");
-
-  const restores = { type: "location" as const, parent: "../Locations/Outer%20Relay.md" };
-
-  const pending = {
-    path: location,
-    workspace: campaign.workspace,
-    properties: { type: "location" as const, parent: "../Deck%20Plans/Pressure%20Lock.md" },
-  };
-
-  expect(wouldRestoreParentCycle(campaign, room, restores)).toBe(false);
-  expect(wouldRestoreParentCycle(campaign, room, restores, pending)).toBe(true);
-
-  const persisted = withNoteProperties(campaign, pending.path, pending.properties);
-
-  const pendingDetach = { ...pending, properties: { type: "location" as const } };
-
-  expect(wouldRestoreParentCycle(persisted, room, restores, pendingDetach)).toBe(true);
 });
 
 it("adds a relative parent property and groups the existing path under its Location", () => {

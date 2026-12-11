@@ -15,6 +15,11 @@
   import type { NoteRename } from "./rename/note-rename.svelte";
   import RenameNoteTitle from "./rename/RenameNoteTitle.svelte";
 
+  const blockedEditMessages = {
+    "parent-cycle": "That parent would create a cycle.",
+    "parent-save-pending": "Save the other parent change before replaying this one.",
+  };
+
   let { screen, rename }: { screen: WritingScreenModel; rename: NoteRename } = $props();
   let pane = $state<HTMLElement>();
 
@@ -151,17 +156,16 @@
                   {rename}
                   noteParent={canHaveParent(noteType) ? screen : undefined}
                   onPropertiesChange={(properties) =>
-                    screen.reconcileProperties(opened.snapshot.path, properties)}
+                    screen.reconcileEditorProperties(opened, properties)}
                   onEdit={(step, status) => appendEdit(opened, step, status)}
                   nextActionOrder={screen.restoration.nextActionOrder}
                   onCreate={onCreateLinkedNote}
-                  wouldRestoreParentCycle={(properties) =>
-                    screen.wouldRestoreParentCycle(opened.snapshot.path, properties)}
+                  parentHistoryBlock={(properties) =>
+                    screen.parentHistoryBlock(opened.snapshot.path, properties)}
                   onBlockedEdit={(reason) => {
-                    screen.blockedMessage =
-                      reason === "parent-cycle"
-                        ? "That parent would create a cycle."
-                        : "This edit would change hidden metadata. Edit that text in the Markdown file.";
+                    screen.blockedMessage = reason
+                      ? blockedEditMessages[reason]
+                      : "This edit would change hidden metadata. Edit that text in the Markdown file.";
                   }}
                   onAnchorMessage={(message) => {
                     screen.blockedMessage = message;

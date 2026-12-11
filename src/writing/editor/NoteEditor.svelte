@@ -26,7 +26,7 @@
     nextActionOrder: () => number;
     onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
     onBlockedEdit: (reason?: BlockedEditReason) => void;
-    wouldRestoreParentCycle: (properties: NoteProperties) => boolean;
+    parentHistoryBlock: (properties: NoteProperties) => BlockedEditReason | undefined;
     onAnchorMessage: (message: string) => void;
     canEdit: () => boolean;
     canAnchor: () => boolean;
@@ -44,7 +44,7 @@
     nextActionOrder,
     onCreate,
     onBlockedEdit,
-    wouldRestoreParentCycle,
+    parentHistoryBlock,
     onAnchorMessage,
     canEdit,
     canAnchor,
@@ -196,7 +196,7 @@
       nextActionOrder,
       onCreate,
       onBlockedEdit,
-      wouldRestoreParentCycle,
+      parentHistoryBlock,
       onAnchorMessage,
       canEdit,
       canAnchor,

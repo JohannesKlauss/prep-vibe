@@ -82,6 +82,9 @@ const active = ".editor-session:not([inert])";
 const choose = `${active} :not([inert]).note-content [data-room-parent-choose], ${active} .note-preview [data-room-parent-choose]`;
 const parentLink = `${active} :not([inert]).note-content .room-parent-details a, ${active} .note-preview .room-parent-details a`;
 
+const pendingParentNotice =
+  '[role="status"]=Save the other parent change before replaying this one.';
+
 async function withCampaign(run, extraNotes = []) {
   const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-room-parents-"));
   const root = campaignFixture(fixture, extraNotes);
@@ -368,7 +371,7 @@ async function checkPendingParentHistory(client, root) {
     await expectParent(client, relay);
     await client.keys([Key.Command, "z"]);
     await expectParent(client, annex);
-    await expect(client.$('[role="status"]=That parent would create a cycle.')).toBeDisplayed();
+    await expect(client.$(pendingParentNotice)).toBeDisplayed();
     expect(readFileSync(annexFile, "utf8")).not.toContain("parent:");
   } finally {
     chmodSync(dirname(relayFile), 0o755);
@@ -380,8 +383,80 @@ async function checkPendingParentHistory(client, root) {
   expect(readFileSync(annexFile, "utf8")).not.toContain("parent:");
 }
 
+async function checkMountedPendingParentHistory(client, root, detachWithUndo) {
+  const activate = async (path) => {
+    const button = client.$(row(path));
+
+    await button.click();
+    await expect(button).toHaveAttribute("aria-current", "true");
+  };
+
+  const setParent = async (path, parent) => {
+    await activate(path);
+    await client.$(choose).click();
+    await client.$(row(parent)).click();
+    await expectParent(client, path, parent);
+  };
+
+  const detachParent = () => client.$(`${active} [aria-label="Detach from Location"]`).click();
+  const hasParent = (path, value) => readFileSync(join(root, path), "utf8").includes(value);
+  const retry = client.$("button=Retry");
+  const annexFolder = dirname(join(root, annex));
+
+  await setParent(relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+  await detachParent();
+  await expectParent(client, relay);
+  await client.waitUntil(() => !hasParent(relay, "parent:"));
+  await commandClick(client, `${active} .cm-content [data-note-path="${annex}"]`);
+  await expect(client.$('[role="tab"][aria-selected="true"] .tab-label')).toHaveText("West Annex");
+  await expect(client.$(".tab-label=Outer Relay")).toBeDisplayed();
+  await setParent(annex, relay);
+  await client.waitUntil(() => hasParent(annex, relayParent));
+  chmodSync(annexFolder, 0o555);
+
+  try {
+    if (detachWithUndo) await client.keys([Key.Command, "z"]);
+    else await detachParent();
+
+    await expectParent(client, annex);
+    await expect(retry).toBeDisplayed();
+    expect(hasParent(annex, relayParent)).toBe(true);
+
+    await activate(relay);
+    await client.keys([Key.Command, "z"]);
+    await expectParent(client, relay);
+    await expect(client.$(pendingParentNotice)).toBeDisplayed();
+    expect(hasParent(relay, "parent:")).toBe(false);
+  } finally {
+    chmodSync(annexFolder, 0o755);
+  }
+
+  await retry.click();
+  await client.waitUntil(() => !hasParent(annex, "parent:"));
+  await expect(retry).not.toExist();
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+}
+
 export function registerRoomParentSuite() {
-  it("includes a pending closed Location parent edit when checking Undo for cycles", async () => {
+  for (const action of ["detach", "Undo"]) {
+    it(`waits for a mounted Location parent save after ${action} before replaying another note`, async () => {
+      const linkedRelay = note(
+        "type: location\n",
+        "Outer Relay",
+        "The repeater is still transmitting. [West Annex](../Places/West%20Annex.md)",
+      );
+
+      await withCampaign(
+        (client, root) => checkMountedPendingParentHistory(client, root, action === "Undo"),
+        [[relay, linkedRelay]],
+      );
+    });
+  }
+
+  it("waits for a closed Location parent save before replaying another note", async () => {
     await withCampaign(checkPendingParentHistory);
   });
 

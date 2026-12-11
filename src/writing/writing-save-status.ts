@@ -22,7 +22,7 @@ export type WritingSaveStatusHost = {
 
 export function writingSaveStatus(host: WritingSaveStatusHost) {
   function handleSaveStatus(path: NotePath, opened: EditingSession, status: DraftStatus) {
-    host.parentEdits.trackStatus(path, status);
+    host.parentEdits.trackStatus(opened.draft, status);
 
     if (host.tabSessions.find(path) !== opened) return;
 
