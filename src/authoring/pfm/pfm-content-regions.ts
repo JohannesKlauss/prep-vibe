@@ -50,7 +50,12 @@ function inlineRegion(cursor: Cursor, kind: string, context: PfmReferenceContext
   }
 }
 
-function region(cursor: Cursor, kind: string, context: PfmReferenceContext): PfmRegion | undefined {
+function region(
+  cursor: Cursor,
+  kind: string,
+  context: PfmReferenceContext,
+  source: string,
+): PfmRegion | undefined {
   const span = range(cursor.start, cursor.end);
 
   switch (kind) {
@@ -60,7 +65,7 @@ function region(cursor: Cursor, kind: string, context: PfmReferenceContext): Pfm
     case "directive_leaf":
       return authoredBlock("component", span, readComponentSpan(cursor, kind, context));
     case "directive_container":
-      return authoredBlock("directive", span, readDirectiveSpan(cursor, kind));
+      return authoredBlock("directive", span, readDirectiveSpan(cursor, kind, source));
     case "directive_inline":
       return { kind: "literal", range: span };
     default:
@@ -98,13 +103,13 @@ function fieldLabel(cursor: Cursor, labels: ReadonlyMap<number, FieldRow>): PfmR
   }
 }
 
-function readRegions(tree: Cursor, context: PfmReferenceContext) {
+function readRegions(tree: Cursor, context: PfmReferenceContext, source: string) {
   const regions = new Map<number, PfmRegion>();
   const inertDefinitions: SourceRange[] = [];
   const labels = new Map<number, FieldRow>();
 
   walk(tree, (kind, cursor) => {
-    const current = fieldLabel(cursor, labels) ?? region(cursor, kind, context);
+    const current = fieldLabel(cursor, labels) ?? region(cursor, kind, context, source);
 
     if (!current) return true;
 
@@ -112,6 +117,12 @@ function readRegions(tree: Cursor, context: PfmReferenceContext) {
     recordFieldLabels(current, labels);
 
     if (current.kind === "literal") recordInertDefinitions(cursor, inertDefinitions);
+
+    if (current.kind === "directive" && current.block.value.kind === "random-table") {
+      recordInertDefinitions(cursor, inertDefinitions);
+
+      return false;
+    }
 
     return editableChildren.has(current.kind);
   });
@@ -139,7 +150,7 @@ export function readPfmContent(source: string, context: PfmReferenceContext) {
 
   if (Result.isFailure(parsed)) return parsed;
 
-  const initial = readRegions(parsed.value, context);
+  const initial = readRegions(parsed.value, context, source);
 
   if (!initial.inertDefinitions.length) {
     return Result.succeed({ tree: parsed.value, regions: initial.regions });
@@ -147,7 +158,7 @@ export function readPfmContent(source: string, context: PfmReferenceContext) {
 
   return Result.pipe(
     parsePfmSyntax(neutralizeDefinitions(source, initial.inertDefinitions), metadata),
-    Result.map((tree) => ({ tree, regions: readRegions(tree, context).regions })),
+    Result.map((tree) => ({ tree, regions: readRegions(tree, context, source).regions })),
   );
 }
 

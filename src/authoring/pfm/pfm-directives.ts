@@ -3,12 +3,14 @@ import type { Cursor } from "@mdsvex/parse/cursor";
 import { Option } from "byenull";
 import * as v from "valibot";
 import { readReferenceBody } from "./pfm-fields";
+import { randomTableStarter, readRandomTable } from "../random-tables/random-table-markdown";
 import {
   range,
   walk,
   type AuthoredDirective,
   type Directive,
   type DirectiveSpan,
+  type RandomTableDirective,
   type SourceRange,
 } from "./pfm-tree";
 
@@ -127,6 +129,40 @@ function openingEnd(cursor: Cursor) {
 
 type DirectiveHeader = NonNullable<ReturnType<typeof directiveHeader>>;
 
+type ContainerRanges = NonNullable<ReturnType<typeof containerRanges>>;
+
+function readTableDirective(
+  cursor: Cursor,
+  { label, args }: DirectiveHeader,
+  { body, closing }: ContainerRanges,
+  source: string,
+): RandomTableDirective | undefined {
+  if (
+    Object.keys(args).length ||
+    !/^[ \t]*$/.test(source.slice(cursor.value_end + 1, body.fromUtf16 - 1))
+  )
+    return;
+
+  if (source.slice(cursor.start, closing.toUtf16) === randomTableStarter) {
+    return { kind: "random-table", label, state: "starter" };
+  }
+
+  const decoded = readRandomTable(label, source.slice(body.fromUtf16, body.toUtf16));
+
+  if (decoded) {
+    const { table, layoutOffset, layoutLength } = decoded;
+    const from = body.fromUtf16 + layoutOffset;
+
+    return {
+      kind: "random-table",
+      label: table.name,
+      state: "complete",
+      table,
+      layout: range(from, from + layoutLength),
+    };
+  }
+}
+
 function readContainerValue(
   cursor: Cursor,
   header: DirectiveHeader,
@@ -149,7 +185,11 @@ function readContainerValue(
   }
 }
 
-export function readDirectiveSpan(cursor: Cursor, kind: string): DirectiveSpan | undefined {
+export function readDirectiveSpan(
+  cursor: Cursor,
+  kind: string,
+  source: string,
+): DirectiveSpan | undefined {
   const header = directiveHeader(cursor);
 
   if (!header || kind !== "directive_container") {
@@ -166,7 +206,10 @@ export function readDirectiveSpan(cursor: Cursor, kind: string): DirectiveSpan |
     return undefined;
   }
 
-  const value = readContainerValue(cursor, header, contents.body);
+  const value =
+    header.name === "RandomTable"
+      ? readTableDirective(cursor, header, contents, source)
+      : readContainerValue(cursor, header, contents.body);
 
   return value
     ? {

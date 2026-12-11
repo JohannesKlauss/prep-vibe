@@ -5,7 +5,6 @@ import { glassStationWorkspace } from "../../../test/glass-station-workspace";
 import { selectionIsPainted } from "../../../test/selection-paint";
 import {
   commandClick,
-  editorScroller,
   primaryModifier,
   readingShortcut,
   selectNodeText,
@@ -165,10 +164,11 @@ export const CompactBlocksInDaylight: Story = {
     const note = within(panel);
     const editor = await note.findByRole("textbox", { name: "Campaign note" });
     const view = EditorView.findFromDOM(editor)!;
-    // Let CodeMirror measure and render the virtualized end of the document.
-    view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.length, { y: "end" }) });
 
-    const deck = await note.findByText("Deck:", { selector: ".note-field-label" });
+    const deck = await revealEditorText(view, "*Deck:* 02", () =>
+      note.getByText("Deck:", { selector: ".note-field-label" }),
+    );
+
     const deckValue = note.getByText("02", { selector: ".note-field-value" });
     const heading = note.getByRole("heading", { name: /^Gallery access$/ });
     const addField = note.getByRole("button", { name: "Add field to Gallery access" });
@@ -217,10 +217,12 @@ export const TabThroughStatValues: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const scroller = editorScroller(editor);
-    scroller.scrollTop = scroller.scrollHeight / 2;
+    const view = EditorView.findFromDOM(editor)!;
 
-    const combat = await canvas.findByText("45", { selector: ".note-field-value" });
+    const combat = await revealEditorText(view, "*Combat:* 45", () =>
+      canvas.getByText("45", { selector: ".note-field-value" }),
+    );
+
     editor.focus();
     selectNodeText(combat.firstChild, 0, 0);
     await userEvent.keyboard("{Tab}");
@@ -249,12 +251,13 @@ export const AddReferenceFields: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Block catalog" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const scroller = editorScroller(editor);
-    scroller.scrollTop = scroller.scrollHeight;
+    const view = EditorView.findFromDOM(editor)!;
 
-    await userEvent.click(
-      await canvas.findByRole("button", { name: "Add field to Block catalog" }),
+    const addStatField = await revealEditorText(view, ":::StatSheet[Block catalog]", () =>
+      canvas.getByRole("button", { name: "Add field to Block catalog" }),
     );
+
+    await userEvent.click(addStatField);
     await expect(getSelection()?.toString()).toBe("Field");
     await userEvent.keyboard("Armor{Tab}");
     await expect(getSelection()?.toString()).toBe("Value");

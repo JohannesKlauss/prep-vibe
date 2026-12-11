@@ -47,6 +47,7 @@ import {
 } from "./editor-pfm-state";
 import { separateOrphanedAnchors } from "../../authoring/blocks/editor-blocks";
 import { fieldNavigation, selectionForFieldBoundaryDeletion } from "./editor-field-navigation";
+import { moveVerticallyThroughFields } from "./editor-field-rows";
 import { structuredFields } from "../../authoring/pfm/pfm-field-positions";
 import type { ReferenceBlock } from "../../authoring/pfm/pfm-tree";
 import { noteTitleWidget, type MountNoteTitle } from "./editor-note-title";
@@ -510,6 +511,54 @@ function showsAuthoredTitle(
   return "body" in value && (mode === "title" || (mode === "outside" && label === value.label));
 }
 
+function directiveWidgetLine(state: EditorState, position: number) {
+  const { from } = state.doc.lineAt(position);
+  const noteTitle = state.facet(noteContext)?.title;
+
+  return readPfmProjection(state).directives.some((directive) => {
+    const { opening, closing, value } = directive;
+
+    return (
+      (opening.fromUtf16 === from &&
+        !showsAuthoredTitle(directive, "outside", directiveDisplayLabel(value, noteTitle))) ||
+      (Option.isSome(closing) && closing.value.fromUtf16 === from)
+    );
+  });
+}
+
+export function moveBetweenEditableRows(view: EditorView, forward: boolean) {
+  const { state } = view;
+  const { main, ranges } = state.selection;
+
+  if (ranges.length !== 1 || !main.empty) return false;
+
+  let next = moveVerticallyThroughFields(view, main, forward);
+
+  while (directiveWidgetLine(state, next.head)) {
+    const moved = moveVerticallyThroughFields(view, next, forward);
+
+    if (moved.head === next.head) return true;
+
+    next = moved;
+  }
+
+  const { visibleStart } = readPfmDocument(state).protection;
+
+  if (next.head < visibleStart) {
+    next = EditorSelection.cursor(visibleStart, 1, undefined, next.goalColumn);
+  }
+
+  if (next.eq(main, true)) return true;
+
+  view.dispatch({
+    selection: EditorSelection.create([next]),
+    scrollIntoView: true,
+    userEvent: "select",
+  });
+
+  return true;
+}
+
 function directiveDecorations(
   state: EditorState,
   directive: PfmProjection["directives"][number],
@@ -517,7 +566,7 @@ function directiveDecorations(
 ) {
   const { opening, closing, body, value } = directive;
 
-  if (value.kind === "note-embed") {
+  if (value.kind === "note-embed" || value.kind === "random-table") {
     return [];
   }
 
@@ -832,13 +881,14 @@ export function movePastLinkForEnter(view: EditorView) {
 }
 
 function visibleSelection(state: EditorState): SelectionRange {
-  const { anchor, head } = state.selection.main;
+  const selection = state.selection.main;
   const { protection } = readPfmDocument(state);
+  const anchor = protection.visibleEndpoint(selection.anchor);
+  const head = protection.visibleEndpoint(selection.head);
 
-  return EditorSelection.range(
-    protection.visibleEndpoint(anchor),
-    protection.visibleEndpoint(head),
-  );
+  return anchor === selection.anchor && head === selection.head
+    ? selection
+    : EditorSelection.range(anchor, head);
 }
 
 function projectedSelectionLayer(cursor: boolean) {

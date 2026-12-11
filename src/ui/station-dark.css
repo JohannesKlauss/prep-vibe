@@ -350,12 +350,9 @@ aside.note-rich {
   font: 600 14px/1.35 var(--chrome-family);
 }
 
-.cm-editor .cm-line.note-rich-padding {
+.cm-editor .cm-line.note-rich-closing.note-rich-padding {
   font-size: 0;
   line-height: 7px;
-}
-
-.cm-editor .cm-line.note-rich-closing.note-rich-padding {
   padding-block-end: 3px;
 }
 

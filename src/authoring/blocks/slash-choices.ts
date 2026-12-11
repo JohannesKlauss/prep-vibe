@@ -8,6 +8,7 @@ export const slashActions = [
   { id: "loot", label: "Loot", detail: "Items the crew can find" },
   { id: "read-aloud", label: "Read Aloud", detail: "A passage to read to the table" },
   { id: "stat-sheet", label: "Stat sheet", detail: "Editable stats for this note" },
+  { id: "random-table", label: "Random table", detail: "Name a table, add outcomes, and roll" },
 ] as const;
 
 export type LocalBlock = Exclude<(typeof slashActions)[number]["id"], "embed">;
