@@ -159,7 +159,7 @@
   {/if}
   {#if choosingParentFor}
     <footer aria-label="Parent location shortcuts"><span><kbd>Esc</kbd> Cancel</span></footer>
-  {:else if snapshot}
+  {:else if campaign}
     <footer aria-label="Active shortcuts">
       {#if rename?.draft?.surface === "inline"}
         {#if rename.submitting}
@@ -169,7 +169,9 @@
           {#if !rename.locked}<span><kbd>Esc</kbd> Revert</span>{/if}
         {/if}
       {:else}
-        <span><kbd>Fn+F6</kbd> Rename Note</span>
+        <span><kbd>{commandModifier}P</kbd> Command Palette</span>
+        <span><kbd>{commandModifier}O</kbd> Search Notes</span>
+        {#if snapshot}<span><kbd>Fn+F6</kbd> Rename Note</span>{/if}
         {#if showGo && goState?.target}<span><kbd>{commandModifier}↵</kbd> Follow</span>{/if}
         {#if showGo && goView.canReturn}<span><kbd>{commandModifier}⇧↵</kbd> Return</span>{/if}
       {/if}
