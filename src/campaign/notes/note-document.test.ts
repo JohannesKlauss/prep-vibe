@@ -30,12 +30,12 @@ it.each(frontmatter)("reads $name consistently with the campaign catalog", ({ so
   expect(titleOf(source)).toBe(title ?? undefined);
 });
 
-it("assigns an authored parent only to a Room in the catalog", () => {
+it("reads an authored parent for Rooms and Locations in the catalog", () => {
   fc.assert(
     fc.property(fc.constantFrom(...noteType.options), fc.string(), (type, parent) => {
       const markdownLf = `---\ntype: ${type}\nparent: ${JSON.stringify(parent)}\n---\n`;
       expect(notePropertiesFromSnapshot({ markdownLf })).toEqual(
-        type === "room" ? { type, parent } : { type },
+        type === "room" || type === "location" ? { type, parent } : { type },
       );
     }),
   );

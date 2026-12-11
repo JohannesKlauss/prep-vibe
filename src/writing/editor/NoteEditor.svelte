@@ -1,7 +1,7 @@
 <script lang="ts">
   import { mount, onMount, unmount, untrack } from "svelte";
   import type { NoteProperties } from "../../campaign/notes/note-properties";
-  import RoomParentByline from "../../campaign/room-parents/RoomParentByline.svelte";
+  import NoteParentByline from "../../campaign/note-parents/NoteParentByline.svelte";
   import type { WritingScreenModel } from "../writing-screen.svelte";
   import type { TypedCreatePlan, EditStep, Snapshot } from "../../workspace/campaign-workspace";
   import { Result } from "@praha/byethrow";
@@ -12,11 +12,12 @@
   import type { EditorMenuAction } from "./editor-menu";
   import type { ReturnPoint } from "../navigation/go-command";
   import { mountNoteEditor, type CreatedLink, type EditorGoState } from "./note-editor";
+  import type { BlockedEditReason } from "./editor-transactions";
   import type { NoteRename } from "../rename/note-rename.svelte";
   import RenameNoteTitle from "../rename/RenameNoteTitle.svelte";
 
   type Props = {
-    roomParent?: WritingScreenModel;
+    noteParent?: WritingScreenModel;
     onPropertiesChange?: (properties: NoteProperties) => void;
     snapshot: Snapshot;
     context: NoteContext;
@@ -24,7 +25,8 @@
     onEdit: (step: EditStep, status: "pending" | "saved") => void;
     nextActionOrder: () => number;
     onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
-    onBlockedEdit: () => void;
+    onBlockedEdit: (reason?: BlockedEditReason) => void;
+    parentHistoryBlock: (properties: NoteProperties) => BlockedEditReason | undefined;
     onAnchorMessage: (message: string) => void;
     canEdit: () => boolean;
     canAnchor: () => boolean;
@@ -33,7 +35,7 @@
   };
 
   let {
-    roomParent,
+    noteParent,
     onPropertiesChange,
     snapshot,
     context,
@@ -42,6 +44,7 @@
     nextActionOrder,
     onCreate,
     onBlockedEdit,
+    parentHistoryBlock,
     onAnchorMessage,
     canEdit,
     canAnchor,
@@ -113,10 +116,10 @@
     editor?.isolateWritingGroup();
   }
 
-  export function changeRoomParent(
-    ...args: Parameters<ReturnType<typeof mountNoteEditor>["changeRoomParent"]>
+  export function changeNoteParent(
+    ...args: Parameters<ReturnType<typeof mountNoteEditor>["changeNoteParent"]>
   ) {
-    return editor?.changeRoomParent(...args) ?? Result.fail("stale-source" as const);
+    return editor?.changeNoteParent(...args) ?? Result.fail("stale-source" as const);
   }
 
   export function readDocument() {
@@ -155,12 +158,12 @@
     untrack(() => currentEditor?.updateContext(currentContext));
   });
 
-  function mountRoomParent(screen: WritingScreenModel, target: HTMLElement) {
-    const component = mount(RoomParentByline, {
+  function mountNoteParent(screen: WritingScreenModel, target: HTMLElement) {
+    const component = mount(NoteParentByline, {
       target,
       props: {
         screen,
-        get room() {
+        get child() {
           return snapshot.path;
         },
       },
@@ -184,15 +187,16 @@
   }
 
   onMount(() => {
-    const screen = roomParent;
+    const screen = noteParent;
     editor = mountNoteEditor(host, id, snapshot, context, context.title, {
       mountNoteTitle: mountTitle,
-      mountRoomParent: screen ? (target) => mountRoomParent(screen, target) : undefined,
+      mountNoteParent: screen ? (target) => mountNoteParent(screen, target) : undefined,
       onPropertiesChange,
       onEdit,
       nextActionOrder,
       onCreate,
       onBlockedEdit,
+      parentHistoryBlock,
       onAnchorMessage,
       canEdit,
       canAnchor,

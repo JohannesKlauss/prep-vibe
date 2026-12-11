@@ -1,8 +1,17 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Key } from "webdriverio";
 import { commandClick, launchFixture, toggleReading } from "./webdriver-fixture.mjs";
+import { captureTestArtifact } from "./wdio.conf.mjs";
 
 const gallery = "Rooms/The Relay Gallery.md";
 const booth = "Observation/Observation Booth.md";
@@ -19,6 +28,12 @@ const annexParent = "parent: ../Places/West%20Annex.md\n";
 function note(yaml, title, prose) {
   return `---\n${yaml}---\n<!-- prep-vibe: pfm-v1 -->\n\n# ${title}\n\n${prose}\n`;
 }
+
+const linkedRelay = note(
+  "type: location\n",
+  "Outer Relay",
+  "The repeater is still transmitting. [West Annex](../Places/West%20Annex.md)",
+);
 
 function gallerySource(parent = "") {
   return (
@@ -38,7 +53,7 @@ const missingSource = note(
   "The equipment rack is empty.",
 );
 
-function campaignFixture(fixture) {
+function campaignFixture(fixture, extraNotes) {
   const root = join(fixture, "Glass Station");
 
   const files = new Map([
@@ -56,6 +71,7 @@ function campaignFixture(fixture) {
         "[The Relay Gallery](../Rooms/The%20Relay%20Gallery.md)",
       ),
     ],
+    ...extraNotes,
   ]);
 
   for (const [path, source] of files) {
@@ -72,9 +88,12 @@ const active = ".editor-session:not([inert])";
 const choose = `${active} :not([inert]).note-content [data-room-parent-choose], ${active} .note-preview [data-room-parent-choose]`;
 const parentLink = `${active} :not([inert]).note-content .room-parent-details a, ${active} .note-preview .room-parent-details a`;
 
-async function withCampaign(run) {
+const pendingParentNotice =
+  '[role="status"]=Save the other parent change before replaying this one.';
+
+async function withCampaign(run, extraNotes = []) {
   const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-room-parents-"));
-  const root = campaignFixture(fixture);
+  const root = campaignFixture(fixture, extraNotes);
   let app;
 
   async function stop() {
@@ -103,27 +122,18 @@ async function withCampaign(run) {
   }
 }
 
-async function expectParent(client, room, parent) {
-  await client.waitUntil(() =>
-    client.execute(
-      (room, parent) => {
-        const matches = [...document.querySelectorAll("[data-rail-note]")].filter(
-          (button) => button.dataset.railNote === room,
-        );
-
-        const groupRow = matches[0]?.closest("ul.rooms")?.previousElementSibling;
-        const location = groupRow?.querySelector("button[data-rail-note]") ?? groupRow;
-        const owningLocation = location?.dataset.railNote;
-
-        return matches.length === 1 && (owningLocation ?? null) === parent;
-      },
-      room,
-      parent ?? null,
-    ),
-  );
+async function expectParent(client, path, parent) {
+  const placement = parent ? `[data-rail-parent="${parent}"]` : ":not([data-rail-parent])";
+  await expect(client.$$(row(path))).toBeElementsArrayOfSize(1);
+  await expect(client.$(`${row(path)}${placement}`)).toBeDisplayed();
 }
 
-async function dragRoom(client, source, target, destination) {
+async function dragNote(client, source, target, destination) {
+  // The embedded driver dispatches synthetic PointerEvents with no capturable pointer.
+  await client.execute(() => {
+    document.body.setPointerCapture = () => undefined;
+  });
+
   const point = async (path) =>
     client.execute((selector) => {
       const { left, top, width, height } = document.querySelector(selector).getBoundingClientRect();
@@ -141,18 +151,373 @@ async function dragRoom(client, source, target, destination) {
     .move({ x: start.x + 12, y: start.y, duration: 100 })
     .move({ ...end, duration: 150 })
     .perform(true);
-  await expect(client.$(row(target))).toHaveAttribute(
-    "class",
-    expect.stringContaining("drop-target"),
-  );
-  await expect(client.$(row(destination))).toHaveAttribute(
-    "class",
-    expect.stringContaining("destination"),
-  );
+  const targetRow = expect(client.$(row(target)));
+
+  if (destination) {
+    await targetRow.toHaveAttribute("class", expect.stringContaining("drop-target"));
+    await expect(client.$(row(destination))).toHaveAttribute(
+      "class",
+      expect.stringContaining("destination"),
+    );
+  } else {
+    await targetRow.not.toHaveAttribute("class", expect.stringContaining("drop-target"));
+  }
+
   await client.action("pointer").up({ button: 0 }).perform();
 }
 
+function nestedLocationFixture() {
+  const concourse = "Places/Inner Concourse.md";
+  const namedAnnex = "Places/Signal Annex.md";
+  const observatory = "Places/Signal Observatory.md";
+  const concourseYaml = "type: location\nkeep: true # keep this metadata\n";
+
+  const concourseBody = (parent = "") =>
+    note(concourseYaml + parent, "Inner Concourse", "Follow the light strips through the annex.");
+
+  const relayBody = note("type: location\n", "Outer Relay", "The repeater is still transmitting.");
+
+  const annexBody = note(
+    "type: location\nparent: ../Locations/Outer%20Relay.md\n",
+    "West Annex",
+    "A raised gangway overlooks the bay.",
+  );
+
+  const galleryBody = gallerySource("parent: ../Places/Inner%20Concourse.md\n");
+
+  const extraNotes = [
+    [concourse, concourseBody()],
+    [observatory, note("type: location\n", "Signal Observatory", "The telescope is parked.")],
+  ];
+
+  return {
+    concourse,
+    namedAnnex,
+    observatory,
+    concourseBody,
+    relayBody,
+    annexBody,
+    galleryBody,
+    extraNotes,
+  };
+}
+
+async function nestLocations(client, root, fixture) {
+  const { concourse, concourseBody, annexBody, galleryBody } = fixture;
+  await client.$(row(annex)).click();
+  await expect(client.$(choose)).toHaveText("Set parent location…");
+  await client.$(choose).click();
+  await client.$(row(relay)).click();
+  await expectParent(client, annex, relay);
+  await client.waitUntil(() => readFileSync(join(root, annex), "utf8") === annexBody);
+
+  await dragNote(client, concourse, annex, annex);
+  await expectParent(client, concourse, annex);
+  await client.waitUntil(
+    () =>
+      readFileSync(join(root, concourse), "utf8") === concourseBody("parent: West%20Annex.md\n"),
+  );
+
+  await client.$(row(gallery)).click();
+  await client.$(choose).click();
+  await client.$(row(concourse)).click();
+  await expectParent(client, gallery, concourse);
+  await client.waitUntil(() => readFileSync(join(root, gallery), "utf8") === galleryBody);
+}
+
+async function rejectCycle(client, root, fixture) {
+  const { concourse, observatory, relayBody } = fixture;
+  await client.$(row(relay)).click();
+  await client.$(choose).click();
+  await expect(client.$(row(observatory))).toBeDisplayed();
+
+  for (const invalid of [relay, annex, concourse]) {
+    await expect(client.$(row(invalid))).not.toExist();
+  }
+
+  await client.keys(Key.Escape);
+  await dragNote(client, relay, gallery);
+  await expectParent(client, relay);
+  await expectParent(client, annex, relay);
+  expect(readFileSync(join(root, relay), "utf8")).toBe(relayBody);
+}
+
+async function renameMiddleLocation(client, root, fixture) {
+  const { concourse, concourseBody, namedAnnex, annexBody, galleryBody } = fixture;
+  await client.$(row(annex)).moveTo();
+  await client.$('button[aria-label="Actions for West Annex"]').click();
+  await client.$('[role="menuitem"]=Rename Note…').click();
+  const field = client.$('[role="dialog"] input');
+  await field.waitForDisplayed();
+  await field.setValue("Signal Annex");
+  await client.keys(Key.Return);
+  await expectParent(client, namedAnnex, relay);
+  await expectParent(client, concourse, namedAnnex);
+  await expectParent(client, gallery, concourse);
+  expect(existsSync(join(root, annex))).toBe(false);
+  expect(readFileSync(join(root, namedAnnex), "utf8")).toBe(annexBody);
+  expect(readFileSync(join(root, concourse), "utf8")).toBe(
+    concourseBody("parent: Signal%20Annex.md\n"),
+  );
+  expect(readFileSync(join(root, gallery), "utf8")).toBe(galleryBody);
+
+  await client.$(row(gallery)).click();
+  await expect(client.$(parentLink)).toHaveText("Inner Concourse");
+  captureTestArtifact("nested-locations.png");
+}
+
+async function deleteAndRestoreMiddleLocation(client, root, fixture) {
+  const { concourse, concourseBody, namedAnnex, annexBody, galleryBody } = fixture;
+  await client.execute((selector) => document.querySelector(selector).focus(), row(namedAnnex));
+  await client.keys(Key.Backspace);
+  const sheet = client.$('[role="alertdialog"]');
+  const move = sheet.$("button=Move to Trash");
+  await move.waitForDisplayed();
+  await expect(sheet.$$("code")).toBeElementsArrayOfSize(1);
+  await expect(sheet.$("code")).toHaveText("parent: Signal%20Annex.md");
+  await move.click();
+  await sheet.waitForDisplayed({ reverse: true });
+  await expectParent(client, concourse);
+  await expectParent(client, gallery, concourse);
+  expect(existsSync(join(root, namedAnnex))).toBe(false);
+  expect(readFileSync(join(root, concourse), "utf8")).toBe(concourseBody());
+  expect(readFileSync(join(root, gallery), "utf8")).toBe(galleryBody);
+
+  await client.keys([Key.Command, "z"]);
+  await expect(sheet).toHaveText(expect.stringContaining("Restore Signal Annex.md?"));
+  await sheet.$("button=Restore").click();
+  await sheet.waitForDisplayed({ reverse: true });
+  await expectParent(client, namedAnnex, relay);
+  await expectParent(client, concourse);
+  expect(readFileSync(join(root, namedAnnex), "utf8")).toBe(annexBody);
+  expect(readFileSync(join(root, concourse), "utf8")).toBe(concourseBody());
+}
+
+async function checkParentHistory(client, root) {
+  const activate = async (path) => {
+    const button = client.$(row(path));
+
+    await button.click();
+    await expect(button).toHaveAttribute("aria-current", "true");
+  };
+
+  const setParent = async (path, parent) => {
+    await activate(path);
+    await client.$(choose).click();
+    await client.$(row(parent)).click();
+    await expectParent(client, path, parent);
+  };
+
+  const detachParent = () => client.$(`${active} [aria-label="Detach from Location"]`).click();
+
+  const hasParent = (path, value) => readFileSync(join(root, path), "utf8").includes(value);
+  const cycleNotice = () => client.$('[role="status"]=That parent would create a cycle.');
+
+  await setParent(annex, relay);
+  await client.waitUntil(() => hasParent(annex, relayParent));
+  await detachParent();
+  await expectParent(client, annex);
+  await client.waitUntil(() => !hasParent(annex, "parent:"));
+  await commandClick(client, `${active} .cm-content [data-note-path="${relay}"]`);
+  await expect(client.$('[role="tab"][aria-selected="true"] .tab-label')).toHaveText("Outer Relay");
+  await expect(client.$(".tab-label=West Annex")).toBeDisplayed();
+  await setParent(relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+
+  await activate(annex);
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, relay, annex);
+  await expectParent(client, annex);
+  await expect(cycleNotice()).toBeDisplayed();
+  expect(hasParent(annex, "parent:")).toBe(false);
+
+  await activate(relay);
+  await detachParent();
+  await expectParent(client, relay);
+  await client.waitUntil(() => !hasParent(relay, "parent:"));
+  await activate(annex);
+  await toggleReading(client);
+  await client.$(`${active} .note-preview`).waitForDisplayed();
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, annex, relay);
+  await client.waitUntil(() => hasParent(annex, relayParent));
+
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, annex);
+  await client.waitUntil(() => !hasParent(annex, "parent:"));
+  await setParent(relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+  await activate(annex);
+  await client.$(`${active} .note-preview`).click();
+  await client.keys([Key.Command, Key.Shift, "Z"]);
+  await expectParent(client, relay, annex);
+  await expect(cycleNotice()).toBeDisplayed();
+  expect(hasParent(annex, "parent:")).toBe(false);
+}
+
+async function checkPendingParentHistory(client, root) {
+  const annexFile = join(root, annex);
+  const relayFile = join(root, relay);
+  const retry = client.$("button=Retry");
+
+  await client.$(row(annex)).click();
+  await client.$(choose).click();
+  await client.$(row(relay)).click();
+  await expectParent(client, annex, relay);
+  await client.waitUntil(() => readFileSync(annexFile, "utf8").includes(relayParent));
+  await client.$(`${active} [aria-label="Detach from Location"]`).click();
+  await expectParent(client, annex);
+  await client.waitUntil(() => !readFileSync(annexFile, "utf8").includes("parent:"));
+
+  chmodSync(dirname(relayFile), 0o555);
+
+  try {
+    await dragNote(client, relay, annex, annex);
+    await expect(retry).toBeDisplayed();
+    await expectParent(client, relay);
+    await client.keys([Key.Command, "z"]);
+    await expectParent(client, annex);
+    await expect(client.$(pendingParentNotice)).toBeDisplayed();
+    expect(readFileSync(annexFile, "utf8")).not.toContain("parent:");
+  } finally {
+    chmodSync(dirname(relayFile), 0o755);
+  }
+
+  await retry.click();
+  await expectParent(client, relay, annex);
+  await client.waitUntil(() => readFileSync(relayFile, "utf8").includes(annexParent));
+  expect(readFileSync(annexFile, "utf8")).not.toContain("parent:");
+}
+
+async function checkMountedPendingParentHistory(client, root, detachWithUndo) {
+  const activate = async (path) => {
+    const button = client.$(row(path));
+
+    await button.click();
+    await expect(button).toHaveAttribute("aria-current", "true");
+  };
+
+  const setParent = async (path, parent) => {
+    await activate(path);
+    await client.$(choose).click();
+    await client.$(row(parent)).click();
+    await expectParent(client, path, parent);
+  };
+
+  const detachParent = () => client.$(`${active} [aria-label="Detach from Location"]`).click();
+  const hasParent = (path, value) => readFileSync(join(root, path), "utf8").includes(value);
+  const retry = client.$("button=Retry");
+  const annexFolder = dirname(join(root, annex));
+
+  await setParent(relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+  await detachParent();
+  await expectParent(client, relay);
+  await client.waitUntil(() => !hasParent(relay, "parent:"));
+  await commandClick(client, `${active} .cm-content [data-note-path="${annex}"]`);
+  await expect(client.$('[role="tab"][aria-selected="true"] .tab-label')).toHaveText("West Annex");
+  await expect(client.$(".tab-label=Outer Relay")).toBeDisplayed();
+  await setParent(annex, relay);
+  await client.waitUntil(() => hasParent(annex, relayParent));
+  chmodSync(annexFolder, 0o555);
+
+  try {
+    if (detachWithUndo) await client.keys([Key.Command, "z"]);
+    else await detachParent();
+
+    await expectParent(client, annex);
+    await expect(retry).toBeDisplayed();
+    expect(hasParent(annex, relayParent)).toBe(true);
+
+    await activate(relay);
+    await client.keys([Key.Command, "z"]);
+    await expectParent(client, relay);
+    await expect(client.$(pendingParentNotice)).toBeDisplayed();
+    expect(hasParent(relay, "parent:")).toBe(false);
+  } finally {
+    chmodSync(annexFolder, 0o755);
+  }
+
+  await retry.click();
+  await client.waitUntil(() => !hasParent(annex, "parent:"));
+  await expect(retry).not.toExist();
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+}
+
+async function checkMountedParentConflict(client, root) {
+  const annexFile = join(root, annex);
+  const relayFile = join(root, relay);
+  const diskAnnex = readFileSync(annexFile, "utf8").replace("A raised gangway", "A blue gangway");
+  const activeTab = client.$('[role="tab"][aria-selected="true"] .tab-label');
+
+  await client.$(row(relay)).click();
+  await commandClick(client, `${active} .cm-content [data-note-path="${annex}"]`);
+  await expect(activeTab).toHaveText("West Annex");
+  writeFileSync(annexFile, diskAnnex);
+
+  await client.$(choose).click();
+  await client.$(row(relay)).click();
+  await expect(client.$('//*[@role="alert" and contains(., "West Annex.md")]')).toHaveText(
+    expect.stringContaining("changed on disk"),
+  );
+  await expectParent(client, annex);
+  expect(readFileSync(annexFile, "utf8")).toBe(diskAnnex);
+
+  await client.keys([Key.Command, "w"]);
+  await expect(activeTab).toHaveText("Outer Relay");
+  await client.$(choose).click();
+  await client.$(row(annex)).click();
+  await expectParent(client, relay, annex);
+  await client.waitUntil(() => readFileSync(relayFile, "utf8").includes(annexParent));
+  expect(readFileSync(annexFile, "utf8")).toBe(diskAnnex);
+}
+
 export function registerRoomParentSuite() {
+  it("reconciles a mounted parent save conflict from disk and releases other notes", async () => {
+    await withCampaign(checkMountedParentConflict, [[relay, linkedRelay]]);
+  });
+
+  for (const action of ["detach", "Undo"]) {
+    it(`waits for a mounted Location parent save after ${action} before replaying another note`, async () => {
+      await withCampaign(
+        (client, root) => checkMountedPendingParentHistory(client, root, action === "Undo"),
+        [[relay, linkedRelay]],
+      );
+    });
+  }
+
+  it("waits for a closed Location parent save before replaying another note", async () => {
+    await withCampaign(checkPendingParentHistory);
+  });
+
+  it("blocks cyclic parent Undo and Redo and allows retry after the parent moves", async () => {
+    const linkedAnnex = note(
+      "type: location\n",
+      "West Annex",
+      "A raised gangway overlooks the bay. [Outer Relay](../Locations/Outer%20Relay.md)",
+    );
+
+    await withCampaign(checkParentHistory, [[annex, linkedAnnex]]);
+  });
+
+  it("nests Locations, rejects cycles, and preserves their children through rename and deletion", async () => {
+    const hierarchy = nestedLocationFixture();
+
+    await withCampaign(async (client, root, reopenOffline) => {
+      await nestLocations(client, root, hierarchy);
+      await rejectCycle(client, root, hierarchy);
+      await renameMiddleLocation(client, root, hierarchy);
+      await deleteAndRestoreMiddleLocation(client, root, hierarchy);
+
+      const reopened = await reopenOffline();
+      await expectParent(reopened, hierarchy.namedAnnex, relay);
+      await expectParent(reopened, hierarchy.concourse);
+      await expectParent(reopened, gallery, hierarchy.concourse);
+    }, hierarchy.extraNotes);
+  });
+
   it("chooses, detaches, drags and reopens Room parents without moving the notes", async () => {
     await withCampaign(async (client, root, reopenOffline) => {
       await client.$(row(booth)).click();
@@ -218,11 +583,7 @@ export function registerRoomParentSuite() {
       await expectParent(client, booth);
       await expectParent(client, missing);
 
-      // The embedded driver dispatches synthetic PointerEvents with no capturable pointer.
-      await client.execute(() => {
-        document.body.setPointerCapture = () => undefined;
-      });
-      await dragRoom(client, booth, lock, relay);
+      await dragNote(client, booth, lock, relay);
       await expectParent(client, booth, relay);
       await client.waitUntil(
         () =>
@@ -230,7 +591,7 @@ export function registerRoomParentSuite() {
           boothSource.replace("parent: ../Sessions/The%20Signal.md\n", relayParent),
       );
       await expect(client.$(row(gallery))).toHaveAttribute("aria-current", "true");
-      await dragRoom(client, booth, annex, annex);
+      await dragNote(client, booth, annex, annex);
       await expectParent(client, booth, annex);
       await client.waitUntil(
         () =>

@@ -5,11 +5,20 @@
   import NoteEditor from "./editor/NoteEditor.svelte";
   import NoteReader from "./reader/NoteReader.svelte";
   import NoteLinkPreview from "./navigation/NoteLinkPreview.svelte";
-  import RoomParentByline from "../campaign/room-parents/RoomParentByline.svelte";
-  import { notePropertiesFromSnapshot, noteTypeLabel } from "../campaign/notes/note-properties";
+  import NoteParentByline from "../campaign/note-parents/NoteParentByline.svelte";
+  import {
+    canHaveParent,
+    notePropertiesFromSnapshot,
+    noteTypeLabel,
+  } from "../campaign/notes/note-properties";
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { NoteRename } from "./rename/note-rename.svelte";
   import RenameNoteTitle from "./rename/RenameNoteTitle.svelte";
+
+  const blockedEditMessages = {
+    "parent-cycle": "That parent would create a cycle.",
+    "parent-save-pending": "Save the other parent change before replaying this one.",
+  };
 
   let { screen, rename }: { screen: WritingScreenModel; rename: NoteRename } = $props();
   let pane = $state<HTMLElement>();
@@ -145,15 +154,18 @@
                   snapshot={opened.snapshot}
                   {context}
                   {rename}
-                  roomParent={noteType === "room" ? screen : undefined}
+                  noteParent={canHaveParent(noteType) ? screen : undefined}
                   onPropertiesChange={(properties) =>
-                    screen.reconcileProperties(opened.snapshot.path, properties)}
+                    screen.reconcileEditorProperties(opened, properties)}
                   onEdit={(step, status) => appendEdit(opened, step, status)}
                   nextActionOrder={screen.restoration.nextActionOrder}
                   onCreate={onCreateLinkedNote}
-                  onBlockedEdit={() => {
-                    screen.blockedMessage =
-                      "This edit would change hidden metadata. Edit that text in the Markdown file.";
+                  parentHistoryBlock={(properties) =>
+                    screen.parentHistoryBlock(opened.snapshot.path, properties)}
+                  onBlockedEdit={(reason) => {
+                    screen.blockedMessage = reason
+                      ? blockedEditMessages[reason]
+                      : "This edit would change hidden metadata. Edit that text in the Markdown file.";
                   }}
                   onAnchorMessage={(message) => {
                     screen.blockedMessage = message;
@@ -168,8 +180,8 @@
                   {embeds}
                 />
               </div>
-              {#snippet roomParent()}
-                <RoomParentByline room={opened.snapshot.path} {screen} />
+              {#snippet noteParent()}
+                <NoteParentByline child={opened.snapshot.path} {screen} />
               {/snippet}
               {#snippet titleControl()}
                 <RenameNoteTitle path={opened.snapshot.path} {rename} />
@@ -194,7 +206,7 @@
                     jumpFrom={active ? screen.readingJump(opened) : undefined}
                     onJump={() => screen.finishReadingJump(opened)}
                     {titleControl}
-                    roomParent={noteType === "room" ? roomParent : undefined}
+                    noteParent={canHaveParent(noteType) ? noteParent : undefined}
                     canToggleTasks={canEditNote(opened)}
                     toggleTask={(from) => updateReadingTask(opened, from)}
                   />

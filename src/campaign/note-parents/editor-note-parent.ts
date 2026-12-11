@@ -2,19 +2,20 @@ import { Result } from "@praha/byethrow";
 import { isolateHistory } from "@codemirror/commands";
 import type { Campaign } from "../../workspace/campaign-workspace";
 import { noteContext } from "../../writing/editor/editor-pfm-state";
-import { planRoomParentChange, type RoomParentChange } from "./room-parent";
+import { buildNoteHierarchy } from "./note-hierarchy";
+import { planNoteParentChange, type NoteParentChange } from "./note-parent";
 import { Decoration, WidgetType, type EditorView } from "@codemirror/view";
 
-export type MountRoomParent = (target: HTMLElement) => () => void;
+export type MountNoteParent = (target: HTMLElement) => () => void;
 
 const cleanup = new WeakMap<HTMLElement, () => void>();
 
-class RoomParentWidget extends WidgetType {
-  constructor(private readonly mount: MountRoomParent) {
+class NoteParentWidget extends WidgetType {
+  constructor(private readonly mount: MountNoteParent) {
     super();
   }
 
-  eq(other: RoomParentWidget) {
+  eq(other: NoteParentWidget) {
     return this.mount === other.mount;
   }
 
@@ -32,34 +33,32 @@ class RoomParentWidget extends WidgetType {
   }
 }
 
-export function roomParentWidget(mount: MountRoomParent, position: number, afterTitle: boolean) {
+export function noteParentWidget(mount: MountNoteParent, position: number, afterTitle: boolean) {
   return Decoration.widget({
-    widget: new RoomParentWidget(mount),
+    widget: new NoteParentWidget(mount),
     block: true,
     side: afterTitle ? 1 : -1,
   }).range(position);
 }
 
-export function applyRoomParentChange(
+export function applyNoteParentChange(
   view: EditorView,
   campaign: Campaign,
-  change: RoomParentChange,
+  change: NoteParentChange,
 ) {
   const context = view.state.facet(noteContext);
 
-  if (context && context.path !== change.room) return Result.fail("stale-source" as const);
-
-  if (context && context.campaign.workspace !== campaign.workspace)
+  if (context?.campaign.workspace !== campaign.workspace)
     return Result.fail("stale-source" as const);
 
-  const decision = planRoomParentChange(view.state.sliceDoc(), campaign, change);
+  const source = { path: context.path, markdownLf: view.state.sliceDoc() };
+  const decision = planNoteParentChange(source, buildNoteHierarchy(campaign.notes), change);
 
   if (Result.isFailure(decision)) return decision;
   const changes = view.state.changes(decision.value.changes);
 
   if (changes.empty) return Result.succeed({ changes });
 
-  // The planner limits this transaction to the Room's hidden parent property.
   const expected = changes.apply(view.state.doc);
   view.dispatch({
     changes,

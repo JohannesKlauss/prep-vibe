@@ -2,6 +2,8 @@
   import { DragDropProvider, DragOverlay, PointerSensor } from "@dnd-kit/svelte";
   import { tick, type ComponentProps } from "svelte";
   import type { NoteEntry, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
+  import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
+  import { noteTypeLabel } from "../notes/note-properties";
   import { noteRail } from "./note-rail";
   import NoteRailRow from "./NoteRailRow.svelte";
 
@@ -9,21 +11,23 @@
     id?: string;
     hidden?: boolean;
     notes: readonly TypedNoteEntry[];
+    hierarchy?: NoteHierarchy;
     current?: NotePath;
-    parentRoom?: NotePath;
+    choosingParentFor?: NotePath;
     onSelect: (path: NotePath) => void;
     onDelete?: (path: NotePath, origin: HTMLButtonElement) => void;
     onRename?: (path: NotePath) => boolean;
     onParentSelect?: (path: NotePath) => void;
-    onParentDrop?: (room: NotePath, parent: NotePath) => void;
+    onParentDrop?: (child: NotePath, parent: NotePath) => void;
   };
 
   let {
     id,
     hidden = false,
     notes,
+    hierarchy,
     current,
-    parentRoom,
+    choosingParentFor,
     onSelect,
     onDelete,
     onRename,
@@ -31,15 +35,23 @@
     onParentDrop,
   }: Props = $props();
 
-  const { groups, locations, dropParents, roomPaths } = $derived(noteRail(notes));
-  const room = $derived(notes.find((note) => note.path === parentRoom));
+  const parentIndex = $derived(hierarchy ?? buildNoteHierarchy(notes));
+  const { groups, dropParents, draggablePaths } = $derived(noteRail(notes, parentIndex));
+  const child = $derived(choosingParentFor && parentIndex.noteAt(choosingParentFor));
+  const locations = $derived(child ? parentIndex.eligibleParents(child.path) : []);
+  const currentParent = $derived(child && parentIndex.placementFor(child.path));
 
   const sensors = [PointerSensor];
   let rail = $state<HTMLElement>();
   let source = $state<NotePath>();
   let target = $state<NotePath>();
   let focusedPath: NotePath | undefined;
-  const destination = $derived(target && dropParents.get(target));
+
+  const eligibleDropParents = $derived(
+    source && new Set(parentIndex.eligibleParents(source).map(({ path }) => path)),
+  );
+
+  const destination = $derived(target && dropParentOf(target));
   let originalScroll = 0;
 
   function noteFolder(path: NotePath) {
@@ -48,6 +60,12 @@
 
   function notePath(id: string | number | undefined) {
     return notes.find((note) => note.path === id)?.path;
+  }
+
+  function dropParentOf(path: NotePath) {
+    const parent = dropParents.get(path);
+
+    return parent && (eligibleDropParents?.has(parent) ?? true) ? parent : undefined;
   }
 
   type DragEvents = ComponentProps<typeof DragDropProvider>;
@@ -62,18 +80,19 @@
   };
 
   const onDragOver: DragEvents["onDragOver"] = ({ operation }) => {
-    target = notePath(operation.target?.id);
+    const over = notePath(operation.target?.id);
+    target = over && dropParentOf(over) ? over : undefined;
   };
 
   const onDragEnd: DragEvents["onDragEnd"] = ({ canceled, operation }) => {
-    const room = source;
+    const child = source;
     const over = notePath(operation.target?.id);
-    const parent = over && dropParents.get(over);
+    const parent = over && dropParentOf(over);
     source = undefined;
     target = undefined;
 
-    if (!canceled && room && parent && room !== over) {
-      onParentDrop?.(room, parent);
+    if (!canceled && child && parent && child !== over) {
+      onParentDrop?.(child, parent);
     }
   };
 
@@ -86,7 +105,7 @@
   }
 
   $effect.pre(() => {
-    const choosing = !!parentRoom;
+    const choosing = !!choosingParentFor;
     const nav = rail;
 
     if (!nav) return;
@@ -162,10 +181,10 @@
     tabindex="-1"
     onkeydown={moveBetweenNotes}
   >
-    {#if room}
+    {#if child}
       <section>
-        <h2>Room</h2>
-        <p>{room.title}</p>
+        <h2>{noteTypeLabel(child.properties.type)}</h2>
+        <p>{child.title}</p>
       </section>
       <section>
         <h2>Locations</h2>
@@ -177,7 +196,10 @@
                   class="rail-note"
                   type="button"
                   data-rail-note={location.path}
-                  aria-current={dropParents.get(room.path) === location.path ? "true" : undefined}
+                  aria-current={currentParent?.kind === "location" &&
+                  currentParent.path === location.path
+                    ? "true"
+                    : undefined}
                   onkeydown={(event) => confirmParent(event, location.path)}
                   onclick={() => onParentSelect?.(location.path)}>{location.title}</button
                 >
@@ -185,24 +207,17 @@
             {/each}
           </ul>
         {:else}
-          <p>No Locations in this campaign</p>
+          <p>No available parent Locations</p>
         {/if}
       </section>
     {:else}
-      {#each groups as group (noteFolder(group.notes[0].note.path))}
+      {#each groups as group (noteFolder(group.rows[0].note.path))}
         <section>
           <h2>{group.label}</h2>
           <ul>
-            {#each group.notes as { note, rooms } (note.path)}
-              <li>
-                {@render row(note)}
-                {#if rooms.length}
-                  <ul class="rooms" aria-label={`Rooms in ${note.title}`}>
-                    {#each rooms as room (room.path)}
-                      <li>{@render row(room)}</li>
-                    {/each}
-                  </ul>
-                {/if}
+            {#each group.rows as { note, parent, depth } (note.path)}
+              <li style:--depth={depth}>
+                {@render row(note, parent)}
               </li>
             {/each}
           </ul>
@@ -220,12 +235,13 @@
   </DragOverlay>
 </DragDropProvider>
 
-{#snippet row(note: NoteEntry)}
+{#snippet row(note: NoteEntry, parent?: NoteEntry)}
   <NoteRailRow
     {note}
     current={current === note.path}
-    draggable={!!onParentDrop && roomPaths.has(note.path)}
-    dropParent={onParentDrop ? dropParents.get(note.path) : undefined}
+    draggable={!!onParentDrop && draggablePaths.has(note.path)}
+    dropParent={onParentDrop ? dropParentOf(note.path) : undefined}
+    {parent}
     {source}
     {target}
     {destination}
@@ -281,8 +297,8 @@
     padding: 0;
   }
 
-  .rooms {
-    padding-inline-start: 14px;
+  li {
+    padding-inline-start: min(calc(var(--depth, 0) * 14px), 35%);
   }
 
   nav :global(.rail-note) {

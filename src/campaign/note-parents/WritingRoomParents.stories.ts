@@ -77,7 +77,7 @@ export const PointerDrop: StoryObj<typeof meta> = {
     await dropRoom(room, location);
 
     const grouped = await canvas.findByRole("button", { name: "The Relay Gallery" });
-    await expect(grouped.closest("ul")?.previousElementSibling?.contains(location)).toBe(true);
+    await expect(grouped).toHaveAttribute("data-rail-parent", location.dataset.railNote);
   },
 };
 
@@ -105,7 +105,6 @@ export const StaleRoomDrop: StoryObj<typeof meta> = {
     if (import.meta.env.MODE !== "test") return;
 
     const room = await canvas.findByRole("button", { name: "The Relay Gallery" });
-    const originalGroup = room.closest("ul");
 
     const location = canvas.getByRole("button", {
       name: "Glass Station and the outlying relay platforms",
@@ -114,10 +113,10 @@ export const StaleRoomDrop: StoryObj<typeof meta> = {
     await dropRoom(room, location);
 
     await expect(
-      await canvas.findByText("This Room has changed. Reopen it before changing its parent."),
+      await canvas.findByText("This note has changed. Reopen it before changing its parent."),
     ).toBeVisible();
     const unchanged = canvas.getByRole("button", { name: "The Relay Gallery" });
-    await expect(unchanged.closest("ul")).toBe(originalGroup);
+    await expect(unchanged).not.toHaveAttribute("data-rail-parent");
     await expect(args.workspace.saveDraft).not.toHaveBeenCalled();
   },
 };

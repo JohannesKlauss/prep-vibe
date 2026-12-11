@@ -1,7 +1,7 @@
 import { Result } from "@praha/byethrow";
 import type { WritingScreenState } from "./writing-screen-state.svelte";
 import type { TabSettlementError } from "./writing-tabs";
-import { writingRoomParent } from "../campaign/room-parents/writing-room-parent.svelte";
+import { writingNoteParent } from "../campaign/note-parents/writing-note-parent.svelte";
 import { notePropertiesFromSnapshot, type NoteProperties } from "../campaign/notes/note-properties";
 import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
@@ -80,7 +80,7 @@ export type WritingNoteOpeningHost = {
   readonly rail: ReturnType<typeof writingRail>;
   readonly flushBeforeLeaving: () => Promise<boolean>;
   readonly closeRail: () => void;
-  readonly parentChooser: ReturnType<typeof writingRoomParent>;
+  readonly parentChooser: ReturnType<typeof writingNoteParent>;
   readonly tabs: readonly NoteTab[];
 };
 
@@ -90,8 +90,11 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
       return false;
     }
 
-    if (opened)
+    if (opened) {
       host.reconcileProperties(opened.snapshot.path, notePropertiesFromSnapshot(opened.snapshot));
+      host.parentChooser.edits.releaseReopenedConflict(opened.snapshot.path);
+    }
+
     host.embeds.refresh();
     host.state.noteError = "";
     host.state.blockedMessage = "";

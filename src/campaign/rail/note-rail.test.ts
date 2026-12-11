@@ -2,6 +2,7 @@ import fc from "fast-check";
 import * as v from "valibot";
 import { expect, it } from "vitest";
 import { notePath, type TypedNoteEntry } from "../../workspace/campaign-workspace";
+import { buildNoteHierarchy } from "../note-parents/note-hierarchy";
 import { noteRail } from "./note-rail";
 
 it("allows a drop on a Location or one of its Rooms to select the same parent", () => {
@@ -20,13 +21,53 @@ it("allows a drop on a Location or one of its Rooms to select the same parent", 
       }));
 
       const rail = noteRail([location, ...rooms]);
-      expect(rail.locations).toEqual([location]);
-      expect(rail.roomPaths).toEqual(new Set(rooms.map(({ path }) => path)));
+      expect(rail.draggablePaths).toEqual(new Set([location, ...rooms].map(({ path }) => path)));
       expect(rail.dropParents.get(location.path)).toBe(location.path);
 
       for (const [index, room] of rooms.entries()) {
         expect(rail.dropParents.get(room.path)).toBe(attached[index] ? location.path : undefined);
       }
+    }),
+  );
+});
+
+it("keeps every saved cycle member reachable and its valid children nested", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 30 }), fc.nat(), (cycleLength, attachment) => {
+      const members: TypedNoteEntry[] = Array.from({ length: cycleLength }, (_, index) => ({
+        path: v.parse(notePath, `Locations/Location${index}.md`),
+        title: `Location ${index}`,
+        properties: { type: "location", parent: `Location${(index + 1) % cycleLength}.md` },
+      }));
+
+      const parent = members[attachment % cycleLength];
+
+      const child: TypedNoteEntry = {
+        path: v.parse(notePath, "Rooms/Room.md"),
+        title: "Room",
+        properties: { type: "room", parent: `../${parent.path}` },
+      };
+
+      const notes = [...members, child];
+      const hierarchy = buildNoteHierarchy(notes);
+      const rows = noteRail(notes, hierarchy).groups.flatMap(({ rows }) => rows);
+
+      expect(rows).toHaveLength(notes.length);
+      expect(new Set(rows.map(({ note }) => note.path))).toEqual(
+        new Set(notes.map(({ path }) => path)),
+      );
+
+      for (const [index, member] of members.entries()) {
+        expect(hierarchy.referenceFor(member.path)).toMatchObject({
+          kind: "location",
+          path: members[(index + 1) % cycleLength].path,
+        });
+        expect(hierarchy.placementFor(member.path)).toMatchObject({ kind: "cycle" });
+        expect(rows.find(({ note }) => note.path === member.path)).toMatchObject({ depth: 0 });
+      }
+
+      const parentIndex = rows.findIndex(({ note }) => note.path === parent.path);
+      expect(rows[parentIndex + 1]).toMatchObject({ note: child, parent, depth: 1 });
     }),
   );
 });

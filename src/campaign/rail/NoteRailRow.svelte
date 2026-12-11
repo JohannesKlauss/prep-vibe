@@ -10,6 +10,7 @@
     current,
     draggable,
     dropParent,
+    parent,
     source,
     target,
     destination,
@@ -21,6 +22,7 @@
     current: boolean;
     draggable: boolean;
     dropParent?: NotePath;
+    parent?: NoteEntry;
     source?: NotePath;
     target?: NotePath;
     destination?: NotePath;
@@ -49,6 +51,7 @@
   });
 
   let button: HTMLButtonElement;
+  const parentDescription = $props.id();
   let contextMenuOpen = $state(false);
   let handingOffFocus = false;
 
@@ -99,6 +102,8 @@
     class:drop-target={target === note.path}
     class:destination={destination === note.path}
     data-rail-note={note.path}
+    data-rail-parent={parent?.path}
+    aria-describedby={parent ? parentDescription : undefined}
     aria-current={current ? "true" : undefined}
     aria-keyshortcuts={onDelete ? "Backspace" : undefined}
     onclick={() => onSelect(note.path)}
@@ -107,6 +112,9 @@
   >
     {note.title}
   </button>
+  {#if parent}
+    <span id={parentDescription} hidden>Parent location {parent.title}</span>
+  {/if}
 {/snippet}
 
 {#snippet actions(Item: typeof ContextMenu.Item)}

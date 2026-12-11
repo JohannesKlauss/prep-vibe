@@ -68,7 +68,7 @@ export type Editor = Pick<
   | "isComposing"
   | "isCreating"
   | "anchorEmbedTarget"
-  | "changeRoomParent"
+  | "changeNoteParent"
 > & {
   readDraftSource(): ReturnType<ReturnType<typeof mountNoteEditor>["readDraftSource"]> | undefined;
   readEmbedSource(context: NoteContext): EmbedSource | undefined;

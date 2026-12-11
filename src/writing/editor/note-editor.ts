@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, redo, undo } from "@codemirror/commands";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, type Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type {
   TypedCreatePlan,
@@ -21,12 +21,13 @@ import {
   movePastLinkForEnter,
 } from "./editor-projection";
 import {
-  applyRoomParentChange,
-  type MountRoomParent,
-} from "../../campaign/room-parents/editor-room-parent";
-import type { RoomParentChange } from "../../campaign/room-parents/room-parent";
+  applyNoteParentChange,
+  type MountNoteParent,
+} from "../../campaign/note-parents/editor-note-parent";
+import type { NoteParentChange } from "../../campaign/note-parents/note-parent";
 import {
   notePropertiesFromSnapshot,
+  sameNoteProperties,
   type NoteProperties,
 } from "../../campaign/notes/note-properties";
 import { metadataEnd } from "../../authoring/pfm/note-protection";
@@ -64,7 +65,11 @@ import {
   type ReturnPoint,
 } from "../navigation/go-command";
 import { noteTypePicker } from "../../campaign/creation/note-type-picker.svelte";
-import { editorTransactions, type CreatedLink } from "./editor-transactions";
+import {
+  editorTransactions,
+  type BlockedEditReason,
+  type CreatedLink,
+} from "./editor-transactions";
 import { convertClipboardHtml } from "../../authoring/pfm/pfm-clipboard";
 import type { NoteContext } from "../../authoring/pfm/pfm";
 import { observeHeadlines, type WatchHeadlines } from "../headlines/note-headlines";
@@ -80,12 +85,13 @@ export type EditorGoState = { available: boolean; target?: NotePath };
 
 type EditorCallbacks = {
   mountNoteTitle: MountNoteTitle;
-  mountRoomParent?: MountRoomParent;
+  mountNoteParent?: MountNoteParent;
   onPropertiesChange?: (properties: NoteProperties) => void;
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
   nextActionOrder: () => number;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
-  onBlockedEdit: () => void;
+  onBlockedEdit: (reason?: BlockedEditReason) => void;
+  parentHistoryBlock: (properties: NoteProperties) => BlockedEditReason | undefined;
   onAnchorMessage: (message: string) => void;
   canEdit: () => boolean;
   canAnchor: () => boolean;
@@ -211,9 +217,20 @@ export function mountNoteEditor(
   callbacks: EditorCallbacks,
 ) {
   const contextSlot = new Compartment();
+  let frontmatterEnd = metadataEnd(snapshot.markdownLf);
+
+  function parentHistoryBlock(tr: Transaction) {
+    if (!tr.changes.touchesRange(0, Math.max(0, frontmatterEnd - 1))) return;
+
+    const before = notePropertiesFromSnapshot({ markdownLf: tr.startState.sliceDoc() });
+    const after = notePropertiesFromSnapshot({ markdownLf: tr.newDoc.toString() });
+
+    return sameNoteProperties(before, after) ? undefined : callbacks.parentHistoryBlock(after);
+  }
 
   const transactions = editorTransactions(context, contextSlot, {
     ...callbacks,
+    parentHistoryBlock,
     onInputStateChange: (target) => callbacks.onGoState(goState(target)),
   });
 
@@ -386,8 +403,6 @@ export function mountNoteEditor(
     };
   }
 
-  let frontmatterEnd = metadataEnd(snapshot.markdownLf);
-
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
@@ -421,7 +436,7 @@ export function mountNoteEditor(
         toggleTask,
         addField,
         mountNoteTitle: callbacks.mountNoteTitle,
-        mountRoomParent: callbacks.mountRoomParent,
+        mountNoteParent: callbacks.mountNoteParent,
       }),
       pointerSelection,
       picker.extensions,
@@ -482,16 +497,16 @@ export function mountNoteEditor(
     );
   }
 
-  function changeRoomParent(campaign: NoteContext["campaign"], change: RoomParentChange) {
+  function changeNoteParent(campaign: NoteContext["campaign"], change: NoteParentChange) {
     if (!callbacks.canAnchor()) {
       return Result.fail("stale-source" as const);
     }
 
-    return applyRoomParentChange(view, campaign, change);
+    return applyNoteParentChange(view, campaign, change);
   }
 
   return {
-    changeRoomParent,
+    changeNoteParent,
     applyCommittedRewrite(rewrite: CommittedRewrite) {
       const step = updateCommittedSource(view, rewrite);
 

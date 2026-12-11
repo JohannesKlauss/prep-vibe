@@ -22,7 +22,7 @@
   const {
     nativeTitleBar,
     compact,
-    parentRoom,
+    choosingParentFor,
     campaign,
     emptyCampaign,
     tabs,
@@ -39,8 +39,8 @@
     closeNoteTab,
     openNote,
     closeRail,
-    changeRoomParent,
-    selectRoomParent,
+    changeNoteParent,
+    selectNoteParent,
   } = $derived(screen);
 
   let railSheet = $state<HTMLDivElement | null>(null);
@@ -51,7 +51,7 @@
     if (tab && rename.canLeave()) activateNoteTab(tab.id);
   }
 
-  const updateInRail = $derived(campaign && !emptyCampaign && railOpen && !parentRoom);
+  const updateInRail = $derived(campaign && !emptyCampaign && railOpen && !choosingParentFor);
 </script>
 
 <Tabs.Root activationMode="manual" loop bind:value={() => activeTab?.id ?? "", selectTab}>
@@ -124,7 +124,7 @@
             preventScroll={false}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
-              if (!parentRoom) railSheet?.focus({ preventScroll: true });
+              if (!choosingParentFor) railSheet?.focus({ preventScroll: true });
             }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
@@ -151,10 +151,11 @@
                 <NotesRail
                   hidden={!railOpen}
                   notes={campaign.notes}
+                  hierarchy={screen.noteHierarchy}
                   current={currentRailNote}
-                  {parentRoom}
-                  onParentSelect={selectRoomParent}
-                  onParentDrop={(room, parent) => void changeRoomParent(room, parent)}
+                  {choosingParentFor}
+                  onParentSelect={selectNoteParent}
+                  onParentDrop={(child, parent) => void changeNoteParent(child, parent)}
                   onSelect={(path) => {
                     if (rename.canLeave()) void openNote(path);
                   }}

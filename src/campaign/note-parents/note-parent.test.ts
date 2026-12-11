@@ -12,11 +12,25 @@ import {
 } from "../../workspace/campaign-workspace";
 import { editorLineEndings, endingState } from "../../writing/editor/editor-line-endings";
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
-import { groupNotesWithRooms, planRoomParentChange, resolveRoomParent } from "./room-parent";
+import { noteRail } from "../rail/note-rail";
+import { buildNoteHierarchy } from "./note-hierarchy";
+import {
+  planNoteParentChange,
+  wouldRestoreParentCycle,
+  type NoteParentChange,
+} from "./note-parent";
 
 const room = v.parse(notePath, "Deck Plans/Pressure Lock.md");
 const location = v.parse(notePath, "Locations/Outer Relay.md");
 const session = v.parse(notePath, "Sessions/Signal.md");
+
+function planChange(markdownLf: string, campaign: Campaign, change: NoteParentChange) {
+  return planNoteParentChange(
+    { path: change.child, markdownLf },
+    buildNoteHierarchy(campaign.notes),
+    change,
+  );
+}
 
 function campaignFor(markdownLf: string): Campaign {
   return {
@@ -34,6 +48,64 @@ function campaignFor(markdownLf: string): Campaign {
   };
 }
 
+it("rejects moving a Location under itself or any descendant at arbitrary depth", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 40 }), fc.nat(), (depth, index) => {
+      const doc = "---\ntype: location\n---\n";
+      const campaign = campaignFor(doc);
+
+      const chain = Array.from({ length: depth }, (_, level) => ({
+        path: v.parse(notePath, `Deck Plans/Level${level}.md`),
+        title: `Level ${level}`,
+        properties: notePropertiesFromSnapshot({
+          markdownLf: `---\ntype: location\nparent: ${level === 0 ? "Pressure%20Lock.md" : `Level${level - 1}.md`}\n---\n`,
+        }),
+      }));
+
+      campaign.notes = [...campaign.notes, ...chain];
+
+      const forbidden = [room, ...chain.map(({ path }) => path)];
+      expect(
+        planChange(doc, campaign, {
+          child: room,
+          parent: Option.some(forbidden[index % forbidden.length]),
+        }),
+      ).toBeFailure((error) => expect(error).toBe("would-cycle"));
+      expect(planChange(doc, campaign, { child: room, parent: Option.some(location) })).toBeSuccess(
+        ({ properties }) =>
+          expect(properties).toEqual({ type: "location", parent: "../Locations/Outer%20Relay.md" }),
+      );
+    }),
+  );
+});
+
+it("blocks a restored parent that now resolves to a descendant", () => {
+  const campaign = campaignFor("---\ntype: location\n---\n");
+  const descendant = v.parse(notePath, "Deck Plans/Re\u0301lay.md");
+
+  const properties = { type: "location" as const, parent: "R%C3%A9lay.md" };
+
+  expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(false);
+
+  campaign.notes = [
+    ...campaign.notes,
+    {
+      path: descendant,
+      title: "Relay",
+      properties: { type: "location", parent: "Pressure%20Lock.md" },
+    },
+  ];
+
+  expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(true);
+  expect(wouldRestoreParentCycle(campaign, room, { type: "location" })).toBe(false);
+  expect(
+    wouldRestoreParentCycle(campaign, room, {
+      type: "location",
+      parent: "../Locations/Outer%20Relay.md",
+    }),
+  ).toBe(false);
+});
+
 it("adds a relative parent property and groups the existing path under its Location", () => {
   const doc = "---\ntype: room # 🔑\nkeep: true\n---\n# Pressure Lock\n\nTwo suits.\n";
 
@@ -42,8 +114,8 @@ it("adds a relative parent property and groups the existing path under its Locat
     extensions: editorLineEndings(["crlf", "cr", "crlf", "lf", "cr", "lf", "lf"]),
   });
 
-  const result = planRoomParentChange(doc, campaignFor(doc), {
-    room,
+  const result = planChange(doc, campaignFor(doc), {
+    child: room,
     parent: Option.some(location),
   });
 
@@ -75,13 +147,19 @@ it("adds a relative parent property and groups the existing path under its Locat
     ]);
     const campaign = campaignFor(next.sliceDoc());
     expect(
-      groupNotesWithRooms(campaign.notes).map((group) => [
+      noteRail(campaign.notes).groups.map((group) => [
         group.label,
-        group.notes.map((node) => [node.note.path, node.rooms.map((child) => child.path)]),
+        group.rows.map(({ note, depth }) => [note.path, depth]),
       ]),
     ).toEqual([
-      ["Locations", [[location, [room]]]],
-      ["Sessions", [[session, []]]],
+      [
+        "Locations",
+        [
+          [location, 0],
+          [room, 1],
+        ],
+      ],
+      ["Sessions", [[session, 0]]],
     ]);
   });
 });
@@ -93,13 +171,13 @@ it("changes the parent value in place and detaches without losing adjacent prope
   const state = EditorState.create({ doc });
 
   expect(
-    planRoomParentChange(doc, campaignFor(doc), { room, parent: Option.some(location) }),
+    planChange(doc, campaignFor(doc), { child: room, parent: Option.some(location) }),
   ).toBeSuccess(({ changes }) => {
     expect(state.update({ changes }).newDoc.toString()).toBe(
       "---\ntype: room\nparent: ../Locations/Outer%20Relay.md # old link\n# Keep this note\nkeep: true\n---\n# Pressure Lock\n",
     );
   });
-  expect(planRoomParentChange(doc, campaignFor(doc), { room, parent: Option.none() })).toBeSuccess(
+  expect(planChange(doc, campaignFor(doc), { child: room, parent: Option.none() })).toBeSuccess(
     ({ changes }) => {
       expect(state.update({ changes }).newDoc.toString()).toBe(
         "---\ntype: room\n# Keep this note\nkeep: true\n---\n# Pressure Lock\n",
@@ -115,13 +193,13 @@ it("leaves missing, non-Location, and malformed destinations in their Room folde
     "../Locations/Outer Relay.md",
   ]) {
     const campaign = campaignFor(`---\ntype: room\nparent: ${destination}\n---\n`);
-    expect(resolveRoomParent(campaign.notes[0], campaign)).toEqual({
+    expect(buildNoteHierarchy(campaign.notes).referenceFor(room)).toEqual({
       kind: "unresolved",
       destination,
     });
-    expect(groupNotesWithRooms(campaign.notes)[0]).toMatchObject({
+    expect(noteRail(campaign.notes).groups[0]).toMatchObject({
       label: "Deck Plans",
-      notes: [{ note: { path: room }, rooms: [] }],
+      rows: [{ note: { path: room }, depth: 0 }],
     });
   }
 });
@@ -131,14 +209,14 @@ it("rejects a stale source or a non-Location parent", () => {
   const campaign = campaignFor(doc);
 
   expect(
-    planRoomParentChange(doc, campaign, {
-      room,
+    planChange(doc, campaign, {
+      child: room,
       parent: Option.some(session),
     }),
   ).toBeFailure((error) => expect(error).toBe("not-location"));
   expect(
-    planRoomParentChange("---\ntype: npc\n---\n", campaign, {
-      room,
+    planChange("---\ntype: npc\n---\n", campaign, {
+      child: room,
       parent: Option.some(location),
     }),
   ).toBeFailure((error) => expect(error).toBe("stale-source"));
@@ -155,7 +233,7 @@ it("quotes a relative destination that starts with a percent escape in YAML", ()
     { path: door, title: "Door", properties: { type: "location" } },
   ];
 
-  expect(planRoomParentChange(doc, campaign, { room, parent: Option.some(door) })).toBeSuccess(
+  expect(planChange(doc, campaign, { child: room, parent: Option.some(door) })).toBeSuccess(
     ({ changes }) => {
       expect(state.update({ changes }).newDoc.toString()).toBe(
         '---\ntype: room\nparent: "%F0%9F%9A%AA.md"\n---\n# Pressure Lock\n',
@@ -169,7 +247,7 @@ it("keeps a shared YAML anchor intact when another property refers to the curren
   const campaign = campaignFor(doc);
 
   for (const parent of [Option.some(location), Option.none()]) {
-    expect(planRoomParentChange(doc, campaign, { room, parent })).toBeFailure((error) =>
+    expect(planChange(doc, campaign, { child: room, parent })).toBeFailure((error) =>
       expect(error).toBe("metadata-unavailable"),
     );
   }
@@ -184,7 +262,10 @@ it("resolves a percent-encoded leading space in a Location's existing path", () 
     { path: relay, title: "Outer Relay", properties: { type: "location" } },
   ];
 
-  expect(resolveRoomParent(campaign.notes[0], campaign)).toEqual({ kind: "location", path: relay });
+  expect(buildNoteHierarchy(campaign.notes).referenceFor(room)).toMatchObject({
+    kind: "location",
+    path: relay,
+  });
 });
 
 it.each([
@@ -204,7 +285,7 @@ it.each([
   const state = EditorState.create({ doc });
 
   expect(
-    planRoomParentChange(doc, campaignFor(doc), { room, parent: Option.some(location) }),
+    planChange(doc, campaignFor(doc), { child: room, parent: Option.some(location) }),
   ).toBeSuccess(({ changes }) => {
     expect(state.update({ changes }).newDoc.toString()).toBe(expected);
   });
@@ -231,8 +312,8 @@ it("keeps the original source after assigning and then detaching a Room", async 
           { path: parent, title: "Door", properties: { type: "location" } },
         ];
 
-        const attached = planRoomParentChange(doc, campaign, {
-          room,
+        const attached = planChange(doc, campaign, {
+          child: room,
           parent: Option.some(parent),
         });
 
@@ -241,13 +322,13 @@ it("keeps the original source after assigning and then detaching a Room", async 
           const updated = campaignFor(next.markdownLf);
           updated.notes = [updated.notes[0], ...campaign.notes.slice(1)];
 
-          expect(resolveRoomParent(updated.notes[0], updated)).toEqual({
+          expect(buildNoteHierarchy(updated.notes).referenceFor(room)).toMatchObject({
             kind: "location",
             path: parent,
           });
 
-          const detached = planRoomParentChange(next.markdownLf, updated, {
-            room,
+          const detached = planChange(next.markdownLf, updated, {
+            child: room,
             parent: Option.none(),
           });
 

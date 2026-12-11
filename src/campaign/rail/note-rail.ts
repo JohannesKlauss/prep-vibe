@@ -1,25 +1,62 @@
 import {
   compareNotes,
+  groupNotes,
+  type NoteEntry,
   type NotePath,
   type TypedNoteEntry,
 } from "../../workspace/campaign-workspace";
-import { groupNotesWithRooms } from "../room-parents/room-parent";
+import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
+import { canHaveParent } from "../notes/note-properties";
 
-export function noteRail(notes: readonly TypedNoteEntry[]) {
-  const groups = groupNotesWithRooms(notes);
-  const locations = notes.filter((note) => note.properties.type === "location").sort(compareNotes);
+type RailRow = { note: NoteEntry; parent?: NoteEntry; depth: number };
 
-  const roomPaths = new Set(
-    notes.flatMap(({ path, properties }) => (properties.type === "room" ? [path] : [])),
-  );
+function flattenRows(roots: readonly NoteEntry[], hierarchy: NoteHierarchy) {
+  const rows: RailRow[] = [];
+  const pending: RailRow[] = roots.map((note) => ({ note, depth: 0 })).reverse();
 
-  const dropParents = new Map<NotePath, NotePath>(locations.map(({ path }) => [path, path]));
+  while (pending.length) {
+    const row = pending.pop()!;
 
-  for (const group of groups) {
-    for (const { note, rooms } of group.notes) {
-      for (const room of rooms) dropParents.set(room.path, note.path);
+    rows.push(row);
+
+    const children = hierarchy
+      .childrenOf(row.note.path)
+      .map((path) => hierarchy.noteAt(path)!)
+      .sort(compareNotes);
+
+    for (const note of children.reverse()) {
+      pending.push({ note, parent: row.note, depth: row.depth + 1 });
     }
   }
 
-  return { groups, locations, roomPaths, dropParents };
+  return rows;
+}
+
+export function noteRail(notes: readonly TypedNoteEntry[], hierarchy = buildNoteHierarchy(notes)) {
+  const roots: NoteEntry[] = [];
+  const draggablePaths = new Set<NotePath>();
+  const dropParents = new Map<NotePath, NotePath>();
+
+  for (const note of notes) {
+    const {
+      path,
+      properties: { type },
+    } = note;
+
+    const placement = hierarchy.placementFor(path);
+
+    if (placement.kind !== "location") roots.push(note);
+
+    if (canHaveParent(type)) draggablePaths.add(path);
+
+    if (type === "location") dropParents.set(path, path);
+    else if (placement.kind === "location") dropParents.set(path, placement.path);
+  }
+
+  const groups = groupNotes(roots).map(({ label, notes }) => ({
+    label,
+    rows: flattenRows(notes, hierarchy),
+  }));
+
+  return { groups, draggablePaths, dropParents };
 }

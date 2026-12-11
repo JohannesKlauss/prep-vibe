@@ -2,7 +2,7 @@ import type { WritingScreenState } from "./writing-screen-state.svelte";
 import { writingNewNote } from "../campaign/creation/writing-new-note.svelte";
 import { writingRestoration } from "../campaign/deletion/writing-restoration.svelte";
 import { writingReading } from "./reader/writing-reading";
-import { writingRoomParent } from "../campaign/room-parents/writing-room-parent.svelte";
+import { writingNoteParent } from "../campaign/note-parents/writing-note-parent.svelte";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import { GoNavigation, keyboardGoCommand } from "./navigation/go-navigation";
@@ -50,7 +50,7 @@ export type WritingInputHost = {
   readonly newNote: ReturnType<typeof writingNewNote>;
   readonly reading: ReturnType<typeof writingReading<EditingSession>>;
   readonly noteMutationActive: boolean;
-  readonly parentChooser: ReturnType<typeof writingRoomParent>;
+  readonly parentChooser: ReturnType<typeof writingNoteParent>;
   readonly restoration: ReturnType<typeof writingRestoration>;
   readonly readingDocument: EditingSession["view"]["reading"];
   readonly reviewingDraft: boolean;
@@ -163,7 +163,7 @@ export function writingInput(host: WritingInputHost) {
 
     host.reading.handleHistory(event);
 
-    if (host.parentChooser.room && event.key === "Escape") {
+    if (host.parentChooser.choosingFor && event.key === "Escape") {
       event.preventDefault();
       host.parentChooser.close();
 

@@ -18,9 +18,15 @@ const yamlStringTag = v.optional(v.literal("tag:yaml.org,2002:str"));
 
 export type NoteType = v.InferOutput<typeof noteType>;
 
+export type ParentableNoteType = "room" | "location";
+
+export function canHaveParent(type: NoteType): type is ParentableNoteType {
+  return type === "room" || type === "location";
+}
+
 export type NoteProperties =
-  | { type: "room"; parent?: string }
-  | { type: Exclude<NoteType, "room">; parent?: never };
+  | { type: ParentableNoteType; parent?: string }
+  | { type: Exclude<NoteType, ParentableNoteType>; parent?: never };
 
 const noteTypeLabels: Record<NoteType, string> = {
   general: "General",
@@ -55,7 +61,7 @@ export function readProperties(properties?: YamlNoteProperties): NoteProperties 
 
   if (!v.is(noteType, type)) return { type: "general" };
 
-  if (type !== "room" || !properties.has("parent")) return { type };
+  if (!canHaveParent(type) || !properties.has("parent")) return { type };
 
   return { type, parent: noteYamlString(properties, "parent") ?? "" };
 }
