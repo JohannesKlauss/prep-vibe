@@ -499,12 +499,32 @@ function linkedContentFixture() {
   };
 }
 
+function readRoomPlacement(path, parent) {
+  const buttons = [...document.querySelectorAll("button[data-rail-note]")];
+  const index = buttons.findIndex((button) => button.dataset.railNote === path);
+  const parentIndex = buttons.findIndex((button) => button.dataset.railNote === parent);
+  const item = buttons[index]?.closest("li");
+
+  if (!item) return null;
+
+  return {
+    depth: Number(item.style.getPropertyValue("--depth")),
+    indented: Number.parseFloat(getComputedStyle(item).paddingInlineStart) > 0,
+    followsParent: parentIndex >= 0 && index > parentIndex,
+  };
+}
+
 async function expectRoomPlacement(client, path, parent) {
   const row = `button[data-rail-note="${path}"]`;
   const placement = parent ? `[data-rail-parent="${parent}"]` : ":not([data-rail-parent])";
 
   await expect(client.$$(row)).toBeElementsArrayOfSize(1);
   await expect(client.$(`${row}${placement}`)).toBeDisplayed();
+  expect(await client.execute(readRoomPlacement, path, parent ?? null)).toEqual({
+    depth: parent ? 1 : 0,
+    indented: Boolean(parent),
+    followsParent: Boolean(parent),
+  });
 }
 
 async function expectCleanedGallery(client) {

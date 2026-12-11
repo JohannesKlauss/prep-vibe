@@ -1,7 +1,7 @@
 import { defaultKeymap, history, historyKeymap, redo, undo } from "@codemirror/commands";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, type Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder } from "@codemirror/view";
 import type {
   TypedCreatePlan,
@@ -27,6 +27,7 @@ import {
 import type { NoteParentChange } from "../../campaign/note-parents/note-parent";
 import {
   notePropertiesFromSnapshot,
+  sameNoteProperties,
   type NoteProperties,
 } from "../../campaign/notes/note-properties";
 import { metadataEnd } from "../../authoring/pfm/note-protection";
@@ -64,7 +65,11 @@ import {
   type ReturnPoint,
 } from "../navigation/go-command";
 import { noteTypePicker } from "../../campaign/creation/note-type-picker.svelte";
-import { editorTransactions, type CreatedLink } from "./editor-transactions";
+import {
+  editorTransactions,
+  type BlockedEditReason,
+  type CreatedLink,
+} from "./editor-transactions";
 import { convertClipboardHtml } from "../../authoring/pfm/pfm-clipboard";
 import type { NoteContext } from "../../authoring/pfm/pfm";
 import { observeHeadlines, type WatchHeadlines } from "../headlines/note-headlines";
@@ -85,7 +90,8 @@ type EditorCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
   nextActionOrder: () => number;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
-  onBlockedEdit: () => void;
+  onBlockedEdit: (reason?: BlockedEditReason) => void;
+  wouldRestoreParentCycle: (properties: NoteProperties) => boolean;
   onAnchorMessage: (message: string) => void;
   canEdit: () => boolean;
   canAnchor: () => boolean;
@@ -211,9 +217,20 @@ export function mountNoteEditor(
   callbacks: EditorCallbacks,
 ) {
   const contextSlot = new Compartment();
+  let frontmatterEnd = metadataEnd(snapshot.markdownLf);
+
+  function historyCreatesParentCycle(tr: Transaction) {
+    if (!tr.changes.touchesRange(0, Math.max(0, frontmatterEnd - 1))) return false;
+
+    const before = notePropertiesFromSnapshot({ markdownLf: tr.startState.sliceDoc() });
+    const after = notePropertiesFromSnapshot({ markdownLf: tr.newDoc.toString() });
+
+    return !sameNoteProperties(before, after) && callbacks.wouldRestoreParentCycle(after);
+  }
 
   const transactions = editorTransactions(context, contextSlot, {
     ...callbacks,
+    historyCreatesParentCycle,
     onInputStateChange: (target) => callbacks.onGoState(goState(target)),
   });
 
@@ -385,8 +402,6 @@ export function mountNoteEditor(
       target: path === target.state.facet(noteContext)?.path ? undefined : path,
     };
   }
-
-  let frontmatterEnd = metadataEnd(snapshot.markdownLf);
 
   const state = EditorState.create({
     doc: snapshot.markdownLf,

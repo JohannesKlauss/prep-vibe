@@ -2,6 +2,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { relativeNoteDestination } from "../../authoring/note-links/note-destination";
 import type {
+  Campaign,
   MarkdownDestination,
   NotePath,
   Snapshot,
@@ -14,14 +15,27 @@ import {
   readProperties,
   readYamlProperties,
   sameNoteProperties,
+  withNoteProperties,
   type NoteProperties,
   type YamlNoteProperties,
 } from "../notes/note-properties";
-import type { NoteHierarchy, ParentReference } from "./note-hierarchy";
+import { buildNoteHierarchy, type NoteHierarchy, type ParentReference } from "./note-hierarchy";
 import { preservesNoteMetadata } from "./note-parent-metadata";
 import { parentPropertyEdits } from "./note-parent-source";
 
 export type NoteParentChange = { child: NotePath; parent: Option.Option<NotePath> };
+
+export function wouldRestoreParentCycle(
+  campaign: Campaign | undefined,
+  child: NotePath,
+  properties: NoteProperties,
+) {
+  if (properties.parent === undefined) return false;
+
+  const updated = withNoteProperties(campaign, child, properties);
+
+  return updated ? buildNoteHierarchy(updated.notes).placementFor(child).kind === "cycle" : false;
+}
 
 type ParentRuleError = "not-parentable" | "not-location" | "would-cycle";
 

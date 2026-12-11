@@ -276,7 +276,79 @@ async function deleteAndRestoreMiddleLocation(client, root, fixture) {
   expect(readFileSync(join(root, concourse), "utf8")).toBe(concourseBody());
 }
 
+async function checkParentHistory(client, root) {
+  const activate = async (path) => {
+    const button = client.$(row(path));
+
+    await button.click();
+    await expect(button).toHaveAttribute("aria-current", "true");
+  };
+
+  const setParent = async (path, parent) => {
+    await activate(path);
+    await client.$(choose).click();
+    await client.$(row(parent)).click();
+    await expectParent(client, path, parent);
+  };
+
+  const detachParent = () => client.$(`${active} [aria-label="Detach from Location"]`).click();
+
+  const hasParent = (path, value) => readFileSync(join(root, path), "utf8").includes(value);
+  const cycleNotice = () => client.$('[role="status"]=That parent would create a cycle.');
+
+  await setParent(annex, relay);
+  await client.waitUntil(() => hasParent(annex, relayParent));
+  await detachParent();
+  await expectParent(client, annex);
+  await client.waitUntil(() => !hasParent(annex, "parent:"));
+  await commandClick(client, `${active} .cm-content [data-note-path="${relay}"]`);
+  await expect(client.$('[role="tab"][aria-selected="true"] .tab-label')).toHaveText("Outer Relay");
+  await expect(client.$(".tab-label=West Annex")).toBeDisplayed();
+  await setParent(relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+
+  await activate(annex);
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, relay, annex);
+  await expectParent(client, annex);
+  await expect(cycleNotice()).toBeDisplayed();
+  expect(hasParent(annex, "parent:")).toBe(false);
+
+  await activate(relay);
+  await detachParent();
+  await expectParent(client, relay);
+  await client.waitUntil(() => !hasParent(relay, "parent:"));
+  await activate(annex);
+  await toggleReading(client);
+  await client.$(`${active} .note-preview`).waitForDisplayed();
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, annex, relay);
+  await client.waitUntil(() => hasParent(annex, relayParent));
+
+  await client.keys([Key.Command, "z"]);
+  await expectParent(client, annex);
+  await client.waitUntil(() => !hasParent(annex, "parent:"));
+  await setParent(relay, annex);
+  await client.waitUntil(() => hasParent(relay, annexParent));
+  await activate(annex);
+  await client.$(`${active} .note-preview`).click();
+  await client.keys([Key.Command, Key.Shift, "Z"]);
+  await expectParent(client, relay, annex);
+  await expect(cycleNotice()).toBeDisplayed();
+  expect(hasParent(annex, "parent:")).toBe(false);
+}
+
 export function registerRoomParentSuite() {
+  it("blocks cyclic parent Undo and Redo and allows retry after the parent moves", async () => {
+    const linkedAnnex = note(
+      "type: location\n",
+      "West Annex",
+      "A raised gangway overlooks the bay. [Outer Relay](../Locations/Outer%20Relay.md)",
+    );
+
+    await withCampaign(checkParentHistory, [[annex, linkedAnnex]]);
+  });
+
   it("nests Locations, rejects cycles, and preserves their children through rename and deletion", async () => {
     const hierarchy = nestedLocationFixture();
 

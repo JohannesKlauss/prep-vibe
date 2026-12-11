@@ -12,6 +12,7 @@
   import type { EditorMenuAction } from "./editor-menu";
   import type { ReturnPoint } from "../navigation/go-command";
   import { mountNoteEditor, type CreatedLink, type EditorGoState } from "./note-editor";
+  import type { BlockedEditReason } from "./editor-transactions";
   import type { NoteRename } from "../rename/note-rename.svelte";
   import RenameNoteTitle from "../rename/RenameNoteTitle.svelte";
 
@@ -24,7 +25,8 @@
     onEdit: (step: EditStep, status: "pending" | "saved") => void;
     nextActionOrder: () => number;
     onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
-    onBlockedEdit: () => void;
+    onBlockedEdit: (reason?: BlockedEditReason) => void;
+    wouldRestoreParentCycle: (properties: NoteProperties) => boolean;
     onAnchorMessage: (message: string) => void;
     canEdit: () => boolean;
     canAnchor: () => boolean;
@@ -42,6 +44,7 @@
     nextActionOrder,
     onCreate,
     onBlockedEdit,
+    wouldRestoreParentCycle,
     onAnchorMessage,
     canEdit,
     canAnchor,
@@ -193,6 +196,7 @@
       nextActionOrder,
       onCreate,
       onBlockedEdit,
+      wouldRestoreParentCycle,
       onAnchorMessage,
       canEdit,
       canAnchor,

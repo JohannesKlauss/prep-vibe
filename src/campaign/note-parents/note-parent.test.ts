@@ -14,7 +14,11 @@ import { editorLineEndings, endingState } from "../../writing/editor/editor-line
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
 import { noteRail } from "../rail/note-rail";
 import { buildNoteHierarchy } from "./note-hierarchy";
-import { planNoteParentChange, type NoteParentChange } from "./note-parent";
+import {
+  planNoteParentChange,
+  wouldRestoreParentCycle,
+  type NoteParentChange,
+} from "./note-parent";
 
 const room = v.parse(notePath, "Deck Plans/Pressure Lock.md");
 const location = v.parse(notePath, "Locations/Outer Relay.md");
@@ -73,6 +77,33 @@ it("rejects moving a Location under itself or any descendant at arbitrary depth"
       );
     }),
   );
+});
+
+it("blocks a restored parent that now resolves to a descendant", () => {
+  const campaign = campaignFor("---\ntype: location\n---\n");
+  const descendant = v.parse(notePath, "Deck Plans/Re\u0301lay.md");
+
+  const properties = { type: "location" as const, parent: "R%C3%A9lay.md" };
+
+  expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(false);
+
+  campaign.notes = [
+    ...campaign.notes,
+    {
+      path: descendant,
+      title: "Relay",
+      properties: { type: "location", parent: "Pressure%20Lock.md" },
+    },
+  ];
+
+  expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(true);
+  expect(wouldRestoreParentCycle(campaign, room, { type: "location" })).toBe(false);
+  expect(
+    wouldRestoreParentCycle(campaign, room, {
+      type: "location",
+      parent: "../Locations/Outer%20Relay.md",
+    }),
+  ).toBe(false);
 });
 
 it("adds a relative parent property and groups the existing path under its Location", () => {

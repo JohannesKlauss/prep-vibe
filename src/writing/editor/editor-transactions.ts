@@ -43,10 +43,13 @@ type Creation = {
   result?: { link: CreatedLink | undefined };
 };
 
+export type BlockedEditReason = "parent-cycle";
+
 type TransactionCallbacks = {
   onEdit: (step: EditStep, status: "pending" | "saved") => void;
   onCreate: (plan: TypedCreatePlan) => Promise<CreatedLink | undefined>;
-  onBlockedEdit: () => void;
+  onBlockedEdit: (reason?: BlockedEditReason) => void;
+  historyCreatesParentCycle: (transaction: Transaction) => boolean;
   canEdit: () => boolean;
   canAnchor: () => boolean;
   onInputStateChange: (view: EditorView) => void;
@@ -355,6 +358,14 @@ export function editorTransactions(
     }
 
     if (!transactions.every(canApplyTransaction)) {
+      return;
+    }
+
+    if (
+      transactions.some((tr) => isHistoryTransaction(tr) && callbacks.historyCreatesParentCycle(tr))
+    ) {
+      callbacks.onBlockedEdit("parent-cycle");
+
       return;
     }
 

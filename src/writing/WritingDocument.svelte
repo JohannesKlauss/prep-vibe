@@ -6,6 +6,7 @@
   import NoteReader from "./reader/NoteReader.svelte";
   import NoteLinkPreview from "./navigation/NoteLinkPreview.svelte";
   import NoteParentByline from "../campaign/note-parents/NoteParentByline.svelte";
+  import { wouldRestoreParentCycle } from "../campaign/note-parents/note-parent";
   import {
     canHaveParent,
     notePropertiesFromSnapshot,
@@ -155,9 +156,13 @@
                   onEdit={(step, status) => appendEdit(opened, step, status)}
                   nextActionOrder={screen.restoration.nextActionOrder}
                   onCreate={onCreateLinkedNote}
-                  onBlockedEdit={() => {
+                  wouldRestoreParentCycle={(properties) =>
+                    wouldRestoreParentCycle(screen.campaign, opened.snapshot.path, properties)}
+                  onBlockedEdit={(reason) => {
                     screen.blockedMessage =
-                      "This edit would change hidden metadata. Edit that text in the Markdown file.";
+                      reason === "parent-cycle"
+                        ? "That parent would create a cycle."
+                        : "This edit would change hidden metadata. Edit that text in the Markdown file.";
                   }}
                   onAnchorMessage={(message) => {
                     screen.blockedMessage = message;
