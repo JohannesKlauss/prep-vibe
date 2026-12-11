@@ -19,7 +19,7 @@
   import { readerContext } from "./reader-context";
 
   type Props = {
-    roomParent?: Snippet;
+    noteParent?: Snippet;
     titleControl?: Snippet;
     workspace: CampaignWorkspace;
     context: NoteContext;
@@ -33,7 +33,7 @@
   };
 
   let {
-    roomParent,
+    noteParent,
     titleControl,
     workspace,
     context,
@@ -143,7 +143,7 @@
 >
   {#if titleControl}
     <div class="note-document-title">{@render titleControl()}</div>
-    {@render roomParent?.()}
+    {@render noteParent?.()}
   {/if}
   {#if content.kind === "pfm"}
     <Markdown source={content.safeSource} {components} {directives} {plugins} />

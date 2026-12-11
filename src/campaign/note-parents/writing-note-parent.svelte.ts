@@ -2,18 +2,18 @@ import { Option } from "byenull";
 import { tick } from "svelte";
 import type { NotePath } from "../../workspace/campaign-workspace";
 import type { NoteDraft, DraftStatus } from "../../drafts/draft";
-import { roomParentEdits } from "./room-parent-edits.svelte";
+import { noteParentEdits } from "./note-parent-edits.svelte";
 
-type Host = Parameters<typeof roomParentEdits>[0] & {
+type Host = Parameters<typeof noteParentEdits>[0] & {
   activePath(): NotePath | undefined;
   documentPane(): HTMLElement;
   canChange(): boolean;
   startInteraction(): void;
 };
 
-export function writingRoomParent(host: Host) {
-  const edits = roomParentEdits(host);
-  let room = $state<NotePath>();
+export function writingNoteParent(host: Host) {
+  const edits = noteParentEdits(host);
+  let choosingFor = $state<NotePath>();
 
   function focusTrigger(path: NotePath) {
     if (path !== host.activePath()) return;
@@ -28,8 +28,8 @@ export function writingRoomParent(host: Host) {
   }
 
   function close(focus = true) {
-    const path = room;
-    room = undefined;
+    const path = choosingFor;
+    choosingFor = undefined;
 
     if (path && focus) void tick().then(() => focusTrigger(path));
   }
@@ -42,18 +42,18 @@ export function writingRoomParent(host: Host) {
     if (path !== host.activePath() || !canChange()) return;
 
     host.startInteraction();
-    room = path;
+    choosingFor = path;
   }
 
   async function change(path: NotePath, parent?: NotePath) {
     if (!canChange()) return;
 
     host.startInteraction();
-    await edits.change({ room: path, parent: Option.some(parent) });
+    await edits.change({ child: path, parent: Option.some(parent) });
   }
 
   function select(parent: NotePath) {
-    const path = room;
+    const path = choosingFor;
 
     if (!path) return;
 
@@ -71,7 +71,7 @@ export function writingRoomParent(host: Host) {
   function canOpenNote(path: NotePath, mounted: boolean) {
     if (mounted || edits.pending?.path !== path) return true;
 
-    host.report("Retry saving the Room’s parent before opening it.");
+    host.report("Retry saving the parent Location before opening it.");
 
     return false;
   }
@@ -90,11 +90,11 @@ export function writingRoomParent(host: Host) {
     canChange,
     actionableDraft,
     canOpenNote,
-    get room() {
-      return room;
+    get choosingFor() {
+      return choosingFor;
     },
     get busy() {
-      return !!room || edits.loading;
+      return !!choosingFor || edits.loading;
     },
   };
 }

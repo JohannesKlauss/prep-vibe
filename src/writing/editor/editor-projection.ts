@@ -1,7 +1,7 @@
 import {
-  roomParentWidget,
-  type MountRoomParent,
-} from "../../campaign/room-parents/editor-room-parent";
+  noteParentWidget,
+  type MountNoteParent,
+} from "../../campaign/note-parents/editor-note-parent";
 import {
   EditorSelection,
   EditorState,
@@ -119,7 +119,7 @@ class DirectiveLabel extends WidgetType {
 
 type BlockEditorActions = {
   mountNoteTitle?: MountNoteTitle;
-  mountRoomParent?: MountRoomParent;
+  mountNoteParent?: MountNoteParent;
   toggleTask: ToggleTask;
   addField: (view: EditorView, openingFrom: number) => boolean;
 };
@@ -294,8 +294,8 @@ function titleDecorations(
   state: EditorState,
   {
     mountNoteTitle,
-    mountRoomParent,
-  }: Pick<BlockEditorActions, "mountNoteTitle" | "mountRoomParent"> = {},
+    mountNoteParent,
+  }: Pick<BlockEditorActions, "mountNoteTitle" | "mountNoteParent"> = {},
 ) {
   const decorations: Range<Decoration>[] = [];
   const { visibleStart } = readPfmDocument(state).protection;
@@ -304,8 +304,8 @@ function titleDecorations(
     decorations.push(noteTitleWidget(mountNoteTitle, visibleStart));
   }
 
-  if (mountRoomParent) {
-    decorations.push(roomParentWidget(mountRoomParent, visibleStart, false));
+  if (mountNoteParent) {
+    decorations.push(noteParentWidget(mountNoteParent, visibleStart, false));
   }
 
   return decorations;

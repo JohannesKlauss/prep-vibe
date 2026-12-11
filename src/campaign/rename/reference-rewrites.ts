@@ -1,5 +1,8 @@
 import { Result } from "@praha/byethrow";
-import { relativeNoteDestination } from "../../authoring/note-links/note-destination";
+import {
+  relativeNoteDestination,
+  resolveNoteLink,
+} from "../../authoring/note-links/note-destination";
 import {
   readPfmNoteDestinations,
   type PfmNoteDestination,
@@ -18,13 +21,18 @@ import {
   type WorkspaceError,
 } from "../../workspace/campaign-workspace";
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
-import { preservesRoomMetadata } from "../room-parents/room-parent-metadata";
-import { resolveRoomParent } from "../room-parents/room-parent";
-import { retargetRoomParent } from "./rename-room-parent";
+import { preservesNoteMetadata } from "../note-parents/note-parent-metadata";
+import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
+import { retargetNoteParent } from "./rename-note-parent";
 
 type ReferenceContext = { catalog: PfmReferenceContext["campaign"]; entry: TypedNoteEntry };
 
-type RewriteContext = { move: NoteMove; before: ReferenceContext; after: ReferenceContext };
+type RewriteContext = {
+  move: NoteMove;
+  before: ReferenceContext;
+  after: ReferenceContext;
+  hierarchy: NoteHierarchy;
+};
 
 type SourceReferences = {
   references: readonly PfmNoteDestination[];
@@ -107,38 +115,28 @@ function verifiesReferences(
   );
 }
 
-function findRoomParent(context: ReferenceContext) {
-  return resolveRoomParent(context.entry, context.catalog);
-}
-
 function verifiesParent(before: string, after: string, context: RewriteContext) {
-  const entry = {
-    ...context.after.entry,
-    properties: notePropertiesFromSnapshot({ markdownLf: after }),
-  };
-
-  const parent = findRoomParent({ ...context.after, entry });
+  const { entry, catalog: campaign } = context.after;
+  const { parent: destination } = notePropertiesFromSnapshot({ markdownLf: after });
+  const parent = destination && resolveNoteLink({ campaign, path: entry.path }, destination);
 
   return (
-    parent.kind === "location" &&
+    parent &&
+    parent.kind === "campaign-note" &&
     parent.path === context.move.to &&
-    preservesRoomMetadata(before, after)
+    preservesNoteMetadata(before, after)
   );
 }
 
-function rewriteRoomParent(markdownLf: string, context: RewriteContext) {
-  const original = context.before.entry.properties.parent;
-
-  if (original === undefined) return Result.succeed(undefined);
-
-  const parent = findRoomParent(context.before);
+function rewriteNoteParent(markdownLf: string, context: RewriteContext) {
+  const parent = context.hierarchy.referenceFor(context.before.entry.path);
 
   if (parent.kind !== "location" || parent.path !== context.move.from) {
     return Result.succeed(undefined);
   }
 
   const destination = relativeNoteDestination(context.after.entry.path, context.move.to);
-  const edit = retargetRoomParent(markdownLf, original, destination);
+  const edit = retargetNoteParent(markdownLf, parent.destination, destination);
 
   return edit ? Result.succeed(edit) : Result.fail(unsafeRewrite(context.before.entry.path));
 }
@@ -209,7 +207,7 @@ function rewriteSource(source: Snapshot, context: RewriteContext) {
         readReferences(markdownLf, context.before),
         Result.mapError(() => unsafeRewrite(sourcePath)),
       ),
-      parent: rewriteRoomParent(markdownLf, context),
+      parent: rewriteNoteParent(markdownLf, context),
     }),
     Result.andThen((plan) => verifiedStep(source, context, plan)),
     Result.map((edit): ReferenceRewrite[] => (edit ? [{ source: sourcePath, base, edit }] : [])),
@@ -230,6 +228,7 @@ export function planReferenceRewrites(
 
   const originalCatalog = { notes };
   const renamedCatalog = { notes: renamed };
+  const hierarchy = buildNoteHierarchy(notes);
 
   return Result.pipe(
     Result.collect(
@@ -238,6 +237,7 @@ export function planReferenceRewrites(
           move,
           before: { catalog: originalCatalog, entry: notes[index] },
           after: { catalog: renamedCatalog, entry: renamed[index] },
+          hierarchy,
         }),
       ),
     ),

@@ -4,7 +4,7 @@ import type { DraftStatus, NoteDraft } from "../drafts/draft";
 import type { TabSessions } from "./note-tabs/note-tabs.svelte";
 import type { EditingSession, Editor } from "./writing-screen-types";
 import type { WritingScreenState } from "./writing-screen-state.svelte";
-import type { roomParentEdits } from "../campaign/room-parents/room-parent-edits.svelte";
+import type { noteParentEdits } from "../campaign/note-parents/note-parent-edits.svelte";
 
 export type WritingSaveStatusHost = {
   readonly state: Pick<
@@ -14,7 +14,7 @@ export type WritingSaveStatusHost = {
   readonly editor: Editor | undefined;
   readonly tabSessions: TabSessions<EditingSession>;
   readonly session: EditingSession | undefined;
-  readonly parentEdits: ReturnType<typeof roomParentEdits>;
+  readonly parentEdits: ReturnType<typeof noteParentEdits>;
   readonly draftToRetry: NoteDraft | undefined;
   readonly retryBlocked: boolean;
   readonly draft: NoteDraft | undefined;

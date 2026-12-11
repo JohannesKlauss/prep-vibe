@@ -33,7 +33,7 @@
     savingAgain,
     canRetrySave,
     retrySave,
-    parentRoom,
+    choosingParentFor,
     showGo,
     goState,
     goView,
@@ -157,7 +157,7 @@
       </div>
     </div>
   {/if}
-  {#if parentRoom}
+  {#if choosingParentFor}
     <footer aria-label="Parent location shortcuts"><span><kbd>Esc</kbd> Cancel</span></footer>
   {:else if snapshot}
     <footer aria-label="Active shortcuts">

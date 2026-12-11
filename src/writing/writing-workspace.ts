@@ -1,6 +1,6 @@
 import type { WritingScreenState } from "./writing-screen-state.svelte";
 import { writingRestoration } from "../campaign/deletion/writing-restoration.svelte";
-import { writingRoomParent } from "../campaign/room-parents/writing-room-parent.svelte";
+import { writingNoteParent } from "../campaign/note-parents/writing-note-parent.svelte";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
@@ -47,8 +47,8 @@ export type WritingWorkspaceHost = {
   readonly initialTabLayout: TabLayout | undefined;
   readonly tabSessions: TabSessions<EditingSession>;
   readonly goNavigation: GoNavigation<EditingSession>;
-  readonly parentChooser: ReturnType<typeof writingRoomParent>;
-  readonly parentEdits: ReturnType<typeof writingRoomParent>["edits"];
+  readonly parentChooser: ReturnType<typeof writingNoteParent>;
+  readonly parentEdits: ReturnType<typeof writingNoteParent>["edits"];
   readonly rail: ReturnType<typeof writingRail>;
   readonly workspace: CampaignWorkspace;
   readonly errorMessage: (error: NavigationError) => string;

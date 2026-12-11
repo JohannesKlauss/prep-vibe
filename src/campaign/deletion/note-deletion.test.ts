@@ -94,7 +94,7 @@ test("plans one occurrence per authored reference across the complete catalog", 
       kind: "inline-link",
       excerpt: "[Indented code](../Locations/Target.md)",
     },
-    { source: "Rooms/Source.md", kind: "room-parent", excerpt: "parent: ../Locations/Target.md" },
+    { source: "Rooms/Source.md", kind: "note-parent", excerpt: "parent: ../Locations/Target.md" },
   ]);
 });
 

@@ -121,6 +121,24 @@ test("preserves a folded Room parent field and its comment", () => {
   });
 });
 
+test("rewrites a saved parent reference between Locations even when it forms a cycle", () => {
+  const from = v.parse(notePath, "Locations/Old.md");
+  const to = v.parse(notePath, "Locations/New.md");
+  const parent = saved(from, "---\ntype: location\nparent: Child.md\n---\n");
+
+  const child = saved(
+    v.parse(notePath, "Locations/Child.md"),
+    "---\ntype: location\nparent: Old.md # keep\n---\n",
+  );
+
+  expect(planReferenceRewrites({ from, to }, [child, parent])).toBeSuccess((rewrites) => {
+    expect(rewrites.map(({ source }) => source)).toEqual([child.path]);
+    expect(applySourceEditStep(child, rewrites[0].edit)?.markdownLf).toBe(
+      "---\ntype: location\nparent: New.md # keep\n---\n",
+    );
+  });
+});
+
 test("changes explicit self-links while preserving fragment-only self-links", () => {
   const from = v.parse(notePath, "Notes/Old(Title).md");
   const to = v.parse(notePath, "Notes/New.md");

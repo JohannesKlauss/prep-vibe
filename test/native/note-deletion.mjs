@@ -490,7 +490,6 @@ function linkedContentFixture() {
     booth,
     annex,
     target,
-    targetTitle: name.slice(0, -3),
     targetBytes,
     trashed: join(homedir(), ".Trash", name),
     cleaned,
@@ -502,12 +501,10 @@ function linkedContentFixture() {
 
 async function expectRoomPlacement(client, path, parent) {
   const row = `button[data-rail-note="${path}"]`;
-  const group = parent ? `ul[aria-label="Rooms in ${parent}"]` : "ul";
-  const rooms = '//nav[@aria-label="Campaign notes"]/section[h2="Rooms"]';
-  const directRoom = `${rooms}/ul/li[not(ul)]//button[@data-rail-note="${path}"]`;
+  const placement = parent ? `[data-rail-parent="${parent}"]` : ":not([data-rail-parent])";
 
   await expect(client.$$(row)).toBeElementsArrayOfSize(1);
-  await expect(client.$(parent ? `${group} ${row}` : directRoom)).toBeDisplayed();
+  await expect(client.$(`${row}${placement}`)).toBeDisplayed();
 }
 
 async function expectCleanedGallery(client) {
@@ -529,8 +526,8 @@ async function cleanUpLinkedContent() {
     app = await launchFixture(fixture);
     const { client } = app;
     await openCampaign(client);
-    await expectRoomPlacement(client, gallery, files.targetTitle);
-    await expectRoomPlacement(client, booth, files.targetTitle);
+    await expectRoomPlacement(client, gallery, target);
+    await expectRoomPlacement(client, booth, target);
     await client.$(row(gallery)).click();
     await client.$(activeEditor).waitForDisplayed();
     await toggleReading(client);
@@ -557,7 +554,7 @@ async function cleanUpLinkedContent() {
     await client.$(row(booth)).click();
     await client.$(".editor-session:not([inert]) .note-content [data-room-parent-choose]").click();
     await client.$(row(annex)).click();
-    await expectRoomPlacement(client, booth, "West Annex");
+    await expectRoomPlacement(client, booth, annex);
     await client.waitUntil(() => readFileSync(join(root, booth), "utf8") === files.reassignedBooth);
     await client.$(row(gallery)).click();
     await client.$(".cm-line=The status lamps remain lit.").waitForDisplayed();
@@ -572,7 +569,7 @@ async function cleanUpLinkedContent() {
     expect(readFileSync(join(root, gallery), "utf8")).toBe(files.cleaned);
     expect(readFileSync(join(root, booth), "utf8")).toBe(files.reassignedBooth);
     await expectRoomPlacement(client, gallery);
-    await expectRoomPlacement(client, booth, "West Annex");
+    await expectRoomPlacement(client, booth, annex);
     await expect(client.$(row(target))).toBeDisplayed();
     await expectCleanedGallery(client);
     captureTestArtifact("linked-content-restored.png");
@@ -581,7 +578,7 @@ async function cleanUpLinkedContent() {
     await app.exited;
     app = await launchFixture(fixture, { offline: true });
     await expectRoomPlacement(app.client, gallery);
-    await expectRoomPlacement(app.client, booth, "West Annex");
+    await expectRoomPlacement(app.client, booth, annex);
     await expect(app.client.$(row(target))).toBeDisplayed();
   } finally {
     app?.child.kill();

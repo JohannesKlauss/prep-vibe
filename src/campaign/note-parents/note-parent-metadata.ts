@@ -39,7 +39,7 @@ function surroundingMetadata(markdownLf: string) {
   return JSON.stringify(neighbors.map(yamlMeaning));
 }
 
-export function preservesRoomMetadata(original: string, updated: string) {
+export function preservesNoteMetadata(original: string, updated: string) {
   const before = surroundingMetadata(original);
 
   return before !== undefined && before === surroundingMetadata(updated);

@@ -2,9 +2,9 @@ import { range, type SourceRange } from "../../authoring/pfm/pfm-tree";
 import type { MarkdownDestination, RangeEdit } from "../../workspace/campaign-workspace";
 import { readFrontmatter } from "../notes/note-document";
 import { readYamlProperties } from "../notes/note-properties";
-import { editableRoomParentScalar } from "../room-parents/room-parent-source";
+import { editableNoteParentScalar } from "../note-parents/note-parent-source";
 
-type ScalarToken = NonNullable<ReturnType<typeof editableRoomParentScalar>>;
+type ScalarToken = NonNullable<ReturnType<typeof editableNoteParentScalar>>;
 
 function blockScalarSpan(token: Extract<ScalarToken, { type: "block-scalar" }>, original: string) {
   if (token.source.trim() !== original) return;
@@ -28,7 +28,7 @@ function scalarSpan(token: ScalarToken, original: string): SourceRange | undefin
     return range(token.offset + padding, token.offset + token.source.length - padding);
 }
 
-export function retargetRoomParent(
+export function retargetNoteParent(
   markdownLf: string,
   original: string,
   destination: MarkdownDestination,
@@ -38,7 +38,7 @@ export function retargetRoomParent(
   if (frontmatter?.format !== "yaml") return;
 
   const yaml = readYamlProperties(frontmatter.header);
-  const token = yaml && editableRoomParentScalar(yaml);
+  const token = yaml && editableNoteParentScalar(yaml);
 
   if (!token) return;
 

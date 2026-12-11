@@ -12,7 +12,8 @@ import { writingNewNote } from "../campaign/creation/writing-new-note.svelte";
 import { writingDeletion } from "../campaign/deletion/writing-deletion.svelte";
 import { writingRestoration } from "../campaign/deletion/writing-restoration.svelte";
 import { writingReading } from "./reader/writing-reading";
-import { writingRoomParent } from "../campaign/room-parents/writing-room-parent.svelte";
+import { writingNoteParent } from "../campaign/note-parents/writing-note-parent.svelte";
+import { buildNoteHierarchy } from "../campaign/note-parents/note-hierarchy";
 import { withNoteProperties, type NoteProperties } from "../campaign/notes/note-properties";
 import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
@@ -39,6 +40,7 @@ export type { WritingScreenProps } from "./writing-screen-types";
 
 export function writingScreen(id: string, props: () => WritingScreenProps) {
   const state = new WritingScreenState();
+  const noteHierarchy = $derived(buildNoteHierarchy(state.campaign?.notes ?? []));
 
   // Read reactive values when a workflow runs, including after an awaited effect.
   const host: WritingTabsHost &
@@ -310,7 +312,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     focusDocument: (options) => state.documentPane.focus(options),
   });
 
-  const parentChooser = writingRoomParent({
+  const parentChooser = writingNoteParent({
     activePath: () => snapshot?.path,
     documentPane: () => state.documentPane,
     canChange: () => Boolean(canNavigate()),
@@ -320,7 +322,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     },
     campaign: () => state.campaign,
     workspace: () => workspace,
-    mountedRoom(path) {
+    mountedNote(path) {
       const opened = tabSessions.find(path);
       const mounted = opened && editors.get(opened);
 
@@ -329,7 +331,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return {
         draft: opened.draft,
         change: (catalog, request) => {
-          const result = mounted.changeRoomParent(catalog, request);
+          const result = mounted.changeNoteParent(catalog, request);
 
           if (Result.isSuccess(result) && opened.view.reading) {
             opened.view.reading = mounted.readDocument();
@@ -357,16 +359,16 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const emptyCampaign = $derived(state.campaign?.notes.length === 0);
   const compact = $derived(rail.compact);
-  const railOpen = $derived(rail.open || !!parentChooser.room);
+  const railOpen = $derived(rail.open || !!parentChooser.choosingFor);
   const overlayVisible = $derived(Boolean(!emptyCampaign && railOpen && (compact || !rail.open)));
 
   function closeRail() {
-    if (parentChooser.room) parentChooser.close();
+    if (parentChooser.choosingFor) parentChooser.close();
     else rail.close();
   }
 
   function toggleRail() {
-    if (parentChooser.room) parentChooser.close();
+    if (parentChooser.choosingFor) parentChooser.close();
     else rail.toggle();
   }
 
@@ -937,8 +939,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get exitBlockedPath() {
       return state.exitBlocked?.path;
     },
-    get parentRoom() {
-      return parentChooser.room;
+    get choosingParentFor() {
+      return parentChooser.choosingFor;
+    },
+    get noteHierarchy() {
+      return noteHierarchy;
     },
     newNote,
     set documentPane(value: HTMLElement) {
@@ -960,11 +965,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       state.goState = value;
     },
     handleWindowKey: input.handleWindowKey,
-    openRoomParentChooser: parentChooser.open,
-    changeRoomParent: parentChooser.change,
-    selectRoomParent: parentChooser.select,
-    detachRoomParent: parentChooser.detach,
-    canChangeRoomParent: parentChooser.canChange,
+    openNoteParentChooser: parentChooser.open,
+    changeNoteParent: parentChooser.change,
+    selectNoteParent: parentChooser.select,
+    detachNoteParent: parentChooser.detach,
+    canChangeNoteParent: parentChooser.canChange,
     reconcileProperties,
     closeRail,
     toggleRail,

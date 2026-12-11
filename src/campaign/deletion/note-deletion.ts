@@ -20,11 +20,12 @@ import {
   sameNoteProperties,
   type NoteProperties,
 } from "../notes/note-properties";
-import { planRoomParentChange, resolveRoomParent } from "../room-parents/room-parent";
-import { preservesRoomMetadata } from "../room-parents/room-parent-metadata";
+import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
+import { planNoteParentChange } from "../note-parents/note-parent";
+import { preservesNoteMetadata } from "../note-parents/note-parent-metadata";
 import { planPfmReferenceCleanup, type SourceReferenceError } from "./reference-link-plan";
 
-function roomParentExcerpt(markdownLf: string, fallback: string) {
+function noteParentExcerpt(markdownLf: string, fallback: string) {
   const metadata = readFrontmatter(markdownLf);
 
   if (metadata?.format !== "yaml") return fallback;
@@ -38,42 +39,45 @@ function roomParentExcerpt(markdownLf: string, fallback: string) {
     : fallback;
 }
 
-function roomParentReference(
+function noteParentReference(
   source: Pick<Snapshot, "path" | "markdownLf">,
-  campaign: Campaign,
+  hierarchy: NoteHierarchy,
   target: NotePath,
 ): ReferenceOccurrence | undefined {
-  const room = campaign.notes.find((note) => note.path === source.path);
-
-  if (!room) return;
-
-  const parent = resolveRoomParent(room, campaign);
+  const parent = hierarchy.referenceFor(source.path);
 
   if (parent.kind !== "location" || parent.path !== target) return;
 
   return {
     source: source.path,
-    kind: "room-parent",
-    excerpt: roomParentExcerpt(source.markdownLf, `parent: ${room.properties.parent}`),
+    kind: "note-parent",
+    excerpt: noteParentExcerpt(source.markdownLf, `parent: ${parent.destination}`),
   };
 }
 
-type ReopenedCatalog = { campaign: Campaign; markdown: ReadonlyMap<NotePath, string> };
+type ReopenedCatalog = { hierarchy: NoteHierarchy; markdown: ReadonlyMap<NotePath, string> };
 
-function roomParentInEitherView(
+type CleanupContext = {
+  campaign: Campaign;
+  hierarchy: NoteHierarchy;
+  target: NotePath;
+  reopened?: ReopenedCatalog;
+};
+
+function noteParentInEitherView(
   source: Snapshot,
-  campaign: Campaign,
+  hierarchy: NoteHierarchy,
   target: NotePath,
   reopened?: ReopenedCatalog,
 ) {
-  const staged = roomParentReference(source, campaign, target);
+  const staged = noteParentReference(source, hierarchy, target);
 
   if (staged || !reopened) return staged;
 
   const { path } = source;
   const markdownLf = reopened.markdown.get(path) ?? source.markdownLf;
 
-  return roomParentReference({ path, markdownLf }, reopened.campaign, target);
+  return noteParentReference({ path, markdownLf }, reopened.hierarchy, target);
 }
 
 type LinkedContentChanges = {
@@ -85,18 +89,18 @@ function unsafeReference(path: NotePath): SourceReferenceError {
   return { kind: "unsafe-reference", path };
 }
 
-function planRoomParentCleanup(
+function planNoteParentCleanup(
   source: Snapshot,
-  campaign: Campaign,
+  hierarchy: NoteHierarchy,
   target: NotePath,
   reopened?: ReopenedCatalog,
 ) {
-  const occurrence = roomParentInEitherView(source, campaign, target, reopened);
+  const occurrence = noteParentInEitherView(source, hierarchy, target, reopened);
 
   if (!occurrence) return Result.succeed(undefined);
 
-  const plan = planRoomParentChange(source.markdownLf, campaign, {
-    room: source.path,
+  const plan = planNoteParentChange(source, hierarchy, {
+    child: source.path,
     parent: Option.none(),
   });
 
@@ -109,7 +113,7 @@ function planRoomParentCleanup(
     : Result.fail(unsafeReference(source.path));
 }
 
-function verifiesRoomCleanup(
+function verifiesParentCleanup(
   source: SourceText,
   rewritten: SourceText,
   properties: NoteProperties,
@@ -123,33 +127,31 @@ function verifiesRoomCleanup(
 
   return (
     sameNoteProperties(notePropertiesFromSnapshot({ markdownLf }), properties) &&
-    preservesRoomMetadata(before, markdownLf)
+    preservesNoteMetadata(before, markdownLf)
   );
 }
 
 function planLinkedContent(
   source: Snapshot,
-  campaign: Campaign,
-  target: NotePath,
-  reopened?: ReopenedCatalog,
+  { campaign, hierarchy, target, reopened }: CleanupContext,
 ): Result.Result<LinkedContentChanges, SourceReferenceError> {
   return Result.pipe(
     Result.sequence({
       pfm: planPfmReferenceCleanup(campaign, target, source),
-      room: planRoomParentCleanup(source, campaign, target, reopened),
+      parent: planNoteParentCleanup(source, hierarchy, target, reopened),
     }),
-    Result.andThen(({ pfm, room }) => {
-      if (!room) return Result.succeed({ occurrences: pfm.occurrences, changes: pfm.changes });
+    Result.andThen(({ pfm, parent }) => {
+      if (!parent) return Result.succeed({ occurrences: pfm.occurrences, changes: pfm.changes });
 
-      const changes = [...room.changes, ...pfm.changes].sort((a, b) => a.fromUtf16 - b.fromUtf16);
+      const changes = [...parent.changes, ...pfm.changes].sort((a, b) => a.fromUtf16 - b.fromUtf16);
       const rewritten = applySourceEditStep(source, { changes });
 
       if (!rewritten || !pfm.verifies(rewritten)) return Result.fail(unsafeReference(source.path));
 
-      if (!verifiesRoomCleanup(source, rewritten, room.properties))
+      if (!verifiesParentCleanup(source, rewritten, parent.properties))
         return Result.fail(unsafeReference(source.path));
 
-      return Result.succeed({ occurrences: [room.occurrence, ...pfm.occurrences], changes });
+      return Result.succeed({ occurrences: [parent.occurrence, ...pfm.occurrences], changes });
     }),
   );
 }
@@ -264,7 +266,7 @@ function catalogAfterReopening(
       : { ...note, properties: notePropertiesFromSnapshot({ markdownLf }) };
   });
 
-  return Result.succeed({ campaign: { ...staged, notes }, markdown });
+  return Result.succeed({ hierarchy: buildNoteHierarchy(notes), markdown });
 }
 
 function incomingReferences(
@@ -275,10 +277,17 @@ function incomingReferences(
 ) {
   const others = sources.filter(({ path }) => path !== target);
 
+  const context = {
+    campaign: catalog,
+    hierarchy: buildNoteHierarchy(catalog.notes),
+    target,
+    reopened,
+  };
+
   return Result.pipe(
     Result.collect(others, (source) =>
       Result.pipe(
-        planLinkedContent(source, catalog, target, reopened),
+        planLinkedContent(source, context),
         Result.map(({ occurrences, changes }) => ({
           occurrences,
           rewrite: changes.length ? { path: source.path, changes } : undefined,

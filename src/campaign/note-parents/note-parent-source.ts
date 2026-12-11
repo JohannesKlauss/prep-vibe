@@ -196,7 +196,7 @@ function parentPair(yaml: YamlNoteProperties) {
   return yaml.items.find(({ key }) => isScalar(key) && key.value === "parent");
 }
 
-export function editableRoomParentScalar(yaml: YamlNoteProperties) {
+export function editableNoteParentScalar(yaml: YamlNoteProperties) {
   const pair = parentPair(yaml);
 
   if (!pair || !isScalar(pair.value)) return;

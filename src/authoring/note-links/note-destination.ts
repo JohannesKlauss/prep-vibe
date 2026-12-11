@@ -115,24 +115,51 @@ export function noteLinkDataAttributes(
   return v.is(notePath, target?.path) ? { "data-note-missing": "" } : {};
 }
 
-export function resolveNoteLink(
-  context: { campaign: Pick<Campaign, "notes">; path: NotePath },
+function resolveLink(
+  from: NotePath,
   destination: string,
+  findPath: (path: string) => NotePath | undefined,
 ): NoteLink {
   const inert: NoteLink = { kind: "inert", destination };
 
   if (!destination) return inert;
 
-  const target = resolveRelativeDestination(context.path, destinationParts(destination));
+  const target = resolveRelativeDestination(from, destinationParts(destination));
 
   if (!target) return inert;
 
-  const { path, fragment } = target;
-  const normalized = path.normalize();
+  const path = findPath(target.path);
 
-  const entry =
-    context.campaign.notes.find((note) => note.path === path) ??
-    context.campaign.notes.find((note) => note.path.normalize() === normalized);
+  return path ? { kind: "campaign-note", path, fragment: target.fragment } : inert;
+}
 
-  return entry ? { kind: "campaign-note", path: entry.path, fragment } : inert;
+export function resolveNoteLink(
+  context: { campaign: Pick<Campaign, "notes">; path: NotePath },
+  destination: string,
+): NoteLink {
+  const { notes } = context.campaign;
+
+  return resolveLink(context.path, destination, (path) => {
+    const normalized = path.normalize();
+
+    return (
+      notes.find((note) => note.path === path) ??
+      notes.find((note) => note.path.normalize() === normalized)
+    )?.path;
+  });
+}
+
+export function indexNoteLinks(notes: Campaign["notes"]) {
+  const exact = new Map<string, NotePath>();
+  const normalized = new Map<string, NotePath>();
+
+  for (const { path } of notes) {
+    exact.set(path, path);
+    const key = path.normalize();
+
+    if (!normalized.has(key)) normalized.set(key, path);
+  }
+
+  return (from: NotePath, destination: string) =>
+    resolveLink(from, destination, (path) => exact.get(path) ?? normalized.get(path.normalize()));
 }

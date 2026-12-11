@@ -50,16 +50,16 @@
       confirmation.occurrences.some(({ kind }) => kind === "embed"),
   );
 
-  const clearsRoomParents = $derived(
+  const clearsNoteParents = $derived(
     confirmation?.kind === "preview" &&
-      confirmation.occurrences.some(({ kind }) => kind === "room-parent"),
+      confirmation.occurrences.some(({ kind }) => kind === "note-parent"),
   );
 
   const referenceLabels = {
     "inline-link": "Link",
     "reference-link": "Reference link",
     embed: "Embed",
-    "room-parent": "Room parent",
+    "note-parent": "Parent location",
     "reference-definition": "Reference definition",
   };
 </script>
@@ -105,7 +105,7 @@
             {/if}
             {#if removesDefinitions}The listed reference definitions will be removed.{/if}
             {#if removesEmbeds}The listed embeds will be removed.{/if}
-            {#if clearsRoomParents}The listed Rooms will lose their parent Location.{/if}
+            {#if clearsNoteParents}The listed notes will lose their parent Location.{/if}
           {/if}
         </AlertDialog.Description>
 
