@@ -9,7 +9,7 @@ import type {
 import { NoteDraft, type DraftStatus } from "../../drafts/draft";
 import { stageSourceChanges } from "../../drafts/source-edits";
 import type { EditorChange } from "../../writing/editor/editor-commands";
-import type { NoteProperties } from "../notes/note-properties";
+import { notePropertiesFromSnapshot, type NoteProperties } from "../notes/note-properties";
 import { buildNoteHierarchy } from "./note-hierarchy";
 import {
   planNoteParentChange,
@@ -35,7 +35,6 @@ type Host = {
 };
 
 type Pending = {
-  kind: "mounted" | "closed";
   path: NotePath;
   draft: NoteDraft;
   status: DraftStatus;
@@ -82,21 +81,46 @@ export function noteParentEdits(host: Host) {
   let loading = $state<NotePath>();
   let pending = $state.raw<Pending>();
 
+  async function reconcileSaveConflict(owner: Pending) {
+    const { path } = owner;
+    const handle = host.campaign()?.workspace;
+
+    if (!handle) return;
+
+    const saved = await host.workspace().readNote(handle, path);
+
+    if (pending !== owner || host.campaign()?.workspace !== handle) return;
+
+    if (Result.isFailure(saved) || saved.value.path !== path) {
+      host.report(
+        `Prep Vibe couldn’t read the saved parent for “${path}”. Reopen the campaign before changing parents.`,
+      );
+
+      return;
+    }
+
+    host.reconcile(path, notePropertiesFromSnapshot(saved.value));
+    pending = undefined;
+  }
+
   function trackStatus(draft: NoteDraft, status: DraftStatus) {
     if (pending?.draft !== draft) return;
 
-    const conflict = saveConflict(status);
-
-    if (conflict) host.report(conflict.message);
-
+    const tracked = { ...pending, status };
     const settled = status.kind === "saved" && status.settled;
 
-    pending =
-      settled || (pending.kind === "closed" && conflict) ? undefined : { ...pending, status };
+    pending = settled ? undefined : tracked;
+
+    const conflict = saveConflict(status);
+
+    if (conflict) {
+      host.report(conflict.message);
+      void reconcileSaveConflict(tracked);
+    }
   }
 
-  function trackMounted(target: Omit<Pending, "kind">) {
-    pending ??= { kind: "mounted", ...target };
+  function trackMounted(target: Pending) {
+    pending ??= target;
   }
 
   function reconcileSavedParent({ handle, path }: ClosedNote, properties: NoteProperties) {
@@ -119,7 +143,6 @@ export function noteParentEdits(host: Host) {
     });
 
     pending = {
-      kind: "closed",
       path,
       draft,
       status: { kind: "ready" },

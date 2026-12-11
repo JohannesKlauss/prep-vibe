@@ -29,6 +29,12 @@ function note(yaml, title, prose) {
   return `---\n${yaml}---\n<!-- prep-vibe: pfm-v1 -->\n\n# ${title}\n\n${prose}\n`;
 }
 
+const linkedRelay = note(
+  "type: location\n",
+  "Outer Relay",
+  "The repeater is still transmitting. [West Annex](../Places/West%20Annex.md)",
+);
+
 function gallerySource(parent = "") {
   return (
     "\uFEFF" + note(roomYaml + parent, "The Relay Gallery", galleryProse).replaceAll("\n", "\r\n")
@@ -440,15 +446,41 @@ async function checkMountedPendingParentHistory(client, root, detachWithUndo) {
   await client.waitUntil(() => hasParent(relay, annexParent));
 }
 
+async function checkMountedParentConflict(client, root) {
+  const annexFile = join(root, annex);
+  const relayFile = join(root, relay);
+  const diskAnnex = readFileSync(annexFile, "utf8").replace("A raised gangway", "A blue gangway");
+  const activeTab = client.$('[role="tab"][aria-selected="true"] .tab-label');
+
+  await client.$(row(relay)).click();
+  await commandClick(client, `${active} .cm-content [data-note-path="${annex}"]`);
+  await expect(activeTab).toHaveText("West Annex");
+  writeFileSync(annexFile, diskAnnex);
+
+  await client.$(choose).click();
+  await client.$(row(relay)).click();
+  await expect(client.$('//*[@role="alert" and contains(., "West Annex.md")]')).toHaveText(
+    expect.stringContaining("changed on disk"),
+  );
+  await expectParent(client, annex);
+  expect(readFileSync(annexFile, "utf8")).toBe(diskAnnex);
+
+  await client.keys([Key.Command, "w"]);
+  await expect(activeTab).toHaveText("Outer Relay");
+  await client.$(choose).click();
+  await client.$(row(annex)).click();
+  await expectParent(client, relay, annex);
+  await client.waitUntil(() => readFileSync(relayFile, "utf8").includes(annexParent));
+  expect(readFileSync(annexFile, "utf8")).toBe(diskAnnex);
+}
+
 export function registerRoomParentSuite() {
+  it("reconciles a mounted parent save conflict from disk and releases other notes", async () => {
+    await withCampaign(checkMountedParentConflict, [[relay, linkedRelay]]);
+  });
+
   for (const action of ["detach", "Undo"]) {
     it(`waits for a mounted Location parent save after ${action} before replaying another note`, async () => {
-      const linkedRelay = note(
-        "type: location\n",
-        "Outer Relay",
-        "The repeater is still transmitting. [West Annex](../Places/West%20Annex.md)",
-      );
-
       await withCampaign(
         (client, root) => checkMountedPendingParentHistory(client, root, action === "Undo"),
         [[relay, linkedRelay]],
