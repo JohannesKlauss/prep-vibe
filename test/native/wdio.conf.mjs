@@ -60,6 +60,13 @@ export const config = {
     writeFileSync(join(campaign, "Sessions", formatFilename), formatSource);
     writeFileSync(join(campaign, "Sessions", richPasteFilename), richPasteSource);
     writeFileSync(join(campaign, "Sessions", "Clipboard Lists.md"), pfmHeader + "Paste here");
+    writeFileSync(
+      join(campaign, "Sessions", "Numbered Lists.md"),
+      pfmHeader +
+        ["9. First", "10. Second", "    1)  Nested"]
+          .map((start) => `${start}${" the crew follows the signal".repeat(7)}.`)
+          .join("\n"),
+    );
     writeFileSync(join(campaign, "Sessions", "Clipboard Structure.md"), pfmHeader + "leftright");
     writeFileSync(
       join(campaign, "Sessions", "Transmission Log.md"),

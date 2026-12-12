@@ -234,18 +234,25 @@ function titleSelectionMode(
   return touchesSelection(selection, opening) ? "source" : "outside";
 }
 
-function bulletDecorations(state: EditorState, { fromUtf16, toUtf16 }: SourceRange) {
+function listPrefixDecorations(
+  state: EditorState,
+  { marker: { fromUtf16, toUtf16 }, ordered }: ListItem,
+) {
   const { from } = state.doc.lineAt(fromUtf16);
-  const spaces = countColumn(state.sliceDoc(from, toUtf16), state.tabSize) - 1;
+  const markerLength = state.sliceDoc(fromUtf16, toUtf16).trimEnd().length;
+  const spaces = countColumn(state.sliceDoc(from, toUtf16), state.tabSize) - markerLength;
+  const markerWidth = ordered ? `${markerLength - 1}ch + 0.4em` : "0.6em";
 
   return [
     Decoration.line({
-      class: "note-bullet-line",
-      attributes: { style: `--note-bullet-spaces: ${spaces};` },
+      class: ordered ? "note-ordered-list-line" : "note-bullet-line",
+      attributes: { style: `--note-list-prefix-width: calc(${markerWidth} + ${spaces} * 0.25em);` },
     }).range(from),
     // Include the replacement widget when the marker starts at the line boundary.
-    Decoration.mark({ class: "note-bullet-prefix", inclusiveStart: true }).range(from, toUtf16),
-    Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
+    Decoration.mark({ class: "note-list-prefix", inclusiveStart: true }).range(from, toUtf16),
+    ordered
+      ? orderedListMarker.range(fromUtf16, toUtf16)
+      : Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
   ];
 }
 
@@ -254,9 +261,7 @@ function listDecorations(state: EditorState, block: ListItem, toggleTask?: Toggl
   const { task } = block;
 
   if (!task) {
-    return block.ordered
-      ? [orderedListMarker.range(fromUtf16, block.marker.toUtf16)]
-      : bulletDecorations(state, block.marker);
+    return listPrefixDecorations(state, block);
   }
 
   const decorations = [

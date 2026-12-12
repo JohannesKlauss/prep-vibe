@@ -121,7 +121,7 @@ const editorTheme = EditorView.theme(
       width: "100%",
       caretColor: "var(--accent)",
     },
-    ".cm-line": { padding: "0", paddingInlineStart: "var(--note-bullet-prefix-width, 0px)" },
+    ".cm-line": { padding: "0", paddingInlineStart: "var(--note-list-prefix-width, 0px)" },
     ".cm-content > [contenteditable='false']": { display: "flow-root" },
     ".cm-cursor": { borderLeftColor: "var(--accent)" },
     ".cm-selectionLayer, .projected-selection-layer": {
@@ -165,13 +165,12 @@ const editorTheme = EditorView.theme(
     ".note-bold": { fontWeight: "700" },
     ".note-italic": { fontStyle: "italic" },
     ".note-list-marker": { color: "var(--secondary)" },
-    ".note-bullet-line": {
-      "--note-bullet-prefix-width": "calc(0.6em + var(--note-bullet-spaces) * 0.25em)",
-      textIndent: "calc(-1 * var(--note-bullet-prefix-width))",
+    ".note-bullet-line, .note-ordered-list-line": {
+      textIndent: "calc(-1 * var(--note-list-prefix-width))",
     },
-    ".note-bullet-prefix": {
+    ".note-list-prefix": {
       display: "inline-block",
-      inlineSize: "var(--note-bullet-prefix-width)",
+      inlineSize: "var(--note-list-prefix-width)",
       textIndent: "0",
       whiteSpace: "pre",
     },
@@ -182,7 +181,7 @@ const editorTheme = EditorView.theme(
     },
     ".note-directive": {
       borderInlineStart: "2px solid var(--divider)",
-      paddingInlineStart: "calc(12px + var(--note-bullet-prefix-width, 0px))",
+      paddingInlineStart: "calc(12px + var(--note-list-prefix-width, 0px))",
     },
     ".note-directive-callout": { borderInlineStartColor: "var(--accent)" },
     ".note-directive-label": { fontFamily: "var(--chrome-family)", fontWeight: "600" },
