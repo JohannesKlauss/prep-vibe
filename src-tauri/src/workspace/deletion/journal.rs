@@ -22,7 +22,7 @@ use super::{
 #[derive(Deserialize, Serialize)]
 pub(super) struct Intent {
     pub(super) workspace: WorkspaceHandle,
-    operation_id: Uuid,
+    pub(super) operation_id: Uuid,
     pub(super) deletion_id: Uuid,
     pub(super) target: NotePath,
     pub(super) observed: HashMap<NotePath, Revision>,
@@ -86,9 +86,15 @@ impl Intent {
         self.restore.is_some_and(|restore| restore.finished)
     }
 
-    pub(super) fn image_restore_target(&self) -> Option<&NotePath> {
-        (self.restore.is_some_and(|restore| !restore.finished) && self.sidecar.is_some())
-            .then_some(&self.target)
+    pub(super) fn finished(&self) -> bool {
+        self.completed() && self.restore.is_none_or(|restore| restore.finished)
+    }
+
+    pub(super) fn pending_image_target(&self) -> Option<&NotePath> {
+        let unfinished = self
+            .restore
+            .map_or_else(|| !self.completed(), |restore| !restore.finished);
+        (unfinished && self.sidecar.is_some()).then_some(&self.target)
     }
 
     pub(super) fn recovery_resolved(&self, active: &ActiveWorkspace) -> bool {
@@ -258,7 +264,7 @@ impl CampaignJournal {
 
     pub(super) fn clear_unmoved_target(
         &self,
-        active: &ActiveWorkspace,
+        active: &mut ActiveWorkspace,
         target: &NotePath,
         operation: Uuid,
     ) -> Result<bool, WorkspaceError> {
@@ -271,6 +277,7 @@ impl CampaignJournal {
                 return Ok(false);
             }
             journal.retire()?;
+            active.set_image_reservation(intent.operation_id, None);
         }
         Ok(true)
     }
@@ -330,6 +337,16 @@ impl DeleteJournal {
 
     pub(super) fn sync_publication(&self) -> Result<(), WorkspaceError> {
         record::sync_publication(&self.0)
+    }
+
+    pub(super) fn update_image_reservation(&self, active: &mut ActiveWorkspace) {
+        match self.read() {
+            Ok(intent) => active.set_image_reservation(
+                self.1,
+                intent.as_ref().and_then(Intent::pending_image_target),
+            ),
+            Err(_) => active.deletion_journal_unavailable = true,
+        }
     }
 
     pub(super) fn move_to_trash(

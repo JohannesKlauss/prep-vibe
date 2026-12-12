@@ -136,12 +136,14 @@ fn a_note_cannot_claim_a_sidecar_shared_by_extension_variants() {
 fn finishing_one_image_restore_keeps_the_other_note_reserved() {
     let fixture = CampaignFixture::new();
     let other = NotePath("Rooms/relé [Gallery].MD".into());
+    let operation = Uuid::new_v4();
+    let other_operation = Uuid::new_v4();
     {
         let mut active = fixture.store.active().unwrap();
         let active = active.as_mut().unwrap();
-        active.reserve_image_restore(Some(&fixture.note));
-        active.reserve_image_restore(Some(&other));
-        active.release_image_restore(&other);
+        active.set_image_reservation(operation, Some(&fixture.note));
+        active.set_image_reservation(other_operation, Some(&other));
+        active.set_image_reservation(other_operation, None);
     }
 
     let png = one_pixel(ImageFormat::Png);
@@ -153,7 +155,7 @@ fn finishing_one_image_restore_keeps_the_other_note_reserved() {
         .unwrap()
         .as_mut()
         .unwrap()
-        .release_image_restore(&fixture.note);
+        .set_image_reservation(operation, None);
     assert!(fixture.import(&png).is_ok());
 }
 

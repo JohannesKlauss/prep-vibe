@@ -243,33 +243,42 @@ struct ActiveWorkspace {
     create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     deletion_session: Option<deletion::DeletionSession>,
-    pending_image_restores: HashSet<NotePath>,
-    image_restore_journal_unavailable: bool,
+    pending_image_mutations: HashMap<Uuid, NotePath>,
+    deletion_journal_unavailable: bool,
 }
 
 impl ActiveWorkspace {
-    fn check_image_restore(&self, path: &NotePath) -> Result<(), WorkspaceError> {
-        if self.image_restore_journal_unavailable {
+    fn check_image_mutation(&self, path: &NotePath) -> Result<(), WorkspaceError> {
+        self.check_other_image_mutations(path, None)
+    }
+
+    fn check_other_image_mutations(
+        &self,
+        path: &NotePath,
+        operation: Option<Uuid>,
+    ) -> Result<(), WorkspaceError> {
+        if self.deletion_journal_unavailable {
             return Err(WorkspaceError::recovery_needed());
         }
+        let key = images::restore_key(path);
         if self
-            .pending_image_restores
+            .pending_image_mutations
             .iter()
-            .any(|reserved| images::restore_key(reserved) == images::restore_key(path))
+            .any(|(id, reserved)| Some(*id) != operation && images::restore_key(reserved) == key)
         {
             return Err(WorkspaceError::RecoveryNeeded {
-                message: "Prep Vibe is still restoring this note’s images.",
+                message: "Prep Vibe is still recovering this note’s images.",
             });
         }
         Ok(())
     }
 
-    fn reserve_image_restore(&mut self, path: Option<&NotePath>) {
-        self.pending_image_restores.extend(path.cloned());
-    }
-
-    fn release_image_restore(&mut self, path: &NotePath) {
-        self.pending_image_restores.remove(path);
+    fn set_image_reservation(&mut self, operation: Uuid, path: Option<&NotePath>) {
+        if let Some(path) = path {
+            self.pending_image_mutations.insert(operation, path.clone());
+        } else {
+            self.pending_image_mutations.remove(&operation);
+        }
     }
 
     fn remember_source(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
@@ -355,13 +364,13 @@ pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, Work
     };
     let root =
         serde_json::from_slice::<PathBuf>(&bytes).map_err(|_| WorkspaceError::recovery_needed())?;
-    let prepared = load_campaign(store, &root)?;
+    let prepared = load_campaign(store, &root, active.as_ref())?;
     Ok(Some(activate_campaign(store, &mut active, prepared)))
 }
 
 pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, WorkspaceError> {
     let mut active = store.active()?;
-    let prepared = load_campaign(store, &root)?;
+    let prepared = load_campaign(store, &root, active.as_ref())?;
     let dir = store
         .last_file
         .parent()
@@ -383,10 +392,10 @@ pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, 
 fn activate_campaign(
     store: &WorkspaceStore,
     current: &mut Option<ActiveWorkspace>,
-    (workspace, mut campaign): (ActiveWorkspace, Campaign),
+    (workspace, mut campaign, mut recovery): (ActiveWorkspace, Campaign, deletion::RecoveryReport),
 ) -> Campaign {
     let active = current.insert(workspace);
-    let recovery = deletion::recover_on_open(store, active);
+    recovery.retire_after_open(store, active);
     campaign.deletion_recovery = recovery.paths;
     campaign.deletion_recovery_warning = recovery.warning;
     campaign
@@ -395,7 +404,8 @@ fn activate_campaign(
 fn load_campaign(
     store: &WorkspaceStore,
     root: &Path,
-) -> Result<(ActiveWorkspace, Campaign), WorkspaceError> {
+    current: Option<&ActiveWorkspace>,
+) -> Result<(ActiveWorkspace, Campaign, deletion::RecoveryReport), WorkspaceError> {
     if !root.is_absolute() {
         return Err(WorkspaceError::folder_unavailable());
     }
@@ -413,10 +423,12 @@ fn load_campaign(
         recovery_key,
         sources: HashMap::new(),
         deletion_session: None,
-        pending_image_restores: HashSet::new(),
-        image_restore_journal_unavailable: false,
+        pending_image_mutations: HashMap::new(),
+        deletion_journal_unavailable: false,
     };
-    create::resume_on_open(store, &active)?;
+    let closing = current.map(|workspace| &workspace.handle);
+    let deletion = deletion::recover_on_open(store, &mut active, closing);
+    create::resume_on_open(store, &active, deletion.can_replay_pending_creates)?;
     rename::resume_on_open(store, &mut active)?;
     active.create_directories = create::create_directories(&active.root);
 
@@ -435,7 +447,7 @@ fn load_campaign(
         deletion_recovery_warning: None,
     };
 
-    Ok((active, campaign))
+    Ok((active, campaign, deletion))
 }
 
 fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {

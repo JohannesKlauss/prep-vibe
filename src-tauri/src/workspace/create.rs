@@ -10,7 +10,7 @@ use uuid::{Uuid, Version};
 
 use super::{
     ActiveWorkspace, DraftChanges, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle,
-    WorkspaceStore, deletion,
+    WorkspaceStore,
     draft::{self, EditStep, Source, sync_directory},
     images::{has_other_sidecar_owner, is_managed_sidecar, sidecar_name},
     recovery,
@@ -115,7 +115,7 @@ pub(super) fn create_note_with_sync(
     let folder = &active.create_directories[&note_type];
     title.validate_target(&target, folder)?;
     NoteTitle::validate_starter(note_type, &initial_markdown_lf)?;
-    active.check_image_restore(&target)?;
+    active.check_image_mutation(&target)?;
 
     let _lock = store.lock_note_writes(active)?;
     let directory = notes_directory(active, &target, Some(note_type), true)
@@ -217,7 +217,7 @@ fn record_intent(
     if operation_id.0.get_version() != Some(Version::Random) || !draft.path.is_valid() {
         return Err(WorkspaceError::invalid_request());
     }
-    active.check_image_restore(&draft.path)?;
+    active.check_image_mutation(&draft.path)?;
 
     let (directory, name) = draft::note_directory(&active.root, &draft.path)?;
     let (_, disk) = draft::current_note(&directory, &name)?;
@@ -230,7 +230,7 @@ fn record_intent(
         &pending,
         &active.create_directories[&plan.note_type],
     )?;
-    active.check_image_restore(&plan.target)?;
+    active.check_image_mutation(&plan.target)?;
     let linked = draft::materialize_draft(
         pending.clone(),
         &[EditStep {
@@ -446,6 +446,7 @@ impl CreateIntent {
 pub(super) fn resume_on_open(
     store: &WorkspaceStore,
     active: &ActiveWorkspace,
+    replay_pending: bool,
 ) -> Result<(), WorkspaceError> {
     let failed = WorkspaceError::recovery_needed;
     let entries = match fs::read_dir(Journal::directory(store)?) {
@@ -459,7 +460,14 @@ pub(super) fn resume_on_open(
         else {
             continue;
         };
-        resume_create_record(store, active, &journal, &mut intent)?;
+        let paths = [&intent.source, &intent.target];
+        let can_replay = replay_pending
+            && paths
+                .iter()
+                .all(|path| active.check_image_mutation(path).is_ok());
+        if intent.phase == Phase::Complete || can_replay {
+            resume_create_record(store, active, &journal, &mut intent)?;
+        }
     }
     Ok(())
 }
@@ -470,11 +478,6 @@ fn resume_create_record(
     journal: &Journal,
     intent: &mut CreateIntent,
 ) -> Result<(), WorkspaceError> {
-    if intent.phase != Phase::Complete
-        && deletion::blocks_note_replay(store, active, &intent.source, &intent.target)
-    {
-        return Ok(());
-    }
     let _lock = store.lock_note_writes(active)?;
     if intent.phase == Phase::Complete {
         let _ = journal.retire(active, intent);

@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    draft::RangeEdit, images, read_markdown, recovery, reference_source_paths,
+    draft::RangeEdit, read_markdown, recovery, reference_source_paths,
 };
 
 mod journal;
@@ -286,7 +286,8 @@ fn delete_with(
     }
     let source =
         trash::origin(active, target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
-    recovery::check_recovery(store, active, target, Some(&source.bytes))?;
+    active.check_other_image_mutations(target, Some(request.operation_id))?;
+    recovery::check_draft_recovery(store, active, target, Some(&source.bytes))?;
     let intent = match existing {
         Some(intent) => {
             journal.sync_publication()?;
@@ -303,7 +304,16 @@ fn delete_with(
         trash: move_to_trash,
         checkpoint,
     };
-    let receipt = journal.move_to_trash(active, intent, effects)?;
+    let has_sidecar = intent.sidecar.is_some();
+    let receipt = journal.move_to_trash(active, intent, effects);
+    if has_sidecar {
+        if receipt.is_ok() {
+            active.set_image_reservation(request.operation_id, None);
+        } else {
+            journal.update_image_reservation(active);
+        }
+    }
+    let receipt = receipt?;
 
     active.sources.remove(target);
     Ok(receipt)
@@ -344,13 +354,49 @@ fn retry_intent(
 pub(super) struct RecoveryReport {
     pub(super) paths: Vec<NotePath>,
     pub(super) warning: Option<&'static str>,
+    pub(super) can_replay_pending_creates: bool,
+    retire_when_opened: Vec<DeleteJournal>,
 }
 
 impl RecoveryReport {
     fn unavailable() -> Self {
         Self {
-            paths: Vec::new(),
             warning: Some("Prep Vibe couldn’t read or update its note mutation journal."),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn retire_after_open(&mut self, store: &WorkspaceStore, active: &ActiveWorkspace) {
+        if self.retire_when_opened.is_empty() {
+            return;
+        }
+        let Ok(Some(_journal)) = CampaignJournal::try_open(store, active) else {
+            self.warning = Self::unavailable().warning;
+            return;
+        };
+        for record in self.retire_when_opened.drain(..) {
+            if record.retire().is_err() {
+                self.warning = Self::unavailable().warning;
+            }
+        }
+    }
+
+    fn recover_record(
+        &mut self,
+        active: &mut ActiveWorkspace,
+        (record, intent): (DeleteJournal, Intent),
+        from_closing_session: bool,
+    ) {
+        if from_closing_session && intent.finished() {
+            self.retire_when_opened.push(record);
+            return;
+        }
+        if !intent.recovery_resolved(active) {
+            active.set_image_reservation(intent.operation_id, intent.pending_image_target());
+            self.paths.push(intent.target);
+        } else if record.retire().is_err() {
+            active.set_image_reservation(intent.operation_id, intent.pending_image_target());
+            self.warning = Self::unavailable().warning;
         }
     }
 }
@@ -358,55 +404,36 @@ impl RecoveryReport {
 pub(super) fn recover_on_open(
     store: &WorkspaceStore,
     active: &mut ActiveWorkspace,
+    closing: Option<&WorkspaceHandle>,
 ) -> RecoveryReport {
     let recovery = match CampaignJournal::try_open(store, active) {
-        Ok(Some(journal)) => recover_records(journal, active),
+        Ok(Some(journal)) => recover_records(journal, active, closing),
         Ok(None) => Ok(RecoveryReport::default()),
         Err(error) => Err(error),
     };
     recovery.unwrap_or_else(|_| {
-        active.image_restore_journal_unavailable = true;
+        active.deletion_journal_unavailable = true;
         RecoveryReport::unavailable()
-    })
-}
-
-pub(super) fn blocks_note_replay(
-    store: &WorkspaceStore,
-    active: &ActiveWorkspace,
-    source: &NotePath,
-    target: &NotePath,
-) -> bool {
-    let records = CampaignJournal::try_open(store, active).and_then(|journal| {
-        journal
-            .ok_or_else(WorkspaceError::recovery_needed)?
-            .records()
-    });
-    records.map_or(true, |records| {
-        let paths = [images::restore_key(source), images::restore_key(target)];
-        records
-            .iter()
-            .filter_map(|(_, intent)| intent.image_restore_target())
-            .any(|path| paths.contains(&images::restore_key(path)))
     })
 }
 
 fn recover_records(
     journal: CampaignJournal,
     active: &mut ActiveWorkspace,
+    closing: Option<&WorkspaceHandle>,
 ) -> Result<RecoveryReport, WorkspaceError> {
     journal.prune_stale_sessions()?;
-    let mut report = RecoveryReport::default();
+    let mut report = RecoveryReport {
+        can_replay_pending_creates: true,
+        ..RecoveryReport::default()
+    };
     for (record, intent) in journal.records()? {
-        if intent.completed() && journal.session_is_live(&intent.workspace)? {
-            continue;
-        }
-        if !intent.recovery_resolved(active) {
-            active.reserve_image_restore(intent.image_restore_target());
-            report.paths.push(intent.target);
-            continue;
-        }
-        if record.retire().is_err() {
-            report.warning = RecoveryReport::unavailable().warning;
+        let from_closing_session = closing == Some(&intent.workspace);
+        let keep_completed_record = intent.completed() && !from_closing_session;
+        if keep_completed_record && journal.session_is_live(&intent.workspace)? {
+            active.set_image_reservation(intent.operation_id, intent.pending_image_target());
+        } else {
+            report.recover_record(active, (record, intent), from_closing_session);
         }
     }
     report.paths.sort_by(|left, right| left.0.cmp(&right.0));

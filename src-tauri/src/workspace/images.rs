@@ -106,7 +106,7 @@ pub fn import_note_image(
         .map_err(|_| ImageError::WriteFailed)?;
     let (parent, owner) = image_location(active, &note)?;
     active
-        .check_image_restore(&note)
+        .check_image_mutation(&note)
         .map_err(|_| ImageError::WriteFailed)?;
     if has_other_sidecar_owner(&parent, &owner).map_err(|_| ImageError::WriteFailed)? {
         return Err(ImageError::AssetCollision);
