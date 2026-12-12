@@ -217,6 +217,7 @@ class ListBullet extends WidgetType {
 }
 
 const listBullet = new ListBullet();
+const orderedListMarker = Decoration.mark({ class: "note-list-marker" });
 
 export function touchesSelection(selection: SelectionRange, range: SourceRange) {
   return selection.from <= range.toUtf16 && selection.to >= range.fromUtf16;
@@ -254,7 +255,7 @@ function listDecorations(state: EditorState, block: ListItem, toggleTask?: Toggl
 
   if (!task) {
     return block.ordered
-      ? [Decoration.mark({ class: "note-list-marker" }).range(fromUtf16, block.marker.toUtf16)]
+      ? [orderedListMarker.range(fromUtf16, block.marker.toUtf16)]
       : bulletDecorations(state, block.marker);
   }
 
@@ -313,8 +314,12 @@ function titleDecorations(
 }
 
 function blockDecorations(state: EditorState, toggleTask?: ToggleTask) {
-  const decorations: Range<Decoration>[] = [];
   const projection = readPfmProjection(state);
+
+  const decorations = projection.draftOrderedMarkers.map(({ fromUtf16, toUtf16 }) =>
+    orderedListMarker.range(fromUtf16, toUtf16),
+  );
+
   const fieldLists = structuredLists(projection);
 
   for (const block of projection.blocks) {

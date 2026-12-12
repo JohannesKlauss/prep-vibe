@@ -98,6 +98,7 @@ export type PfmProjection = Readonly<{
   passages: BlockIndex;
   inline: readonly InlineSpan[];
   blocks: readonly BlockSpan[];
+  draftOrderedMarkers: readonly SourceRange[];
   directives: readonly DirectiveSpan[];
   blockPreviews: readonly BlockPreview[];
   protected: readonly SourceRange[];
@@ -114,6 +115,26 @@ export function range(fromUtf16: number, toUtf16: number): SourceRange {
 
 export function readEmptyListMarker(line: string) {
   return /^([ \t]*)((?:[-+*]|\d+[.)])[ \t]+)(?:\[[ xX]\][ \t]*)?$/.exec(line);
+}
+
+export function collectDraftOrderedMarker(
+  markers: SourceRange[],
+  source: string,
+  { kind, start }: { kind: string; start: number },
+  parent: PfmParent,
+) {
+  if (kind !== "text" || !/^\d/.test(source.charAt(start))) return;
+
+  if (parent.kind !== "paragraph" && parent.kind !== "list_item") return;
+
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+  const nextLine = source.indexOf("\n", start);
+  const lineEnd = nextLine < 0 ? source.length : nextLine;
+  const marker = readEmptyListMarker(source.slice(lineStart, lineEnd));
+
+  if (marker?.[2] === source.slice(start, lineEnd)) {
+    markers.push(range(start, lineEnd));
+  }
 }
 
 export function intersects(first: SourceRange, second: SourceRange) {
