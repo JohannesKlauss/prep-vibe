@@ -17,6 +17,43 @@ fn failing_to_save_the_open_campaign_keeps_the_current_trash_receipt() {
 }
 
 #[test]
+fn failing_to_save_the_open_campaign_keeps_an_unfinished_image_restore_retryable() {
+    let fixture = Fixture::new();
+    let (sidecar, filename) = seed_sidecar(&fixture);
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let trash = fixture.directory.path().join("Trash.assets");
+    let displaced = fixture.directory.path().join("Displaced.assets");
+    let request = fixture.restore_request(deleted.deletion_id);
+    let retry = RestoreNoteRequest {
+        workspace: request.workspace.clone(),
+        operation_id: request.operation_id,
+        deletion_id: request.deletion_id,
+        rewrites: vec![],
+    };
+    let interrupted = restoration::restore_with(&fixture.store, request, |stage| {
+        if matches!(stage, restoration::Checkpoint::AfterMove) {
+            fs::rename(&trash, &displaced).unwrap();
+        }
+        Ok(())
+    });
+    assert!(interrupted.is_err());
+    fs::rename(&displaced, &trash).unwrap();
+
+    fs::remove_file(&fixture.store.last_file).unwrap();
+    fs::create_dir(&fixture.store.last_file).unwrap();
+    assert!(matches!(
+        open_campaign(&fixture.store, fixture.root.clone()),
+        Err(WorkspaceError::RecoveryNeeded { .. })
+    ));
+
+    assert!(!sidecar.exists());
+    assert!(trash.exists());
+    restore_note(&fixture.store, retry).unwrap();
+    assert_eq!(fs::read(sidecar.join(filename)).unwrap(), IMAGE_BYTES);
+    edit_target(&fixture.store, fixture.workspace.clone()).unwrap();
+}
+
+#[test]
 fn an_unfinished_image_trash_reserves_the_note_and_its_sidecar() {
     use crate::workspace::{ImageError, import_note_image};
 
