@@ -42,6 +42,7 @@ import { registerPointerSelectionSuite } from "./pointer-selection.mjs";
 import { expectWrappedBulletNavigation } from "./bullet-navigation.mjs";
 import { registerRoomParentSuite } from "./room-parents.mjs";
 import { expectPastedListAlignment } from "./paste-lists.mjs";
+import { expectNumberedListWrap } from "./numbered-list-wrap.mjs";
 import { captureTestArtifact } from "./wdio.conf.mjs";
 import {
   clickTextEdge,
@@ -560,6 +561,10 @@ describe("writing commands and clipboard in WKWebView", () => {
     "aligns pasted list markers with the left edge and preserves nested items",
     expectPastedListAlignment,
   );
+
+  it("aligns soft-wrapped numbered list text under the first line of text", async () => {
+    await expectNumberedListWrap(() => captureTestArtifact("numbered-list-wrap.png"));
+  });
 
   it("pastes PFM from HTML, links a reversed selection, and reopens exact mixed-ending bytes", async () => {
     const note = join(fixtureDirectory(), "Glass Station", "Sessions", richPasteFilename);
