@@ -322,7 +322,8 @@ describe("installed draft and autosave in WKWebView", () => {
     await selectLines("Before", 0);
     await browser.keys([Key.Command, "a"]);
     await browser.keys(Key.Backspace);
-    await expect($('[role="status"]')).toHaveText(expect.stringContaining("hidden metadata"));
+    await expect($(".cm-line=Before")).toBeDisplayed();
+    await expect($('[role="status"]*=hidden metadata')).not.toExist();
     await expectBytes(note, draftSource);
 
     await selectLines("::: unfamiliar &NotEqualTilde;", 30);
