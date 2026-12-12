@@ -14,11 +14,14 @@ export async function expectWrappedBulletNavigation() {
 
     const rowCenters = lines.slice(start, end + 1).map((line) => {
       const { top, height } = line.getBoundingClientRect();
-      const lineHeight = parseFloat(getComputedStyle(line).lineHeight);
+      const style = getComputedStyle(line);
+      const lineHeight = parseFloat(style.lineHeight);
+      const paddingTop = parseFloat(style.paddingTop);
+      const textHeight = height - paddingTop - parseFloat(style.paddingBottom);
 
       return Array.from(
-        { length: Math.round(height / lineHeight) },
-        (_, row) => top - origin + (row + 0.5) * lineHeight,
+        { length: Math.round(textHeight / lineHeight) },
+        (_, row) => top + paddingTop - origin + (row + 0.5) * lineHeight,
       );
     });
 

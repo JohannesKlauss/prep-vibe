@@ -766,20 +766,37 @@ describe("PFM reading and import in WKWebView", () => {
     await toggleReading();
   });
 
-  it("renders six Markdown heading sizes in writing and reading modes", async () => {
+  it("renders Markdown heading sizes, rules, and spacing in writing and reading modes", async () => {
     await $("button=Transmission Log").click();
-    const sizes = ["30px", "21px", "18px", "16px", "14px", "13px"];
+
+    const headingStyles = [
+      { fontSize: "30px", paddingBottom: "15px", ruleSize: "100% 1px" },
+      { fontSize: "21px", paddingBottom: "15px", ruleSize: "100% 1px" },
+      { fontSize: "18px", paddingBottom: "9px", ruleSize: null },
+      { fontSize: "16px", paddingBottom: "9px", ruleSize: null },
+      { fontSize: "14px", paddingBottom: "9px", ruleSize: null },
+      { fontSize: "13px", paddingBottom: "9px", ruleSize: null },
+    ];
+
     const editor = $(".editor-session:not([inert]) .cm-content");
     const writingTitle = editor.$(".note-document-title h1");
     const preview = $('[aria-label="Note preview"]');
 
-    async function fontSizes(heading) {
+    async function appearance(heading) {
       return Promise.all(
-        sizes.map(async (_, index) => {
+        headingStyles.map(async (_, index) => {
           const element = heading(index + 1);
           await element.waitForDisplayed();
+          const background = await element.getCSSProperty("background-image");
 
-          return (await element.getCSSProperty("font-size")).value;
+          return {
+            fontSize: (await element.getCSSProperty("font-size")).value,
+            paddingBottom: (await element.getCSSProperty("padding-bottom")).value,
+            ruleSize:
+              background.value === "none"
+                ? null
+                : (await element.getCSSProperty("background-size")).value,
+          };
         }),
       );
     }
@@ -787,16 +804,16 @@ describe("PFM reading and import in WKWebView", () => {
     await writingTitle.waitForDisplayed();
     await expect((await writingTitle.getCSSProperty("font-size")).value).toBe("36px");
     await expect(
-      await fontSizes((level) => editor.$(`[role="heading"][aria-level="${level}"]`)),
-    ).toEqual(sizes);
+      await appearance((level) => editor.$(`[role="heading"][aria-level="${level}"]`)),
+    ).toEqual(headingStyles);
     captureTestArtifact("markdown-headings-writing.png");
 
     await toggleReading();
     const readingTitle = preview.$(".note-document-title h1");
     await readingTitle.waitForDisplayed();
     await expect((await readingTitle.getCSSProperty("font-size")).value).toBe("36px");
-    await expect(await fontSizes((level) => preview.$(`h${level}[data-note-heading]`))).toEqual(
-      sizes,
+    await expect(await appearance((level) => preview.$(`h${level}[data-note-heading]`))).toEqual(
+      headingStyles,
     );
     captureTestArtifact("markdown-headings-reading.png");
     await toggleReading();

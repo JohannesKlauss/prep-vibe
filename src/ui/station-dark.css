@@ -345,6 +345,19 @@ aside.note-rich {
   }
 }
 
+:is(
+  .cm-editor .cm-content > .cm-line.note-heading:not(.note-rich, .note-title),
+  .note-reader:not(.embedded) > [data-note-heading]
+) {
+  padding-block-end: 9px;
+
+  &:is(.note-h1, .note-h2, h1, h2) {
+    background: linear-gradient(color-mix(in srgb, var(--divider) 72%, transparent) 0 0) no-repeat
+      left bottom 10px / 100% 1px;
+    padding-block-end: 15px;
+  }
+}
+
 .note-reader .note-rich-stat-sheet .note-rich-body :is(h2, h3, h4, h5, h6),
 .cm-editor .note-rich-stat-sheet.note-heading:not(.note-rich-opening) {
   font: 600 14px/1.35 var(--chrome-family);
