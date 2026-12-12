@@ -70,6 +70,7 @@ export function dispatchEditorChange(
   userEvent:
     | "input.format"
     | "input.paste"
+    | "input.drop"
     | "input.anchor"
     | "input.task"
     | "input.slash"

@@ -6,6 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, WebviewWindow, WindowEvent,
     async_runtime::spawn_blocking,
+    ipc::{InvokeBody, Request, Response},
     menu::{Menu, MenuItem, Submenu},
 };
 use tauri_plugin_dialog::DialogExt;
@@ -23,6 +24,8 @@ const TOGGLE_READING: &str = "toggle-reading";
 const CHECK_CLOSE: &str = "check-close";
 #[cfg(target_os = "macos")]
 const UNDO: &str = "undo";
+#[cfg(target_os = "macos")]
+const REDO: &str = "redo";
 #[cfg(all(
     feature = "release-updater",
     target_os = "macos",
@@ -238,6 +241,48 @@ async fn read_note(
 }
 
 #[tauri::command]
+async fn import_note_image(
+    app: AppHandle,
+    request: Request<'_>,
+) -> Result<workspace::NoteImageRef, workspace::ImageError> {
+    use workspace::ImageError;
+    let header = |name| {
+        request
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .ok_or(ImageError::InvalidRequest)
+    };
+    let (workspace, note) =
+        workspace::image_import_target(header("x-workspace")?, header("x-note")?)?;
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err(ImageError::InvalidRequest);
+    };
+    if bytes.len() > workspace::MAX_IMAGE_BYTES {
+        return Err(ImageError::ImageTooLarge);
+    }
+
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    let bytes = bytes.clone();
+    spawn_blocking(move || workspace::import_note_image(&store, workspace, note, &bytes))
+        .await
+        .map_err(|_| ImageError::WriteFailed)?
+}
+
+#[tauri::command]
+async fn read_note_image(
+    app: AppHandle,
+    workspace: WorkspaceHandle,
+    image: workspace::NoteImageRef,
+) -> Result<Response, workspace::ImageError> {
+    let store = Arc::clone(app.state::<SharedStore>().inner());
+    spawn_blocking(move || workspace::read_note_image(&store, workspace, image))
+        .await
+        .map_err(|_| workspace::ImageError::ReadFailed)?
+        .map(Response::new)
+}
+
+#[tauri::command]
 async fn list_reference_sources(
     app: AppHandle,
     workspace: WorkspaceHandle,
@@ -252,10 +297,21 @@ async fn rename_note(
     request: workspace::RenameRequest,
 ) -> Result<workspace::RenameOutcome, String> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
-    spawn_blocking(move || workspace::rename_note(&store, request))
-        .await
-        .map(Into::into)
-        .map_err(|_| "Prep Vibe couldn’t confirm the note rename.".into())
+    spawn_blocking(move || {
+        #[cfg(feature = "native-test")]
+        if native_test_directory().is_some() {
+            return workspace::rename_at_checkpoints(&store, request, |stage| match stage {
+                workspace::RenameCheckpoint::AfterNoteMove => {
+                    pause_native_test_at("pause-rename-move", "rename-move-paused")
+                }
+                workspace::RenameCheckpoint::AfterRewrite => Ok(()),
+            });
+        }
+        workspace::rename_note(&store, request)
+    })
+    .await
+    .map(Into::into)
+    .map_err(|_| "Prep Vibe couldn’t confirm the note rename.".into())
 }
 
 #[tauri::command]
@@ -528,16 +584,19 @@ fn reserve_close_tab_shortcut(app: &AppHandle, submenu: &Submenu<tauri::Wry>) ->
 #[cfg(target_os = "macos")]
 fn install_edit_commands(app: &AppHandle, submenu: &Submenu<tauri::Wry>) -> tauri::Result<()> {
     for (index, item) in submenu.items()?.into_iter().enumerate() {
-        if let Some(predefined) = item.as_predefined_menuitem()
-            && predefined.text()? == "Undo"
-        {
-            submenu.remove(&item)?;
-            submenu.insert(
-                &MenuItem::with_id(app, UNDO, "Undo", true, Some("CmdOrCtrl+Z"))?,
-                index,
-            )?;
-            break;
-        }
+        let Some(predefined) = item.as_predefined_menuitem() else {
+            continue;
+        };
+        let (id, label, shortcut) = match predefined.text()?.as_str() {
+            "Undo" => (UNDO, "Undo", "CmdOrCtrl+Z"),
+            "Redo" => (REDO, "Redo", "CmdOrCtrl+Shift+Z"),
+            _ => continue,
+        };
+        submenu.remove(&item)?;
+        submenu.insert(
+            &MenuItem::with_id(app, id, label, true, Some(shortcut))?,
+            index,
+        )?;
     }
 
     submenu.append(&MenuItem::with_id(
@@ -656,7 +715,7 @@ fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
         GO_SEARCH => emit_go_command(app, GoCommand::SearchNotes),
         GO_PALETTE => emit_go_command(app, GoCommand::CommandPalette),
         #[cfg(target_os = "macos")]
-        UNDO => app.emit_to(tauri::EventTarget::webview_window("main"), UNDO, ()),
+        UNDO | REDO => app.emit_to(tauri::EventTarget::webview_window("main"), command, ()),
         #[cfg(target_os = "macos")]
         PASTE_PLAIN => paste_plain(app),
         _ => {
@@ -742,6 +801,8 @@ fn main() {
             open_last,
             choose_and_open,
             read_note,
+            import_note_image,
+            read_note_image,
             deletion_catalog,
             list_reference_sources,
             rename_note,

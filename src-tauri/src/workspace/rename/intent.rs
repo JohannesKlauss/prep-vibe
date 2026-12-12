@@ -2,9 +2,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    ActiveWorkspace, CommittedRewrite, NoteMove, NotePath, ReferenceRewrite, RenameReceipt,
-    RenameRequest, Revision, WorkspaceError, WorkspaceStore,
+    ActiveWorkspace, Checkpoint, CommittedRewrite, NoteMove, NotePath, ReferenceRewrite,
+    RenameReceipt, RenameRequest, Revision, WorkspaceError, WorkspaceStore,
     files::{MoveDirectory, ResumeError, unreadable},
+    sidecar::SidecarMove,
 };
 use crate::workspace::{
     draft::{
@@ -18,6 +19,8 @@ pub(super) struct Intent {
     note_move: NoteMove,
     base: Revision,
     rewrites: Vec<PreparedRewrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sidecar: Option<SidecarMove>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -39,7 +42,9 @@ impl Intent {
             rewrites,
             ..
         } = request;
-        MoveDirectory::open(active, &note_move)?.check_available()?;
+        let directory = MoveDirectory::open(active, &note_move)?;
+        directory.check_available()?;
+        let sidecar = directory.sidecar().plan()?;
         checked_source(store, active, &note_move.from, &base)?;
         if note_move.from != note_move.to {
             check_recovery(store, active, &note_move.to, None)?;
@@ -52,6 +57,7 @@ impl Intent {
             note_move,
             base,
             rewrites,
+            sidecar,
         })
     }
 
@@ -59,12 +65,16 @@ impl Intent {
         &self,
         active: &ActiveWorkspace,
         id: Uuid,
-        mut checkpoint: impl FnMut() -> Result<(), WorkspaceError>,
+        mut checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
     ) -> Result<RenameReceipt, ResumeError> {
         self.validate()?;
         let directory = MoveDirectory::open(active, &self.note_move)?;
         let revision = self.final_revision();
         let to = directory.resume(&self.base, &revision)?;
+        checkpoint(Checkpoint::AfterNoteMove)?;
+        if let Some(sidecar) = &self.sidecar {
+            directory.sidecar().resume(sidecar)?;
+        }
         let note_move = NoteMove {
             from: self.note_move.from.clone(),
             to,
@@ -72,7 +82,7 @@ impl Intent {
         let mut rewritten = Vec::with_capacity(self.rewrites.len());
         for rewrite in &self.rewrites {
             rewritten.push(rewrite.apply(active, &note_move)?);
-            checkpoint()?;
+            checkpoint(Checkpoint::AfterRewrite)?;
         }
         Ok(RenameReceipt {
             operation_id: id,

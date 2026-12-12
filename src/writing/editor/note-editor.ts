@@ -45,6 +45,7 @@ import type { BlockTarget } from "../../authoring/pfm/pfm";
 import { type EmbedSource } from "../../authoring/embeds/embed-content";
 import { type EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
 import { editorNoteEmbeds } from "../../authoring/embeds/editor-note-embeds";
+import { editorImageDrop } from "./editor-image-drop";
 import { slashPicker } from "../../authoring/blocks/slash-picker.svelte";
 import { editorRandomTables } from "../../authoring/random-tables/editor-random-tables.svelte";
 import { pointerSelection } from "./editor-pointer-selection";
@@ -447,6 +448,11 @@ export function mountNoteEditor(
       picker.extensions,
       slash.extensions,
       editorNoteEmbeds(callbacks.embeds),
+      editorImageDrop({
+        store: callbacks.embeds.workspace,
+        canDrop: (target) => transactions.canFormat(target) && !transactions.isCreating(),
+        report: callbacks.onAnchorMessage,
+      }),
       editorRandomTables((target) => transactions.canFormat(target) && !transactions.isCreating()),
       EditorView.updateListener.of((update) => {
         if (update.docChanged && update.changes.touchesRange(0, Math.max(0, frontmatterEnd - 1))) {

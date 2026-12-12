@@ -11,6 +11,7 @@ use super::{
 mod files;
 mod intent;
 mod journal;
+mod sidecar;
 
 use files::ResumeError;
 use intent::Intent;
@@ -170,13 +171,30 @@ pub fn rename_note(
     store: &WorkspaceStore,
     request: RenameRequest,
 ) -> Result<RenameReceipt, RenameError> {
-    rename_with_checkpoint(store, request, || Ok(()))
+    rename_at_checkpoints(store, request, |_| Ok(()))
 }
 
+pub(crate) enum Checkpoint {
+    AfterNoteMove,
+    AfterRewrite,
+}
+
+#[cfg(test)]
 fn rename_with_checkpoint(
     store: &WorkspaceStore,
     request: RenameRequest,
-    checkpoint: impl FnMut() -> Result<(), WorkspaceError>,
+    mut checkpoint: impl FnMut() -> Result<(), WorkspaceError>,
+) -> Result<RenameReceipt, RenameError> {
+    rename_at_checkpoints(store, request, |stage| match stage {
+        Checkpoint::AfterNoteMove => Ok(()),
+        Checkpoint::AfterRewrite => checkpoint(),
+    })
+}
+
+pub(crate) fn rename_at_checkpoints(
+    store: &WorkspaceStore,
+    request: RenameRequest,
+    checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RenameReceipt, RenameError> {
     let recording = request.fingerprint()?;
     let id = request.operation_id;
@@ -210,7 +228,7 @@ fn finish_record(
     active: &mut ActiveWorkspace,
     journal: &OperationJournal,
     record: Record,
-    checkpoint: impl FnMut() -> Result<(), WorkspaceError>,
+    checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
 ) -> Result<RenameReceipt, RenameError> {
     let uncertain = |error| unconfirmed(journal.id, error);
     journal.ensure_durable().map_err(uncertain)?;
@@ -256,7 +274,7 @@ pub(super) fn resume_on_open(
             continue;
         };
         if let Err(RenameError::ResumeRequired { message, .. }) =
-            finish_record(active, &operation, record, || Ok(()))
+            finish_record(active, &operation, record, |_| Ok(()))
         {
             return Err(WorkspaceError::FolderUnavailable { message });
         }

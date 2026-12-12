@@ -13,6 +13,7 @@ use super::{
 
 mod journal;
 mod restoration;
+mod sidecar;
 mod trash;
 
 pub(super) use journal::DeletionSession;
@@ -256,7 +257,7 @@ pub fn delete_with_trash_failure(
 fn delete_with(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
-    move_to_trash: impl FnOnce(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
+    move_to_trash: impl FnMut(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
     checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let versions = request.versions()?;
@@ -292,7 +293,8 @@ fn delete_with(
             intent
         }
         None => {
-            let intent = Intent::new(&request, versions, source.identity);
+            let sidecar = sidecar::Sidecar::at_origin(active, target)?;
+            let intent = Intent::new(&request, versions, source.identity, sidecar);
             journal.persist(&intent)?;
             intent
         }

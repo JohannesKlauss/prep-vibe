@@ -20,6 +20,7 @@ mod create;
 mod deletion;
 mod draft;
 mod file_move;
+mod images;
 mod record;
 mod rename;
 pub use deletion::{
@@ -34,7 +35,13 @@ pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, 
 #[cfg(feature = "native-test")]
 pub use deletion::delete_with_trash_failure;
 pub use draft::DraftChanges;
+pub use images::{
+    ImageError, MAX_IMAGE_BYTES, NoteImageRef, image_import_target, import_note_image,
+    read_note_image,
+};
 pub use recovery::{discard_recovery, recover_draft};
+#[cfg(feature = "native-test")]
+pub(crate) use rename::{Checkpoint as RenameCheckpoint, rename_at_checkpoints};
 pub use rename::{RenameOutcome, RenameRequest, list_reference_sources, rename_note};
 
 #[cfg(test)]

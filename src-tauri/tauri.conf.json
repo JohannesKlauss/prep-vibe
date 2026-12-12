@@ -16,6 +16,7 @@
         "title": "Prep Vibe",
         "width": 1200,
         "height": 820,
+        "dragDropEnabled": false,
         "minWidth": 360,
         "minHeight": 360,
         "theme": "Dark",
@@ -26,7 +27,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {
