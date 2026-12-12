@@ -87,7 +87,8 @@ impl Intent {
     }
 
     pub(super) fn image_restore_target(&self) -> Option<&NotePath> {
-        (self.restore.is_some() && self.sidecar.is_some()).then_some(&self.target)
+        (self.restore.is_some_and(|restore| !restore.finished) && self.sidecar.is_some())
+            .then_some(&self.target)
     }
 
     pub(super) fn recovery_resolved(&self, active: &ActiveWorkspace) -> bool {

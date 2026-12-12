@@ -10,8 +10,9 @@ use uuid::{Uuid, Version};
 
 use super::{
     ActiveWorkspace, DraftChanges, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle,
-    WorkspaceStore,
+    WorkspaceStore, deletion,
     draft::{self, EditStep, Source, sync_directory},
+    images::{has_other_sidecar_owner, is_managed_sidecar, sidecar_name},
     recovery,
 };
 
@@ -394,6 +395,13 @@ fn publish_target(
         };
     }
 
+    let unavailable = |_| draft::write_failed();
+    if is_managed_sidecar(directory, &sidecar_name(target)).map_err(unavailable)?
+        && has_other_sidecar_owner(directory, target).map_err(unavailable)?
+    {
+        return Err(taken());
+    }
+
     stage_target(directory, stage, bytes)?;
     match directory.hard_link(stage, directory, target) {
         Ok(()) => Ok(()),
@@ -451,13 +459,28 @@ pub(super) fn resume_on_open(
         else {
             continue;
         };
-        let _lock = store.lock_note_writes(active)?;
-        if intent.phase == Phase::Complete {
-            let _ = journal.retire(active, &intent);
-        } else if resume_intent(active, &journal, &mut intent, |_| Ok(())).is_err() {
-            recovery::retain_interrupted_create(store, active, &intent.source, &intent.pending)?;
-            journal.finish(active, &mut intent)?;
-        }
+        resume_create_record(store, active, &journal, &mut intent)?;
+    }
+    Ok(())
+}
+
+fn resume_create_record(
+    store: &WorkspaceStore,
+    active: &ActiveWorkspace,
+    journal: &Journal,
+    intent: &mut CreateIntent,
+) -> Result<(), WorkspaceError> {
+    if intent.phase != Phase::Complete
+        && deletion::blocks_note_replay(store, active, &intent.source, &intent.target)
+    {
+        return Ok(());
+    }
+    let _lock = store.lock_note_writes(active)?;
+    if intent.phase == Phase::Complete {
+        let _ = journal.retire(active, intent);
+    } else if resume_intent(active, journal, intent, |_| Ok(())).is_err() {
+        recovery::retain_interrupted_create(store, active, &intent.source, &intent.pending)?;
+        journal.finish(active, intent)?;
     }
     Ok(())
 }

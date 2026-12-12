@@ -243,7 +243,7 @@ struct ActiveWorkspace {
     create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     deletion_session: Option<deletion::DeletionSession>,
-    pending_image_restores: HashSet<PathBuf>,
+    pending_image_restores: HashSet<NotePath>,
     image_restore_journal_unavailable: bool,
 }
 
@@ -252,10 +252,10 @@ impl ActiveWorkspace {
         if self.image_restore_journal_unavailable {
             return Err(WorkspaceError::recovery_needed());
         }
-        if !self.pending_image_restores.is_empty()
-            && self
-                .pending_image_restores
-                .contains(&images::restore_key(path))
+        if self
+            .pending_image_restores
+            .iter()
+            .any(|reserved| images::restore_key(reserved) == images::restore_key(path))
         {
             return Err(WorkspaceError::RecoveryNeeded {
                 message: "Prep Vibe is still restoring this note’s images.",
@@ -265,13 +265,11 @@ impl ActiveWorkspace {
     }
 
     fn reserve_image_restore(&mut self, path: Option<&NotePath>) {
-        self.pending_image_restores
-            .extend(path.map(images::restore_key));
+        self.pending_image_restores.extend(path.cloned());
     }
 
     fn release_image_restore(&mut self, path: &NotePath) {
-        self.pending_image_restores
-            .remove(&images::restore_key(path));
+        self.pending_image_restores.remove(path);
     }
 
     fn remember_source(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {

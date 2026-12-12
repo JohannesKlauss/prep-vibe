@@ -131,6 +131,66 @@ fn a_note_cannot_claim_a_sidecar_shared_by_extension_variants() {
     assert!(!fixture.sidecar().exists());
 }
 
+#[test]
+#[cfg(target_os = "macos")]
+fn finishing_one_image_restore_keeps_the_other_note_reserved() {
+    let fixture = CampaignFixture::new();
+    let other = NotePath("Rooms/relé [Gallery].MD".into());
+    {
+        let mut active = fixture.store.active().unwrap();
+        let active = active.as_mut().unwrap();
+        active.reserve_image_restore(Some(&fixture.note));
+        active.reserve_image_restore(Some(&other));
+        active.release_image_restore(&other);
+    }
+
+    let png = one_pixel(ImageFormat::Png);
+    assert_eq!(fixture.import(&png), Err(ImageError::WriteFailed));
+
+    fixture
+        .store
+        .active()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .release_image_restore(&fixture.note);
+    assert!(fixture.import(&png).is_ok());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn creation_preserves_the_owner_of_an_existing_image_folder() {
+    use crate::workspace::{WorkspaceError, create_note};
+
+    let fixture = CampaignFixture::new();
+    let owner = NotePath("Rooms/Relay.MD".into());
+    let alias = fixture.root.join("Rooms/Relay.md");
+    fs::write(fixture.root.join(&owner.0), "# Relay").unwrap();
+    if alias.exists() {
+        return;
+    }
+    let png = one_pixel(ImageFormat::Png);
+    let image = import_note_image(&fixture.store, fixture.workspace.clone(), owner, &png).unwrap();
+    let request = serde_json::from_value(serde_json::json!({
+        "workspace": fixture.workspace,
+        "operationId": Uuid::new_v4(),
+        "title": "Relay",
+        "target": "Rooms/Relay.md",
+        "noteType": "room",
+        "initialMarkdownLf": "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n"
+    }))
+    .unwrap();
+
+    let result = create_note(&fixture.store, request);
+
+    assert!(matches!(result, Err(WorkspaceError::PathTaken { .. })));
+    assert!(!alias.exists());
+    assert_eq!(
+        read_note_image(&fixture.store, fixture.workspace.clone(), image),
+        Ok(png)
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn finder_metadata_does_not_block_images_in_a_managed_sidecar() {

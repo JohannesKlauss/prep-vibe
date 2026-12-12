@@ -7,6 +7,9 @@ use tempfile::TempDir;
 use super::*;
 use crate::workspace::{open_campaign, restore_campaign};
 
+#[cfg(target_os = "macos")]
+mod restore_creation;
+
 struct Fixture {
     directory: TempDir,
     root: PathBuf,

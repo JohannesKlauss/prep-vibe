@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, NotePath, Revision, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    draft::RangeEdit, read_markdown, recovery, reference_source_paths,
+    draft::RangeEdit, images, read_markdown, recovery, reference_source_paths,
 };
 
 mod journal;
@@ -367,6 +367,26 @@ pub(super) fn recover_on_open(
     recovery.unwrap_or_else(|_| {
         active.image_restore_journal_unavailable = true;
         RecoveryReport::unavailable()
+    })
+}
+
+pub(super) fn blocks_note_replay(
+    store: &WorkspaceStore,
+    active: &ActiveWorkspace,
+    source: &NotePath,
+    target: &NotePath,
+) -> bool {
+    let records = CampaignJournal::try_open(store, active).and_then(|journal| {
+        journal
+            .ok_or_else(WorkspaceError::recovery_needed)?
+            .records()
+    });
+    records.map_or(true, |records| {
+        let paths = [images::restore_key(source), images::restore_key(target)];
+        records
+            .iter()
+            .filter_map(|(_, intent)| intent.image_restore_target())
+            .any(|path| paths.contains(&images::restore_key(path)))
     })
 }
 
