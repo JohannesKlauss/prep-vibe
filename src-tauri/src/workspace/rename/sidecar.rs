@@ -7,10 +7,11 @@ use cap_std::fs::{Dir, Metadata};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-use super::{NoteMove, WorkspaceError, files::fold_filename};
+use super::{NoteMove, WorkspaceError};
 use crate::workspace::{
     draft::sync_directory,
     file_move::rename_exclusive,
+    fold_filename,
     images::{has_other_sidecar_owner, is_managed_sidecar, sidecar_name},
 };
 

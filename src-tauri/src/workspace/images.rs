@@ -14,7 +14,7 @@ use super::{
     ActiveWorkspace, NotePath, WorkspaceHandle, WorkspaceStore, digest,
     draft::{note_directory, sync_directory},
     file_move::rename_exclusive,
-    is_markdown,
+    fold_filename, is_markdown,
 };
 
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
@@ -101,13 +101,13 @@ pub fn import_note_image(
     let file = image_basename(bytes)?;
     let active = store.active().map_err(|_| ImageError::WriteFailed)?;
     let active = active_workspace(&active, workspace)?;
-    active
-        .check_image_restore(&note)
-        .map_err(|_| ImageError::WriteFailed)?;
     let _writer = store
         .lock_note_writes(active)
         .map_err(|_| ImageError::WriteFailed)?;
     let (parent, owner) = image_location(active, &note)?;
+    active
+        .check_image_restore(&note)
+        .map_err(|_| ImageError::WriteFailed)?;
     if has_other_sidecar_owner(&parent, &owner).map_err(|_| ImageError::WriteFailed)? {
         return Err(ImageError::AssetCollision);
     }
@@ -188,6 +188,12 @@ fn image_location(active: &ActiveWorkspace, note: &NotePath) -> Result<(Dir, Pat
 
 pub(super) fn sidecar_name(note_filename: &Path) -> PathBuf {
     note_filename.with_extension("assets")
+}
+
+pub(super) fn restore_key(note: &NotePath) -> PathBuf {
+    let path = sidecar_name(Path::new(&note.0));
+    let filename = path.file_name().expect("validated note path");
+    path.with_file_name(fold_filename(&filename.to_string_lossy()))
 }
 
 pub(super) fn has_other_sidecar_owner(parent: &Dir, owner: &Path) -> io::Result<bool> {

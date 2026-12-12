@@ -677,7 +677,7 @@ fn an_in_place_edit_after_an_interrupted_intent_allows_a_fresh_preview() {
 }
 
 #[test]
-fn an_unreadable_deletion_record_preserves_campaign_access_and_blocks_delete() {
+fn an_unreadable_deletion_record_preserves_reads_and_blocks_note_mutations() {
     let fixture = Fixture::new();
     let key = restore_campaign(&fixture.store).unwrap().unwrap().key;
     let directory = fixture.directory.path().join("private/delete-intents");
@@ -692,9 +692,36 @@ fn an_unreadable_deletion_record_preserves_campaign_access_and_blocks_delete() {
     assert!(
         super::super::read_note(&fixture.store, opened.workspace.clone(), target.clone()).is_ok()
     );
-    assert!(deletion_catalog(&fixture.store, opened.workspace, target).is_err());
+    assert!(deletion_catalog(&fixture.store, opened.workspace.clone(), target).is_err());
+
+    let update = edit_target(&fixture.store, opened.workspace);
+    assert!(matches!(update, Err(WorkspaceError::RecoveryNeeded { .. })));
     assert!(journal.exists());
     fixture.assert_target_intact();
+}
+
+fn edit_target(
+    store: &WorkspaceStore,
+    workspace: WorkspaceHandle,
+) -> Result<crate::workspace::SaveReceipt, WorkspaceError> {
+    use crate::workspace::{DraftChanges, draft::EditStep, save_draft};
+
+    save_draft(
+        store,
+        DraftChanges {
+            workspace,
+            path: NotePath(TARGET.into()),
+            base: Revision::of(TARGET_BYTES),
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 0,
+                    to_utf16: 0,
+                    insert_lf: "New".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    )
 }
 
 #[test]
@@ -839,6 +866,15 @@ fn seed_sidecar(fixture: &Fixture) -> (PathBuf, String) {
     fs::create_dir(&source).unwrap();
     fs::write(source.join(&name), IMAGE_BYTES).unwrap();
     (source, name)
+}
+
+#[cfg(target_os = "macos")]
+fn one_pixel_png() -> Vec<u8> {
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(1, 1)
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .unwrap();
+    buffer.into_inner()
 }
 
 #[test]
@@ -995,13 +1031,7 @@ fn restore_rejects_an_occupied_sidecar_for_a_note_without_images() {
 #[test]
 #[cfg(target_os = "macos")]
 fn an_incomplete_image_restore_reserves_the_note_and_its_sidecar() {
-    use std::io::Cursor;
-
-    use crate::workspace::{
-        DraftChanges, ImageError,
-        draft::{EditStep, RangeEdit},
-        import_note_image, save_draft,
-    };
+    use crate::workspace::{ImageError, import_note_image};
 
     let fixture = Fixture::new();
     let (source, name) = seed_sidecar(&fixture);
@@ -1020,12 +1050,9 @@ fn an_incomplete_image_restore_reserves_the_note_and_its_sidecar() {
     );
     assert!(interrupted.is_err());
 
-    let mut png = Cursor::new(Vec::new());
-    image::DynamicImage::new_rgb8(1, 1)
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
+    let png = one_pixel_png();
     let import = |store: &WorkspaceStore, workspace| {
-        import_note_image(store, workspace, fixture.target.clone(), png.get_ref())
+        import_note_image(store, workspace, fixture.target.clone(), &png)
     };
     assert_eq!(
         import(&fixture.store, fixture.workspace.clone()),
@@ -1040,22 +1067,7 @@ fn an_incomplete_image_restore_reserves_the_note_and_its_sidecar() {
         import(&reopened, campaign.workspace.clone()),
         Err(ImageError::WriteFailed)
     );
-    let update = save_draft(
-        &reopened,
-        DraftChanges {
-            workspace: campaign.workspace,
-            path: fixture.target.clone(),
-            base: Revision::of(TARGET_BYTES),
-            steps: vec![EditStep {
-                changes: vec![RangeEdit {
-                    from_utf16: 0,
-                    to_utf16: 0,
-                    insert_lf: "New".into(),
-                    line_endings: vec![],
-                }],
-            }],
-        },
-    );
+    let update = edit_target(&reopened, campaign.workspace);
     assert!(matches!(update, Err(WorkspaceError::RecoveryNeeded { .. })));
     assert_eq!(fs::read(fixture.root.join(TARGET)).unwrap(), TARGET_BYTES);
     assert!(!source.exists());
@@ -1065,6 +1077,39 @@ fn an_incomplete_image_restore_reserves_the_note_and_its_sidecar() {
     assert!(recovered.deletion_recovery.is_empty());
     assert!(import(&reopened, recovered.workspace).is_ok());
     assert_eq!(fs::read(source.join(name)).unwrap(), IMAGE_BYTES);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn an_unpublished_image_restore_reserves_the_shared_sidecar_name() {
+    use crate::workspace::{ImageError, import_note_image};
+
+    let fixture = Fixture::with_target("Target.MD");
+    let (source, name) = seed_sidecar(&fixture);
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let interrupted = restoration::restore_with(
+        &fixture.store,
+        fixture.restore_request(deleted.deletion_id),
+        |_| Err(WorkspaceError::recovery_needed()),
+    );
+    assert!(interrupted.is_err());
+
+    fs::write(fixture.root.join(TARGET), "# Another note").unwrap();
+    let png = one_pixel_png();
+    let import = |path: &str| {
+        import_note_image(
+            &fixture.store,
+            fixture.workspace.clone(),
+            NotePath(path.into()),
+            &png,
+        )
+    };
+    assert_eq!(import(TARGET), Err(ImageError::WriteFailed));
+    assert!(!source.exists());
+
+    assert!(import(SOURCE).is_ok());
+    let trash = fixture.directory.path().join("Trash.assets");
+    assert_eq!(fs::read(trash.join(name)).unwrap(), IMAGE_BYTES);
 }
 
 #[test]

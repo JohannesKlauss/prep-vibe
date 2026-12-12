@@ -359,13 +359,15 @@ pub(super) fn recover_on_open(
     store: &WorkspaceStore,
     active: &mut ActiveWorkspace,
 ) -> RecoveryReport {
-    match CampaignJournal::try_open(store, active) {
-        Ok(Some(journal)) => {
-            recover_records(journal, active).unwrap_or_else(|_| RecoveryReport::unavailable())
-        }
-        Ok(None) => RecoveryReport::default(),
-        Err(_) => RecoveryReport::unavailable(),
-    }
+    let recovery = match CampaignJournal::try_open(store, active) {
+        Ok(Some(journal)) => recover_records(journal, active),
+        Ok(None) => Ok(RecoveryReport::default()),
+        Err(error) => Err(error),
+    };
+    recovery.unwrap_or_else(|_| {
+        active.image_restore_journal_unavailable = true;
+        RecoveryReport::unavailable()
+    })
 }
 
 fn recover_records(
@@ -379,9 +381,7 @@ fn recover_records(
             continue;
         }
         if !intent.recovery_resolved(active) {
-            active
-                .pending_image_restores
-                .extend(intent.image_restore_target());
+            active.reserve_image_restore(intent.image_restore_target());
             report.paths.push(intent.target);
             continue;
         }

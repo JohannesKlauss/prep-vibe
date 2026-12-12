@@ -82,7 +82,7 @@ pub(super) fn restore_with(
     let target = deletion.1.target.clone();
     let restored = restore_intent(active, deletion, request.operation_id, checkpoint);
     if restored.is_ok() {
-        active.pending_image_restores.remove(&target);
+        active.release_image_restore(&target);
     }
     restored
 }
@@ -129,9 +129,7 @@ fn restore_intent(
         record.sync_publication()?;
     }
 
-    active
-        .pending_image_restores
-        .extend(intent.image_restore_target());
+    active.reserve_image_restore(intent.image_restore_target());
     checkpoint(Checkpoint::BeforeMove)?;
     let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
     let transfer = TrashTransfer::new(item, intent.deletion_id);

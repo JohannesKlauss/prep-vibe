@@ -11,8 +11,10 @@ use cap_std::{
     ambient_authority,
     fs::{Dir, File},
 };
+use caseless::Caseless;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 mod commit;
@@ -66,6 +68,10 @@ impl NotePath {
 fn is_markdown(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+fn fold_filename(name: &str) -> String {
+    name.nfc().default_case_fold().nfc().collect()
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -237,17 +243,35 @@ struct ActiveWorkspace {
     create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     deletion_session: Option<deletion::DeletionSession>,
-    pending_image_restores: HashSet<NotePath>,
+    pending_image_restores: HashSet<PathBuf>,
+    image_restore_journal_unavailable: bool,
 }
 
 impl ActiveWorkspace {
     fn check_image_restore(&self, path: &NotePath) -> Result<(), WorkspaceError> {
-        if self.pending_image_restores.contains(path) {
+        if self.image_restore_journal_unavailable {
+            return Err(WorkspaceError::recovery_needed());
+        }
+        if !self.pending_image_restores.is_empty()
+            && self
+                .pending_image_restores
+                .contains(&images::restore_key(path))
+        {
             return Err(WorkspaceError::RecoveryNeeded {
                 message: "Prep Vibe is still restoring this note’s images.",
             });
         }
         Ok(())
+    }
+
+    fn reserve_image_restore(&mut self, path: Option<&NotePath>) {
+        self.pending_image_restores
+            .extend(path.map(images::restore_key));
+    }
+
+    fn release_image_restore(&mut self, path: &NotePath) {
+        self.pending_image_restores
+            .remove(&images::restore_key(path));
     }
 
     fn remember_source(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
@@ -392,6 +416,7 @@ fn load_campaign(
         sources: HashMap::new(),
         deletion_session: None,
         pending_image_restores: HashSet::new(),
+        image_restore_journal_unavailable: false,
     };
     create::resume_on_open(store, &active)?;
     rename::resume_on_open(store, &mut active)?;

@@ -114,6 +114,7 @@ pub(super) fn create_note_with_sync(
     let folder = &active.create_directories[&note_type];
     title.validate_target(&target, folder)?;
     NoteTitle::validate_starter(note_type, &initial_markdown_lf)?;
+    active.check_image_restore(&target)?;
 
     let _lock = store.lock_note_writes(active)?;
     let directory = notes_directory(active, &target, Some(note_type), true)
@@ -215,6 +216,7 @@ fn record_intent(
     if operation_id.0.get_version() != Some(Version::Random) || !draft.path.is_valid() {
         return Err(WorkspaceError::invalid_request());
     }
+    active.check_image_restore(&draft.path)?;
 
     let (directory, name) = draft::note_directory(&active.root, &draft.path)?;
     let (_, disk) = draft::current_note(&directory, &name)?;
@@ -227,6 +229,7 @@ fn record_intent(
         &pending,
         &active.create_directories[&plan.note_type],
     )?;
+    active.check_image_restore(&plan.target)?;
     let linked = draft::materialize_draft(
         pending.clone(),
         &[EditStep {
