@@ -118,6 +118,7 @@
   }
 
   input {
+    block-size: 1lh;
     caret-color: var(--accent);
     inset: 0 0 auto;
     outline: none;
