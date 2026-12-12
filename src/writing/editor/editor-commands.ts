@@ -12,6 +12,7 @@ import { Result } from "@praha/byethrow";
 import { Option } from "byenull";
 import type { LineEnding } from "../../workspace/campaign-workspace";
 import { suppliedEndings } from "./editor-line-endings";
+import { alignPastedLists } from "./editor-paste-lists";
 import { projectEditorChanges, readPfmProjection, touchesHiddenText } from "./editor-pfm-state";
 import { planListChanges } from "./editor-lists";
 import type { MenuFormatting } from "./editor-menu";
@@ -539,7 +540,9 @@ function pasteInsertion(state: EditorState, input: ClipboardInput, url?: string)
     }
   }
 
-  return plainInsertion(input.plain ?? "");
+  const plain = plainInsertion(input.plain ?? "");
+
+  return { ...plain, insert: alignPastedLists(state, plain.insert) };
 }
 
 export function planPaste(state: EditorState, input: ClipboardInput): EditorPlan {
