@@ -8,6 +8,8 @@ use super::*;
 use crate::workspace::{open_campaign, restore_campaign};
 
 #[cfg(target_os = "macos")]
+mod recovery_reservations;
+#[cfg(target_os = "macos")]
 mod restore_creation;
 
 struct Fixture {
@@ -1065,7 +1067,10 @@ fn an_incomplete_image_restore_reserves_the_note_and_its_sidecar() {
     let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
     drop(fixture.store);
     let campaign = restore_campaign(&reopened).unwrap().unwrap();
-    assert_eq!(campaign.deletion_recovery, [fixture.target.clone()]);
+    assert_eq!(
+        campaign.deletion_recovery,
+        std::slice::from_ref(&fixture.target)
+    );
     assert_eq!(
         import(&reopened, campaign.workspace.clone()),
         Err(ImageError::WriteFailed)

@@ -64,7 +64,11 @@ fn reopening_protects_an_image_restore_from_an_unfinished_linked_note_creation()
     let recovered = restore_campaign(&reopened).unwrap().unwrap();
     assert!(recovered.deletion_recovery.is_empty());
     assert_eq!(fs::read(sidecar.join(image)).unwrap(), IMAGE_BYTES);
-
-    let resumed = restore_campaign(&reopened).unwrap().unwrap();
-    assert!(resumed.notes.iter().any(|note| note.path.0 == linked_note));
+    assert!(
+        recovered
+            .notes
+            .iter()
+            .any(|note| note.path.0 == linked_note)
+    );
+    assert_ne!(fs::read(&draft).unwrap(), original);
 }
