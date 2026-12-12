@@ -326,6 +326,37 @@ fn seed_image(fixture: &Fixture) -> (String, Vec<u8>) {
 }
 
 #[test]
+fn rename_leaves_shared_sidecars_and_notes_in_place() {
+    let fixture = Fixture::open();
+    let sibling = fixture.root.join("Notes/Signal.md");
+    if sibling.exists() {
+        return;
+    }
+    let (name, image) = seed_image(&fixture);
+    fs::write(&sibling, format!("![Shared](Signal.assets/{name})")).unwrap();
+    let source = fs::read(fixture.root.join(FROM)).unwrap();
+    let backlink = fs::read(fixture.root.join(CLOSED)).unwrap();
+    let destination = "Notes/Beacon.MD";
+
+    let result = rename_note(&fixture.store, request(&fixture.request(destination)));
+
+    assert!(matches!(
+        result,
+        Err(RenameError::Rejected { cause: WorkspaceError::PathTaken { path } })
+            if path.0 == destination
+    ));
+    assert_eq!(
+        (
+            fs::read(fixture.root.join(FROM)).unwrap(),
+            fs::read(fixture.root.join(CLOSED)).unwrap(),
+            fs::read(fixture.root.join("Notes/Signal.assets").join(name)).unwrap(),
+        ),
+        (source, backlink, image)
+    );
+    assert!(!fixture.root.join(destination).exists());
+}
+
+#[test]
 fn rejects_an_occupied_sidecar_before_renaming_or_rewriting_notes() {
     let fixture = Fixture::open();
     let (name, image) = seed_image(&fixture);
@@ -389,6 +420,14 @@ fn reopen_finishes_a_case_only_rename_interrupted_before_moving_the_images() {
         fs::read(fixture.root.join("Notes/Signal.assets").join(&name)).unwrap(),
         image
     );
+
+    let pending = fs::read_dir(fixture._area.path().join("profile/rename-intents"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let record: Value = serde_json::from_slice(&fs::read(pending.path()).unwrap()).unwrap();
+    assert_eq!(record["state"]["phase"], "pending-with-images");
 
     let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
     let campaign = restore_campaign(&reopened).unwrap().unwrap();

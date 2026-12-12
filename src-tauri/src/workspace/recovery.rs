@@ -207,6 +207,7 @@ pub(super) fn check_recovery(
     path: &NotePath,
     disk: Option<&[u8]>,
 ) -> Result<(), WorkspaceError> {
+    active.check_image_restore(path)?;
     let files = RecoveryFiles::for_note(store, active, path)?;
     let (bytes, copy) = match files.read()? {
         RecoveryRecord::Pending(bytes) | RecoveryRecord::CreateInterrupted { bytes, .. } => {

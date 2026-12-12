@@ -117,6 +117,20 @@ fn an_invalid_or_oversized_image_cannot_claim_the_sidecar() {
     assert!(!fixture.sidecar().exists());
 }
 
+#[test]
+fn a_note_cannot_claim_a_sidecar_shared_by_extension_variants() {
+    let fixture = CampaignFixture::new();
+    let sibling = fixture.root.join("Rooms/Relé [Gallery].md");
+    if sibling.exists() {
+        return;
+    }
+    fs::write(&sibling, "# Another note").unwrap();
+    let png = one_pixel(ImageFormat::Png);
+
+    assert_eq!(fixture.import(&png), Err(ImageError::AssetCollision));
+    assert!(!fixture.sidecar().exists());
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn finder_metadata_does_not_block_images_in_a_managed_sidecar() {

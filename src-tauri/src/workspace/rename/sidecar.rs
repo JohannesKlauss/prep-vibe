@@ -11,7 +11,7 @@ use super::{NoteMove, WorkspaceError, files::fold_filename};
 use crate::workspace::{
     draft::sync_directory,
     file_move::rename_exclusive,
-    images::{is_managed_sidecar, sidecar_name},
+    images::{has_other_sidecar_owner, is_managed_sidecar, sidecar_name},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -44,6 +44,7 @@ impl SidecarMove {
 
 pub(super) struct SidecarPaths<'a> {
     parent: &'a Dir,
+    source_note: &'a Path,
     source: PathBuf,
     destination: PathBuf,
     note: &'a NoteMove,
@@ -52,12 +53,13 @@ pub(super) struct SidecarPaths<'a> {
 impl<'a> SidecarPaths<'a> {
     pub(super) fn new(
         parent: &'a Dir,
-        source: &Path,
+        source: &'a Path,
         destination: &Path,
         note: &'a NoteMove,
     ) -> Self {
         Self {
             parent,
+            source_note: source,
             source: sidecar_name(source),
             destination: sidecar_name(destination),
             note,
@@ -77,7 +79,9 @@ impl<'a> SidecarPaths<'a> {
             return Ok(None);
         };
 
-        if !is_managed_sidecar(self.parent, &source).map_err(|_| self.failed())? {
+        if !is_managed_sidecar(self.parent, &source).map_err(|_| self.failed())?
+            || has_other_sidecar_owner(self.parent, self.source_note).map_err(|_| self.failed())?
+        {
             return Err(self.collision());
         }
         SidecarMove::from_metadata(self.metadata(&source)?)

@@ -843,6 +843,70 @@ fn seed_sidecar(fixture: &Fixture) -> (PathBuf, String) {
 
 #[test]
 #[cfg(target_os = "macos")]
+fn trash_rejects_an_image_folder_shared_by_extension_variants() {
+    let fixture = Fixture::new();
+    let sibling = fixture.root.join("Target.MD");
+    if sibling.exists() {
+        return;
+    }
+    let (assets, name) = seed_sidecar(&fixture);
+    fs::write(&sibling, format!("![Shared](Target.assets/{name})")).unwrap();
+
+    let result = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    );
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::PathTaken { .. }
+        ))
+    ));
+    assert_eq!(
+        (
+            fs::read(fixture.root.join(TARGET)).unwrap(),
+            fs::read(assets.join(name)).unwrap(),
+        ),
+        (TARGET_BYTES.to_vec(), IMAGE_BYTES.to_vec())
+    );
+    assert!(!fixture.directory.path().join("Trash.md").exists());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn restore_rejects_a_second_owner_before_returning_either_item() {
+    let fixture = Fixture::new();
+    let sibling = fixture.root.join("Target.MD");
+    if sibling.exists() {
+        return;
+    }
+    let (assets, name) = seed_sidecar(&fixture);
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    fs::write(&sibling, "# Another note").unwrap();
+
+    let result = restore_note(&fixture.store, fixture.restore_request(deleted.deletion_id));
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RestoreBlocked { .. }
+        ))
+    ));
+    assert!(!fixture.root.join(TARGET).exists());
+    assert!(!assets.exists());
+    let trash = fixture.directory.path();
+    assert_eq!(fs::read(trash.join("Trash.md")).unwrap(), TARGET_BYTES);
+    assert_eq!(
+        fs::read(trash.join("Trash.assets").join(name)).unwrap(),
+        IMAGE_BYTES
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 fn restore_rejects_an_occupied_sidecar_then_returns_both_items() {
     let fixture = Fixture::new();
     let (source, name) = seed_sidecar(&fixture);
@@ -930,6 +994,81 @@ fn restore_rejects_an_occupied_sidecar_for_a_note_without_images() {
 
 #[test]
 #[cfg(target_os = "macos")]
+fn an_incomplete_image_restore_reserves_the_note_and_its_sidecar() {
+    use std::io::Cursor;
+
+    use crate::workspace::{
+        DraftChanges, ImageError,
+        draft::{EditStep, RangeEdit},
+        import_note_image, save_draft,
+    };
+
+    let fixture = Fixture::new();
+    let (source, name) = seed_sidecar(&fixture);
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let trash = fixture.directory.path().join("Trash.assets");
+    let unavailable_assets = fixture.directory.path().join("Displaced.assets");
+    let interrupted = restoration::restore_with(
+        &fixture.store,
+        fixture.restore_request(deleted.deletion_id),
+        |checkpoint| {
+            if matches!(checkpoint, restoration::Checkpoint::AfterMove) {
+                fs::rename(&trash, &unavailable_assets).unwrap();
+            }
+            Ok(())
+        },
+    );
+    assert!(interrupted.is_err());
+
+    let mut png = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(1, 1)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let import = |store: &WorkspaceStore, workspace| {
+        import_note_image(store, workspace, fixture.target.clone(), png.get_ref())
+    };
+    assert_eq!(
+        import(&fixture.store, fixture.workspace.clone()),
+        Err(ImageError::WriteFailed)
+    );
+
+    let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
+    drop(fixture.store);
+    let campaign = restore_campaign(&reopened).unwrap().unwrap();
+    assert_eq!(campaign.deletion_recovery, [fixture.target.clone()]);
+    assert_eq!(
+        import(&reopened, campaign.workspace.clone()),
+        Err(ImageError::WriteFailed)
+    );
+    let update = save_draft(
+        &reopened,
+        DraftChanges {
+            workspace: campaign.workspace,
+            path: fixture.target.clone(),
+            base: Revision::of(TARGET_BYTES),
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 0,
+                    to_utf16: 0,
+                    insert_lf: "New".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    );
+    assert!(matches!(update, Err(WorkspaceError::RecoveryNeeded { .. })));
+    assert_eq!(fs::read(fixture.root.join(TARGET)).unwrap(), TARGET_BYTES);
+    assert!(!source.exists());
+
+    fs::rename(&unavailable_assets, &trash).unwrap();
+    let recovered = restore_campaign(&reopened).unwrap().unwrap();
+    assert!(recovered.deletion_recovery.is_empty());
+    assert!(import(&reopened, recovered.workspace).is_ok());
+    assert_eq!(fs::read(source.join(name)).unwrap(), IMAGE_BYTES);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
 fn note_trash_failure_returns_the_images_to_the_original_sidecar() {
     let fixture = Fixture::new();
     let (source, name) = seed_sidecar(&fixture);
@@ -939,7 +1078,22 @@ fn note_trash_failure_returns_the_images_to_the_original_sidecar() {
             fixture.request(operation),
             |target| match target.content {
                 trash::TrashContent::Sidecar => fixture.trash(target),
-                trash::TrashContent::Note(_) => Err(TrashError::Unconfirmed),
+                trash::TrashContent::Note(_) => {
+                    let journal = fixture.directory.path().join("private/delete-intents");
+                    let expected = format!("-{operation}.assets.json");
+                    let entry = fs::read_dir(journal)
+                        .unwrap()
+                        .map(|entry| entry.unwrap())
+                        .find(|entry| entry.file_name().to_string_lossy().ends_with(&expected))
+                        .unwrap();
+                    let intent: serde_json::Value =
+                        serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap();
+                    assert_eq!(
+                        intent["sidecar"]["trash_item"],
+                        serde_json::json!(fixture.directory.path().join("Trash.assets"))
+                    );
+                    Err(TrashError::Unconfirmed)
+                }
             },
             |_| Ok(()),
         )

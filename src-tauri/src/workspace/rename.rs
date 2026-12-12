@@ -215,7 +215,11 @@ pub(crate) fn rename_at_checkpoints(
             let intent = Intent::prepare(store, active, request)?;
             let record = Record {
                 fingerprint: recording,
-                state: State::Pending(intent),
+                state: if intent.has_sidecar() {
+                    State::PendingWithImages(intent)
+                } else {
+                    State::Pending(intent)
+                },
             };
             journal.persist(&record, false).map_err(uncertain)?;
             record
@@ -233,7 +237,7 @@ fn finish_record(
     let uncertain = |error| unconfirmed(journal.id, error);
     journal.ensure_durable().map_err(uncertain)?;
     let intent = match record.state {
-        State::Pending(intent) => intent,
+        State::Pending(intent) | State::PendingWithImages(intent) => intent,
         State::Complete(receipt) => return Ok(receipt),
     };
     let receipt = match intent.apply(active, journal.id, checkpoint) {
@@ -263,7 +267,7 @@ pub(super) fn resume_on_open(
     let journal = Journal::new(store, active)?;
     for operation in journal.operations()? {
         let Some(Record {
-            state: State::Pending(_),
+            state: State::Pending(_) | State::PendingWithImages(_),
             ..
         }) = operation.read()?
         else {

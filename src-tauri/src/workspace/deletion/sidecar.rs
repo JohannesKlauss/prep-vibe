@@ -11,7 +11,7 @@ use super::{
 };
 use crate::workspace::{
     draft::note_directory,
-    images::{is_managed_sidecar, sidecar_name},
+    images::{has_other_sidecar_owner, is_managed_sidecar, sidecar_name},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -32,14 +32,16 @@ impl Sidecar {
         active: &ActiveWorkspace,
         note: &NotePath,
     ) -> Result<Option<Self>, WorkspaceError> {
-        let (parent, name) = note_directory(&active.root, note)?;
-        let name = sidecar_name(&name);
+        let (parent, owner) = note_directory(&active.root, note)?;
+        let name = sidecar_name(&owner);
         match parent.symlink_metadata(&name) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable(note)),
             Ok(_) => (),
         }
-        if !is_managed_sidecar(&parent, &name).map_err(|_| unavailable(note))? {
+        if !is_managed_sidecar(&parent, &name).map_err(|_| unavailable(note))?
+            || has_other_sidecar_owner(&parent, &owner).map_err(|_| unavailable(note))?
+        {
             return Err(WorkspaceError::PathTaken { path: note.clone() });
         }
         let visible = active.root_path.join(path(note));

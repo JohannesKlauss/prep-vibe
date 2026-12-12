@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsStr,
     io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
 };
@@ -6,12 +7,14 @@ use std::{
 use cap_std::fs::{Dir, OpenOptions};
 use image::{ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 use super::{
     ActiveWorkspace, NotePath, WorkspaceHandle, WorkspaceStore, digest,
     draft::{note_directory, sync_directory},
     file_move::rename_exclusive,
+    is_markdown,
 };
 
 pub const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
@@ -98,10 +101,17 @@ pub fn import_note_image(
     let file = image_basename(bytes)?;
     let active = store.active().map_err(|_| ImageError::WriteFailed)?;
     let active = active_workspace(&active, workspace)?;
+    active
+        .check_image_restore(&note)
+        .map_err(|_| ImageError::WriteFailed)?;
     let _writer = store
         .lock_note_writes(active)
         .map_err(|_| ImageError::WriteFailed)?;
-    let (parent, sidecar) = image_location(active, &note)?;
+    let (parent, owner) = image_location(active, &note)?;
+    if has_other_sidecar_owner(&parent, &owner).map_err(|_| ImageError::WriteFailed)? {
+        return Err(ImageError::AssetCollision);
+    }
+    let sidecar = sidecar_name(&owner);
     let sidecar = sidecar.as_path();
     let name = Path::new(&file);
 
@@ -139,8 +149,8 @@ fn read_owned_asset(
 ) -> Result<Vec<u8>, ImageError> {
     let active = store.active().map_err(|_| ImageError::ReadFailed)?;
     let active = active_workspace(&active, workspace)?;
-    let (parent, sidecar) = image_location(active, &image.note)?;
-    match inspect_sidecar(&parent, &sidecar).map_err(|_| ImageError::ReadFailed)? {
+    let (parent, owner) = image_location(active, &image.note)?;
+    match inspect_sidecar(&parent, &sidecar_name(&owner)).map_err(|_| ImageError::ReadFailed)? {
         Sidecar::Managed(directory) => {
             read_asset(&directory, Path::new(&image.file)).map_err(|_| ImageError::ReadFailed)
         }
@@ -173,11 +183,34 @@ fn image_location(active: &ActiveWorkspace, note: &NotePath) -> Result<(Dir, Pat
     {
         return Err(ImageError::NoteUnavailable);
     }
-    Ok((parent, sidecar_name(&name)))
+    Ok((parent, name))
 }
 
 pub(super) fn sidecar_name(note_filename: &Path) -> PathBuf {
     note_filename.with_extension("assets")
+}
+
+pub(super) fn has_other_sidecar_owner(parent: &Dir, owner: &Path) -> io::Result<bool> {
+    let stem = owner
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    for entry in parent.entries()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let sibling = Path::new(&name);
+        if sibling == owner || !is_markdown(sibling) {
+            continue;
+        }
+        let same_stem = sibling
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .is_some_and(|other| other.nfc().eq(stem.nfc()));
+        if same_stem && entry.file_type()?.is_file() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn is_managed_sidecar(parent: &Dir, name: &Path) -> io::Result<bool> {

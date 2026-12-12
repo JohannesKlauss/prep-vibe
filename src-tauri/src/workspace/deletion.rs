@@ -355,7 +355,10 @@ impl RecoveryReport {
     }
 }
 
-pub(super) fn recover_on_open(store: &WorkspaceStore, active: &ActiveWorkspace) -> RecoveryReport {
+pub(super) fn recover_on_open(
+    store: &WorkspaceStore,
+    active: &mut ActiveWorkspace,
+) -> RecoveryReport {
     match CampaignJournal::try_open(store, active) {
         Ok(Some(journal)) => {
             recover_records(journal, active).unwrap_or_else(|_| RecoveryReport::unavailable())
@@ -367,7 +370,7 @@ pub(super) fn recover_on_open(store: &WorkspaceStore, active: &ActiveWorkspace) 
 
 fn recover_records(
     journal: CampaignJournal,
-    active: &ActiveWorkspace,
+    active: &mut ActiveWorkspace,
 ) -> Result<RecoveryReport, WorkspaceError> {
     journal.prune_stale_sessions()?;
     let mut report = RecoveryReport::default();
@@ -376,6 +379,9 @@ fn recover_records(
             continue;
         }
         if !intent.recovery_resolved(active) {
+            active
+                .pending_image_restores
+                .extend(intent.image_restore_target());
             report.paths.push(intent.target);
             continue;
         }

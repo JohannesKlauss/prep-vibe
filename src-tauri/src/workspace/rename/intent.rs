@@ -92,6 +92,10 @@ impl Intent {
         })
     }
 
+    pub(super) fn has_sidecar(&self) -> bool {
+        self.sidecar.is_some()
+    }
+
     fn validate(&self) -> Result<(), WorkspaceError> {
         let valid_move = self.note_move.is_valid() && self.base.is_valid();
         let valid_rewrites = self.rewrites.iter().all(PreparedRewrite::is_valid);

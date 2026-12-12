@@ -25,6 +25,7 @@ pub fn save_draft(
         .as_mut()
         .filter(|active| active.handle == draft.workspace)
         .ok_or_else(WorkspaceError::invalid_request)?;
+    active.check_image_restore(&draft.path)?;
     let _lock = store.lock_note_writes(active)?;
     let (directory, name) = note_directory(&active.root, &draft.path)?;
     let (permissions, disk) = current_note(&directory, &name)?;

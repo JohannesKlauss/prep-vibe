@@ -86,6 +86,10 @@ impl Intent {
         self.restore.is_some_and(|restore| restore.finished)
     }
 
+    pub(super) fn image_restore_target(&self) -> Option<NotePath> {
+        (self.restore.is_some() && self.sidecar.is_some()).then(|| self.target.clone())
+    }
+
     pub(super) fn recovery_resolved(&self, active: &ActiveWorkspace) -> bool {
         if self.restore.is_some() {
             super::restoration::resolved_on_open(active, self)
@@ -242,7 +246,7 @@ impl CampaignJournal {
 
     pub(super) fn records(&self) -> Result<Vec<(DeleteJournal, Intent)>, WorkspaceError> {
         let mut intents = Vec::new();
-        for id in self.file_ids(&[".restore.json", ".json"])? {
+        for id in self.file_ids(&[".assets.json", ".restore.json", ".json"])? {
             let journal = self.record(id);
             if let Some(intent) = journal.read()? {
                 intents.push((journal, intent));
@@ -274,17 +278,26 @@ impl CampaignJournal {
 pub(super) struct DeleteJournal(PathBuf, Uuid);
 
 impl DeleteJournal {
+    fn assets_path(&self) -> PathBuf {
+        self.0.with_extension("assets.json")
+    }
+
     fn restore_path(&self) -> PathBuf {
         // Earlier builds only retire the original deletion journal filename.
         self.0.with_extension("restore.json")
     }
 
+    fn current_record(&self) -> Result<Option<Vec<u8>>, WorkspaceError> {
+        for path in [self.assets_path(), self.restore_path(), self.0.clone()] {
+            if let Some(bytes) = read_record(&path)? {
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn read(&self) -> Result<Option<Intent>, WorkspaceError> {
-        let bytes = match read_record(&self.restore_path())? {
-            Some(bytes) => Some(bytes),
-            None => read_record(&self.0)?,
-        };
-        let Some(bytes) = bytes else {
+        let Some(bytes) = self.current_record()? else {
             return Ok(None);
         };
         let intent: Intent =
@@ -299,7 +312,9 @@ impl DeleteJournal {
     }
 
     pub(super) fn persist(&self, intent: &Intent) -> Result<(), WorkspaceError> {
-        let path = if intent.restore.is_some() {
+        let path = if intent.sidecar.is_some() {
+            self.assets_path()
+        } else if intent.restore.is_some() {
             self.restore_path()
         } else {
             self.0.clone()
@@ -409,7 +424,8 @@ impl DeleteJournal {
 
     pub(super) fn retire(&self) -> Result<(), WorkspaceError> {
         remove_record(&self.0)?;
-        remove_record(&self.restore_path())
+        remove_record(&self.restore_path())?;
+        remove_record(&self.assets_path())
     }
 }
 
