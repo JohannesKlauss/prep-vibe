@@ -13,6 +13,7 @@ import { pfmPassages, type PfmPassage } from "./pfm-text";
 import { firstEditableText } from "./pfm-editable-text";
 import { prepareReading } from "./pfm-reading";
 import {
+  collectDraftOrderedMarker,
   intersects,
   range,
   walk,
@@ -74,6 +75,7 @@ function nodeRange(cursor: Cursor) {
 type CollectedProjection = {
   inline: PfmProjection["inline"][number][];
   blocks: PfmProjection["blocks"][number][];
+  draftOrderedMarkers: SourceRange[];
   directives: PfmProjection["directives"][number][];
   blockPreviews: PfmProjection["blockPreviews"][number][];
   literal: SourceRange[];
@@ -86,6 +88,7 @@ function emptyProjection(): CollectedProjection {
   return {
     inline: [],
     blocks: [],
+    draftOrderedMarkers: [],
     directives: [],
     blockPreviews: [],
     literal: [],
@@ -179,7 +182,7 @@ function projectRegion(
   }
 }
 
-function collectProjection({ tree, regions }: PfmContent, context: NoteContext) {
+function collectProjection({ tree, regions }: PfmContent, source: string, context: NoteContext) {
   const projection = emptyProjection();
   const listParents = new Map<number, number | null>();
 
@@ -189,6 +192,12 @@ function collectProjection({ tree, regions }: PfmContent, context: NoteContext) 
     if (!projectRegion(projection, region, context)) return false;
 
     collectUnstyledRange(projection, cursor, kind);
+    collectDraftOrderedMarker(
+      projection.draftOrderedMarkers,
+      source,
+      { kind, start: cursor.start },
+      parent,
+    );
 
     if (kind === "list") {
       listParents.set(cursor.start, parent.kind === "list_item" ? parent.start : null);
@@ -215,7 +224,7 @@ function inlineConflicts(span: InlineSpan, hidden: SourceRange) {
 }
 
 function projectionFromSyntax(syntax: PfmContent, markdownLf: string, context: NoteContext) {
-  const projection = collectProjection(syntax, context);
+  const projection = collectProjection(syntax, markdownLf, context);
   const passages = collectBlockTargets(syntax.tree, markdownLf, projection.directives);
   const markers = passages.protectedMarkers.map(({ range }) => range);
 

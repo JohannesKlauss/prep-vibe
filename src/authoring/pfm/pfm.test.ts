@@ -144,6 +144,41 @@ it("projects authored field labels and values within the directive body", async 
   );
 });
 
+it("projects the authored range of an empty ordered marker", async () => {
+  const separator = fc.string({ unit: fc.constantFrom(" ", "\t"), minLength: 1 });
+
+  await Promise.resolve(
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 2, max: 999_999_999 }),
+        fc.constantFrom(".", ")"),
+        separator,
+        word,
+        (number, delimiter, whitespace, text) => {
+          const before = `${pfmMarker}\n\n${number - 1}${delimiter} ${text}\n`;
+          const marker = `${number}${delimiter}`;
+          const draft = marker + whitespace;
+          const source = before + draft;
+          const project = (source: string) => projectPfm(source, context).projection;
+
+          expect(project(source)).toMatchObject({
+            draftOrderedMarkers: [{ fromUtf16: before.length, toUtf16: source.length }],
+          });
+          expect(project(source + text)).toMatchObject({ draftOrderedMarkers: [] });
+          expect(project(before + marker)).toMatchObject({ draftOrderedMarkers: [] });
+          expect(project(`${before}\\${draft}`)).toMatchObject({ draftOrderedMarkers: [] });
+          expect(project(`${before}${draft}<!-- concealed -->`)).toMatchObject({
+            draftOrderedMarkers: [],
+          });
+          expect(project(`\`\`\`md\n${draft}\n\`\`\`\n`)).toMatchObject({
+            draftOrderedMarkers: [],
+          });
+        },
+      ),
+    ),
+  );
+});
+
 function sourceAt(source: string, range: SourceRange) {
   return source.slice(range.fromUtf16, range.toUtf16);
 }

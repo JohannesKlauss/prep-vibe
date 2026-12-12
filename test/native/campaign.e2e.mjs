@@ -508,6 +508,20 @@ describe("writing commands and clipboard in WKWebView", () => {
     await browser.keys(Key.Enter);
     const continued = code.replace("1. Listen", "1. Listen\n2. ");
     await expectBytes(note, continued);
+
+    const markerColors = await browser.execute(() => {
+      const lines = [...document.querySelectorAll(".editor-session:not([inert]) .cm-line")];
+
+      return ["1. Listen", "2. "].map((text) => {
+        const line = lines.find((line) => line.textContent === text);
+        const marker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+
+        return getComputedStyle(marker.parentElement).color;
+      });
+    });
+
+    captureTestArtifact("ordered-list-marker.png");
+    await expect(markerColors[1]).toBe(markerColors[0]);
     await browser.keys(Key.Enter);
     const exited = code.replace("1. Listen", "1. Listen\n");
     await expectBytes(note, exited);
