@@ -5,6 +5,7 @@ import { blockAnchor, projectPfm, resolveBlockAnchor } from "../../authoring/pfm
 import { notePropertiesFromSnapshot } from "../notes/note-properties";
 import { applySourceEditStep, persistedText } from "../../drafts/source-edits";
 import {
+  imageAssetName,
   notePath,
   defaultCreateDirectories,
   revision,
@@ -12,6 +13,7 @@ import {
   type NotePath,
   type Snapshot,
 } from "../../workspace/campaign-workspace";
+import { formatImageDestination, parseImageDestination } from "../images/image-destination";
 import { planReferenceRewrites } from "./reference-rewrites";
 
 const base = v.parse(revision, "a".repeat(64));
@@ -190,5 +192,47 @@ test("rejects rewriting a Room parent shared by a YAML alias", () => {
 
   expect(result).toBeFailure((error) =>
     expect(error).toMatchObject({ kind: "conflict", path: source.path }),
+  );
+});
+
+test("renames image destinations in the owning note and preserves the asset filename", () => {
+  fc.assert(
+    fc.property(
+      fc.constantFrom("Gallery #2", "Étage (east)", "[Relay]!", "relay"),
+      fc.constantFrom("Rooms", "Notes/Campaign"),
+      fc.constantFrom("png", "jpg", "gif", "webp"),
+      fc.constantFrom("lf", "crlf", "cr"),
+      (title, folder, ext, ending) => {
+        const from = v.parse(notePath, `${folder}/Relay.md`);
+        const to = v.parse(notePath, `${folder}/${title}.md`);
+        const file = v.parse(imageAssetName, `${"a".repeat(64)}.${ext}`);
+        const destination = `Relay.assets/${file}`;
+
+        const markdown = (src: string) =>
+          `![Inline](<${src}> "caption") and ![Shared][ref]. [Download][ref]
+
+[ref]: <${src}> "label"
+`;
+
+        const untouched = `
+![Remote](https://example.com/image.png) ![Other](Other.assets/${file})
+\`![Example](${destination})\`
+`;
+
+        const owner = saved(from, markdown(destination) + untouched, ending);
+        const other = saved(v.parse(notePath, `${folder}/Other.md`), markdown(destination), ending);
+
+        expect(planReferenceRewrites({ from, to }, [owner, other])).toBeSuccess((rewrites) => {
+          expect(rewrites.map(({ source }) => source)).toEqual([from]);
+          const updated = applySourceEditStep(owner, rewrites[0].edit);
+          const newDestination = formatImageDestination({ note: to, file });
+
+          expect(updated?.markdownLf).toBe(markdown(newDestination) + untouched);
+          expect(updated?.lineEndings).toEqual(owner.lineEndings);
+          expect(parseImageDestination(to, newDestination)).toEqual({ note: to, file });
+          expect(parseImageDestination(from, newDestination)).toBeUndefined();
+        });
+      },
+    ),
   );
 });

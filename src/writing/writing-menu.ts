@@ -13,6 +13,7 @@ export type WritingMenuSubscriptions = {
   subscribeToGo?: Subscribe<NativeGoCommand>;
   subscribeToEditorMenu?: Subscribe<EditorMenuAction>;
   subscribeToUndo?: Subscribe<void>;
+  subscribeToRedo?: Subscribe<void>;
 };
 
 type WritingMenuActions = {
@@ -25,6 +26,7 @@ type WritingMenuActions = {
   checkUpdate: () => void;
   edit: (action: EditorMenuAction) => void;
   undo: () => void;
+  redo: () => void;
 };
 
 function unsubscribeFromMenu(subscriptions: readonly (Promise<() => void> | undefined)[]) {
@@ -45,6 +47,7 @@ export function subscribeToWritingMenu(
     [menu.subscribeToClose, actions.close],
     [menu.subscribeToCheckUpdate, actions.checkUpdate],
     [menu.subscribeToUndo, actions.undo],
+    [menu.subscribeToRedo, actions.redo],
   ];
 
   const subscriptions = [

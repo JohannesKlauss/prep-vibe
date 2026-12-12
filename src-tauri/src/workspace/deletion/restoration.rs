@@ -7,9 +7,13 @@ use super::{
     ActiveWorkspace, CampaignJournal, DeleteFailure, DeleteJournal, DeleteRestoreError, Intent,
     NotePath, NoteRewrite, Snapshot, WorkspaceError, WorkspaceHandle, WorkspaceStore,
     journal::Restoration,
-    trash::{self, TrashTarget},
+    sidecar,
+    trash::{self, TrashContent, TrashTarget},
 };
-use crate::workspace::draft::{Source, note_directory, sync_directory};
+use crate::workspace::{
+    draft::{Source, note_directory, sync_directory},
+    images::has_other_sidecar_owner,
+};
 
 mod transfer;
 use transfer::TrashTransfer;
@@ -59,9 +63,9 @@ pub(super) fn restore_with(
         return Err(invalid().into());
     }
 
-    let active = store.active()?;
+    let mut active = store.active()?;
     let active = active
-        .as_ref()
+        .as_mut()
         .filter(|active| active.handle == request.workspace)
         .ok_or_else(invalid)?;
     let journal =
@@ -75,11 +79,16 @@ pub(super) fn restore_with(
             intent.workspace == request.workspace && intent.deletion_id == request.deletion_id
         })
         .ok_or_else(invalid)?;
-    restore_intent(active, deletion, request.operation_id, checkpoint)
+    let target = deletion.1.target.clone();
+    let restored = restore_intent(active, deletion, request.operation_id, checkpoint);
+    if restored.is_ok() {
+        active.pending_image_restores.remove(&target);
+    }
+    restored
 }
 
 fn restore_intent(
-    active: &ActiveWorkspace,
+    active: &mut ActiveWorkspace,
     (record, mut intent): (DeleteJournal, Intent),
     operation_id: Uuid,
     mut checkpoint: impl FnMut(Checkpoint) -> Result<(), WorkspaceError>,
@@ -96,13 +105,19 @@ fn restore_intent(
     if intent.restore.is_some()
         && let Some(bytes) = moved_bytes(active, &intent, &item)
     {
+        restore_sidecar(active, &intent)?;
         return finish(active, &record, &mut intent, bytes);
     }
     if intent.is_restored() {
         return Err(incomplete(&intent.target));
     }
 
-    destination_available(active, &intent.target)?;
+    destination_available(active, &intent.target, intent.target.0.as_ref())?;
+    destination_available(active, &intent.target, &sidecar::path(&intent.target))?;
+    if let Some(assets) = sidecar_transfer(&intent)? {
+        check_sidecar_ownership(active, &intent.target)?;
+        assets.verify_available(&intent.target)?;
+    }
     transfer.verify_available(&intent.target)?;
     if intent.restore.is_none() {
         intent.restore = Some(Restoration {
@@ -114,6 +129,9 @@ fn restore_intent(
         record.sync_publication()?;
     }
 
+    active
+        .pending_image_restores
+        .extend(intent.image_restore_target());
     checkpoint(Checkpoint::BeforeMove)?;
     let item = trash_target(&intent).ok_or_else(WorkspaceError::invalid_request)?;
     let transfer = TrashTransfer::new(item, intent.deletion_id);
@@ -121,6 +139,7 @@ fn restore_intent(
         checkpoint(Checkpoint::AfterStaging)
     })?;
     checkpoint(Checkpoint::AfterMove).map_err(|_| incomplete(&intent.target))?;
+    restore_sidecar(active, &intent)?;
     let bytes = moved_bytes(active, &intent, &item).ok_or_else(|| incomplete(&intent.target))?;
     finish(active, &record, &mut intent, bytes)
 }
@@ -130,7 +149,7 @@ fn trash_target(intent: &Intent) -> Option<TrashTarget<'_>> {
     (path.is_absolute() && path.file_name().is_some()).then(|| TrashTarget {
         path,
         identity: intent.identity,
-        revision: &intent.observed[&intent.target],
+        content: TrashContent::Note(&intent.observed[&intent.target]),
     })
 }
 
@@ -139,7 +158,7 @@ fn moved_bytes(
     intent: &Intent,
     item: &TrashTarget<'_>,
 ) -> Option<Vec<u8>> {
-    let origin = trash::origin(active, &intent.target, item.revision)?;
+    let origin = trash::origin(active, &intent.target, &intent.observed[&intent.target])?;
     (origin.identity == item.identity && item.item_is_elsewhere()).then_some(origin.bytes)
 }
 
@@ -152,7 +171,9 @@ pub(super) fn resolved_on_open(active: &ActiveWorkspace, intent: &Intent) -> boo
     };
     let transfer = TrashTransfer::new(item, intent.deletion_id);
     if moved_bytes(active, intent, &item).is_some() {
-        return sync_destination(active, &intent.target).is_ok() && transfer.finish().is_ok();
+        return restore_sidecar(active, intent).is_ok()
+            && sync_destination(active, &intent.target).is_ok()
+            && finish_transfers(intent, &transfer).is_ok();
     }
     if transfer.staged_item_exists().is_ok_and(|exists| exists) {
         return transfer.roll_back().is_ok();
@@ -163,12 +184,79 @@ pub(super) fn resolved_on_open(active: &ActiveWorkspace, intent: &Intent) -> boo
 fn destination_available(
     active: &ActiveWorkspace,
     path: &NotePath,
+    destination: &std::path::Path,
 ) -> Result<(), DeleteRestoreError> {
-    match active.root.symlink_metadata(&path.0) {
+    match active.root.symlink_metadata(destination) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Ok(_) => Err(occupied(path)),
         Err(_) => Err(folder_unavailable(path)),
     }
+}
+
+fn sidecar_transfer(intent: &Intent) -> Result<Option<TrashTransfer<'_>>, DeleteRestoreError> {
+    intent
+        .sidecar
+        .as_ref()
+        .map(|assets| {
+            let item = assets
+                .trashed_target()
+                .ok_or_else(|| incomplete(&intent.target))?;
+            Ok(TrashTransfer::new(item, intent.deletion_id))
+        })
+        .transpose()
+}
+
+fn check_sidecar_ownership(
+    active: &ActiveWorkspace,
+    path: &NotePath,
+) -> Result<(), DeleteRestoreError> {
+    let (parent, owner) =
+        note_directory(&active.root, path).map_err(|_| folder_unavailable(path))?;
+    if has_other_sidecar_owner(&parent, &owner).map_err(|_| folder_unavailable(path))? {
+        return Err(occupied(path));
+    }
+    Ok(())
+}
+
+fn restore_sidecar(active: &ActiveWorkspace, intent: &Intent) -> Result<(), DeleteRestoreError> {
+    let path = &intent.target;
+    let Some(assets) = &intent.sidecar else {
+        return Ok(());
+    };
+    let item = assets.trashed_target().ok_or_else(|| incomplete(path))?;
+    if assets.original_at_origin(active, path) && item.item_is_elsewhere() {
+        return Ok(());
+    }
+    destination_available(active, path, &sidecar::path(path))?;
+    check_sidecar_ownership(active, path)?;
+    let transfer = TrashTransfer::new(item, intent.deletion_id);
+    transfer.publish(active, path, || Ok(()))?;
+    if !assets.original_at_origin(active, path) || !item.item_is_elsewhere() {
+        return Err(incomplete(path));
+    }
+    Ok(())
+}
+
+fn finish_transfers(intent: &Intent, note: &TrashTransfer<'_>) -> Result<(), DeleteRestoreError> {
+    let failure = || incomplete(&intent.target);
+    note.finish().map_err(|_| failure())?;
+    finish_sidecar_transfer(intent)
+}
+
+fn finish_sidecar_transfer(intent: &Intent) -> Result<(), DeleteRestoreError> {
+    if let Some(assets) = sidecar_transfer(intent)? {
+        assets.finish().map_err(|_| incomplete(&intent.target))?;
+    }
+    Ok(())
+}
+
+pub(super) fn return_sidecar(
+    active: &ActiveWorkspace,
+    intent: &Intent,
+) -> Result<(), DeleteRestoreError> {
+    restore_sidecar(active, intent)?;
+    sync_destination(active, &intent.target).map_err(|_| incomplete(&intent.target))?;
+    finish_sidecar_transfer(intent)
 }
 
 fn sync_destination(active: &ActiveWorkspace, path: &NotePath) -> Result<(), WorkspaceError> {
@@ -193,9 +281,7 @@ fn finish(
     } else {
         sync_destination(active, path).map_err(|_| failure())?;
         let item = trash_target(intent).ok_or_else(failure)?;
-        TrashTransfer::new(item, intent.deletion_id)
-            .finish()
-            .map_err(|_| failure())?;
+        finish_transfers(intent, &TrashTransfer::new(item, intent.deletion_id))?;
         intent.restore = Some(Restoration {
             finished: true,
             ..restore

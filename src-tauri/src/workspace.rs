@@ -20,6 +20,7 @@ mod create;
 mod deletion;
 mod draft;
 mod file_move;
+mod images;
 mod record;
 mod rename;
 pub use deletion::{
@@ -34,7 +35,13 @@ pub use create::{CreateReceipt, CreateRequest, NewNoteRequest, create_and_link, 
 #[cfg(feature = "native-test")]
 pub use deletion::delete_with_trash_failure;
 pub use draft::DraftChanges;
+pub use images::{
+    ImageError, MAX_IMAGE_BYTES, NoteImageRef, image_import_target, import_note_image,
+    read_note_image,
+};
 pub use recovery::{discard_recovery, recover_draft};
+#[cfg(feature = "native-test")]
+pub(crate) use rename::{Checkpoint as RenameCheckpoint, rename_at_checkpoints};
 pub use rename::{RenameOutcome, RenameRequest, list_reference_sources, rename_note};
 
 #[cfg(test)]
@@ -230,9 +237,19 @@ struct ActiveWorkspace {
     create_directories: create::CreateDirectories,
     sources: HashMap<NotePath, Vec<(Revision, draft::Source)>>,
     deletion_session: Option<deletion::DeletionSession>,
+    pending_image_restores: HashSet<NotePath>,
 }
 
 impl ActiveWorkspace {
+    fn check_image_restore(&self, path: &NotePath) -> Result<(), WorkspaceError> {
+        if self.pending_image_restores.contains(path) {
+            return Err(WorkspaceError::RecoveryNeeded {
+                message: "Prep Vibe is still restoring this note’s images.",
+            });
+        }
+        Ok(())
+    }
+
     fn remember_source(&mut self, path: &NotePath, source: draft::Source, revision: Revision) {
         let versions = self.sources.entry(path.clone()).or_default();
         if !versions.iter().any(|(known, _)| *known == revision) {
@@ -374,6 +391,7 @@ fn load_campaign(
         recovery_key,
         sources: HashMap::new(),
         deletion_session: None,
+        pending_image_restores: HashSet::new(),
     };
     create::resume_on_open(store, &active)?;
     rename::resume_on_open(store, &mut active)?;

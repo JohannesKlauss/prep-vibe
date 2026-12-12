@@ -17,7 +17,13 @@ export type PfmLink = {
   target: NoteLink;
 };
 
-export type PfmImage = { kind: "image"; range: SourceRange; destination: string };
+export type PfmImage = {
+  kind: "image";
+  form: "image-inline" | "image-reference";
+  range: SourceRange;
+  destination: string;
+  destinationPath?: SourceRange;
+};
 
 export type PfmDefinition = {
   kind: "definition";
@@ -66,7 +72,18 @@ export function readPfmImage(cursor: Cursor): PfmImage | undefined {
   const destination = cursor.meta()?.src;
 
   if (v.is(v.string(), destination)) {
-    return { kind: "image", range: range(cursor.start, cursor.end), destination };
+    const { start, end, value_end: labelEnd, source } = cursor;
+    const inline = source.startsWith("](", labelEnd);
+
+    return {
+      kind: "image",
+      form: inline ? "image-inline" : "image-reference",
+      range: range(start, end),
+      destination,
+      destinationPath: inline
+        ? markdownDestinationPath(cursor, labelEnd + 2, destination)
+        : undefined,
+    };
   }
 }
 

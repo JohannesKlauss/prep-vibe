@@ -4,12 +4,14 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import {
   type CampaignWorkspace,
+  type NoteImageStore,
   type NotePath,
   type RecoveryError,
   type RenameError,
   type RenameOperationId,
   notePath,
 } from "./campaign-workspace";
+import { tauriNoteImages } from "./tauri-note-images";
 import * as protocol from "./workspace-protocol";
 
 type CommandArgs =
@@ -22,7 +24,11 @@ type CommandArgs =
   | v.InferOutput<typeof protocol.referenceSourcesRequest>
   | { draft: v.InferOutput<typeof protocol.draftRequest> };
 
-type InvokeCommand = (command: string, args?: CommandArgs) => ReturnType<typeof invoke>;
+export type InvokeCommand = (
+  command: string,
+  args?: CommandArgs | ArrayBuffer | Parameters<NoteImageStore["readNoteImage"]>[0],
+  options?: Parameters<typeof invoke>[2],
+) => ReturnType<typeof invoke>;
 
 const invalidReply = {
   kind: "invalid-request",
@@ -223,6 +229,7 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
   return {
     openLast: () => open("open_last"),
     chooseAndOpen: () => open("choose_and_open"),
+    ...tauriNoteImages(invokeCommand),
     ...deletionCommands(call),
     ...renameCommands(call),
     createNote: (input) =>

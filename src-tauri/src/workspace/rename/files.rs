@@ -8,6 +8,7 @@ use cap_std::fs::Dir;
 use caseless::Caseless;
 use unicode_normalization::UnicodeNormalization;
 
+use super::sidecar::SidecarPaths;
 use super::{ActiveWorkspace, NoteMove, NotePath, Revision, WorkspaceError};
 use crate::workspace::{
     draft::{current_note, note_directory, sync_directory},
@@ -60,6 +61,15 @@ impl MoveDirectory {
             return Err(self.occupied());
         }
         Ok(())
+    }
+
+    pub(super) fn sidecar(&self) -> SidecarPaths<'_> {
+        SidecarPaths::new(
+            &self.directory,
+            &self.source,
+            &self.destination,
+            &self.note_move,
+        )
     }
 
     pub(super) fn resume(
@@ -172,7 +182,7 @@ struct MoveEntries {
     destinations: Vec<OsString>,
 }
 
-fn fold_filename(name: &str) -> String {
+pub(super) fn fold_filename(name: &str) -> String {
     name.nfc().default_case_fold().nfc().collect()
 }
 

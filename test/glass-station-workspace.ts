@@ -177,6 +177,12 @@ export function glassStationWorkspace(
   }
 
   return {
+    async importNoteImage() {
+      return Result.fail({ kind: "write-failed", message: "Image storage is unavailable." });
+    },
+    async readNoteImage() {
+      return Result.fail({ kind: "read-failed", message: "Image storage is unavailable." });
+    },
     async deletionCatalog() {
       return listSources();
     },

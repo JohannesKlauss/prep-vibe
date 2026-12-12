@@ -173,7 +173,7 @@ export function writingInput(host: WritingInputHost) {
     handleWritingShortcut(shortcuts, event);
   }
 
-  function textControlOwnsUndo() {
+  function textControlOwnsHistory() {
     const focus = document.activeElement;
 
     if (focus instanceof HTMLTextAreaElement) return true;
@@ -185,20 +185,23 @@ export function writingInput(host: WritingInputHost) {
     return focus instanceof HTMLElement && focus.isContentEditable && !focus.matches(".cm-content");
   }
 
+  function canRunHistory() {
+    return (
+      host.canNavigate() &&
+      !writingOverlayOpen() &&
+      !host.editor?.isComposing() &&
+      !host.editor?.isCreating()
+    );
+  }
+
   function requestUndo() {
-    if (!host.canNavigate()) return;
-
-    if (writingOverlayOpen()) return;
-
-    if (host.editor?.isComposing() || host.editor?.isCreating()) return;
-
-    host.restoration.requestUndo();
+    if (canRunHistory()) host.restoration.requestUndo();
   }
 
   function handleUndoKey(event: KeyboardEvent) {
     if (!host.state.campaign || !undoShortcut(event, host.isMac)) return;
 
-    if (event.isComposing || textControlOwnsUndo()) return;
+    if (event.isComposing || textControlOwnsHistory()) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -206,8 +209,21 @@ export function writingInput(host: WritingInputHost) {
   }
 
   function undoFromMenu() {
-    if (textControlOwnsUndo()) document.execCommand("undo");
+    if (textControlOwnsHistory()) document.execCommand("undo");
     else requestUndo();
+  }
+
+  function redoFromMenu() {
+    if (textControlOwnsHistory()) {
+      document.execCommand("redo");
+
+      return;
+    }
+
+    if (!canRunHistory()) return;
+
+    if (host.readingDocument) host.reading.runHistory(true);
+    else host.editor?.runHistory(true);
   }
 
   function editorMenuBlocked() {
@@ -231,6 +247,7 @@ export function writingInput(host: WritingInputHost) {
     shortcuts,
     applyEditorMenuAction,
     undoFromMenu,
+    redoFromMenu,
     handleWindowKey,
     linkedNote,
     openLinkedTab,
