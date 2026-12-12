@@ -24,6 +24,7 @@ const png = Buffer.from(
 const alt = "Relay map.png";
 const activeEditor = ".editor-session:not([inert]) .cm-content";
 const preview = '[aria-label="Note preview"]';
+const noteImage = `img[alt="${alt}"]`;
 
 async function dropImage(client, bytes) {
   await client.execute(
@@ -53,16 +54,32 @@ async function dropImage(client, bytes) {
   );
 }
 
-async function expectRenderedImage(client) {
+async function expectRenderedImage(client, container, mode) {
+  const image = await client.$(`${container} ${noteImage}`);
+  await image.waitForDisplayed({
+    timeoutMsg: `The imported image did not render in ${mode} mode.`,
+  });
   await client.waitUntil(
-    () =>
-      client.execute((selector) => {
-        const image = document.querySelector(selector);
-
-        return image?.naturalWidth === 2 && image?.naturalHeight === 2;
-      }, `${preview} img[alt="${alt}"]`),
-    { timeoutMsg: "The reader did not decode the imported image." },
+    () => client.execute((image) => image.naturalWidth === 2 && image.naturalHeight === 2, image),
+    { timeoutMsg: `The imported image did not decode in ${mode} mode.` },
   );
+
+  const offset = await client.execute(
+    (content, element) => {
+      const { paddingLeft, paddingRight } = getComputedStyle(content);
+      const bounds = content.getBoundingClientRect();
+      const image = element.getBoundingClientRect();
+
+      const center =
+        bounds.left + (bounds.width + parseFloat(paddingLeft) - parseFloat(paddingRight)) / 2;
+
+      return Math.abs(image.left + image.width / 2 - center);
+    },
+    await client.$(container),
+    image,
+  );
+
+  expect(offset).toBeLessThan(1);
 }
 
 async function waitForSave(client, note, expected) {
@@ -134,15 +151,21 @@ export function registerNoteImageSuite() {
 
       await dropImage(client, png);
       await waitForSave(client, note, withImage);
+      await expectRenderedImage(client, activeEditor, "editing");
+      captureTestArtifact("note-image-editing.png");
       expect(readdirSync(assets)).toEqual([file]);
       expect(readFileSync(join(assets, file))).toEqual(png);
       writeFileSync(join(assets, ".DS_Store"), "Finder metadata");
 
       await client.keys([Key.Command, "z"]);
       await waitForSave(client, note, markdown);
+      await expect(client.$(`${activeEditor} ${noteImage}`)).not.toExist();
       expect(readFileSync(join(assets, file))).toEqual(png);
       await client.keys([Key.Command, Key.Shift, "Z"]);
       await waitForSave(client, note, withImage);
+      await expectRenderedImage(client, activeEditor, "editing");
+      await client.$(`${activeEditor} ${noteImage}`).click();
+      await expect(client.$(activeEditor)).toHaveText(expect.stringContaining(`![${alt}](`));
       await interruptRename(app, fixture, renamed);
       expect(existsSync(note)).toBe(false);
       expect(readFileSync(movedNote, "utf8")).toBe(withImage);
@@ -152,8 +175,9 @@ export function registerNoteImageSuite() {
       app = await launchFixture(fixture);
       const reopened = app.client;
       await reopened.$(movedSelector).click();
+      await expectRenderedImage(reopened, activeEditor, "editing");
       await toggleReading(reopened);
-      await expectRenderedImage(reopened);
+      await expectRenderedImage(reopened, preview, "reading");
       expect(readFileSync(movedNote, "utf8")).toBe(movedMarkdown);
       expect(readFileSync(join(movedAssets, file))).toEqual(png);
       expect(existsSync(assets)).toBe(false);
@@ -171,7 +195,7 @@ export function registerNoteImageSuite() {
       await dialog.$("button=Restore").click();
       await reopened.$(movedSelector).click();
       await toggleReading(reopened);
-      await expectRenderedImage(reopened);
+      await expectRenderedImage(reopened, preview, "reading");
       expect(readFileSync(movedNote, "utf8")).toBe(movedMarkdown);
       expect(readFileSync(join(movedAssets, file))).toEqual(png);
       expect(readFileSync(join(movedAssets, ".DS_Store"), "utf8")).toBe("Finder metadata");
