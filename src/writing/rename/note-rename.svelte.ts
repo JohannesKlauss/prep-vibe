@@ -43,6 +43,24 @@ export function createNoteRename(host: RenameHost) {
     return true;
   }
 
+  async function confirm() {
+    if (state?.kind !== "editing") return false;
+
+    const { draft } = state;
+    state = { kind: "submitting", draft };
+    const result = await host.renameNote(draft.path, draft.title);
+
+    if (Result.isFailure(result)) {
+      state = { kind: "editing", draft, error: result.error.message };
+
+      return false;
+    }
+
+    state = undefined;
+
+    return true;
+  }
+
   return {
     get blocksNavigation() {
       if (!state) return false;
@@ -84,23 +102,20 @@ export function createNoteRename(host: RenameHost) {
 
       return true;
     },
-    async confirm() {
-      if (state?.kind !== "editing") return false;
+    finishInline() {
+      if (state?.kind !== "editing") return;
 
       const { draft } = state;
-      state = { kind: "submitting", draft };
-      const result = await host.renameNote(draft.path, draft.title);
 
-      if (Result.isFailure(result)) {
-        state = { kind: "editing", draft, error: result.error.message };
+      if (draft.surface !== "inline" || host.renameUnconfirmed) return;
 
-        return false;
+      if (draft.title === draft.original) {
+        state = undefined;
+      } else {
+        void confirm();
       }
-
-      state = undefined;
-
-      return true;
     },
+    confirm,
     canLeave,
   };
 }
