@@ -136,6 +136,7 @@ export function registerNoteImageSuite() {
       await waitForSave(client, note, withImage);
       expect(readdirSync(assets)).toEqual([file]);
       expect(readFileSync(join(assets, file))).toEqual(png);
+      writeFileSync(join(assets, ".DS_Store"), "Finder metadata");
 
       await client.keys([Key.Command, "z"]);
       await waitForSave(client, note, markdown);
@@ -173,6 +174,7 @@ export function registerNoteImageSuite() {
       await expectRenderedImage(reopened);
       expect(readFileSync(movedNote, "utf8")).toBe(movedMarkdown);
       expect(readFileSync(join(movedAssets, file))).toEqual(png);
+      expect(readFileSync(join(movedAssets, ".DS_Store"), "utf8")).toBe("Finder metadata");
       captureTestArtifact("note-image-restored.png");
     } finally {
       app?.child.kill();

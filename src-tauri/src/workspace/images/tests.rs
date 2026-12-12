@@ -117,6 +117,29 @@ fn an_invalid_or_oversized_image_cannot_claim_the_sidecar() {
     assert!(!fixture.sidecar().exists());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_metadata_does_not_block_images_in_a_managed_sidecar() {
+    let fixture = CampaignFixture::new();
+    let png = one_pixel(ImageFormat::Png);
+    let original = fixture.import(&png).unwrap();
+    let sidecar = fixture.sidecar();
+    let metadata = sidecar.join(".DS_Store");
+    fs::write(&metadata, b"Finder metadata").unwrap();
+    assert_eq!(fixture.import(&png), Ok(original));
+
+    let gif = one_pixel(ImageFormat::Gif);
+    let imported = fixture.import(&gif).unwrap();
+    assert_eq!(
+        read_note_image(&fixture.store, fixture.workspace.clone(), imported),
+        Ok(gif)
+    );
+    assert_eq!(fs::read(metadata).unwrap(), b"Finder metadata");
+
+    fs::write(sidecar.join("unrelated.txt"), b"keep me").unwrap();
+    assert_eq!(fixture.import(&png), Err(ImageError::AssetCollision));
+}
+
 #[test]
 fn an_unrecognized_sidecar_is_occupied() {
     let fixture = CampaignFixture::new();
@@ -128,11 +151,14 @@ fn an_unrecognized_sidecar_is_occupied() {
 
     fs::remove_file(&sidecar).unwrap();
     fs::create_dir(&sidecar).unwrap();
+    fs::write(sidecar.join(".DS_Store"), b"Finder metadata").unwrap();
+    assert_eq!(fixture.import(&bytes), Err(ImageError::AssetCollision));
+
     let other = sidecar.join("original.png");
     fs::write(&other, b"Existing asset").unwrap();
     assert_eq!(fixture.import(&bytes), Err(ImageError::AssetCollision));
     assert_eq!(fs::read(&other).unwrap(), b"Existing asset");
-    assert_eq!(fs::read_dir(sidecar).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(sidecar).unwrap().count(), 2);
 }
 
 #[test]

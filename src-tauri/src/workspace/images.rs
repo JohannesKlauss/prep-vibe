@@ -210,17 +210,22 @@ fn inspect_sidecar(parent: &Dir, sidecar: &Path) -> io::Result<Sidecar> {
 }
 
 fn contains_managed_assets(directory: &Dir) -> io::Result<bool> {
-    let mut entries = directory.entries()?.peekable();
-    if entries.peek().is_none() {
-        return Ok(false);
-    }
-    for entry in entries {
+    let mut has_asset = false;
+    for entry in directory.entries()? {
         let entry = entry?;
-        if !entry.file_type()?.is_file() || !entry.file_name().to_str().is_some_and(is_asset_name) {
+        let name = entry.file_name();
+        if !entry.file_type()?.is_file() {
             return Ok(false);
         }
+        if name == ".DS_Store" {
+            continue;
+        }
+        if !name.to_str().is_some_and(is_asset_name) {
+            return Ok(false);
+        }
+        has_asset = true;
     }
-    Ok(true)
+    Ok(has_asset)
 }
 
 fn is_asset_name(file: &str) -> bool {
