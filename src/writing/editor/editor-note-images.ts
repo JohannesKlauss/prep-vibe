@@ -1,5 +1,5 @@
-import { StateField, type EditorState } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { StateEffect, StateField, type EditorState } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { Result } from "@praha/byethrow";
 import { mount, unmount } from "svelte";
 import { intersects } from "../../authoring/pfm/pfm-tree";
@@ -12,7 +12,16 @@ import type {
 import NoteImage from "../NoteImage.svelte";
 import { readPfmDocument } from "./editor-pfm-state";
 
-const components = new WeakMap<HTMLElement, ReturnType<typeof NoteImage>>();
+type ImageFile = NoteImageRef["file"];
+
+type ImageHeights = ReadonlyMap<ImageFile, number>;
+
+type ImageLayout = { heights: ImageHeights; decorations: DecorationSet };
+
+type MountedImage = { component: ReturnType<typeof NoteImage>; size: ResizeObserver };
+
+const imageHeightMeasured = StateEffect.define<{ file: ImageFile; height: number }>();
+const mounted = new WeakMap<HTMLElement, MountedImage>();
 
 class NoteImageWidget extends WidgetType {
   constructor(
@@ -20,11 +29,16 @@ class NoteImageWidget extends WidgetType {
     private readonly alt: string,
     private readonly workspace: WorkspaceHandle,
     private readonly store: NoteImageStore,
+    private readonly height: number,
   ) {
     super();
   }
 
-  eq(other: NoteImageWidget) {
+  get estimatedHeight() {
+    return this.height;
+  }
+
+  private sameImage(other: NoteImageWidget) {
     return (
       this.image.file === other.image.file &&
       this.image.note === other.image.note &&
@@ -32,6 +46,14 @@ class NoteImageWidget extends WidgetType {
       this.workspace === other.workspace &&
       this.store === other.store
     );
+  }
+
+  eq(other: NoteImageWidget) {
+    return this.height === other.height && this.sameImage(other);
+  }
+
+  updateDOM(_node: HTMLElement, _view: EditorView, previous: this) {
+    return this.sameImage(previous);
   }
 
   toDOM(view: EditorView) {
@@ -51,20 +73,39 @@ class NoteImageWidget extends WidgetType {
       },
     });
 
-    components.set(node, component);
+    let lastHeight = this.height;
+
+    const size = new ResizeObserver(
+      ([
+        {
+          contentRect: { height, width },
+        },
+      ]) => {
+        if (!width || height === lastHeight) return;
+
+        lastHeight = height;
+        view.dispatch({ effects: imageHeightMeasured.of({ file: this.image.file, height }) });
+      },
+    );
+
+    size.observe(node);
+    mounted.set(node, { component, size });
 
     return node;
   }
 
   destroy(node: HTMLElement) {
-    const component = components.get(node);
+    const image = mounted.get(node);
 
-    if (component) void unmount(component);
+    if (image) {
+      image.size.disconnect();
+      void unmount(image.component);
+    }
   }
 }
 
 export function editorNoteImages(store: () => NoteImageStore) {
-  function decorations(state: EditorState) {
+  function decorations(state: EditorState, heights: ImageHeights) {
     const document = readPfmDocument(state);
     const bindings = document.readBindings();
 
@@ -87,7 +128,8 @@ export function editorNoteImages(store: () => NoteImageStore) {
           return [];
         }
 
-        const widget = new NoteImageWidget(image, binding.alt, campaign.workspace, store());
+        const height = heights.get(image.file) ?? -1;
+        const widget = new NoteImageWidget(image, binding.alt, campaign.workspace, store(), height);
 
         return [
           Decoration.replace({ widget, block: true, inclusive: false }).range(
@@ -100,16 +142,28 @@ export function editorNoteImages(store: () => NoteImageStore) {
     );
   }
 
-  const field = StateField.define({
-    create: decorations,
+  const field = StateField.define<ImageLayout>({
+    create(state) {
+      const heights: ImageHeights = new Map();
+
+      return { heights, decorations: decorations(state, heights) };
+    },
     update(value, transaction) {
-      return transaction.selection ||
+      const measured = transaction.effects.find((effect) => effect.is(imageHeightMeasured));
+      let { heights } = value;
+
+      if (measured && heights.get(measured.value.file) !== measured.value.height) {
+        heights = new Map(heights).set(measured.value.file, measured.value.height);
+      }
+
+      return heights !== value.heights ||
+        transaction.selection ||
         readPfmDocument(transaction.startState) !== readPfmDocument(transaction.state)
-        ? decorations(transaction.state)
+        ? { heights, decorations: decorations(transaction.state, heights) }
         : value;
     },
-    provide: (field) => EditorView.decorations.from(field),
+    provide: (field) => EditorView.decorations.from(field, ({ decorations }) => decorations),
   });
 
-  return [field, EditorView.atomicRanges.of((view) => view.state.field(field))];
+  return [field, EditorView.atomicRanges.of((view) => view.state.field(field).decorations)];
 }
