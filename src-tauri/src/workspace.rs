@@ -2,15 +2,12 @@ use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
 
-use cap_std::{
-    ambient_authority,
-    fs::{Dir, File},
-};
+use cap_std::fs::{Dir, File};
 use caseless::Caseless;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -23,6 +20,7 @@ mod deletion;
 mod draft;
 mod file_move;
 mod images;
+mod open;
 mod record;
 mod rename;
 pub use deletion::{
@@ -41,6 +39,7 @@ pub use images::{
     ImageError, MAX_IMAGE_BYTES, NoteImageRef, image_import_target, import_note_image,
     read_note_image,
 };
+pub use open::{open_campaign, restore_campaign};
 pub use recovery::{discard_recovery, recover_draft};
 #[cfg(feature = "native-test")]
 pub(crate) use rename::{Checkpoint as RenameCheckpoint, rename_at_checkpoints};
@@ -353,108 +352,6 @@ impl WorkspaceStore {
             .map_err(|_| WorkspaceError::recovery_needed())?;
         Ok(lock)
     }
-}
-
-pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, WorkspaceError> {
-    let mut active = store.active()?;
-    let bytes = match fs::read(&store.last_file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(WorkspaceError::recovery_needed()),
-    };
-    let root =
-        serde_json::from_slice::<PathBuf>(&bytes).map_err(|_| WorkspaceError::recovery_needed())?;
-    let prepared = load_campaign(store, &root, active.as_ref())?;
-    Ok(Some(activate_campaign(store, &mut active, prepared)))
-}
-
-pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, WorkspaceError> {
-    let mut active = store.active()?;
-    let prepared = load_campaign(store, &root, active.as_ref())?;
-    let dir = store
-        .last_file
-        .parent()
-        .ok_or_else(WorkspaceError::recovery_needed)?;
-    fs::create_dir_all(dir).map_err(|_| WorkspaceError::recovery_needed())?;
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(dir).map_err(|_| WorkspaceError::recovery_needed())?;
-    serde_json::to_writer(&mut temporary, &root).map_err(|_| WorkspaceError::recovery_needed())?;
-    temporary
-        .flush()
-        .map_err(|_| WorkspaceError::recovery_needed())?;
-    temporary
-        .persist(&store.last_file)
-        .map_err(|_| WorkspaceError::recovery_needed())?;
-
-    Ok(activate_campaign(store, &mut active, prepared))
-}
-
-fn activate_campaign(
-    store: &WorkspaceStore,
-    current: &mut Option<ActiveWorkspace>,
-    (workspace, mut campaign, mut recovery): (ActiveWorkspace, Campaign, deletion::RecoveryReport),
-) -> Campaign {
-    let active = current.insert(workspace);
-    recovery.retire_after_open(store, active);
-    campaign.deletion_recovery = recovery.paths;
-    campaign.deletion_recovery_warning = recovery.warning;
-    campaign
-}
-
-fn load_campaign(
-    store: &WorkspaceStore,
-    root: &Path,
-    current: Option<&ActiveWorkspace>,
-) -> Result<(ActiveWorkspace, Campaign, deletion::RecoveryReport), WorkspaceError> {
-    if !root.is_absolute() {
-        return Err(WorkspaceError::folder_unavailable());
-    }
-
-    let canonical = fs::canonicalize(root).map_err(|_| WorkspaceError::folder_unavailable())?;
-    let recovery_key = digest(canonical.as_os_str().as_encoded_bytes());
-    let root = Dir::open_ambient_dir(&canonical, ambient_authority())
-        .map_err(|_| WorkspaceError::folder_unavailable())?;
-    let handle = WorkspaceHandle::new();
-    let mut active = ActiveWorkspace {
-        handle: handle.clone(),
-        create_directories: create::create_directories(&root),
-        root,
-        root_path: canonical,
-        recovery_key,
-        sources: HashMap::new(),
-        deletion_session: None,
-        pending_image_mutations: HashMap::new(),
-        deletion_journal_unavailable: false,
-    };
-    let closing = current.map(|workspace| &workspace.handle);
-    let deletion = deletion::recover_on_open(store, &mut active, closing);
-    create::resume_on_open(store, &active, deletion.can_replay_pending_creates)?;
-    rename::resume_on_open(store, &mut active)?;
-    active.create_directories = create::create_directories(&active.root);
-
-    let mut notes = Vec::new();
-    scan_notes(&active.root, Path::new("."), &mut notes)
-        .map_err(|_| WorkspaceError::folder_unavailable())?;
-    recovery::include_unavailable_create_drafts(store, &active, &mut notes)?;
-    notes.sort_by(|left, right| left.path.0.cmp(&right.path.0));
-
-    let campaign = Campaign {
-        workspace: handle.clone(),
-        key: active.recovery_key.clone(),
-        notes,
-        create_directories: active.create_directories.clone(),
-        deletion_recovery: Vec::new(),
-        deletion_recovery_warning: None,
-    };
-
-    Ok((active, campaign, deletion))
-}
-
-fn scan_notes(root: &Dir, directory: &Path, notes: &mut Vec<NoteEntry>) -> io::Result<()> {
-    visit_notes(root, directory, false, &mut |path| {
-        notes.extend(catalog_entry(root, path));
-        Ok(())
-    })
 }
 
 fn reference_source_paths(root: &Dir) -> Result<HashSet<NotePath>, WorkspaceError> {

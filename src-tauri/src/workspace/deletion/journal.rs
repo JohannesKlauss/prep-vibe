@@ -86,10 +86,6 @@ impl Intent {
         self.restore.is_some_and(|restore| restore.finished)
     }
 
-    pub(super) fn finished(&self) -> bool {
-        self.completed() && self.restore.is_none_or(|restore| restore.finished)
-    }
-
     pub(super) fn pending_image_target(&self) -> Option<&NotePath> {
         let unfinished = self
             .restore
