@@ -59,6 +59,7 @@ export const config = {
     writeFileSync(join(campaign, "Sessions", draftFilename), draftSource);
     writeFileSync(join(campaign, "Sessions", formatFilename), formatSource);
     writeFileSync(join(campaign, "Sessions", richPasteFilename), richPasteSource);
+    writeFileSync(join(campaign, "Sessions", "Clipboard Lists.md"), pfmHeader + "Paste here");
     writeFileSync(join(campaign, "Sessions", "Clipboard Structure.md"), pfmHeader + "leftright");
     writeFileSync(
       join(campaign, "Sessions", "Transmission Log.md"),

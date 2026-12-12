@@ -143,6 +143,49 @@ it("keeps a double backtick inside pasted inline code", () => {
   expect(next.sliceDoc(code.content.fromUtf16, code.content.toUtf16)).toBe(text);
 });
 
+it("removes the leading spaces from pasted root lists and shifts their nested items with them", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 3 }), fc.constantFrom("-", "1."), (width, marker) => {
+      const padding = " ".repeat(width);
+      const nested = " ".repeat(marker.length + 1);
+      const state = editorState("Before\n\nAfter", 8);
+
+      const next = applyPlan(
+        state,
+        planPaste(state, {
+          kind: "clipboard",
+          plain: `${padding}${marker} Parent\r\n${padding}${nested}- Child\r\n\r\n`,
+        }),
+      );
+
+      expect(next.sliceDoc()).toBe(`Before\n\n${marker} Parent\n${nested}- Child\n\nAfter`);
+      expect(next.field(endingState).endings).toEqual(["lf", "lf", "crlf", "crlf", "crlf"]);
+    }),
+  );
+});
+
+it.each([
+  { before: "```txt\n", plain: " - code\n", after: "```" },
+  { before: "- Parent\n", plain: "  - Child", after: "" },
+  { before: "In prose", plain: " - aside", after: "" },
+  { before: "", plain: "    - indented", after: "" },
+  { before: "", plain: " - Pasted\n", after: "  - Existing sibling" },
+  { before: "", plain: " - First\n  - Second\n", after: "  - Existing sibling" },
+])("preserves indentation when pasting $plain after $before", ({ before, plain, after }) => {
+  const state = editorState(before + after, before.length);
+  const next = applyPlan(state, planPaste(state, { kind: "clipboard", plain }));
+
+  expect(next.sliceDoc()).toBe(before + plain + after);
+});
+
+it("keeps list indentation for Paste as Plain Text", () => {
+  const text = " - First\n - Second";
+  const state = editorState("", 0);
+  const next = applyPlan(state, planPaste(state, { kind: "plain", text }));
+
+  expect(next.sliceDoc()).toBe(text);
+});
+
 it("keeps each pasted line ending and the surrounding source when replacing a backward selection", async () => {
   const ending = fc.constantFrom<{ bytes: string; kind: LineEnding }>(
     { bytes: "\n", kind: "lf" },
