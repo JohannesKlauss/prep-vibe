@@ -46,6 +46,7 @@ import { type EmbedSource } from "../../authoring/embeds/embed-content";
 import { type EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
 import { editorNoteEmbeds } from "../../authoring/embeds/editor-note-embeds";
 import { editorImageDrop } from "./editor-image-drop";
+import { editorNoteImages } from "./editor-note-images";
 import { slashPicker } from "../../authoring/blocks/slash-picker.svelte";
 import { editorRandomTables } from "../../authoring/random-tables/editor-random-tables.svelte";
 import { pointerSelection } from "./editor-pointer-selection";
@@ -448,6 +449,7 @@ export function mountNoteEditor(
       picker.extensions,
       slash.extensions,
       editorNoteEmbeds(callbacks.embeds),
+      editorNoteImages(callbacks.embeds.workspace),
       editorImageDrop({
         store: callbacks.embeds.workspace,
         canDrop: (target) => transactions.canFormat(target) && !transactions.isCreating(),

@@ -1,3 +1,4 @@
+import { reader_text, SourceTextSource } from "@mdsvex/parse";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import type { NotePath } from "../../workspace/campaign-workspace";
@@ -21,6 +22,7 @@ export type PfmImage = {
   kind: "image";
   form: "image-inline" | "image-reference";
   range: SourceRange;
+  alt: string;
   destination: string;
   destinationPath?: SourceRange;
 };
@@ -79,6 +81,7 @@ export function readPfmImage(cursor: Cursor): PfmImage | undefined {
       kind: "image",
       form: inline ? "image-inline" : "image-reference",
       range: range(start, end),
+      alt: reader_text(cursor.buffer, new SourceTextSource(source), cursor.index, undefined),
       destination,
       destinationPath: inline
         ? markdownDestinationPath(cursor, labelEnd + 2, destination)
