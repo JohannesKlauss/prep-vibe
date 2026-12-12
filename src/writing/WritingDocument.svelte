@@ -163,9 +163,7 @@
                   parentHistoryBlock={(properties) =>
                     screen.parentHistoryBlock(opened.snapshot.path, properties)}
                   onBlockedEdit={(reason) => {
-                    screen.blockedMessage = reason
-                      ? blockedEditMessages[reason]
-                      : "This edit would change hidden metadata. Edit that text in the Markdown file.";
+                    if (reason) screen.blockedMessage = blockedEditMessages[reason];
                   }}
                   onAnchorMessage={(message) => {
                     screen.blockedMessage = message;
