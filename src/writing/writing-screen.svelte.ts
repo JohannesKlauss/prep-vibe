@@ -807,6 +807,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       checkUpdate: () => void updates.check("menu"),
       edit: input.applyEditorMenuAction,
       undo: input.undoFromMenu,
+      redo: input.redoFromMenu,
     });
 
     void campaignSession.restore().then(() => updates.check("launch"));

@@ -12,6 +12,17 @@ import { createCampaignWorkspace } from "./workspace/tauri-workspace";
 
 const target = document.getElementById("app");
 
+for (const type of ["dragover", "drop"] as const) {
+  window.addEventListener(type, (event) => {
+    const transfer = event.dataTransfer;
+
+    if (!event.defaultPrevented && transfer?.types.includes("Files")) {
+      transfer.dropEffect = "none";
+      event.preventDefault();
+    }
+  });
+}
+
 if (target) {
   mount(WritingScreen, {
     target,
@@ -27,6 +38,8 @@ if (target) {
       subscribeToClose: (close: () => void) => listen("check-close", close),
       subscribeToUndo: (undo: () => void) =>
         listen("undo", undo, { target: { kind: "WebviewWindow", label: "main" } }),
+      subscribeToRedo: (redo: () => void) =>
+        listen("redo", redo, { target: { kind: "WebviewWindow", label: "main" } }),
       subscribeToEditorMenu: (run: (action: EditorMenuAction) => void) =>
         listen(
           "editor-menu",

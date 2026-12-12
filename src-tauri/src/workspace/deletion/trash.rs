@@ -9,6 +9,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{ActiveWorkspace, Intent, NotePath, Revision};
+use crate::workspace::images::is_managed_sidecar;
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct FileIdentity {
@@ -69,7 +70,13 @@ pub(super) fn original_at_origin(active: &ActiveWorkspace, intent: &Intent) -> b
 pub(super) struct TrashTarget<'a> {
     pub(super) path: &'a Path,
     pub(super) identity: FileIdentity,
-    pub(super) revision: &'a Revision,
+    pub(super) content: TrashContent<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum TrashContent<'a> {
+    Note(&'a Revision),
+    Sidecar,
 }
 
 #[derive(Debug)]
@@ -85,6 +92,29 @@ impl From<io::Error> for TrashError {
 }
 
 impl TrashTarget<'_> {
+    pub(super) fn verify(&self) -> Result<(), TrashError> {
+        match self.content {
+            TrashContent::Note(_) => self.verified_bytes().map(drop),
+            TrashContent::Sidecar => self.verify_sidecar(self.path),
+        }
+    }
+
+    pub(super) fn verify_sidecar(&self, path: &Path) -> Result<(), TrashError> {
+        use cap_std::{ambient_authority, fs::Dir};
+
+        let parent = path.parent().ok_or(TrashError::TargetChanged)?;
+        let name = path.file_name().ok_or(TrashError::TargetChanged)?;
+        let visible = fs::symlink_metadata(path).map_err(|_| TrashError::TargetChanged)?;
+        if !visible.is_dir() || FileIdentity::of(&visible) != Some(self.identity) {
+            return Err(TrashError::TargetChanged);
+        }
+        let parent = Dir::open_ambient_dir(parent, ambient_authority())?;
+        if !is_managed_sidecar(&parent, Path::new(name))? {
+            return Err(TrashError::TargetChanged);
+        }
+        Ok(())
+    }
+
     pub(super) fn item_is_elsewhere(&self) -> bool {
         match fs::symlink_metadata(self.path) {
             Ok(metadata) => FileIdentity::of(&metadata) != Some(self.identity),
@@ -102,13 +132,16 @@ impl TrashTarget<'_> {
     }
 
     pub(super) fn read_verified(&self, mut file: fs::File) -> Result<Vec<u8>, TrashError> {
+        let TrashContent::Note(revision) = self.content else {
+            return Err(TrashError::TargetChanged);
+        };
         let metadata = file.metadata()?;
         if !metadata.is_file() || FileIdentity::of(&metadata) != Some(self.identity) {
             return Err(TrashError::TargetChanged);
         }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
-        if Revision::of(&bytes) != *self.revision {
+        if Revision::of(&bytes) != *revision {
             return Err(TrashError::TargetChanged);
         }
         Ok(bytes)
@@ -151,7 +184,11 @@ pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashErr
     let pointer = NonNull::new(bytes.as_mut_ptr().cast()).expect("non-empty C string");
     // The NUL-terminated path stays live for the duration of this call.
     let path_url = unsafe {
-        NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(pointer, false, None)
+        NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
+            pointer,
+            matches!(target.content, TrashContent::Sidecar),
+            None,
+        )
     };
 
     // Reconstruct the native file reference so Foundation resolves the file ID
@@ -171,7 +208,7 @@ pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashErr
         return Err(TrashError::TargetChanged);
     }
     let reference = NSURL::URLWithString(&encoded).ok_or(TrashError::Unconfirmed)?;
-    target.verified_bytes()?;
+    target.verify()?;
 
     let mut resulting_url = None;
     NSFileManager::defaultManager()

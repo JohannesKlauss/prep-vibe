@@ -7,6 +7,11 @@ use tempfile::TempDir;
 use super::*;
 use crate::workspace::{open_campaign, restore_campaign};
 
+#[cfg(target_os = "macos")]
+mod recovery_reservations;
+#[cfg(target_os = "macos")]
+mod restore_creation;
+
 struct Fixture {
     directory: TempDir,
     root: PathBuf,
@@ -340,7 +345,11 @@ impl Fixture {
     }
 
     fn trash(&self, target: TrashTarget<'_>) -> Result<PathBuf, TrashError> {
-        let item = self.directory.path().join("Trash.md");
+        let name = match target.content {
+            trash::TrashContent::Note(_) => "Trash.md",
+            trash::TrashContent::Sidecar => "Trash.assets",
+        };
+        let item = self.directory.path().join(name);
         fs::rename(target.path, &item)?;
         Ok(item)
     }
@@ -673,7 +682,7 @@ fn an_in_place_edit_after_an_interrupted_intent_allows_a_fresh_preview() {
 }
 
 #[test]
-fn an_unreadable_deletion_record_preserves_campaign_access_and_blocks_delete() {
+fn an_unreadable_deletion_record_preserves_reads_and_blocks_note_mutations() {
     let fixture = Fixture::new();
     let key = restore_campaign(&fixture.store).unwrap().unwrap().key;
     let directory = fixture.directory.path().join("private/delete-intents");
@@ -688,9 +697,36 @@ fn an_unreadable_deletion_record_preserves_campaign_access_and_blocks_delete() {
     assert!(
         super::super::read_note(&fixture.store, opened.workspace.clone(), target.clone()).is_ok()
     );
-    assert!(deletion_catalog(&fixture.store, opened.workspace, target).is_err());
+    assert!(deletion_catalog(&fixture.store, opened.workspace.clone(), target).is_err());
+
+    let update = edit_target(&fixture.store, opened.workspace);
+    assert!(matches!(update, Err(WorkspaceError::RecoveryNeeded { .. })));
     assert!(journal.exists());
     fixture.assert_target_intact();
+}
+
+fn edit_target(
+    store: &WorkspaceStore,
+    workspace: WorkspaceHandle,
+) -> Result<crate::workspace::SaveReceipt, WorkspaceError> {
+    use crate::workspace::{DraftChanges, draft::EditStep, save_draft};
+
+    save_draft(
+        store,
+        DraftChanges {
+            workspace,
+            path: NotePath(TARGET.into()),
+            base: Revision::of(TARGET_BYTES),
+            steps: vec![EditStep {
+                changes: vec![RangeEdit {
+                    from_utf16: 0,
+                    to_utf16: 0,
+                    insert_lf: "New".into(),
+                    line_endings: vec![],
+                }],
+            }],
+        },
+    )
 }
 
 #[test]
@@ -823,4 +859,309 @@ fn a_completed_retry_requires_the_journal_directory_sync() {
         ))
     ));
     assert_eq!(retry().unwrap().deletion_id, completed.deletion_id);
+}
+
+#[cfg(target_os = "macos")]
+const IMAGE_BYTES: &[u8] = b"original image bytes";
+
+#[cfg(target_os = "macos")]
+fn seed_sidecar(fixture: &Fixture) -> (PathBuf, String) {
+    let source = fixture.root.join(sidecar::path(&fixture.target));
+    let name = format!("{}.png", crate::workspace::digest(IMAGE_BYTES));
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join(&name), IMAGE_BYTES).unwrap();
+    (source, name)
+}
+
+#[cfg(target_os = "macos")]
+fn one_pixel_png() -> Vec<u8> {
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(1, 1)
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .unwrap();
+    buffer.into_inner()
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn trash_rejects_an_image_folder_shared_by_extension_variants() {
+    let fixture = Fixture::new();
+    let sibling = fixture.root.join("Target.MD");
+    if sibling.exists() {
+        return;
+    }
+    let (assets, name) = seed_sidecar(&fixture);
+    fs::write(&sibling, format!("![Shared](Target.assets/{name})")).unwrap();
+
+    let result = delete_with(
+        &fixture.store,
+        fixture.request(Uuid::new_v4()),
+        |target| fixture.trash(target),
+        |_| Ok(()),
+    );
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Workspace(
+            WorkspaceError::PathTaken { .. }
+        ))
+    ));
+    assert_eq!(
+        (
+            fs::read(fixture.root.join(TARGET)).unwrap(),
+            fs::read(assets.join(name)).unwrap(),
+        ),
+        (TARGET_BYTES.to_vec(), IMAGE_BYTES.to_vec())
+    );
+    assert!(!fixture.directory.path().join("Trash.md").exists());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn restore_rejects_a_second_owner_before_returning_either_item() {
+    let fixture = Fixture::new();
+    let sibling = fixture.root.join("Target.MD");
+    if sibling.exists() {
+        return;
+    }
+    let (assets, name) = seed_sidecar(&fixture);
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    fs::write(&sibling, "# Another note").unwrap();
+
+    let result = restore_note(&fixture.store, fixture.restore_request(deleted.deletion_id));
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RestoreBlocked { .. }
+        ))
+    ));
+    assert!(!fixture.root.join(TARGET).exists());
+    assert!(!assets.exists());
+    let trash = fixture.directory.path();
+    assert_eq!(fs::read(trash.join("Trash.md")).unwrap(), TARGET_BYTES);
+    assert_eq!(
+        fs::read(trash.join("Trash.assets").join(name)).unwrap(),
+        IMAGE_BYTES
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn restore_rejects_an_occupied_sidecar_then_returns_both_items() {
+    let fixture = Fixture::new();
+    let (source, name) = seed_sidecar(&fixture);
+    let note = fixture.root.join(&fixture.target.0);
+    let deletion = fixture.delete_target(Uuid::new_v4());
+    let trash_asset = fixture.directory.path().join("Trash.assets").join(&name);
+    assert!(!note.exists());
+    assert!(!source.exists());
+    assert_eq!(fs::read(&trash_asset).unwrap(), IMAGE_BYTES);
+
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("other.txt"), b"keep me").unwrap();
+    let request = fixture.restore_request(deletion.deletion_id);
+    let retry = RestoreNoteRequest {
+        rewrites: vec![],
+        ..request
+    };
+    let result = restore_note(&fixture.store, retry);
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RestoreBlocked { .. }
+        ))
+    ));
+    assert!(!note.exists());
+    assert_eq!(fs::read(source.join("other.txt")).unwrap(), b"keep me");
+    assert_eq!(fs::read(&trash_asset).unwrap(), IMAGE_BYTES);
+
+    fs::remove_dir_all(&source).unwrap();
+    let operation = fixture.restore_request(deletion.deletion_id);
+    let request = || RestoreNoteRequest {
+        workspace: operation.workspace.clone(),
+        rewrites: vec![],
+        ..operation
+    };
+    let interrupted =
+        restoration::restore_with(&fixture.store, request(), |checkpoint| match checkpoint {
+            restoration::Checkpoint::AfterMove => Err(WorkspaceError::recovery_needed()),
+            _ => Ok(()),
+        });
+    assert!(matches!(
+        interrupted,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RecoveryIncomplete { .. }
+        ))
+    ));
+    assert_eq!(fs::read(&note).unwrap(), TARGET_BYTES);
+    assert!(!source.exists());
+
+    let restored = restore_note(&fixture.store, request()).unwrap();
+    assert_eq!(restored.target.path, fixture.target);
+    assert_eq!(fs::read(note).unwrap(), TARGET_BYTES);
+    assert_eq!(fs::read(source.join(name)).unwrap(), IMAGE_BYTES);
+    assert!(!trash_asset.exists());
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn restore_rejects_an_occupied_sidecar_for_a_note_without_images() {
+    let fixture = Fixture::new();
+    let deletion = fixture.delete_target(Uuid::new_v4());
+    let collision = fixture.root.join(sidecar::path(&fixture.target));
+    fs::write(&collision, b"unrelated file").unwrap();
+
+    let result = restore_note(
+        &fixture.store,
+        fixture.restore_request(deletion.deletion_id),
+    );
+
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::RestoreBlocked { .. }
+        ))
+    ));
+    assert!(!fixture.root.join(&fixture.target.0).exists());
+    assert_eq!(
+        (
+            fs::read(&collision).unwrap(),
+            fs::read(fixture.directory.path().join("Trash.md")).unwrap(),
+        ),
+        (b"unrelated file".to_vec(), TARGET_BYTES.to_vec())
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn an_incomplete_image_restore_reserves_the_note_and_its_sidecar() {
+    use crate::workspace::{ImageError, import_note_image};
+
+    let fixture = Fixture::new();
+    let (source, name) = seed_sidecar(&fixture);
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let trash = fixture.directory.path().join("Trash.assets");
+    let unavailable_assets = fixture.directory.path().join("Displaced.assets");
+    let interrupted = restoration::restore_with(
+        &fixture.store,
+        fixture.restore_request(deleted.deletion_id),
+        |checkpoint| {
+            if matches!(checkpoint, restoration::Checkpoint::AfterMove) {
+                fs::rename(&trash, &unavailable_assets).unwrap();
+            }
+            Ok(())
+        },
+    );
+    assert!(interrupted.is_err());
+
+    let png = one_pixel_png();
+    let import = |store: &WorkspaceStore, workspace| {
+        import_note_image(store, workspace, fixture.target.clone(), &png)
+    };
+    assert_eq!(
+        import(&fixture.store, fixture.workspace.clone()),
+        Err(ImageError::WriteFailed)
+    );
+
+    let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
+    drop(fixture.store);
+    let campaign = restore_campaign(&reopened).unwrap().unwrap();
+    assert_eq!(
+        campaign.deletion_recovery,
+        std::slice::from_ref(&fixture.target)
+    );
+    assert_eq!(
+        import(&reopened, campaign.workspace.clone()),
+        Err(ImageError::WriteFailed)
+    );
+    let update = edit_target(&reopened, campaign.workspace);
+    assert!(matches!(update, Err(WorkspaceError::RecoveryNeeded { .. })));
+    assert_eq!(fs::read(fixture.root.join(TARGET)).unwrap(), TARGET_BYTES);
+    assert!(!source.exists());
+
+    fs::rename(&unavailable_assets, &trash).unwrap();
+    let recovered = restore_campaign(&reopened).unwrap().unwrap();
+    assert!(recovered.deletion_recovery.is_empty());
+    assert!(import(&reopened, recovered.workspace).is_ok());
+    assert_eq!(fs::read(source.join(name)).unwrap(), IMAGE_BYTES);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn an_unpublished_image_restore_reserves_the_shared_sidecar_name() {
+    use crate::workspace::{ImageError, import_note_image};
+
+    let fixture = Fixture::with_target("Target.MD");
+    let (source, name) = seed_sidecar(&fixture);
+    let deleted = fixture.delete_target(Uuid::new_v4());
+    let interrupted = restoration::restore_with(
+        &fixture.store,
+        fixture.restore_request(deleted.deletion_id),
+        |_| Err(WorkspaceError::recovery_needed()),
+    );
+    assert!(interrupted.is_err());
+
+    fs::write(fixture.root.join(TARGET), "# Another note").unwrap();
+    let png = one_pixel_png();
+    let import = |path: &str| {
+        import_note_image(
+            &fixture.store,
+            fixture.workspace.clone(),
+            NotePath(path.into()),
+            &png,
+        )
+    };
+    assert_eq!(import(TARGET), Err(ImageError::WriteFailed));
+    assert!(!source.exists());
+
+    assert!(import(SOURCE).is_ok());
+    let trash = fixture.directory.path().join("Trash.assets");
+    assert_eq!(fs::read(trash.join(name)).unwrap(), IMAGE_BYTES);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn note_trash_failure_returns_the_images_to_the_original_sidecar() {
+    let fixture = Fixture::new();
+    let (source, name) = seed_sidecar(&fixture);
+    let delete = |operation| {
+        delete_with(
+            &fixture.store,
+            fixture.request(operation),
+            |target| match target.content {
+                trash::TrashContent::Sidecar => fixture.trash(target),
+                trash::TrashContent::Note(_) => {
+                    let journal = fixture.directory.path().join("private/delete-intents");
+                    let expected = format!("-{operation}.assets.json");
+                    let entry = fs::read_dir(journal)
+                        .unwrap()
+                        .map(|entry| entry.unwrap())
+                        .find(|entry| entry.file_name().to_string_lossy().ends_with(&expected))
+                        .unwrap();
+                    let intent: serde_json::Value =
+                        serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap();
+                    assert_eq!(
+                        intent["sidecar"]["trash_item"],
+                        serde_json::json!(fixture.directory.path().join("Trash.assets"))
+                    );
+                    Err(TrashError::Unconfirmed)
+                }
+            },
+            |_| Ok(()),
+        )
+    };
+
+    let result = delete(Uuid::new_v4());
+    assert!(matches!(
+        result,
+        Err(DeleteRestoreError::Operation(
+            DeleteFailure::TrashUnavailable { .. }
+        ))
+    ));
+    fixture.assert_target_intact();
+    assert_eq!(fs::read(source.join(name)).unwrap(), IMAGE_BYTES);
+    assert!(!fixture.directory.path().join("Trash.assets").exists());
+
+    fixture.delete_target(Uuid::new_v4());
 }

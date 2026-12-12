@@ -967,7 +967,7 @@ export const LinkExistingNotesWithMatchingNames: Story = {
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     const mod = primaryModifier();
 
-    await userEvent.click(await endOfDraftLine(editor));
+    editor.focus();
     await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @Archive{ArrowDown}{Enter}`);
     await expect(await canvas.findByRole("link", { name: "Archive" })).toHaveAttribute(
       "data-note-path",
@@ -984,7 +984,7 @@ export const FindNotesWhileTyping: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal at Glass Station" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     const mod = primaryModifier();
-    await userEvent.click(await endOfDraftLine(editor));
+    editor.focus();
     await userEvent.keyboard(`{${mod}>}{End}{/${mod}} @Rel`);
     await expect(canvas.getByRole("button", { name: /Link to Relay Custodian/ })).toBeVisible();
     await expect(canvas.getByRole("button", { name: /Link to The Relay Gallery/ })).toBeVisible();

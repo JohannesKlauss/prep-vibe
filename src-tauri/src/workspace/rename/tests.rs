@@ -1,9 +1,12 @@
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{fs, io::Cursor, os::unix::fs::PermissionsExt, path::PathBuf};
 
 use serde_json::{Value, json};
 
 use super::*;
-use crate::workspace::{open_campaign, read_note, restore_campaign};
+use crate::workspace::{
+    images::{import_note_image, read_note_image},
+    open_campaign, read_note, restore_campaign,
+};
 
 const TITLE: &str = "Signal";
 const FROM: &str = "Notes/Signal.MD";
@@ -294,5 +297,158 @@ fn a_blocked_reference_write_names_the_note_and_resumes_when_writable() {
     assert_eq!(
         fs::read(&path).unwrap(),
         "\u{feff}🛰 [Inbound](../Notes/signal.MD)\r\n\rBody".as_bytes()
+    );
+}
+
+fn seed_image(fixture: &Fixture) -> (String, Vec<u8>) {
+    let mut buffer = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(1, 1)
+        .write_to(&mut buffer, image::ImageFormat::Png)
+        .unwrap();
+    let bytes = buffer.into_inner();
+    let reference = import_note_image(
+        &fixture.store,
+        fixture.workspace.clone(),
+        NotePath(FROM.into()),
+        &bytes,
+    )
+    .unwrap();
+    let name = serde_json::to_value(reference).unwrap()["file"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fs::write(
+        fixture.root.join(FROM),
+        format!("{NOTE}\n\n![Map](Signal.assets/{name})"),
+    )
+    .unwrap();
+    (name, bytes)
+}
+
+#[test]
+fn rename_leaves_shared_sidecars_and_notes_in_place() {
+    let fixture = Fixture::open();
+    let sibling = fixture.root.join("Notes/Signal.md");
+    if sibling.exists() {
+        return;
+    }
+    let (name, image) = seed_image(&fixture);
+    fs::write(&sibling, format!("![Shared](Signal.assets/{name})")).unwrap();
+    let source = fs::read(fixture.root.join(FROM)).unwrap();
+    let backlink = fs::read(fixture.root.join(CLOSED)).unwrap();
+    let destination = "Notes/Beacon.MD";
+
+    let result = rename_note(&fixture.store, request(&fixture.request(destination)));
+
+    assert!(matches!(
+        result,
+        Err(RenameError::Rejected { cause: WorkspaceError::PathTaken { path } })
+            if path.0 == destination
+    ));
+    assert_eq!(
+        (
+            fs::read(fixture.root.join(FROM)).unwrap(),
+            fs::read(fixture.root.join(CLOSED)).unwrap(),
+            fs::read(fixture.root.join("Notes/Signal.assets").join(name)).unwrap(),
+        ),
+        (source, backlink, image)
+    );
+    assert!(!fixture.root.join(destination).exists());
+}
+
+#[test]
+fn rejects_an_occupied_sidecar_before_renaming_or_rewriting_notes() {
+    let fixture = Fixture::open();
+    let (name, image) = seed_image(&fixture);
+    let note = fs::read(fixture.root.join(FROM)).unwrap();
+    let backlink = fs::read(fixture.root.join(CLOSED)).unwrap();
+    let destination = "Notes/Lantern.MD";
+    let collision = fixture.root.join("Notes/Lantern.assets");
+    fs::create_dir(&collision).unwrap();
+    fs::write(collision.join("unrelated.txt"), b"keep me").unwrap();
+
+    let result = rename_note(&fixture.store, request(&fixture.request(destination)));
+
+    assert!(matches!(
+        result,
+        Err(RenameError::Rejected { cause: WorkspaceError::PathTaken { path } })
+            if path.0 == destination
+    ));
+    assert_eq!(
+        (
+            fs::read(fixture.root.join(FROM)).unwrap(),
+            fs::read(fixture.root.join(CLOSED)).unwrap(),
+        ),
+        (note, backlink)
+    );
+    assert!(!fixture.root.join(destination).exists());
+
+    let original_image = fixture.root.join("Notes/Signal.assets").join(name);
+    assert_eq!(fs::read(original_image).unwrap(), image);
+    assert_eq!(
+        fs::read(collision.join("unrelated.txt")).unwrap(),
+        b"keep me"
+    );
+}
+
+#[test]
+fn reopen_finishes_a_case_only_rename_interrupted_before_moving_the_images() {
+    let fixture = Fixture::open();
+    let (name, image) = seed_image(&fixture);
+    let original = fs::read(fixture.root.join(FROM)).unwrap();
+    let mut payload = fixture.request(TO);
+    let snapshot = read_note(
+        &fixture.store,
+        fixture.workspace.clone(),
+        NotePath(FROM.into()),
+    )
+    .unwrap();
+    payload["rewrites"][0] = rewrite(&snapshot, "Signal.assets", "signal.assets");
+
+    let interrupted =
+        rename_at_checkpoints(&fixture.store, request(&payload), |stage| match stage {
+            Checkpoint::AfterNoteMove => Err(WorkspaceError::recovery_needed()),
+            Checkpoint::AfterRewrite => Ok(()),
+        });
+
+    assert!(matches!(
+        interrupted,
+        Err(RenameError::ResumeRequired { .. })
+    ));
+    assert_eq!(fs::read(fixture.root.join(TO)).unwrap(), original);
+    assert_eq!(
+        fs::read(fixture.root.join("Notes/Signal.assets").join(&name)).unwrap(),
+        image
+    );
+
+    let pending = fs::read_dir(fixture._area.path().join("profile/rename-intents"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let record: Value = serde_json::from_slice(&fs::read(pending.path()).unwrap()).unwrap();
+    assert_eq!(record["state"]["phase"], "pending-with-images");
+
+    let reopened = WorkspaceStore::new(fixture.store.last_file.clone());
+    let campaign = restore_campaign(&reopened).unwrap().unwrap();
+    let mut entries = fs::read_dir(fixture.root.join("Notes"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    entries.sort();
+    assert_eq!(entries, ["signal.MD", "signal.assets"]);
+    let reference = serde_json::from_value(json!({ "note": TO, "file": name })).unwrap();
+    assert_eq!(
+        read_note_image(&reopened, campaign.workspace.clone(), reference).unwrap(),
+        image
+    );
+    payload["workspace"] = json!(campaign.workspace);
+    let receipt = rename_note(&reopened, request(&payload)).unwrap();
+    assert_eq!(receipt.note_move.to.0, TO);
+    assert!(
+        receipt.rewritten[0]
+            .snapshot
+            .markdown_lf
+            .contains(&format!("![Map](signal.assets/{name})"))
     );
 }

@@ -16,6 +16,7 @@ pub(super) struct Record {
 #[serde(tag = "phase", content = "value", rename_all = "kebab-case")]
 pub(super) enum State {
     Pending(Intent),
+    PendingWithImages(Intent),
     Complete(RenameReceipt),
 }
 

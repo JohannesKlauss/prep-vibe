@@ -6,7 +6,10 @@ use std::{
 use cap_std::{ambient_authority, fs::Dir};
 use uuid::Uuid;
 
-use super::super::trash::FileIdentity;
+use super::super::{
+    sidecar,
+    trash::{FileIdentity, TrashContent},
+};
 use super::{
     ActiveWorkspace, DeleteRestoreError, NotePath, TrashTarget, WorkspaceError, blocked,
     folder_unavailable, incomplete, occupied, unavailable,
@@ -21,11 +24,20 @@ pub(super) struct TrashTransfer<'a> {
     staging_directory: PathBuf,
 }
 
+struct RestoreDestination {
+    path: PathBuf,
+    parent: FileIdentity,
+}
+
 impl<'a> TrashTransfer<'a> {
     pub(super) fn new(item: TrashTarget<'a>, deletion_id: Uuid) -> Self {
+        let suffix = match item.content {
+            TrashContent::Note(_) => "",
+            TrashContent::Sidecar => "-assets",
+        };
         let staging_directory = item
             .path
-            .with_file_name(format!(".prep-vibe-restore-{deletion_id}"));
+            .with_file_name(format!(".prep-vibe-restore-{deletion_id}{suffix}"));
         Self {
             item,
             staging_directory,
@@ -46,9 +58,10 @@ impl<'a> TrashTransfer<'a> {
 
     pub(super) fn verify_available(&self, path: &NotePath) -> Result<(), DeleteRestoreError> {
         if self.staged_item_exists().map_err(|_| incomplete(path))? {
-            return Ok(());
+            let staging = self.open_staging().map_err(|_| incomplete(path))?;
+            return self.verify_staged(&staging).map_err(|_| incomplete(path));
         }
-        self.item.verified_bytes().map_err(|_| unavailable(path))?;
+        self.item.verify().map_err(|_| unavailable(path))?;
         Ok(())
     }
 
@@ -58,14 +71,20 @@ impl<'a> TrashTransfer<'a> {
         path: &NotePath,
         staged_checkpoint: impl FnOnce() -> Result<(), WorkspaceError>,
     ) -> Result<(), DeleteRestoreError> {
-        let parent = destination_parent(active, path).ok_or_else(|| folder_unavailable(path))?;
+        let destination = RestoreDestination {
+            path: match self.item.content {
+                TrashContent::Note(_) => PathBuf::from(&path.0),
+                TrashContent::Sidecar => sidecar::path(path),
+            },
+            parent: destination_parent(active, path).ok_or_else(|| folder_unavailable(path))?,
+        };
         let source = self.trash_directory().map_err(|_| unavailable(path))?;
         let staging = self.stage(&source, path)?;
         staged_checkpoint().map_err(|_| incomplete(path))?;
         // The Trash filename is shared with Finder. Verify the file again under
         // the private staging name before publishing it into the campaign.
         self.verify_staged(&staging).map_err(|_| incomplete(path))?;
-        let result = publish_staged(&staging, active, path, parent);
+        let result = publish_staged(&staging, active, path, &destination);
         if result.is_err() {
             self.roll_back().map_err(|_| incomplete(path))?;
         }
@@ -85,7 +104,7 @@ impl<'a> TrashTransfer<'a> {
         };
         let staging = self.open_staging().map_err(|_| incomplete(path))?;
         if !self.staged_item_exists().map_err(|_| incomplete(path))? {
-            self.item.verified_bytes().map_err(|_| unavailable(path))?;
+            self.item.verify().map_err(|_| unavailable(path))?;
             rename_exclusive(source, self.trash_name(), &staging, Path::new("item"))
                 .map_err(|_| unavailable(path))?;
         }
@@ -130,6 +149,12 @@ impl<'a> TrashTransfer<'a> {
     fn verify_staged(&self, staging: &Dir) -> io::Result<()> {
         let name = Path::new("item");
         let mismatch = || io::Error::other("The staged item does not match the deleted note.");
+        if matches!(self.item.content, TrashContent::Sidecar) {
+            return self
+                .item
+                .verify_sidecar(&self.staged_item())
+                .map_err(|_| mismatch());
+        }
         if !staging.symlink_metadata(name)?.is_file() {
             return Err(mismatch());
         }
@@ -165,17 +190,17 @@ fn publish_staged(
     staging: &Dir,
     active: &ActiveWorkspace,
     path: &NotePath,
-    approved_parent: FileIdentity,
+    destination: &RestoreDestination,
 ) -> Result<(), DeleteRestoreError> {
-    if destination_parent(active, path) != Some(approved_parent) {
+    if destination_parent(active, path) != Some(destination.parent) {
         return Err(folder_unavailable(path));
     }
     // Resolve the full destination relative to the campaign at the native move.
-    rename_exclusive(staging, Path::new("item"), &active.root, Path::new(&path.0)).map_err(
-        |error| match error.kind() {
+    rename_exclusive(staging, Path::new("item"), &active.root, &destination.path).map_err(|error| {
+        match error.kind() {
             io::ErrorKind::AlreadyExists => occupied(path),
             io::ErrorKind::NotFound => folder_unavailable(path),
             _ => blocked(path, "Prep Vibe couldn’t move this note back from Trash."),
-        },
-    )
+        }
+    })
 }

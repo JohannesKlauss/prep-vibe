@@ -866,7 +866,11 @@ const ROOM_STARTER: &str =
     "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n## First impression\n\n";
 const GENERAL_STARTER: &str = "<!-- prep-vibe: pfm-v1 -->\n\n";
 
-fn archive_request(store: &WorkspaceStore, root: &Path, legacy: bool) -> (CreateRequest, String) {
+pub(super) fn archive_request(
+    store: &WorkspaceStore,
+    root: &Path,
+    legacy: bool,
+) -> (CreateRequest, String) {
     let path = NotePath("Draft.md".into());
     fs::write(root.join(&path.0), CREATE_QUERY).unwrap();
     let campaign = open_campaign(store, root.to_owned()).unwrap();

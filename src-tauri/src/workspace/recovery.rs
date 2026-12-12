@@ -207,6 +207,16 @@ pub(super) fn check_recovery(
     path: &NotePath,
     disk: Option<&[u8]>,
 ) -> Result<(), WorkspaceError> {
+    active.check_image_mutation(path)?;
+    check_draft_recovery(store, active, path, disk)
+}
+
+pub(super) fn check_draft_recovery(
+    store: &WorkspaceStore,
+    active: &ActiveWorkspace,
+    path: &NotePath,
+    disk: Option<&[u8]>,
+) -> Result<(), WorkspaceError> {
     let files = RecoveryFiles::for_note(store, active, path)?;
     let (bytes, copy) = match files.read()? {
         RecoveryRecord::Pending(bytes) | RecoveryRecord::CreateInterrupted { bytes, .. } => {

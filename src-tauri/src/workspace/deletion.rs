@@ -13,6 +13,7 @@ use super::{
 
 mod journal;
 mod restoration;
+mod sidecar;
 mod trash;
 
 pub(super) use journal::DeletionSession;
@@ -256,7 +257,7 @@ pub fn delete_with_trash_failure(
 fn delete_with(
     store: &WorkspaceStore,
     request: DeleteNoteRequest,
-    move_to_trash: impl FnOnce(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
+    move_to_trash: impl FnMut(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
     checkpoint: impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
 ) -> Result<DeleteReceipt, DeleteRestoreError> {
     let versions = request.versions()?;
@@ -285,14 +286,16 @@ fn delete_with(
     }
     let source =
         trash::origin(active, target, revision).ok_or_else(|| stale(vec![target.clone()]))?;
-    recovery::check_recovery(store, active, target, Some(&source.bytes))?;
+    active.check_other_image_mutations(target, Some(request.operation_id))?;
+    recovery::check_draft_recovery(store, active, target, Some(&source.bytes))?;
     let intent = match existing {
         Some(intent) => {
             journal.sync_publication()?;
             intent
         }
         None => {
-            let intent = Intent::new(&request, versions, source.identity);
+            let sidecar = sidecar::Sidecar::at_origin(active, target)?;
+            let intent = Intent::new(&request, versions, source.identity, sidecar);
             journal.persist(&intent)?;
             intent
         }
@@ -301,7 +304,16 @@ fn delete_with(
         trash: move_to_trash,
         checkpoint,
     };
-    let receipt = journal.move_to_trash(active, intent, effects)?;
+    let has_sidecar = intent.sidecar.is_some();
+    let receipt = journal.move_to_trash(active, intent, effects);
+    if has_sidecar {
+        if receipt.is_ok() {
+            active.set_image_reservation(request.operation_id, None);
+        } else {
+            journal.update_image_reservation(active);
+        }
+    }
+    let receipt = receipt?;
 
     active.sources.remove(target);
     Ok(receipt)
@@ -342,47 +354,105 @@ fn retry_intent(
 pub(super) struct RecoveryReport {
     pub(super) paths: Vec<NotePath>,
     pub(super) warning: Option<&'static str>,
+    pub(super) can_replay_pending_creates: bool,
+    recover_when_opened: Vec<(DeleteJournal, Intent)>,
 }
 
 impl RecoveryReport {
     fn unavailable() -> Self {
         Self {
-            paths: Vec::new(),
-            warning: Some("Prep Vibe couldn’t read or update its note mutation journal."),
+            warning: Some(Self::JOURNAL_WARNING),
+            ..Self::default()
         }
+    }
+
+    const JOURNAL_WARNING: &'static str =
+        "Prep Vibe couldn’t read or update its note mutation journal.";
+
+    pub(super) fn recover_after_open(
+        &mut self,
+        store: &WorkspaceStore,
+        active: &mut ActiveWorkspace,
+    ) -> Vec<(Uuid, NotePath)> {
+        if self.recover_when_opened.is_empty() {
+            return Vec::new();
+        }
+        let Ok(Some(_journal)) = CampaignJournal::try_open(store, active) else {
+            self.warning = Some(Self::JOURNAL_WARNING);
+            return Vec::new();
+        };
+        let released = std::mem::take(&mut self.recover_when_opened)
+            .into_iter()
+            .filter_map(|record| self.recover_record(active, record))
+            .collect();
+        self.sort_paths();
+        released
+    }
+
+    fn recover_record(
+        &mut self,
+        active: &mut ActiveWorkspace,
+        (record, intent): (DeleteJournal, Intent),
+    ) -> Option<(Uuid, NotePath)> {
+        if !intent.recovery_resolved(active) {
+            active.set_image_reservation(intent.operation_id, intent.pending_image_target());
+            self.paths.push(intent.target);
+        } else if record.retire().is_err() {
+            active.set_image_reservation(intent.operation_id, intent.pending_image_target());
+            self.warning = Some(Self::JOURNAL_WARNING);
+        } else {
+            return active
+                .pending_image_mutations
+                .remove(&intent.operation_id)
+                .map(|path| (intent.operation_id, path));
+        }
+        None
+    }
+
+    fn sort_paths(&mut self) {
+        self.paths.sort_by(|left, right| left.0.cmp(&right.0));
+        self.paths.dedup();
     }
 }
 
-pub(super) fn recover_on_open(store: &WorkspaceStore, active: &ActiveWorkspace) -> RecoveryReport {
-    match CampaignJournal::try_open(store, active) {
-        Ok(Some(journal)) => {
-            recover_records(journal, active).unwrap_or_else(|_| RecoveryReport::unavailable())
-        }
-        Ok(None) => RecoveryReport::default(),
-        Err(_) => RecoveryReport::unavailable(),
-    }
+pub(super) fn recover_on_open(
+    store: &WorkspaceStore,
+    active: &mut ActiveWorkspace,
+    closing: Option<&WorkspaceHandle>,
+) -> RecoveryReport {
+    let recovery = match CampaignJournal::try_open(store, active) {
+        Ok(Some(journal)) => recover_records(journal, active, closing),
+        Ok(None) => Ok(RecoveryReport::default()),
+        Err(error) => Err(error),
+    };
+    recovery.unwrap_or_else(|_| {
+        active.deletion_journal_unavailable = true;
+        RecoveryReport::unavailable()
+    })
 }
 
 fn recover_records(
     journal: CampaignJournal,
-    active: &ActiveWorkspace,
+    active: &mut ActiveWorkspace,
+    closing: Option<&WorkspaceHandle>,
 ) -> Result<RecoveryReport, WorkspaceError> {
     journal.prune_stale_sessions()?;
-    let mut report = RecoveryReport::default();
+    let mut report = RecoveryReport {
+        can_replay_pending_creates: true,
+        ..RecoveryReport::default()
+    };
     for (record, intent) in journal.records()? {
-        if intent.completed() && journal.session_is_live(&intent.workspace)? {
-            continue;
-        }
-        if !intent.recovery_resolved(active) {
-            report.paths.push(intent.target);
-            continue;
-        }
-        if record.retire().is_err() {
-            report.warning = RecoveryReport::unavailable().warning;
+        let keep_completed_record = intent.completed() && closing != Some(&intent.workspace);
+        if keep_completed_record && journal.session_is_live(&intent.workspace)? {
+            active.set_image_reservation(intent.operation_id, intent.pending_image_target());
+        } else if closing.is_some() {
+            active.set_image_reservation(intent.operation_id, intent.pending_image_target());
+            report.recover_when_opened.push((record, intent));
+        } else {
+            report.recover_record(active, (record, intent));
         }
     }
-    report.paths.sort_by(|left, right| left.0.cmp(&right.0));
-    report.paths.dedup();
+    report.sort_paths();
     Ok(report)
 }
 

@@ -1,3 +1,4 @@
+import { reader_text, SourceTextSource } from "@mdsvex/parse";
 import type { Cursor } from "@mdsvex/parse/cursor";
 import * as v from "valibot";
 import type { NotePath } from "../../workspace/campaign-workspace";
@@ -17,7 +18,14 @@ export type PfmLink = {
   target: NoteLink;
 };
 
-export type PfmImage = { kind: "image"; range: SourceRange; destination: string };
+export type PfmImage = {
+  kind: "image";
+  form: "image-inline" | "image-reference";
+  range: SourceRange;
+  alt: string;
+  destination: string;
+  destinationPath?: SourceRange;
+};
 
 export type PfmDefinition = {
   kind: "definition";
@@ -66,7 +74,19 @@ export function readPfmImage(cursor: Cursor): PfmImage | undefined {
   const destination = cursor.meta()?.src;
 
   if (v.is(v.string(), destination)) {
-    return { kind: "image", range: range(cursor.start, cursor.end), destination };
+    const { start, end, value_end: labelEnd, source } = cursor;
+    const inline = source.startsWith("](", labelEnd);
+
+    return {
+      kind: "image",
+      form: inline ? "image-inline" : "image-reference",
+      range: range(start, end),
+      alt: reader_text(cursor.buffer, new SourceTextSource(source), cursor.index, undefined),
+      destination,
+      destinationPath: inline
+        ? markdownDestinationPath(cursor, labelEnd + 2, destination)
+        : undefined,
+    };
   }
 }
 

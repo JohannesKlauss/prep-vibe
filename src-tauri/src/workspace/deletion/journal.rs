@@ -12,20 +12,24 @@ use crate::workspace::record;
 use super::{
     ActiveWorkspace, DeleteCheckpoint, DeleteEffects, DeleteNoteRequest, DeleteReceipt,
     DeleteRestoreError, NotePath, Revision, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    incomplete, stale,
-    trash::{self, FileIdentity, TrashError, TrashTarget},
+    incomplete,
+    sidecar::{self, Sidecar},
+    stale,
+    trash::{self, FileIdentity, TrashContent, TrashError, TrashTarget},
     unavailable, verify_catalog,
 };
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Intent {
     pub(super) workspace: WorkspaceHandle,
-    operation_id: Uuid,
+    pub(super) operation_id: Uuid,
     pub(super) deletion_id: Uuid,
     pub(super) target: NotePath,
     pub(super) observed: HashMap<NotePath, Revision>,
     pub(super) identity: FileIdentity,
     pub(super) trash_item: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sidecar: Option<Sidecar>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) restore: Option<Restoration>,
 }
@@ -41,6 +45,7 @@ impl Intent {
         request: &DeleteNoteRequest,
         observed: HashMap<NotePath, Revision>,
         identity: FileIdentity,
+        sidecar: Option<Sidecar>,
     ) -> Self {
         Self {
             workspace: request.workspace.clone(),
@@ -50,6 +55,7 @@ impl Intent {
             observed,
             identity,
             trash_item: None,
+            sidecar,
             restore: None,
         }
     }
@@ -70,18 +76,47 @@ impl Intent {
 
     pub(super) fn completed(&self) -> bool {
         self.trash_item.is_some()
+            && self
+                .sidecar
+                .as_ref()
+                .is_none_or(|asset| asset.trash_item.is_some())
     }
 
     pub(super) fn is_restored(&self) -> bool {
         self.restore.is_some_and(|restore| restore.finished)
     }
 
+    pub(super) fn pending_image_target(&self) -> Option<&NotePath> {
+        let unfinished = self
+            .restore
+            .map_or_else(|| !self.completed(), |restore| !restore.finished);
+        (unfinished && self.sidecar.is_some()).then_some(&self.target)
+    }
+
     pub(super) fn recovery_resolved(&self, active: &ActiveWorkspace) -> bool {
         if self.restore.is_some() {
             super::restoration::resolved_on_open(active, self)
         } else {
-            self.completed() || trash::original_at_origin(active, self)
+            self.completed() || self.rollback_unfinished_delete(active)
         }
+    }
+
+    fn unmoved(&self, active: &ActiveWorkspace) -> bool {
+        trash::original_at_origin(active, self)
+            && self.sidecar.as_ref().is_none_or(|asset| {
+                asset.trash_item.is_none() && asset.original_at_origin(active, &self.target)
+            })
+    }
+
+    fn rollback_unfinished_delete(&self, active: &ActiveWorkspace) -> bool {
+        self.unmoved(active)
+            || (self.trash_item.is_none()
+                && trash::original_at_origin(active, self)
+                && self
+                    .sidecar
+                    .as_ref()
+                    .is_some_and(|asset| asset.trash_item.is_some())
+                && super::restoration::return_sidecar(active, self).is_ok())
     }
 
     pub(super) fn receipt(&self) -> DeleteReceipt {
@@ -214,7 +249,7 @@ impl CampaignJournal {
 
     pub(super) fn records(&self) -> Result<Vec<(DeleteJournal, Intent)>, WorkspaceError> {
         let mut intents = Vec::new();
-        for id in self.file_ids(&[".restore.json", ".json"])? {
+        for id in self.file_ids(&[".assets.json", ".restore.json", ".json"])? {
             let journal = self.record(id);
             if let Some(intent) = journal.read()? {
                 intents.push((journal, intent));
@@ -225,7 +260,7 @@ impl CampaignJournal {
 
     pub(super) fn clear_unmoved_target(
         &self,
-        active: &ActiveWorkspace,
+        active: &mut ActiveWorkspace,
         target: &NotePath,
         operation: Uuid,
     ) -> Result<bool, WorkspaceError> {
@@ -234,10 +269,11 @@ impl CampaignJournal {
                 continue;
             }
 
-            if !trash::original_at_origin(active, &intent) {
+            if !intent.rollback_unfinished_delete(active) {
                 return Ok(false);
             }
             journal.retire()?;
+            active.set_image_reservation(intent.operation_id, None);
         }
         Ok(true)
     }
@@ -246,17 +282,26 @@ impl CampaignJournal {
 pub(super) struct DeleteJournal(PathBuf, Uuid);
 
 impl DeleteJournal {
+    fn assets_path(&self) -> PathBuf {
+        self.0.with_extension("assets.json")
+    }
+
     fn restore_path(&self) -> PathBuf {
         // Earlier builds only retire the original deletion journal filename.
         self.0.with_extension("restore.json")
     }
 
+    fn current_record(&self) -> Result<Option<Vec<u8>>, WorkspaceError> {
+        for path in [self.assets_path(), self.restore_path(), self.0.clone()] {
+            if let Some(bytes) = read_record(&path)? {
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn read(&self) -> Result<Option<Intent>, WorkspaceError> {
-        let bytes = match read_record(&self.restore_path())? {
-            Some(bytes) => Some(bytes),
-            None => read_record(&self.0)?,
-        };
-        let Some(bytes) = bytes else {
+        let Some(bytes) = self.current_record()? else {
             return Ok(None);
         };
         let intent: Intent =
@@ -271,16 +316,33 @@ impl DeleteJournal {
     }
 
     pub(super) fn persist(&self, intent: &Intent) -> Result<(), WorkspaceError> {
-        let path = if intent.restore.is_some() {
+        let path = if intent.sidecar.is_some() {
+            self.assets_path()
+        } else if intent.restore.is_some() {
             self.restore_path()
         } else {
             self.0.clone()
         };
-        record::persist(&path, intent, intent.completed())
+        let replace = intent.trash_item.is_some()
+            || intent
+                .sidecar
+                .as_ref()
+                .is_some_and(|asset| asset.trash_item.is_some());
+        record::persist(&path, intent, replace)
     }
 
     pub(super) fn sync_publication(&self) -> Result<(), WorkspaceError> {
         record::sync_publication(&self.0)
+    }
+
+    pub(super) fn update_image_reservation(&self, active: &mut ActiveWorkspace) {
+        match self.read() {
+            Ok(intent) => active.set_image_reservation(
+                self.1,
+                intent.as_ref().and_then(Intent::pending_image_target),
+            ),
+            Err(_) => active.deletion_journal_unavailable = true,
+        }
     }
 
     pub(super) fn move_to_trash(
@@ -288,12 +350,12 @@ impl DeleteJournal {
         active: &ActiveWorkspace,
         mut intent: Intent,
         effects: DeleteEffects<
-            impl FnOnce(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
+            impl FnMut(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
             impl FnMut(DeleteCheckpoint) -> Result<(), WorkspaceError>,
         >,
     ) -> Result<DeleteReceipt, DeleteRestoreError> {
         let DeleteEffects {
-            trash: move_to_trash,
+            trash: mut move_to_trash,
             mut checkpoint,
         } = effects;
         let target = &intent.target;
@@ -301,28 +363,30 @@ impl DeleteJournal {
         // The campaign lock excludes Prep Vibe writers that share this profile.
         // Recheck after syncing the intent because external editors don't take that lock.
         if let Err(error) = verify_catalog(active, &intent.observed) {
-            self.retire()?;
+            self.retire_unmoved(active, &intent)?;
             return Err(error);
         }
         if !trash::original_at_origin(active, &intent) {
-            self.retire()?;
+            self.retire_unmoved(active, &intent)?;
             return Err(stale(vec![target.clone()]));
         }
 
+        self.trash_sidecar(active, &mut intent, &mut move_to_trash)?;
+        let target = &intent.target;
         let path = active.root_path.join(&target.0);
         let approval = TrashTarget {
             path: &path,
             identity: intent.identity,
-            revision: &intent.observed[target],
+            content: TrashContent::Note(&intent.observed[target]),
         };
         let item = match move_to_trash(approval) {
             Ok(item) => item,
             Err(TrashError::TargetChanged) => {
-                self.retire()?;
+                self.retire_unmoved(active, &intent)?;
                 return Err(stale(vec![target.clone()]));
             }
             Err(_) if trash::original_at_origin(active, &intent) => {
-                self.retire()?;
+                self.retire_unmoved(active, &intent)?;
                 return Err(unavailable(target));
             }
             Err(_) => return Err(incomplete(target)),
@@ -336,9 +400,46 @@ impl DeleteJournal {
         Ok(intent.receipt())
     }
 
+    fn retire_unmoved(
+        &self,
+        active: &ActiveWorkspace,
+        intent: &Intent,
+    ) -> Result<(), DeleteRestoreError> {
+        if intent.sidecar.is_some() && !intent.rollback_unfinished_delete(active) {
+            return Err(incomplete(&intent.target));
+        }
+        self.retire()?;
+        Ok(())
+    }
+
+    fn trash_sidecar(
+        &self,
+        active: &ActiveWorkspace,
+        intent: &mut Intent,
+        move_to_trash: &mut impl FnMut(TrashTarget<'_>) -> Result<PathBuf, TrashError>,
+    ) -> Result<(), DeleteRestoreError> {
+        let Some(sidecar) = &mut intent.sidecar else {
+            return Ok(());
+        };
+        let note = &intent.target;
+        if let Some(item) = sidecar.trashed_target() {
+            return item.verify().map_err(|_| incomplete(note));
+        }
+        let origin = active.root_path.join(sidecar::path(note));
+        let approval = sidecar.target(&origin);
+        approval.verify().map_err(|_| incomplete(note))?;
+        let item = move_to_trash(approval).map_err(|_| incomplete(note))?;
+        if !approval.item_is_elsewhere() || sidecar.target(&item).verify().is_err() {
+            return Err(incomplete(note));
+        }
+        sidecar.trash_item = Some(item);
+        self.persist(intent).map_err(|_| incomplete(&intent.target))
+    }
+
     pub(super) fn retire(&self) -> Result<(), WorkspaceError> {
         remove_record(&self.0)?;
-        remove_record(&self.restore_path())
+        remove_record(&self.restore_path())?;
+        remove_record(&self.assets_path())
     }
 }
 

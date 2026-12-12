@@ -1,11 +1,12 @@
 import { Result } from "@praha/byethrow";
+import { formatImageDestination } from "../images/image-destination";
 import {
   relativeNoteDestination,
   resolveNoteLink,
 } from "../../authoring/note-links/note-destination";
 import {
-  readPfmNoteDestinations,
-  type PfmNoteDestination,
+  readPfmDestinations,
+  type PfmDestination,
 } from "../../authoring/pfm/pfm-note-destinations";
 import type { PfmReferenceContext } from "../../authoring/pfm/pfm-tree";
 import { applySourceEditStep } from "../../drafts/source-edits";
@@ -35,7 +36,7 @@ type RewriteContext = {
 };
 
 type SourceReferences = {
-  references: readonly PfmNoteDestination[];
+  references: readonly PfmDestination[];
   parent: RangeEdit | undefined;
 };
 
@@ -48,7 +49,7 @@ function noteEntry(source: Snapshot) {
 }
 
 function readReferences(markdownLf: string, context: ReferenceContext) {
-  return readPfmNoteDestinations(markdownLf, {
+  return readPfmDestinations(markdownLf, {
     campaign: context.catalog,
     path: context.entry.path,
   });
@@ -58,21 +59,27 @@ function movedPath(move: NoteMove, path: NotePath) {
   return path === move.from ? move.to : path;
 }
 
-function needsRewrite(reference: PfmNoteDestination, move: NoteMove) {
+function needsRewrite(reference: PfmDestination, move: NoteMove) {
   return (
     reachesMovedNote(reference, move) &&
     reference.form !== "reference" &&
+    reference.form !== "image-reference" &&
     !reference.destination.startsWith("#")
   );
 }
 
-function reachesMovedNote(reference: PfmNoteDestination, move: NoteMove) {
-  return reference.target.kind === "campaign-note" && reference.target.path === move.from;
+function reachesMovedNote(reference: PfmDestination, move: NoteMove) {
+  const { target } = reference;
+
+  return (
+    (target.kind === "campaign-note" && target.path === move.from) ||
+    (target.kind === "note-image" && target.image.note === move.from)
+  );
 }
 
-function pfmEdits(references: readonly PfmNoteDestination[], context: RewriteContext) {
+function pfmEdits(references: readonly PfmDestination[], context: RewriteContext) {
   const changes: RangeEdit[] = [];
-  const insertLf = relativeNoteDestination(context.after.entry.path, context.move.to);
+  const noteDestination = relativeNoteDestination(context.after.entry.path, context.move.to);
 
   for (const reference of references) {
     if (!needsRewrite(reference, context.move)) continue;
@@ -81,26 +88,47 @@ function pfmEdits(references: readonly PfmNoteDestination[], context: RewriteCon
 
     if (!span) return;
 
+    const insertLf =
+      reference.target.kind === "note-image"
+        ? formatImageDestination({ note: context.move.to, file: reference.target.image.file })
+        : noteDestination;
+
     changes.push({ ...span, insertLf, lineEndings: [] });
   }
 
   return changes;
 }
 
-function preservesReference(before: PfmNoteDestination, after: PfmNoteDestination, move: NoteMove) {
-  if (before.form !== after.form || before.anchor !== after.anchor) return false;
-
-  if (before.target.kind === "inert") return before.destination === after.destination;
+function preservesTarget(
+  before: Exclude<PfmDestination["target"], { kind: "inert" }>,
+  after: PfmDestination["target"],
+  move: NoteMove,
+) {
+  if (before.kind === "note-image") {
+    return (
+      after.kind === "note-image" &&
+      after.image.note === movedPath(move, before.image.note) &&
+      after.image.file === before.image.file
+    );
+  }
 
   return (
-    after.target.kind === "campaign-note" &&
-    after.target.path === movedPath(move, before.target.path) &&
-    after.target.fragment === before.target.fragment
+    after.kind === "campaign-note" &&
+    after.path === movedPath(move, before.path) &&
+    after.fragment === before.fragment
   );
 }
 
+function preservesReference(before: PfmDestination, after: PfmDestination, move: NoteMove) {
+  if (before.form !== after.form || before.anchor !== after.anchor) return false;
+
+  return before.target.kind === "inert"
+    ? before.destination === after.destination
+    : preservesTarget(before.target, after.target, move);
+}
+
 function verifiesReferences(
-  original: readonly PfmNoteDestination[],
+  original: readonly PfmDestination[],
   markdownLf: string,
   context: RewriteContext,
 ) {

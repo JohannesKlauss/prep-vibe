@@ -1,21 +1,33 @@
 import { Result } from "@praha/byethrow";
+import { parseImageDestination } from "../../campaign/images/image-destination";
+import type { NoteImageRef } from "../../workspace/campaign-workspace";
 import { resolveNoteLink, type NoteLink } from "../note-links/note-destination";
 import type { ComponentSpan } from "./pfm-components";
 import { readPfmContent, type PfmRegion } from "./pfm-content-regions";
 import type { PfmReferenceContext, SourceRange } from "./pfm-tree";
 
-export type PfmNoteDestination = {
-  form: "inline" | "reference" | "autolink" | "definition" | "note-embed" | "npc-stat-block";
+type ImageTarget = { kind: "note-image"; image: NoteImageRef };
+
+export type PfmDestination = {
+  form:
+    | "inline"
+    | "reference"
+    | "autolink"
+    | "definition"
+    | "note-embed"
+    | "npc-stat-block"
+    | "image-inline"
+    | "image-reference";
   destination: string;
   destinationPath?: SourceRange;
-  target: NoteLink;
+  target: NoteLink | ImageTarget;
   anchor?: string;
 };
 
 function componentDestination(
   { value, destinationPath }: ComponentSpan,
   context: PfmReferenceContext,
-): PfmNoteDestination | undefined {
+): PfmDestination | undefined {
   if (value.kind === "note-embed") {
     const { destination, target } = value.embed;
 
@@ -38,12 +50,34 @@ function componentDestination(
   }
 }
 
-function noteDestination(region: PfmRegion, context: PfmReferenceContext): PfmNoteDestination[] {
+function imageTarget(context: PfmReferenceContext, destination: string): ImageTarget | undefined {
+  const image = parseImageDestination(context.path, destination);
+
+  if (image) return { kind: "note-image", image };
+}
+
+function readDestination(region: PfmRegion, context: PfmReferenceContext): PfmDestination[] {
   switch (region.kind) {
     case "link":
-      return [region];
+      return [{ ...region, target: imageTarget(context, region.destination) ?? region.target }];
     case "definition":
-      return [{ ...region, form: "definition" }];
+      return [
+        {
+          ...region,
+          form: "definition",
+          target: imageTarget(context, region.destination) ?? region.target,
+        },
+      ];
+    case "image":
+      return [
+        {
+          ...region,
+          target: imageTarget(context, region.destination) ?? {
+            kind: "inert",
+            destination: region.destination,
+          },
+        },
+      ];
     case "component": {
       const destination = componentDestination(region.block, context);
 
@@ -55,11 +89,11 @@ function noteDestination(region: PfmRegion, context: PfmReferenceContext): PfmNo
   }
 }
 
-export function readPfmNoteDestinations(markdownLf: string, context: PfmReferenceContext) {
+export function readPfmDestinations(markdownLf: string, context: PfmReferenceContext) {
   return Result.pipe(
     readPfmContent(markdownLf, context),
     Result.map(({ regions }) =>
-      [...regions.values()].flatMap((region) => noteDestination(region, context)),
+      [...regions.values()].flatMap((region) => readDestination(region, context)),
     ),
   );
 }

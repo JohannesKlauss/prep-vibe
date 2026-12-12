@@ -8,7 +8,17 @@ import type {
   RestoreNoteRequest,
   RestoreReceipt,
 } from "../campaign/deletion/note-deletion-contract";
+import type { NoteImageStore } from "./note-image-store";
 import type { NoteProperties, NoteType } from "../campaign/notes/note-properties";
+
+export {
+  imageAssetName,
+  type ImageAssetName,
+  type ImageImportError,
+  type ImageReadError,
+  type NoteImageRef,
+  type NoteImageStore,
+} from "./note-image-store";
 
 export const notePath = v.pipe(
   v.string(),
@@ -18,7 +28,7 @@ export const notePath = v.pipe(
 
     return (
       !path.includes("\\") &&
-      !/\p{Cc}/u.test(path) &&
+      !/[\p{Cc}\uD800-\uDFFF]/u.test(path) &&
       parts.every((part) => part !== "" && part !== "." && part !== "..") &&
       filename.length > 3 &&
       filename.toLowerCase().endsWith(".md")
@@ -187,7 +197,7 @@ export type NoteGroup = { label: string; notes: readonly NoteEntry[] };
 
 export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>;
 
-export interface CampaignWorkspace {
+export interface CampaignWorkspace extends NoteImageStore {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;

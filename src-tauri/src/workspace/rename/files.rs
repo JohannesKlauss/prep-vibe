@@ -5,13 +5,14 @@ use std::{
 };
 
 use cap_std::fs::Dir;
-use caseless::Caseless;
 use unicode_normalization::UnicodeNormalization;
 
+use super::sidecar::SidecarPaths;
 use super::{ActiveWorkspace, NoteMove, NotePath, Revision, WorkspaceError};
 use crate::workspace::{
     draft::{current_note, note_directory, sync_directory},
     file_move::rename_exclusive,
+    fold_filename,
 };
 
 pub(super) enum ResumeError {
@@ -60,6 +61,15 @@ impl MoveDirectory {
             return Err(self.occupied());
         }
         Ok(())
+    }
+
+    pub(super) fn sidecar(&self) -> SidecarPaths<'_> {
+        SidecarPaths::new(
+            &self.directory,
+            &self.source,
+            &self.destination,
+            &self.note_move,
+        )
     }
 
     pub(super) fn resume(
@@ -170,10 +180,6 @@ impl MoveDirectory {
 struct MoveEntries {
     original: bool,
     destinations: Vec<OsString>,
-}
-
-fn fold_filename(name: &str) -> String {
-    name.nfc().default_case_fold().nfc().collect()
 }
 
 pub(super) fn unreadable(path: &NotePath) -> WorkspaceError {
