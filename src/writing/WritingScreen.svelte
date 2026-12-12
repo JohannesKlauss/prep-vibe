@@ -44,6 +44,12 @@
     });
   });
 
+  function onWindowClick(event: MouseEvent) {
+    if (event.target instanceof Element && !event.target.matches("[data-note-title-input]")) {
+      rename.finishInline();
+    }
+  }
+
   function onWindowKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
 
@@ -77,6 +83,7 @@
 </script>
 
 <svelte:window
+  onclickcapture={onWindowClick}
   onkeydown={onWindowKey}
   onkeyup={(event) => (screen.commandHeld = event.metaKey)}
   onblur={() => (screen.commandHeld = false)}

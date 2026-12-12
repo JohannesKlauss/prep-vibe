@@ -75,6 +75,11 @@ export function registerNoteRenameSuite() {
       const shortcuts = () => client.$('footer[aria-label="Active shortcuts"]');
       await expect(shortcuts()).toHaveText(expect.stringContaining("Enter Rename"));
       await expect(shortcuts()).toHaveText(expect.stringContaining("Esc Revert"));
+      await shortcuts().click();
+      await expect(client.$(titleButton)).toHaveText("Relay");
+      await expect(client.$(titleInput)).not.toExist();
+
+      await client.$(titleButton).click();
       await client.$(titleInput).setValue("Abandoned");
       await client.keys(Key.Escape);
       await expect(client.$(titleButton)).toHaveText("Relay");
@@ -90,7 +95,7 @@ export function registerNoteRenameSuite() {
       await client.keys(Key.Return);
       await expect(client.$(`${activeEditor} [role="alert"]`)).toHaveText("Enter a note title.");
       await field.setValue("dIsPaTcH");
-      await client.keys(Key.Return);
+      await shortcuts().click();
       await expect(field).toHaveValue("dIsPaTcH");
       await expect(client.$(`${activeEditor} [role="alert"]`)).toHaveText(
         expect.stringContaining("already exists"),
@@ -120,7 +125,7 @@ export function registerNoteRenameSuite() {
       await client.waitUntil(() => existsSync(paused));
       await client.$(titleButton).click();
       await client.$(titleInput).setValue("Signal");
-      await client.keys(Key.Return);
+      await shortcuts().click();
       unlinkSync(pause);
 
       await expect(client.$(titleButton)).toHaveText("Signal");
