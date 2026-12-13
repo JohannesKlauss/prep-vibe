@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { Result } from "@praha/byethrow";
   import type {
     NoteImageRef,
     NoteImageStore,
     WorkspaceHandle,
   } from "../workspace/campaign-workspace";
+  import { noteImageSource } from "./note-image-source";
 
   let {
     image,
@@ -20,36 +20,14 @@
     editSource?: () => void;
   } = $props();
 
-  let objectUrl = $state<string>();
-
-  $effect(() => {
-    objectUrl = undefined;
-
-    if (!image) return;
-
-    let active = true;
-    let url: string | undefined;
-    const extension = image.file.slice(image.file.lastIndexOf(".") + 1);
-    const type = extension === "jpg" ? "image/jpeg" : `image/${extension}`;
-
-    void store.readNoteImage({ workspace, image }).then((result) => {
-      if (active && Result.isSuccess(result)) {
-        url = URL.createObjectURL(new Blob([result.value], { type }));
-        objectUrl = url;
-      }
-    });
-
-    return () => {
-      active = false;
-
-      if (url) URL.revokeObjectURL(url);
-    };
-  });
+  const source = $derived(image ? noteImageSource(store, workspace, image) : undefined);
+  let failedUrl = $state<string>();
 </script>
 
 {#snippet preview()}
-  {#if objectUrl}
-    <img src={objectUrl} {alt} onerror={() => (objectUrl = undefined)} />
+  {#if $source && $source !== failedUrl}
+    {@const url = $source}
+    <img src={url} {alt} onerror={() => (failedUrl = url)} />
   {:else}
     {alt}
   {/if}
