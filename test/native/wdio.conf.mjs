@@ -63,7 +63,7 @@ export const config = {
     writeFileSync(
       join(campaign, "Sessions", "Numbered Lists.md"),
       pfmHeader +
-        ["9. First", "10. Second", "    1)  Nested"]
+        ["9. First", "10. Second", "    1)  Nested", "\n- [ ] Open task", "  - [x] Checked task"]
           .map((start) => `${start}${" the crew follows the signal".repeat(7)}.`)
           .join("\n"),
     );
