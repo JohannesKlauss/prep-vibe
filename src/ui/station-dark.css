@@ -19,6 +19,7 @@
   --editor-top: 40px;
   --editor-gutter: 48px;
   --note-text-width: 620px;
+  --note-task-checkbox-size: 15px;
   --rail-width: 224px;
   --title-size: 36px;
   --title-family: "Avenir Next", Avenir, sans-serif;
@@ -274,8 +275,8 @@ aside.note-rich {
 }
 
 .note-task-checkbox {
-  width: 15px;
-  height: 15px;
+  width: var(--note-task-checkbox-size);
+  height: var(--note-task-checkbox-size);
   margin: 0;
   accent-color: var(--accent);
   vertical-align: baseline;
