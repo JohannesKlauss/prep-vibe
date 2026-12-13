@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { launchFixture, toggleReading } from "./webdriver-fixture.mjs";
+import { launchFixture, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 import { captureTestArtifact } from "./wdio.conf.mjs";
 
 const png = Buffer.from(
@@ -112,6 +112,62 @@ async function interruptRename(app, fixture, title) {
 }
 
 export function registerNoteImageSuite() {
+  it("keeps an embedded image visible while inserting and removing lines above it", async () => {
+    const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-image-lines-"));
+    const root = join(fixture, "Glass Station");
+    const note = join(root, "Relay.md");
+    const assets = join(root, "Relay.assets");
+    const file = createHash("sha256").update(png).digest("hex") + ".png";
+    const embed = `![${alt}](Relay.assets/${file})`;
+    const line = "Relay access";
+    const markdown = pfmHeader + `${line}\n\n${embed}\n`;
+    let app;
+
+    try {
+      mkdirSync(assets, { recursive: true });
+      writeFileSync(join(assets, file), png);
+      writeFileSync(note, markdown);
+      app = await launchFixture(fixture);
+      const { client } = app;
+      const open = client.$('.start button[aria-disabled="false"]');
+      await open.waitForDisplayed();
+      await open.click();
+      await client.$('button[data-rail-note="Relay.md"]').click();
+      await expectRenderedImage(client, activeEditor, "editing");
+      await selectLines(line, line.length, { client });
+      await client.keys(Key.ArrowRight);
+      await client.keys(Key.ArrowRight);
+      await client.execute(
+        (editor, selector) => {
+          const content = document.querySelector(editor);
+
+          const observer = new MutationObserver(() => {
+            if (!content.querySelector(selector)?.naturalWidth) {
+              content.dataset.imageDisappeared = "true";
+            }
+          });
+
+          observer.observe(content, { childList: true, subtree: true });
+        },
+        activeEditor,
+        noteImage,
+      );
+
+      await client.keys(Key.Return);
+      await waitForSave(client, note, markdown.replace(`\n${embed}`, `\n\n${embed}`));
+      await client.keys(Key.Backspace);
+      await waitForSave(client, note, markdown);
+
+      const content = client.$(activeEditor);
+      await expect(content).not.toHaveAttribute("data-image-disappeared", "true");
+      await expectRenderedImage(client, activeEditor, "editing");
+    } finally {
+      app?.child.kill();
+      await app?.exited;
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a dropped note image through history, interrupted rename, and Trash/Restore", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-image-"));
     const root = join(fixture, "Glass Station");
