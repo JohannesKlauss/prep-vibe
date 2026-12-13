@@ -165,7 +165,7 @@ const editorTheme = EditorView.theme(
     ".note-bold": { fontWeight: "700" },
     ".note-italic": { fontStyle: "italic" },
     ".note-list-marker": { color: "var(--secondary)" },
-    ".note-bullet-line, .note-ordered-list-line": {
+    ".note-bullet-line, .note-ordered-list-line, .note-task-line": {
       textIndent: "calc(-1 * var(--note-list-prefix-width))",
     },
     ".note-list-prefix": {

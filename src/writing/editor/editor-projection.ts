@@ -234,6 +234,25 @@ function titleSelectionMode(
   return touchesSelection(selection, opening) ? "source" : "outside";
 }
 
+function listPrefixLayout(
+  prefix: SourceRange,
+  className: string,
+  markerWidth: string,
+  spaces: number,
+) {
+  return [
+    Decoration.line({
+      class: className,
+      attributes: { style: `--note-list-prefix-width: calc(${markerWidth} + ${spaces} * 0.25em);` },
+    }).range(prefix.fromUtf16),
+    // Include the replacement widget when the marker starts at the line boundary.
+    Decoration.mark({ class: "note-list-prefix", inclusiveStart: true }).range(
+      prefix.fromUtf16,
+      prefix.toUtf16,
+    ),
+  ];
+}
+
 function listPrefixDecorations(
   state: EditorState,
   { marker: { fromUtf16, toUtf16 }, ordered }: ListItem,
@@ -244,12 +263,12 @@ function listPrefixDecorations(
   const markerWidth = ordered ? `${markerLength - 1}ch + 0.4em` : "0.6em";
 
   return [
-    Decoration.line({
-      class: ordered ? "note-ordered-list-line" : "note-bullet-line",
-      attributes: { style: `--note-list-prefix-width: calc(${markerWidth} + ${spaces} * 0.25em);` },
-    }).range(from),
-    // Include the replacement widget when the marker starts at the line boundary.
-    Decoration.mark({ class: "note-list-prefix", inclusiveStart: true }).range(from, toUtf16),
+    ...listPrefixLayout(
+      range(from, toUtf16),
+      ordered ? "note-ordered-list-line" : "note-bullet-line",
+      markerWidth,
+      spaces,
+    ),
     ordered
       ? orderedListMarker.range(fromUtf16, toUtf16)
       : Decoration.replace({ widget: listBullet }).range(fromUtf16, fromUtf16 + 1),
@@ -264,19 +283,25 @@ function listDecorations(state: EditorState, block: ListItem, toggleTask?: Toggl
     return listPrefixDecorations(state, block);
   }
 
+  const line = state.doc.lineAt(fromUtf16);
+  const markerEnd = task.range.toUtf16;
+  const gap = /^[ \t]*/.exec(state.sliceDoc(markerEnd, line.to))?.[0] ?? "";
+  const prefixEnd = markerEnd + gap.length;
+  const spaces = countColumn(state.sliceDoc(line.from, fromUtf16) + gap, state.tabSize);
+
   const decorations = [
-    Decoration.replace({ widget: new TaskCheckbox(task, toggleTask) }).range(
-      fromUtf16,
-      task.range.toUtf16,
+    ...listPrefixLayout(
+      range(line.from, prefixEnd),
+      "note-task-line",
+      "var(--note-task-checkbox-size)",
+      spaces,
     ),
+    Decoration.replace({ widget: new TaskCheckbox(task, toggleTask) }).range(fromUtf16, markerEnd),
   ];
 
-  if (task.checked && task.range.toUtf16 < block.range.toUtf16) {
+  if (task.checked && prefixEnd < block.range.toUtf16) {
     decorations.push(
-      Decoration.mark({ class: "note-task-complete" }).range(
-        task.range.toUtf16,
-        block.range.toUtf16,
-      ),
+      Decoration.mark({ class: "note-task-complete" }).range(prefixEnd, block.range.toUtf16),
     );
   }
 
