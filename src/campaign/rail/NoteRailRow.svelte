@@ -26,7 +26,7 @@
     source?: NotePath;
     target?: NotePath;
     destination?: NotePath;
-    onSelect: (path: NotePath) => void;
+    onSelect: (path: NotePath, event: MouseEvent) => void;
     onDelete?: (path: NotePath, origin: HTMLButtonElement) => void;
     onRename?: (path: NotePath) => boolean;
   } = $props();
@@ -106,7 +106,7 @@
     aria-describedby={parent ? parentDescription : undefined}
     aria-current={current ? "true" : undefined}
     aria-keyshortcuts={onDelete ? "Backspace" : undefined}
-    onclick={() => onSelect(note.path)}
+    onclick={(event) => onSelect(note.path, event)}
     onkeydown={deleteFromKeyboard}
     onpointerupcapture={openMenuOnSecondaryClick}
   >

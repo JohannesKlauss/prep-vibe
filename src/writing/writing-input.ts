@@ -15,8 +15,8 @@ import { sourceTargetFromLink, type SourceTarget } from "../authoring/note-links
 import type { SourceFocusOutcome } from "./navigation/source-focus";
 
 import {
-  commandOnly,
   handleWritingShortcut,
+  isCommandClick,
   isComposingKey,
   undoShortcut,
   writingOverlayShortcut,
@@ -57,10 +57,6 @@ export type WritingInputHost = {
 };
 
 export function writingInput(host: WritingInputHost) {
-  function isCommandClick(event: MouseEvent) {
-    return event.button === 0 && commandOnly(event);
-  }
-
   function linkedNote(event: MouseEvent) {
     if (!isCommandClick(event)) return;
 

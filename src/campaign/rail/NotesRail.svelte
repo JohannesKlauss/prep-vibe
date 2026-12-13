@@ -14,7 +14,7 @@
     hierarchy?: NoteHierarchy;
     current?: NotePath;
     choosingParentFor?: NotePath;
-    onSelect: (path: NotePath) => void;
+    onSelect: (path: NotePath, event: MouseEvent) => void;
     onDelete?: (path: NotePath, origin: HTMLButtonElement) => void;
     onRename?: (path: NotePath) => boolean;
     onParentSelect?: (path: NotePath) => void;

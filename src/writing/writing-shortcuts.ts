@@ -15,6 +15,10 @@ export function commandOnly(event: KeyboardEvent | MouseEvent) {
   return event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey;
 }
 
+export function isCommandClick(event: MouseEvent) {
+  return event.button === 0 && commandOnly(event);
+}
+
 export function isComposingKey(event: KeyboardEvent) {
   return event.isComposing || event.key === "Process" || event.keyCode === 229;
 }
