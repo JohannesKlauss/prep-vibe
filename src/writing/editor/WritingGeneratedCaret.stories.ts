@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import fc from "fast-check";
-import { expect } from "storybook/test";
+import { expect, waitFor } from "storybook/test";
 import { glassStationWorkspaceFromNotes } from "../../../test/glass-station-workspace";
 import { setViewport } from "../../../test/writing-screen";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
@@ -86,9 +86,13 @@ export const GeneratedRandomTableNotes: Story = {
         `${scenario.title}, d${scenario.die}, ${scenario.columns} columns, ${scenario.width}px`,
         async () => {
           await setViewport(scenario.width, 2000);
-          const rail = canvas.queryByRole("button", { name: "Notes rail" });
 
-          if (rail?.getAttribute("aria-expanded") === "false") await userEvent.click(rail);
+          if (scenario.width < 840) {
+            const rail = await canvas.findByRole("button", { name: "Notes rail" });
+            await waitFor(() => expect(rail).toHaveAttribute("aria-expanded", "false"));
+            await userEvent.click(rail);
+          }
+
           await userEvent.click(await canvas.findByRole("button", { name: scenario.title }));
           const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
           await expect(canvas.getByRole("button", { name: `Roll d${scenario.die}` })).toBeVisible();

@@ -33,6 +33,7 @@ import { registerNoteDeletionSuite } from "./note-deletion.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
 import { registerNoteImageSuite } from "./note-images.mjs";
 import { registerNoteLinkPreviewSuite } from "./note-link-preview.mjs";
+import { registerNoteConnectionsSuite } from "./note-connections.mjs";
 import { registerNoteRenameSuite } from "./note-rename.mjs";
 import { registerSourceNavigationSuite } from "./source-navigation.mjs";
 import { registerNoteSearchSuite } from "./note-search.mjs";
@@ -1256,6 +1257,8 @@ registerNoteEmbedsSuite();
 registerNoteImageSuite();
 
 registerNoteLinkPreviewSuite();
+
+registerNoteConnectionsSuite();
 
 registerNoteRenameSuite();
 

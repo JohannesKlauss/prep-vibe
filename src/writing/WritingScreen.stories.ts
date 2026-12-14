@@ -1124,23 +1124,30 @@ export const EraseLinkText: Story = {
 function delayedLinkRead() {
   const workspace = glassStationWorkspace();
   const destination = "Rooms/The Relay Gallery.md";
+  let holdNextRead = false;
   let release: (() => void) | undefined;
 
   return {
     workspace: {
       ...workspace,
-      readNote: fn(async (handle, path) => {
-        if (path === destination) {
+      async readNote(handle, path) {
+        if (holdNextRead && path === destination) {
+          holdNextRead = false;
           await new Promise<void>((resolve) => {
             release = resolve;
           });
         }
 
         return workspace.readNote(handle, path);
-      }) satisfies CampaignWorkspace["readNote"],
+      },
       openDraft: workspace.openDraft.bind(workspace),
+    } satisfies CampaignWorkspace,
+    hold: () => (holdNextRead = true),
+    pending: () => !!release,
+    finish() {
+      release?.();
+      release = undefined;
     },
-    finish: () => release?.(),
   };
 }
 
@@ -1149,8 +1156,9 @@ const mappingWorkspace = delayedLinkRead();
 export const ReturnAfterKnownEdit: Story = {
   args: { workspace: mappingWorkspace.workspace },
   beforeEach: () => setViewport(1080),
-  play: async ({ args, canvas, userEvent }) => {
+  play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Connections sidebar" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     const text = (await canvas.findByRole("link", { name: "The Relay Gallery" })).firstChild;
 
@@ -1163,8 +1171,9 @@ export const ReturnAfterKnownEdit: Story = {
     editor.focus();
     getSelection()?.setBaseAndExtent(text, 9, text, 4);
     await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    mappingWorkspace.hold();
     await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
-    await waitFor(() => expect(args.workspace.readNote).toHaveBeenCalledOnce());
+    await waitFor(() => expect(mappingWorkspace.pending()).toBe(true));
 
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}X");
     await expect(editor).toHaveTextContent("TheX Relay Gallery");
@@ -1188,8 +1197,9 @@ const unmappableWorkspace = delayedLinkRead();
 export const UnmappableReturn: Story = {
   args: { workspace: unmappableWorkspace.workspace },
   beforeEach: () => setViewport(1080),
-  play: async ({ args, canvas, userEvent }) => {
+  play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Connections sidebar" }));
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     const text = (await canvas.findByRole("link", { name: "The Relay Gallery" })).firstChild;
 
@@ -1202,8 +1212,9 @@ export const UnmappableReturn: Story = {
     editor.focus();
     getSelection()?.setBaseAndExtent(text, 9, text, 4);
     await expect(await canvas.findByText("Follow", { exact: true })).toBeVisible();
+    unmappableWorkspace.hold();
     await userEvent.keyboard(`{${mod}>}{Enter}{/${mod}}`);
-    await waitFor(() => expect(args.workspace.readNote).toHaveBeenCalledOnce());
+    await waitFor(() => expect(unmappableWorkspace.pending()).toBe(true));
 
     await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}{Backspace}");
     await expect(editor).toHaveTextContent("See The Gallery.");
