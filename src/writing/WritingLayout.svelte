@@ -49,7 +49,6 @@
   } = $derived(screen);
 
   let railSheet = $state<HTMLDivElement | null>(null);
-  let connectionsOpen = $state(true);
 
   function selectTab(value: string) {
     const tab = tabs.find(({ id }) => id === value);
@@ -114,9 +113,9 @@
             size="icon"
             class="connections-toggle"
             aria-label="Connections sidebar"
-            aria-pressed={connectionsOpen}
+            aria-pressed={connections.open}
             title="Connections"
-            onclick={() => (connectionsOpen = !connectionsOpen)}
+            onclick={connections.toggle}
           >
             <Link2 size={16} aria-hidden="true" />
           </Button>
@@ -203,7 +202,7 @@
         <div class="reading-pane">
           {@render children()}
         </div>
-        {#if connectionsOpen && connections.current}
+        {#if connections.open && connections.current}
           <NoteConnectionsSidebar
             connections={connections.current}
             openNote={(path) => {

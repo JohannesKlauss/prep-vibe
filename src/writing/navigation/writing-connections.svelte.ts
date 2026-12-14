@@ -8,8 +8,6 @@ type LinkTargets = Map<NotePath, ReadonlySet<NotePath>>;
 
 type SavedLinks = { campaign: Campaign; targets: LinkTargets };
 
-const noTargets: ReadonlySet<NotePath> = new Set();
-
 type ConnectionsHost<Session> = {
   campaign(): Campaign | undefined;
   activePath(): NotePath | undefined;
@@ -31,10 +29,8 @@ async function readSavedTargets(
       return linkedNotePaths(projectPfm(opened.value.markdownLf, { campaign, path }));
     }
   } catch {
-    return noTargets;
+    return;
   }
-
-  return noTargets;
 }
 
 async function loadSavedTargets(
@@ -52,11 +48,11 @@ async function loadSavedTargets(
 
     if (signal.aborted) return;
 
-    targets.set(path, links);
+    if (links) targets.set(path, links);
   }
 }
 
-function savedConnections<Session>(host: ConnectionsHost<Session>) {
+function savedConnections<Session>(host: ConnectionsHost<Session>, isOpen: () => boolean) {
   let saved = $state.raw<SavedLinks>();
   let cache: SavedLinks | undefined;
   const hasNote = $derived(host.activePath() !== undefined);
@@ -79,7 +75,7 @@ function savedConnections<Session>(host: ConnectionsHost<Session>) {
     for (const path of mounted.keys()) current.targets.delete(path);
     saved = { campaign, targets: new Map(current.targets) };
 
-    if (!hasNote) return;
+    if (!hasNote || !isOpen()) return;
 
     const controller = new AbortController();
     untrack(() => {
@@ -112,7 +108,8 @@ function draftConnections<Session>(host: ConnectionsHost<Session>, campaign: Cam
 }
 
 export function writingConnections<Session>(host: ConnectionsHost<Session>) {
-  const readSaved = savedConnections(host);
+  let open = $state(true);
+  const readSaved = savedConnections(host, () => open);
   const campaign = $derived(host.campaign());
   const drafts = $derived(campaign ? draftConnections(host, campaign) : []);
 
@@ -130,6 +127,12 @@ export function writingConnections<Session>(host: ConnectionsHost<Session>) {
   });
 
   return {
+    get open() {
+      return open;
+    },
+    toggle() {
+      open = !open;
+    },
     get current() {
       return current;
     },
