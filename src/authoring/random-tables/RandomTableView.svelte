@@ -23,6 +23,7 @@
   let previewColumns = $state<number>();
 
   const columns = $derived(previewColumns ?? table.columns);
+  const rows = $derived(table.outcomes.length / columns);
   const rollDigits = $derived(String(table.outcomes.at(-1)?.roll).length);
 
   function rollDie() {
@@ -64,7 +65,7 @@
       </Button>
     </div>
   </header>
-  <ol role="list" style:--columns={columns} style:--roll-digits={rollDigits}>
+  <ol role="list" style:--columns={columns} style:--rows={rows} style:--roll-digits={rollDigits}>
     {#each table.outcomes as { roll: label, text } (label)}
       <li>
         {#if roll?.outcome.roll === label}
@@ -72,7 +73,7 @@
             <span class="highlight" aria-hidden="true"></span>
           {/key}
         {/if}
-        <span class="outcome"><span class="value">{label}.</span> {text}</span>
+        <span class="outcome"><span class="value">{label}.</span> <span>{text}</span></span>
       </li>
     {/each}
   </ol>
@@ -126,7 +127,9 @@
 
   ol {
     display: grid;
+    grid-auto-flow: column;
     grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--rows), auto);
     list-style: none;
     margin: 6px 0 0;
     padding: 0;
@@ -143,15 +146,17 @@
   }
 
   .value {
-    display: inline-block;
     inline-size: calc(var(--roll-digits) * 1ch + 0.3em);
     color: var(--secondary);
     font-variant-numeric: tabular-nums;
-    text-align: end;
+    text-align: start;
     white-space: nowrap;
   }
 
   .outcome {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 0.25em;
     position: relative;
   }
 
