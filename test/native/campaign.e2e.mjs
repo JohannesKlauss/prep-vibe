@@ -29,6 +29,7 @@ import {
 } from "./draft-fixture.mjs";
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
+import { registerDiceRollSuite } from "./dice-roll.mjs";
 import { registerNoteDeletionSuite } from "./note-deletion.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
 import { registerNoteImageSuite } from "./note-images.mjs";
@@ -755,6 +756,8 @@ describe("Command Palette in WKWebView", () => {
     await expect(query()).not.toExist();
     await expect(editor).toBeFocused();
   });
+
+  registerDiceRollSuite(() => emitGoCommand("command-palette"));
 });
 
 describe("PFM reading and import in WKWebView", () => {

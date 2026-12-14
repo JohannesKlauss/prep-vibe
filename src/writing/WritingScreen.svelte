@@ -3,6 +3,7 @@
   import SearchNotes from "../campaign/search/SearchNotes.svelte";
   import CommandPalette from "./command-palette/CommandPalette.svelte";
   import WritingLayout from "./WritingLayout.svelte";
+  import DiceOverlay from "./dice/DiceOverlay.svelte";
   import WritingDocument from "./WritingDocument.svelte";
   import WritingNotices from "./WritingNotices.svelte";
   import DeleteNoteDialog from "../campaign/deletion/DeleteNoteDialog.svelte";
@@ -25,6 +26,7 @@
     campaign,
     search,
     palette,
+    dice,
     openSearchResult,
     closeBlocked,
     exitBlockedPath,
@@ -102,11 +104,23 @@
   {/if}
 {/snippet}
 
-<WritingLayout {screen} {rename} search={search.open ? searchOverlay : undefined}>
+{#snippet diceOverlay()}
+  {#each [dice.active] as roll (roll)}
+    {#if roll}
+      <DiceOverlay {roll} onReveal={() => dice.reveal(roll)} onFinish={() => dice.finish(roll)} />
+    {/if}
+  {/each}
+{/snippet}
+
+<WritingLayout {screen} {rename} {diceOverlay} search={search.open ? searchOverlay : undefined}>
   <WritingNotices {screen} beforeDocument />
   <WritingDocument bind:this={documentPane} {screen} {rename} />
   <WritingNotices {screen} {rename} />
 </WritingLayout>
+
+<span class="dice-announcement" role="status" aria-atomic="true" data-dice-announcement>
+  {dice.announcement}
+</span>
 
 {#if palette.view}
   <CommandPalette
@@ -139,3 +153,15 @@
     onDismiss={newNote.dismiss}
   />
 {/if}
+
+<style>
+  .dice-announcement {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>

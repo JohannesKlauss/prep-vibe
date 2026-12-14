@@ -15,11 +15,13 @@
     screen,
     rename,
     children,
+    diceOverlay,
     search,
   }: {
     screen: WritingScreenModel;
     rename: NoteRename;
     children: Snippet;
+    diceOverlay: Snippet;
     search?: Snippet;
   } = $props();
 
@@ -121,6 +123,7 @@
           </Button>
         {/if}
       </header>
+      {@render diceOverlay()}
       {#if campaign && !emptyCampaign}
         <Dialog.Root
           bind:open={
@@ -235,6 +238,7 @@
 
   .with-wide-rail {
     --search-inline-start: var(--rail-width);
+    --writing-rail-inset: var(--rail-width);
     grid-template-areas: "rail document";
     grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
@@ -340,6 +344,7 @@
   .document-area {
     display: flex;
     grid-area: document;
+    isolation: isolate;
     min-height: 0;
     min-width: 0;
     position: relative;

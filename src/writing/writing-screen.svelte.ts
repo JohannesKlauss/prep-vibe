@@ -4,6 +4,8 @@ import { writingSaveStatus, type WritingSaveStatusHost } from "./writing-save-st
 import { writingWorkspace, type WritingWorkspaceHost } from "./writing-workspace";
 import { writingInput, type WritingInputHost } from "./writing-input";
 import { writingCommandPalette } from "./command-palette/writing-command-palette.svelte";
+import { rollDiceCommand } from "./dice/roll-dice-command";
+import { writingDice } from "./dice/writing-dice.svelte";
 import { writingFocus, type WritingFocusHost } from "./writing-focus";
 import { writingNoteMutations, type WritingNoteMutationsHost } from "./writing-note-mutations";
 import { writingRename } from "./writing-rename.svelte";
@@ -41,6 +43,7 @@ export type { WritingScreenProps } from "./writing-screen-types";
 
 export function writingScreen(id: string, props: () => WritingScreenProps) {
   const state = new WritingScreenState();
+  const dice = writingDice(Math.random);
   const noteHierarchy = $derived(buildNoteHierarchy(state.campaign?.notes ?? []));
 
   // Read reactive values when a workflow runs, including after an awaited effect.
@@ -52,6 +55,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     WritingFocusHost &
     WritingNoteMutationsHost = {
     state,
+    onCampaignChange: dice.reset,
     get tabSessions() {
       return tabSessions;
     },
@@ -506,7 +510,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   });
 
   const palette = writingCommandPalette(
-    [{ id: "new-note", label: "New Note", kind: "action", run: newNote.show }],
+    [
+      { id: "new-note", label: "New Note", kind: "action", run: newNote.show },
+      rollDiceCommand(dice.start),
+    ],
     {
       workspace: () => state.campaign?.workspace,
       transition: () => state.noteRequest,
@@ -824,6 +831,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
     return () => {
       palette.invalidate();
+      dice.reset();
       unwatchViewport();
       window.removeEventListener("keydown", input.handleGoKey, true);
       window.removeEventListener("keydown", input.handleUndoKey, true);
@@ -850,6 +858,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     search,
     connections,
     palette,
+    dice,
     openSearchResult: focus.openSearchResult,
     readingJump: focus.readingJump,
     finishReadingJump: focus.finishReadingJump,

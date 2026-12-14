@@ -75,6 +75,21 @@ describe("resolveCommands", () => {
     ]);
   });
 
+  it("selects a bare argument without running the invocation", () => {
+    const run = vi.fn();
+
+    const prepareBare = (input: string) =>
+      input === "d100" ? { label: "Roll d100", run } : undefined;
+
+    const command = { ...rollDice, prepareBare };
+
+    expect(resolveCommands([newNote, command], " d100 ")).toEqual([
+      { id: "roll-dice", kind: "ready", label: "Roll d100", run },
+    ]);
+    expect(resolveCommands([newNote, command], "d100+1")).toEqual([]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("should display the prepared invocation label", () => {
     expect(resolveCommands([newNote, rollDice], "RoLl  2D20")).toMatchObject([
       { id: "roll-dice", label: "Roll 2d20", kind: "ready" },

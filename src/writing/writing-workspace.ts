@@ -23,6 +23,7 @@ import { writingRail } from "../campaign/rail/writing-rail.svelte";
 import type { EditingSession, WritingScreenProps } from "./writing-screen-types";
 
 export type WritingWorkspaceHost = {
+  readonly onCampaignChange: () => void;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
   readonly state: Pick<
     WritingScreenState,
@@ -73,6 +74,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     host.search.close();
     host.state.noteRequest += 1;
     host.state.campaign = opened;
+    host.onCampaignChange();
     host.restoration.reset();
 
     const startingTabs =
