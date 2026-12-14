@@ -23,6 +23,7 @@ export type PaletteCommand = CommandInfo &
         kind: "arguments";
         verb: string;
         usage: string;
+        prepareBare?(input: string): Invocation | undefined;
         prepare(raw: string): Result.Result<Invocation, ArgumentProblem>;
       }
   );
@@ -40,14 +41,33 @@ function needsInput(command: ArgumentCommand, problem: ArgumentProblem): Palette
   return { id, label, kind: "needs-input", usage, problem };
 }
 
+function readyRow(command: CommandInfo, invocation: Invocation): PaletteRow {
+  const { label = command.label, run } = invocation;
+
+  return { id: command.id, label, kind: "ready", run };
+}
+
 function prepareRow(command: ArgumentCommand, tail: string): PaletteRow {
   const prepared = command.prepare(tail);
 
   if (Result.isFailure(prepared)) return needsInput(command, prepared.error);
 
-  const { label = command.label, run } = prepared.value;
+  return readyRow(command, prepared.value);
+}
 
-  return { id: command.id, label, kind: "ready", run };
+function prepareBareRow(
+  commands: readonly PaletteCommand[],
+  input: string,
+): PaletteRow | undefined {
+  if (!input) return;
+
+  for (const command of commands) {
+    if (command.kind !== "arguments") continue;
+
+    const invocation = command.prepareBare?.(input);
+
+    if (invocation) return readyRow(command, invocation);
+  }
 }
 
 function matches(command: PaletteCommand, query: string): boolean {
@@ -79,6 +99,10 @@ export function resolveCommands(
       return [prepareRow(command, input.slice(word.length).trimStart())];
     }
   }
+
+  const bare = prepareBareRow(commands, input);
+
+  if (bare) return [bare];
 
   const search = input.toLowerCase();
 

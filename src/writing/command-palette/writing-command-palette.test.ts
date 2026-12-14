@@ -1,6 +1,6 @@
-import { Result } from "@praha/byethrow";
 import { expect, it, vi } from "vitest";
-import type { PaletteCommand } from "./command-palette";
+import type { DiceRequest } from "../dice/dice-roll";
+import { rollDiceCommand } from "../dice/roll-dice-command";
 import { writingCommandPalette } from "./writing-command-palette.svelte";
 
 it("keeps the palette open without effects until the current view submits a valid command", async () => {
@@ -8,21 +8,24 @@ it("keeps the palette open without effects until the current view submits a vali
   await palette.toggle();
   const missing = currentView();
 
-  await palette.submit(missing, "roll");
+  await palette.submit(missing, "roll-dice");
   palette.setQuery("roll apples");
-  await palette.submit(currentView(), "roll");
-  palette.setQuery("roll 2d20");
+  await palette.submit(currentView(), "roll-dice");
+  palette.setQuery("2d20+2");
+  await palette.submit(currentView(), "roll-dice");
+  palette.setQuery("d100");
   const ready = currentView();
+  expect(ready.rows).toMatchObject([{ label: "Roll d100", kind: "ready" }]);
   await palette.submit(ready, "unknown");
-  await palette.submit(missing, "roll");
+  await palette.submit(missing, "roll-dice");
 
   expect(currentView()).toBe(ready);
   expect(afterClose).not.toHaveBeenCalled();
   expect(restoreFocus).not.toHaveBeenCalled();
   expect(roll).not.toHaveBeenCalled();
 
-  const accepted = palette.submit(ready, "roll");
-  await palette.submit(ready, "roll");
+  const accepted = palette.submit(ready, "roll-dice");
+  await palette.submit(ready, "roll-dice");
   expect(palette.view).toBeUndefined();
   expect(restoreFocus).not.toHaveBeenCalled();
   expect(roll).not.toHaveBeenCalled();
@@ -31,7 +34,7 @@ it("keeps the palette open without effects until the current view submits a vali
 
   expect(afterClose).toHaveBeenCalledTimes(1);
   expect(restoreFocus).toHaveBeenCalledTimes(1);
-  expect(roll).toHaveBeenCalledExactlyOnceWith({ count: 2, sides: 20 });
+  expect(roll).toHaveBeenCalledExactlyOnceWith({ count: 1, sides: 100 });
   expect(restoreFocus).toHaveBeenCalledBefore(roll);
 });
 
@@ -45,7 +48,7 @@ it("rejects a ready row from an earlier palette session", async () => {
   await palette.toggle();
   palette.setQuery("roll 2d20");
 
-  await palette.submit(previous, "roll");
+  await palette.submit(previous, "roll-dice");
 
   expect(palette.view?.query).toBe("roll 2d20");
   expect(afterClose).toHaveBeenCalledTimes(1);
@@ -58,7 +61,7 @@ it.each(["workspace", "transition", "overlay"] as const)(
     const { palette, currentView, restoreFocus, roll, teardown, owner } = setup();
     await palette.toggle();
     palette.setQuery("roll 2d20");
-    const accepted = palette.submit(currentView(), "roll");
+    const accepted = palette.submit(currentView(), "roll-dice");
 
     Object.assign(
       owner,
@@ -85,39 +88,20 @@ it("discards an accepted command if restoring focus opens another overlay", asyn
   palette.setQuery("roll 2d20");
   teardown.resolve();
 
-  await palette.submit(currentView(), "roll");
+  await palette.submit(currentView(), "roll-dice");
 
   expect(restoreFocus).toHaveBeenCalledTimes(1);
   expect(roll).not.toHaveBeenCalled();
 });
 
-type Dice = { count: number; sides: number };
-
 function setup() {
   const owner = { workspace: "A", transition: 0, canOpen: true };
-  const roll = vi.fn<(dice: Dice) => void>();
+  const roll = vi.fn<(request: DiceRequest) => void>();
   const teardown = deferredClose();
   const afterClose = vi.fn(() => teardown.promise);
   const restoreFocus = vi.fn<() => void>();
 
-  const rollCommand: PaletteCommand = {
-    id: "roll",
-    label: "Roll Dice",
-    kind: "arguments",
-    verb: "roll",
-    usage: "roll 2d20",
-    prepare(raw) {
-      if (raw === "2d20") return Result.succeed({ run: () => roll({ count: 2, sides: 20 }) });
-
-      if (!raw) {
-        return Result.fail({ kind: "missing-arguments", message: "Enter a dice expression." });
-      }
-
-      return Result.fail({ kind: "invalid-arguments", message: "Invalid dice expression." });
-    },
-  };
-
-  const palette = writingCommandPalette([rollCommand], {
+  const palette = writingCommandPalette([rollDiceCommand(roll)], {
     workspace: () => owner.workspace,
     transition: () => owner.transition,
     canOpen: () => owner.canOpen,

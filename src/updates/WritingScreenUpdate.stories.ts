@@ -166,9 +166,12 @@ export const OfflineCheckStaysQuiet: Story = {
   beforeEach: () => setViewport(1080),
   play: async ({ args, canvas, userEvent }) => {
     await waitFor(() => expect(args.appUpdate?.check).toHaveBeenCalledOnce());
-    await expect(canvas.queryByRole("status")).toBeNull();
+    const failedCheck = /Couldn’t check for updates/;
+
+    await expect(canvas.queryByText(failedCheck)).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Check Again" })).toBeNull();
     await userEvent.keyboard("{Alt>}u{/Alt}");
-    await expect(await canvas.findByRole("status")).toHaveTextContent("Couldn’t check for updates");
+    await expect(await canvas.findByText(failedCheck)).toHaveAttribute("role", "status");
     await userEvent.click(canvas.getByRole("button", { name: "Check Again" }));
     await waitFor(() => expect(args.appUpdate?.check).toHaveBeenCalledTimes(3));
   },

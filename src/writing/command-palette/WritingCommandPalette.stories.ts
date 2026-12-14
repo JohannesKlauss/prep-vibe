@@ -77,3 +77,51 @@ export const CreateFromPalette: StoryObj<typeof meta> = {
     await waitFor(() => expect(editor).toHaveFocus());
   },
 };
+
+export const RollDiceWithoutCanvas: StoryObj<typeof meta> = {
+  beforeEach: async () => {
+    await setViewport(1080);
+
+    const canvas = HTMLCanvasElement.prototype;
+    const context = Object.getOwnPropertyDescriptor(canvas, "getContext");
+
+    if (!context) throw new Error("Expected the browser canvas context method.");
+
+    Object.defineProperty(canvas, "getContext", { ...context, value: () => null });
+
+    return () => {
+      Object.defineProperty(canvas, "getContext", context);
+    };
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Signal Under Glass" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const text = editor.textContent;
+    const mod = primaryModifier();
+
+    editor.focus();
+    await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+    await canvas.findByRole("combobox", { name: "Search commands" });
+    await userEvent.keyboard("d100");
+    await userEvent.click(await canvas.findByRole("option", { name: "Roll d100" }));
+
+    await waitFor(() => expect(editor).toHaveFocus());
+
+    const announcement = await canvas.findByText(
+      /^Rolled d100\. Result \d+\.$/,
+      {},
+      {
+        timeout: 2500,
+      },
+    );
+
+    await expect(announcement).toHaveAttribute("role", "status");
+    const faces = canvasElement.querySelectorAll("[data-roll-style='spotlight'] [data-die-face]");
+    const labels = Array.from(faces, (face) => face.textContent);
+    const total = labels.reduce((sum, label) => sum + Number(label), 0) || 100;
+
+    await expect(labels).toEqual([expect.stringMatching(/^\d0$/), expect.stringMatching(/^\d$/)]);
+    await expect(announcement).toHaveTextContent(`Rolled d100. Result ${total}.`);
+    await expect(editor.textContent).toBe(text);
+  },
+};
