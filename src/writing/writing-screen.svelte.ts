@@ -20,6 +20,7 @@ import { Option } from "byenull";
 import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import type { NoteContext } from "../authoring/pfm/pfm";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
+import { writingConnections } from "./navigation/writing-connections.svelte";
 import { flushSync, onMount, tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./navigation/go-command";
@@ -252,6 +253,15 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     readDraft: (opened) => editors.get(opened)?.readDraftSource(),
     destination: () => session,
     scrollTo: focus.scrollToPassage,
+    readNote: (handle, path) => workspace.readNote(handle, path),
+  });
+
+  const connections = writingConnections({
+    campaign: () => state.campaign,
+    activePath: () => snapshot?.path,
+    mounted: () => openEditors,
+    readDraft: (opened) => editors.get(opened)?.readDraftSource()?.document,
+    sourceGeneration: () => search.generation,
     readNote: (handle, path) => workspace.readNote(handle, path),
   });
 
@@ -838,6 +848,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       return rename.unconfirmed;
     },
     search,
+    connections,
     palette,
     openSearchResult: focus.openSearchResult,
     readingJump: focus.readingJump,

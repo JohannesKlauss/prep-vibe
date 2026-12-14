@@ -1,7 +1,10 @@
 <script lang="ts">
   import { Dialog, Tabs } from "bits-ui";
+  import { Link2 } from "@lucide/svelte";
   import NotesRail from "../campaign/rail/NotesRail.svelte";
+  import Button from "../ui/Button.svelte";
   import NoteTabs from "./note-tabs/NoteTabs.svelte";
+  import NoteConnectionsSidebar from "./navigation/NoteConnectionsSidebar.svelte";
   import UpdateControls from "../updates/UpdateControls.svelte";
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { Snippet } from "svelte";
@@ -34,6 +37,7 @@
     id,
     railId,
     currentRailNote,
+    connections,
     updates,
     toggleRail,
     activateNoteTab,
@@ -45,6 +49,7 @@
   } = $derived(screen);
 
   let railSheet = $state<HTMLDivElement | null>(null);
+  let connectionsOpen = $state(true);
 
   function selectTab(value: string) {
     const tab = tabs.find(({ id }) => id === value);
@@ -103,6 +108,18 @@
         ></div>
         {#if updates.offer && !updateInRail}
           <UpdateControls {updates} />
+        {/if}
+        {#if currentRailNote}
+          <Button
+            size="icon"
+            class="connections-toggle"
+            aria-label="Connections sidebar"
+            aria-pressed={connectionsOpen}
+            title="Connections"
+            onclick={() => (connectionsOpen = !connectionsOpen)}
+          >
+            <Link2 size={16} aria-hidden="true" />
+          </Button>
         {/if}
       </header>
       {#if campaign && !emptyCampaign}
@@ -182,8 +199,18 @@
           </Dialog.Content>
         </Dialog.Root>
       {/if}
-      <div class="reading-pane" inert={overlayVisible}>
-        {@render children()}
+      <div class="document-area" inert={overlayVisible}>
+        <div class="reading-pane">
+          {@render children()}
+        </div>
+        {#if connectionsOpen && connections.current}
+          <NoteConnectionsSidebar
+            connections={connections.current}
+            openNote={(path) => {
+              if (rename.canLeave()) void openNote(path, "append");
+            }}
+          />
+        {/if}
       </div>
       {@render search?.()}
     </div>
@@ -239,6 +266,19 @@
     align-self: stretch;
     flex: 1;
     min-width: 8px;
+  }
+
+  header :global(.connections-toggle) {
+    display: grid;
+    height: 28px;
+    padding: 0;
+    place-items: center;
+    width: 28px;
+  }
+
+  header :global(.connections-toggle[aria-pressed="true"]) {
+    background: var(--selection);
+    color: var(--ink);
   }
 
   button.rail-toggle {
@@ -298,13 +338,20 @@
     display: none;
   }
 
-  .reading-pane {
+  .document-area {
     display: flex;
-    flex-direction: column;
     grid-area: document;
     min-height: 0;
     min-width: 0;
     position: relative;
+  }
+
+  .reading-pane {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
   }
 
   .window.command-held :global([data-note-path]) {
