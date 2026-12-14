@@ -18,10 +18,22 @@ const yamlStringTag = v.optional(v.literal("tag:yaml.org,2002:str"));
 
 export type NoteType = v.InferOutput<typeof noteType>;
 
-export type ParentableNoteType = "room" | "location";
+const parentTypes = {
+  room: "location",
+  location: "location",
+  faction: "faction",
+} as const satisfies Partial<Record<NoteType, NoteType>>;
+
+export type ParentableNoteType = keyof typeof parentTypes;
+
+export type ParentNoteType = (typeof parentTypes)[ParentableNoteType];
 
 export function canHaveParent(type: NoteType): type is ParentableNoteType {
-  return type === "room" || type === "location";
+  return Object.hasOwn(parentTypes, type);
+}
+
+export function parentTypeFor(type: NoteType | undefined): ParentNoteType | undefined {
+  return type && canHaveParent(type) ? parentTypes[type] : undefined;
 }
 
 export type NoteProperties =

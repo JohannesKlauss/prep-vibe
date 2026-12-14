@@ -2,6 +2,7 @@ import { Option } from "byenull";
 import { tick } from "svelte";
 import type { NotePath } from "../../workspace/campaign-workspace";
 import type { NoteDraft, DraftStatus } from "../../drafts/draft";
+import { noteTypeLabel, parentTypeFor } from "../notes/note-properties";
 import { noteParentEdits } from "./note-parent-edits.svelte";
 
 type Host = Parameters<typeof noteParentEdits>[0] & {
@@ -71,7 +72,11 @@ export function writingNoteParent(host: Host) {
   function canOpenNote(path: NotePath, mounted: boolean) {
     if (mounted || !edits.blocksOpening(path)) return true;
 
-    host.report("Retry saving the parent Location before opening it.");
+    const note = host.campaign()?.notes.find((note) => note.path === path);
+    const parentType = parentTypeFor(note?.properties.type);
+    const parent = parentType ? `parent ${noteTypeLabel(parentType)}` : "parent";
+
+    host.report(`Retry saving the ${parent} before opening it.`);
 
     return false;
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { parentTypeFor } from "../campaign/notes/note-properties";
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { NoteRename } from "./rename/note-rename.svelte";
 
@@ -158,7 +159,12 @@
     </div>
   {/if}
   {#if choosingParentFor}
-    <footer aria-label="Parent location shortcuts"><span><kbd>Esc</kbd> Cancel</span></footer>
+    {@const parentType = parentTypeFor(
+      screen.noteHierarchy.noteAt(choosingParentFor)?.properties.type,
+    )}
+    <footer aria-label={parentType ? `Parent ${parentType} shortcuts` : "Parent shortcuts"}>
+      <span><kbd>Esc</kbd> Cancel</span>
+    </footer>
   {:else if campaign}
     <footer aria-label="Active shortcuts">
       {#if rename?.draft?.surface === "inline"}

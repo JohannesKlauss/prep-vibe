@@ -3,7 +3,7 @@
   import { tick, type ComponentProps } from "svelte";
   import type { NoteEntry, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
   import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
-  import { noteTypeLabel } from "../notes/note-properties";
+  import { noteTypeLabel, parentTypeFor } from "../notes/note-properties";
   import { noteRail } from "./note-rail";
   import NoteRailRow from "./NoteRailRow.svelte";
 
@@ -38,7 +38,9 @@
   const parentIndex = $derived(hierarchy ?? buildNoteHierarchy(notes));
   const { groups, dropParents, draggablePaths } = $derived(noteRail(notes, parentIndex));
   const child = $derived(choosingParentFor && parentIndex.noteAt(choosingParentFor));
-  const locations = $derived(child ? parentIndex.eligibleParents(child.path) : []);
+  const parentType = $derived(parentTypeFor(child?.properties.type));
+  const parentLabel = $derived(parentType && noteTypeLabel(parentType));
+  const choices = $derived(child ? parentIndex.eligibleParents(child.path) : []);
   const currentParent = $derived(child && parentIndex.placementFor(child.path));
 
   const sensors = [PointerSensor];
@@ -181,33 +183,33 @@
     tabindex="-1"
     onkeydown={moveBetweenNotes}
   >
-    {#if child}
+    {#if child && parentLabel}
       <section>
         <h2>{noteTypeLabel(child.properties.type)}</h2>
         <p>{child.title}</p>
       </section>
       <section>
-        <h2>Locations</h2>
-        {#if locations.length}
+        <h2>{parentLabel}s</h2>
+        {#if choices.length}
           <ul>
-            {#each locations as location (location.path)}
+            {#each choices as choice (choice.path)}
               <li>
                 <button
                   class="rail-note"
                   type="button"
-                  data-rail-note={location.path}
-                  aria-current={currentParent?.kind === "location" &&
-                  currentParent.path === location.path
+                  data-rail-note={choice.path}
+                  aria-current={currentParent?.kind === "resolved" &&
+                  currentParent.path === choice.path
                     ? "true"
                     : undefined}
-                  onkeydown={(event) => confirmParent(event, location.path)}
-                  onclick={() => onParentSelect?.(location.path)}>{location.title}</button
+                  onkeydown={(event) => confirmParent(event, choice.path)}
+                  onclick={() => onParentSelect?.(choice.path)}>{choice.title}</button
                 >
               </li>
             {/each}
           </ul>
         {:else}
-          <p>No available parent Locations</p>
+          <p>No available parent {parentLabel}s</p>
         {/if}
       </section>
     {:else}
@@ -241,7 +243,7 @@
     current={current === note.path}
     draggable={!!onParentDrop && draggablePaths.has(note.path)}
     dropParent={onParentDrop ? dropParentOf(note.path) : undefined}
-    {parent}
+    parent={parent && parentIndex.noteAt(parent.path)}
     {source}
     {target}
     {destination}

@@ -159,7 +159,7 @@ function verifiesParent(before: string, after: string, context: RewriteContext) 
 function rewriteNoteParent(markdownLf: string, context: RewriteContext) {
   const parent = context.hierarchy.referenceFor(context.before.entry.path);
 
-  if (parent.kind !== "location" || parent.path !== context.move.from) {
+  if (parent.kind !== "resolved" || parent.path !== context.move.from) {
     return Result.succeed(undefined);
   }
 

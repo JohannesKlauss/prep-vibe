@@ -10,13 +10,14 @@ import type {
 } from "../../workspace/campaign-workspace";
 import { readFrontmatter } from "../notes/note-document";
 import {
-  canHaveParent,
   notePropertiesFromSnapshot,
+  parentTypeFor,
   readProperties,
   readYamlProperties,
   sameNoteProperties,
   withNoteProperties,
   type NoteProperties,
+  type ParentNoteType,
   type YamlNoteProperties,
 } from "../notes/note-properties";
 import { buildNoteHierarchy, type NoteHierarchy, type ParentReference } from "./note-hierarchy";
@@ -39,9 +40,11 @@ export function wouldRestoreParentCycle(
   return updated ? buildNoteHierarchy(updated.notes).placementFor(child).kind === "cycle" : false;
 }
 
-type ParentRuleError = "not-parentable" | "not-location" | "would-cycle";
+type ParentRuleError =
+  | { kind: "not-parentable" }
+  | { kind: "wrong-parent-type" | "would-cycle"; parentType: ParentNoteType };
 
-type ParentSourceError = "metadata-unavailable" | "stale-source";
+type ParentSourceError = { kind: "metadata-unavailable" | "stale-source" };
 
 export type ParentError = ParentRuleError | ParentSourceError;
 
@@ -51,7 +54,7 @@ type ParentDecision = {
 };
 
 function sameParent(current: ParentReference, parent: NotePath | undefined) {
-  if (current.kind === "location") return current.path === parent;
+  if (current.kind === "resolved") return current.path === parent;
 
   return current.kind === "unassigned" && parent === undefined;
 }
@@ -59,15 +62,17 @@ function sameParent(current: ParentReference, parent: NotePath | undefined) {
 function validateParent(
   hierarchy: NoteHierarchy,
   child: NotePath,
+  parentType: ParentNoteType,
   parent?: NotePath,
 ): Result.Result<NotePath | undefined, ParentRuleError> {
   if (parent === undefined) return Result.succeed(undefined);
 
-  if (hierarchy.noteAt(parent)?.properties.type !== "location") return Result.fail("not-location");
+  if (hierarchy.noteAt(parent)?.properties.type !== parentType)
+    return Result.fail({ kind: "wrong-parent-type", parentType });
 
   return hierarchy.eligibleParents(child).some(({ path }) => path === parent)
     ? Result.succeed(parent)
-    : Result.fail("would-cycle");
+    : Result.fail({ kind: "would-cycle", parentType });
 }
 
 export function decideNoteParentChange(
@@ -75,11 +80,12 @@ export function decideNoteParentChange(
   change: NoteParentChange,
 ): Result.Result<ParentDecision, ParentRuleError> {
   const child = hierarchy.noteAt(change.child);
+  const parentType = parentTypeFor(child?.properties.type);
 
-  if (!child || !canHaveParent(child.properties.type)) return Result.fail("not-parentable");
+  if (!child || !parentType) return Result.fail({ kind: "not-parentable" });
 
   return Result.pipe(
-    validateParent(hierarchy, child.path, Option.unwrap(undefined)(change.parent)),
+    validateParent(hierarchy, child.path, parentType, Option.unwrap(undefined)(change.parent)),
     Result.map((parent): ParentDecision => ({
       child,
       property: sameParent(hierarchy.referenceFor(child.path), parent)
@@ -97,15 +103,15 @@ function readParentSource(
 ): Result.Result<ParentSource, ParentSourceError> {
   const metadata = readFrontmatter(markdownLf);
 
-  if (metadata?.format !== "yaml") return Result.fail("metadata-unavailable");
+  if (metadata?.format !== "yaml") return Result.fail({ kind: "metadata-unavailable" });
 
   const yaml = readYamlProperties(metadata.header);
 
-  if (!yaml) return Result.fail("metadata-unavailable");
+  if (!yaml) return Result.fail({ kind: "metadata-unavailable" });
 
   return sameNoteProperties(readProperties(yaml), expected)
     ? Result.succeed({ start: metadata.start, header: metadata.header, yaml })
-    : Result.fail("stale-source");
+    : Result.fail({ kind: "stale-source" });
 }
 
 type NoteParentEdit = {
@@ -121,7 +127,7 @@ function planParentProperty(
 ): Result.Result<NoteParentEdit, ParentSourceError> {
   const edits = parentPropertyEdits(source, destination);
 
-  if (!edits) return Result.fail("metadata-unavailable");
+  if (!edits) return Result.fail({ kind: "metadata-unavailable" });
 
   const changes = edits.map(({ from, to = from, insert = "" }) => ({
     from: source.start + from,
@@ -140,7 +146,7 @@ function planParentProperty(
     updated.parent === destination &&
     preservesNoteMetadata(markdownLf, rewritten)
     ? Result.succeed({ changes, properties: updated })
-    : Result.fail("metadata-unavailable");
+    : Result.fail({ kind: "metadata-unavailable" });
 }
 
 type EditSource = Pick<Snapshot, "path" | "markdownLf">;
@@ -149,7 +155,7 @@ export function planParentEdit(
   { path, markdownLf }: EditSource,
   { child, property }: ParentDecision,
 ): Result.Result<NoteParentEdit, ParentSourceError> {
-  if (path !== child.path) return Result.fail("stale-source");
+  if (path !== child.path) return Result.fail({ kind: "stale-source" });
 
   return Result.pipe(
     readParentSource(markdownLf, child.properties),

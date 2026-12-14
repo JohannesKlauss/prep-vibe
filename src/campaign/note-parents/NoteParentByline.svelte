@@ -5,60 +5,58 @@
   import TooltipButton from "../../ui/TooltipButton.svelte";
   import type { NotePath } from "../../workspace/campaign-workspace";
   import { relativeNoteDestination } from "../../authoring/note-links/note-destination";
-  import { canHaveParent } from "../notes/note-properties";
+  import { noteTypeLabel, parentTypeFor } from "../notes/note-properties";
   import type { WritingScreenModel } from "../../writing/writing-screen.svelte";
 
   let { child, screen }: { child: NotePath; screen: WritingScreenModel } = $props();
 
   const hierarchy = $derived(screen.noteHierarchy);
-  const entry = $derived(hierarchy.noteAt(child));
+  const parentType = $derived(parentTypeFor(hierarchy.noteAt(child)?.properties.type));
 
-  const parent = $derived(
-    entry && canHaveParent(entry.properties.type) ? hierarchy.placementFor(child) : undefined,
-  );
+  const parent = $derived(parentType && hierarchy.placementFor(child));
 
-  const location = $derived(parent?.kind === "location" && hierarchy.noteAt(parent.path));
+  const parentNote = $derived(parent?.kind === "resolved" && hierarchy.noteAt(parent.path));
 
   const unavailable = $derived(!screen.canChangeNoteParent());
 
-  function openLocation(event: MouseEvent, path: NotePath) {
+  function openParent(event: MouseEvent, path: NotePath) {
     event.preventDefault();
     void screen.openNote(path);
   }
 </script>
 
-{#if parent}
+{#if parent && parentType}
   <div class="room-parent-details">
-    {#if location}
+    {#if parentNote}
       <span
         >belongs to <a
-          href={relativeNoteDestination(child, location.path)}
-          data-note-path={location.path}
-          onclick={(event) => openLocation(event, location.path)}>{location.title}</a
+          href={relativeNoteDestination(child, parentNote.path)}
+          data-note-path={parentNote.path}
+          onclick={(event) => openParent(event, parentNote.path)}>{parentNote.title}</a
         ></span
       >
     {:else if parent.kind === "unresolved"}
-      <span title={parent.destination || undefined}>Parent location unavailable</span>
+      <span title={parent.destination || undefined}>Parent {parentType} unavailable</span>
     {:else if parent.kind === "cycle"}
-      <span title={parent.destination}>Parent location creates a cycle</span>
+      <span title={parent.destination}>Parent {parentType} creates a cycle</span>
     {/if}
     {#if parent.kind === "unassigned"}
       <Button
         data-room-parent-choose=""
         aria-disabled={unavailable}
-        onclick={() => screen.openNoteParentChooser(child)}>Set parent location…</Button
+        onclick={() => screen.openNoteParentChooser(child)}>Set parent {parentType}…</Button
       >
     {:else}
       <Tooltip.Provider delayDuration={180} ignoreNonKeyboardFocus>
         <TooltipButton
-          label="Change parent location"
+          label={`Change parent ${parentType}`}
           choose
           {unavailable}
           onclick={() => screen.openNoteParentChooser(child)}
           ><Pencil size={14} aria-hidden="true" /></TooltipButton
         >
         <TooltipButton
-          label="Detach from Location"
+          label={`Detach from ${noteTypeLabel(parentType)}`}
           {unavailable}
           onclick={() => void screen.detachNoteParent(child)}
           ><X size={15} aria-hidden="true" /></TooltipButton

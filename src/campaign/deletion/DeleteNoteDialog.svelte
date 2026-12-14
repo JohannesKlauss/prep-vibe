@@ -2,6 +2,7 @@
   import { AlertDialog } from "bits-ui";
   import "../../ui/note-dialog.css";
   import type { NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
+  import { noteTypeLabel, parentTypeFor } from "../notes/note-properties";
   import type { ReferenceOccurrence } from "./note-deletion-contract";
   import type { writingDeletion } from "./writing-deletion.svelte";
 
@@ -55,13 +56,15 @@
       confirmation.occurrences.some(({ kind }) => kind === "note-parent"),
   );
 
-  const referenceLabels = {
+  const parentType = $derived(parentTypeFor(confirmation?.note.properties.type));
+
+  const referenceLabels = $derived({
     "inline-link": "Link",
     "reference-link": "Reference link",
     embed: "Embed",
-    "note-parent": "Parent location",
+    "note-parent": `Parent ${parentType ?? "note"}`,
     "reference-definition": "Reference definition",
-  };
+  });
 </script>
 
 <AlertDialog.Root
@@ -105,7 +108,9 @@
             {/if}
             {#if removesDefinitions}The listed reference definitions will be removed.{/if}
             {#if removesEmbeds}The listed embeds will be removed.{/if}
-            {#if clearsNoteParents}The listed notes will lose their parent Location.{/if}
+            {#if clearsNoteParents && parentType}
+              The listed notes will lose their parent {noteTypeLabel(parentType)}.
+            {/if}
           {/if}
         </AlertDialog.Description>
 

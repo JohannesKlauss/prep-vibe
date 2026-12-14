@@ -46,7 +46,7 @@ function noteParentReference(
 ): ReferenceOccurrence | undefined {
   const parent = hierarchy.referenceFor(source.path);
 
-  if (parent.kind !== "location" || parent.path !== target) return;
+  if (parent.kind !== "resolved" || parent.path !== target) return;
 
   return {
     source: source.path,

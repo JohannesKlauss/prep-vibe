@@ -165,27 +165,30 @@ test("blocks Room parent cleanup when it would change a neighboring YAML scalar"
   );
 });
 
-test("clears a direct Location parent in a cycle and keeps its surviving subtree", () => {
-  const { campaign, sources, target } = deletionFixture({
-    "Gate.md": "---\ntype: location\nparent: Watch.md\n---",
-    "Watch.md": "---\ntype: location\nparent: Gate.md\nkeep: true\n---",
-    "Room.md": "---\ntype: room\nparent: Watch.md\n---",
-  });
+test.each(["location", "faction"])(
+  "clears a direct %s parent in a cycle and keeps its surviving subtree",
+  (type) => {
+    const { campaign, sources, target } = deletionFixture({
+      "Gate.md": `---\ntype: ${type}\nparent: Watch.md\n---`,
+      "Watch.md": `---\ntype: ${type}\nparent: Gate.md\nkeep: true\n---`,
+      "Child.md": `---\ntype: ${type === "location" ? "room" : type}\nparent: Watch.md\n---`,
+    });
 
-  expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
-    expect(occurrences).toEqual([
-      { source: "Watch.md", kind: "note-parent", excerpt: "parent: Gate.md" },
-    ]);
-    expect(rewrites.map(({ path }) => path)).toEqual(["Watch.md"]);
+    expect(planNoteDeletion(campaign, target, sources)).toBeSuccess(({ occurrences, rewrites }) => {
+      expect(occurrences).toEqual([
+        { source: "Watch.md", kind: "note-parent", excerpt: "parent: Gate.md" },
+      ]);
+      expect(rewrites.map(({ path }) => path)).toEqual(["Watch.md"]);
 
-    const changes = rewrites[0].changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
-      from: fromUtf16,
-      to: toUtf16,
-      insert: insertLf,
-    }));
+      const changes = rewrites[0].changes.map(({ fromUtf16, toUtf16, insertLf }) => ({
+        from: fromUtf16,
+        to: toUtf16,
+        insert: insertLf,
+      }));
 
-    expect(stageSourceChanges(sources[1], changes).markdownLf).toBe(
-      "---\ntype: location\nkeep: true\n---",
-    );
-  });
-});
+      expect(stageSourceChanges(sources[1], changes).markdownLf).toBe(
+        `---\ntype: ${type}\nkeep: true\n---`,
+      );
+    });
+  },
+);

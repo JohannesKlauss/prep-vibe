@@ -518,6 +518,68 @@ export function registerRoomParentSuite() {
     }, hierarchy.extraNotes);
   });
 
+  it("nests Factions under a single parent and rejects cyclic and cross-type drops", async () => {
+    const alliance = "Factions/Outer Planets Alliance.md";
+    const union = "Factions/Transport Union.md";
+    const tycho = "Factions/Tycho Cell.md";
+    const crew = "Factions/Dock Crew.md";
+    const factionYaml = "type: faction\n";
+    const allianceSource = note(factionYaml, "Outer Planets Alliance", "An alliance of cells.");
+
+    const tychoSource = (parent = "") =>
+      note(`${factionYaml}${parent}`, "Tycho Cell", "A cell operating from Tycho Station.");
+
+    await withCampaign(
+      async (client, root, reopenOffline) => {
+        await client.$(row(tycho)).click();
+        await expect(client.$(choose)).toHaveText("Set parent faction…");
+        await client.$(choose).click();
+        await client.$(row(alliance)).click();
+        await expectParent(client, tycho, alliance);
+        await expectParent(client, crew, tycho);
+        await expect(client.$(parentLink)).toHaveText("Outer Planets Alliance");
+        const tychoFile = join(root, tycho);
+        await client.waitUntil(
+          () =>
+            readFileSync(tychoFile, "utf8") ===
+            tychoSource("parent: Outer%20Planets%20Alliance.md\n"),
+        );
+        captureTestArtifact("nested-factions.png");
+
+        await client.$(row(alliance)).click();
+        await client.$(choose).click();
+        await expect(client.$(row(union))).toBeDisplayed();
+
+        for (const invalid of [alliance, tycho, crew, relay]) {
+          await expect(client.$(row(invalid))).not.toExist();
+        }
+
+        await client.keys(Key.Escape);
+
+        await dragNote(client, alliance, crew);
+        await dragNote(client, alliance, relay);
+        await expectParent(client, alliance);
+        expect(readFileSync(join(root, alliance), "utf8")).toBe(allianceSource);
+
+        await dragNote(client, tycho, union, union);
+        await expectParent(client, tycho, union);
+        await client.waitUntil(
+          () => readFileSync(tychoFile, "utf8") === tychoSource("parent: Transport%20Union.md\n"),
+        );
+
+        const reopened = await reopenOffline();
+        await expectParent(reopened, tycho, union);
+        await expectParent(reopened, crew, tycho);
+      },
+      [
+        [alliance, allianceSource],
+        [union, note(factionYaml, "Transport Union", "A union of shippers.")],
+        [tycho, tychoSource()],
+        [crew, note(`${factionYaml}parent: Tycho%20Cell.md\n`, "Dock Crew", "A crew at the dock.")],
+      ],
+    );
+  });
+
   it("chooses, detaches, drags and reopens Room parents without moving the notes", async () => {
     await withCampaign(async (client, root, reopenOffline) => {
       await client.$(row(booth)).click();

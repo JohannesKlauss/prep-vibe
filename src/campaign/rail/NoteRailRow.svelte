@@ -3,7 +3,7 @@
   import { Ellipsis } from "@lucide/svelte";
   import { pointerIntersection } from "@dnd-kit/collision";
   import { createDraggable, createDroppable } from "@dnd-kit/svelte";
-  import type { NoteEntry, NotePath } from "../../workspace/campaign-workspace";
+  import type { NoteEntry, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
 
   let {
     note,
@@ -22,7 +22,7 @@
     current: boolean;
     draggable: boolean;
     dropParent?: NotePath;
-    parent?: NoteEntry;
+    parent?: TypedNoteEntry;
     source?: NotePath;
     target?: NotePath;
     destination?: NotePath;
@@ -113,7 +113,7 @@
     {note.title}
   </button>
   {#if parent}
-    <span id={parentDescription} hidden>Parent location {parent.title}</span>
+    <span id={parentDescription} hidden>Parent {parent.properties.type} {parent.title}</span>
   {/if}
 {/snippet}
 

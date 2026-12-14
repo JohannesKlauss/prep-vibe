@@ -512,7 +512,7 @@ export function mountNoteEditor(
 
   function changeNoteParent(campaign: NoteContext["campaign"], change: NoteParentChange) {
     if (!callbacks.canAnchor()) {
-      return Result.fail("stale-source" as const);
+      return Result.fail({ kind: "stale-source" } as const);
     }
 
     return applyNoteParentChange(view, campaign, change);
