@@ -15,6 +15,7 @@ import { notePropertiesFromSnapshot } from "../notes/note-properties";
 import { noteRail } from "../rail/note-rail";
 import { buildNoteHierarchy } from "./note-hierarchy";
 import {
+  decideNoteParentChange,
   planNoteParentChange,
   wouldRestoreParentCycle,
   type NoteParentChange,
@@ -48,63 +49,87 @@ function campaignFor(markdownLf: string): Campaign {
   };
 }
 
-it("rejects moving a Location under itself or any descendant at arbitrary depth", () => {
+it("rejects self, descendants at arbitrary depth, and other parent types", () => {
   fc.assert(
-    fc.property(fc.integer({ min: 1, max: 40 }), fc.nat(), (depth, index) => {
-      const doc = "---\ntype: location\n---\n";
-      const campaign = campaignFor(doc);
+    fc.property(
+      fc.constantFrom("location" as const, "faction" as const),
+      fc.integer({ min: 1, max: 40 }),
+      fc.nat(),
+      (type, depth, index) => {
+        const doc = `---\ntype: ${type}\n---\n`;
+        const campaign = campaignFor(doc);
+        const unrelated = v.parse(notePath, "Other Notes/Unrelated.md");
+        const opposite = v.parse(notePath, "Other Notes/Opposite.md");
+        const wrongType = type === "faction" ? "location" : "faction";
 
-      const chain = Array.from({ length: depth }, (_, level) => ({
-        path: v.parse(notePath, `Deck Plans/Level${level}.md`),
-        title: `Level ${level}`,
-        properties: notePropertiesFromSnapshot({
-          markdownLf: `---\ntype: location\nparent: ${level === 0 ? "Pressure%20Lock.md" : `Level${level - 1}.md`}\n---\n`,
-        }),
-      }));
+        const chain = Array.from({ length: depth }, (_, level) => ({
+          path: v.parse(notePath, `Deck Plans/Level${level}.md`),
+          title: `Level ${level}`,
+          properties: notePropertiesFromSnapshot({
+            markdownLf: `---\ntype: ${type}\nparent: ${level === 0 ? "Pressure%20Lock.md" : `Level${level - 1}.md`}\n---\n`,
+          }),
+        }));
 
-      campaign.notes = [...campaign.notes, ...chain];
+        const hierarchy = buildNoteHierarchy([
+          ...campaign.notes,
+          ...chain,
+          { path: unrelated, title: "Unrelated", properties: { type } },
+          { path: opposite, title: "Opposite", properties: { type: wrongType } },
+        ]);
 
-      const forbidden = [room, ...chain.map(({ path }) => path)];
-      expect(
-        planChange(doc, campaign, {
-          child: room,
-          parent: Option.some(forbidden[index % forbidden.length]),
-        }),
-      ).toBeFailure((error) => expect(error).toBe("would-cycle"));
-      expect(planChange(doc, campaign, { child: room, parent: Option.some(location) })).toBeSuccess(
-        ({ properties }) =>
-          expect(properties).toEqual({ type: "location", parent: "../Locations/Outer%20Relay.md" }),
-      );
-    }),
+        const forbidden = [room, ...chain.map(({ path }) => path)];
+        const parent = forbidden[index % forbidden.length];
+
+        expect(
+          decideNoteParentChange(hierarchy, { child: room, parent: Option.some(parent) }),
+        ).toBeFailure((error) => expect(error).toEqual({ kind: "would-cycle", parentType: type }));
+        expect(
+          decideNoteParentChange(hierarchy, { child: room, parent: Option.some(opposite) }),
+        ).toBeFailure((error) =>
+          expect(error).toEqual({ kind: "wrong-parent-type", parentType: type }),
+        );
+        expect(
+          decideNoteParentChange(hierarchy, { child: room, parent: Option.some(unrelated) }),
+        ).toBeSuccess(({ property }) =>
+          expect(property).toEqual({
+            kind: "replace",
+            destination: "../Other%20Notes/Unrelated.md",
+          }),
+        );
+      },
+    ),
   );
 });
 
-it("blocks a restored parent that now resolves to a descendant", () => {
-  const campaign = campaignFor("---\ntype: location\n---\n");
-  const descendant = v.parse(notePath, "Deck Plans/Re\u0301lay.md");
+it.each(["location", "faction"] as const)(
+  "blocks a restored %s parent that now resolves to a descendant",
+  (type) => {
+    const campaign = campaignFor(`---\ntype: ${type}\n---\n`);
+    const descendant = v.parse(notePath, "Deck Plans/Re\u0301lay.md");
 
-  const properties = { type: "location" as const, parent: "R%C3%A9lay.md" };
+    const properties = { type, parent: "R%C3%A9lay.md" };
 
-  expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(false);
+    expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(false);
 
-  campaign.notes = [
-    ...campaign.notes,
-    {
-      path: descendant,
-      title: "Relay",
-      properties: { type: "location", parent: "Pressure%20Lock.md" },
-    },
-  ];
+    campaign.notes = [
+      ...campaign.notes,
+      {
+        path: descendant,
+        title: "Relay",
+        properties: { type, parent: "Pressure%20Lock.md" },
+      },
+    ];
 
-  expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(true);
-  expect(wouldRestoreParentCycle(campaign, room, { type: "location" })).toBe(false);
-  expect(
-    wouldRestoreParentCycle(campaign, room, {
-      type: "location",
-      parent: "../Locations/Outer%20Relay.md",
-    }),
-  ).toBe(false);
-});
+    expect(wouldRestoreParentCycle(campaign, room, properties)).toBe(true);
+    expect(wouldRestoreParentCycle(campaign, room, { type })).toBe(false);
+    expect(
+      wouldRestoreParentCycle(campaign, room, {
+        type,
+        parent: "../Locations/Outer%20Relay.md",
+      }),
+    ).toBe(false);
+  },
+);
 
 it("adds a relative parent property and groups the existing path under its Location", () => {
   const doc = "---\ntype: room # 🔑\nkeep: true\n---\n# Pressure Lock\n\nTwo suits.\n";
@@ -213,13 +238,15 @@ it("rejects a stale source or a non-Location parent", () => {
       child: room,
       parent: Option.some(session),
     }),
-  ).toBeFailure((error) => expect(error).toBe("not-location"));
+  ).toBeFailure((error) =>
+    expect(error).toEqual({ kind: "wrong-parent-type", parentType: "location" }),
+  );
   expect(
     planChange("---\ntype: npc\n---\n", campaign, {
       child: room,
       parent: Option.some(location),
     }),
-  ).toBeFailure((error) => expect(error).toBe("stale-source"));
+  ).toBeFailure((error) => expect(error).toEqual({ kind: "stale-source" }));
 });
 
 it("quotes a relative destination that starts with a percent escape in YAML", () => {
@@ -248,7 +275,7 @@ it("keeps a shared YAML anchor intact when another property refers to the curren
 
   for (const parent of [Option.some(location), Option.none()]) {
     expect(planChange(doc, campaign, { child: room, parent })).toBeFailure((error) =>
-      expect(error).toBe("metadata-unavailable"),
+      expect(error).toEqual({ kind: "metadata-unavailable" }),
     );
   }
 });
@@ -263,7 +290,7 @@ it("resolves a percent-encoded leading space in a Location's existing path", () 
   ];
 
   expect(buildNoteHierarchy(campaign.notes).referenceFor(room)).toMatchObject({
-    kind: "location",
+    kind: "resolved",
     path: relay,
   });
 });
@@ -323,7 +350,7 @@ it("keeps the original source after assigning and then detaching a Room", async 
           updated.notes = [updated.notes[0], ...campaign.notes.slice(1)];
 
           expect(buildNoteHierarchy(updated.notes).referenceFor(room)).toMatchObject({
-            kind: "location",
+            kind: "resolved",
             path: parent,
           });
 

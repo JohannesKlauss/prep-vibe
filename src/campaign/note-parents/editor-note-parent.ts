@@ -49,7 +49,7 @@ export function applyNoteParentChange(
   const context = view.state.facet(noteContext);
 
   if (context?.campaign.workspace !== campaign.workspace)
-    return Result.fail("stale-source" as const);
+    return Result.fail({ kind: "stale-source" } as const);
 
   const source = { path: context.path, markdownLf: view.state.sliceDoc() };
   const decision = planNoteParentChange(source, buildNoteHierarchy(campaign.notes), change);
@@ -69,5 +69,5 @@ export function applyNoteParentChange(
 
   return view.state.doc.eq(expected)
     ? Result.succeed({ changes })
-    : Result.fail("stale-source" as const);
+    : Result.fail({ kind: "stale-source" } as const);
 }

@@ -6,12 +6,12 @@ import {
   type NotePath,
   type TypedNoteEntry,
 } from "../../workspace/campaign-workspace";
-import { canHaveParent } from "../notes/note-properties";
+import { parentTypeFor } from "../notes/note-properties";
 import { indexParentEdges } from "./parent-edges";
 
 export type ParentReference =
   | { kind: "unassigned" }
-  | { kind: "location"; path: NotePath; destination: string }
+  | { kind: "resolved"; path: NotePath; destination: string }
   | { kind: "unresolved"; destination: string };
 
 export type ParentPlacement = ParentReference | { kind: "cycle"; destination: string };
@@ -21,17 +21,19 @@ type NoteLookup = (path: NotePath) => TypedNoteEntry | undefined;
 type LinkResolver = ReturnType<typeof indexNoteLinks>;
 
 function parentReference(
-  { path, properties: { parent: destination } }: TypedNoteEntry,
+  { path, properties: { type, parent: destination } }: TypedNoteEntry,
   noteAt: NoteLookup,
   resolveLink: LinkResolver,
 ): ParentReference {
   if (destination === undefined) return { kind: "unassigned" };
 
-  if (v.is(markdownDestination, destination)) {
+  const parentType = parentTypeFor(type);
+
+  if (parentType && v.is(markdownDestination, destination)) {
     const link = resolveLink(path, destination);
 
-    if (link.kind === "campaign-note" && noteAt(link.path)?.properties.type === "location") {
-      return { kind: "location", path: link.path, destination };
+    if (link.kind === "campaign-note" && noteAt(link.path)?.properties.type === parentType) {
+      return { kind: "resolved", path: link.path, destination };
     }
   }
 
@@ -57,13 +59,13 @@ export function buildNoteHierarchy(notes: readonly TypedNoteEntry[]): NoteHierar
     const reference = parentReference(note, noteAt, resolveLink);
     references.set(note.path, reference);
 
-    if (reference.kind === "location") parents.set(note.path, reference.path);
+    if (reference.kind === "resolved") parents.set(note.path, reference.path);
   }
 
   const edges = indexParentEdges(parents);
 
-  const locations = notes
-    .filter(({ properties }) => properties.type === "location")
+  const parentNotes = notes
+    .filter(({ properties: { type } }) => type === parentTypeFor(type))
     .sort(compareNotes);
 
   function referenceFor(path: NotePath): ParentReference {
@@ -76,7 +78,7 @@ export function buildNoteHierarchy(notes: readonly TypedNoteEntry[]): NoteHierar
     placementFor(path) {
       const reference = referenceFor(path);
 
-      return reference.kind === "location" && edges.formsCycle(path)
+      return reference.kind === "resolved" && edges.formsCycle(path)
         ? { kind: "cycle", destination: reference.destination }
         : reference;
     },
@@ -84,13 +86,15 @@ export function buildNoteHierarchy(notes: readonly TypedNoteEntry[]): NoteHierar
       return edges.childrenOf(path);
     },
     eligibleParents(path) {
-      const note = noteAt(path);
+      const parentType = parentTypeFor(noteAt(path)?.properties.type);
 
-      if (!note || !canHaveParent(note.properties.type)) return [];
+      if (!parentType) return [];
 
       const blocked = edges.selfAndDescendants(path);
 
-      return locations.filter((location) => !blocked.has(location.path));
+      return parentNotes.filter(
+        (note) => note.properties.type === parentType && !blocked.has(note.path),
+      );
     },
   };
 }

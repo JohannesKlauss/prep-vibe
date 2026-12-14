@@ -119,7 +119,7 @@
   export function changeNoteParent(
     ...args: Parameters<ReturnType<typeof mountNoteEditor>["changeNoteParent"]>
   ) {
-    return editor?.changeNoteParent(...args) ?? Result.fail("stale-source" as const);
+    return editor?.changeNoteParent(...args) ?? Result.fail({ kind: "stale-source" } as const);
   }
 
   export function readDocument() {

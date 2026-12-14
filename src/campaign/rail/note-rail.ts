@@ -6,7 +6,7 @@ import {
   type TypedNoteEntry,
 } from "../../workspace/campaign-workspace";
 import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
-import { canHaveParent } from "../notes/note-properties";
+import { parentTypeFor } from "../notes/note-properties";
 
 type RailRow = { note: NoteEntry; parent?: NoteEntry; depth: number };
 
@@ -44,13 +44,14 @@ export function noteRail(notes: readonly TypedNoteEntry[], hierarchy = buildNote
     } = note;
 
     const placement = hierarchy.placementFor(path);
+    const parentType = parentTypeFor(type);
 
-    if (placement.kind !== "location") roots.push(note);
+    if (placement.kind !== "resolved") roots.push(note);
 
-    if (canHaveParent(type)) draggablePaths.add(path);
+    if (parentType) draggablePaths.add(path);
 
-    if (type === "location") dropParents.set(path, path);
-    else if (placement.kind === "location") dropParents.set(path, placement.path);
+    if (type === parentType) dropParents.set(path, path);
+    else if (placement.kind === "resolved") dropParents.set(path, placement.path);
   }
 
   const groups = groupNotes(roots).map(({ label, notes }) => ({

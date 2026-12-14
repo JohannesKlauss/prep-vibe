@@ -9,7 +9,11 @@ import type {
 import { NoteDraft, type DraftStatus } from "../../drafts/draft";
 import { stageSourceChanges } from "../../drafts/source-edits";
 import type { EditorChange } from "../../writing/editor/editor-commands";
-import { notePropertiesFromSnapshot, type NoteProperties } from "../notes/note-properties";
+import {
+  notePropertiesFromSnapshot,
+  noteTypeLabel,
+  type NoteProperties,
+} from "../notes/note-properties";
 import { buildNoteHierarchy } from "./note-hierarchy";
 import {
   planNoteParentChange,
@@ -42,13 +46,20 @@ type Pending = {
 
 type ClosedNote = { workspace: CampaignWorkspace; handle: WorkspaceHandle; path: NotePath };
 
-const parentError: Record<ParentError, string> = {
-  "not-parentable": "Only Rooms and Locations can have a parent Location.",
-  "not-location": "That note is no longer an available Location.",
-  "would-cycle": "Choose a Location outside this note’s descendants.",
-  "metadata-unavailable": "Prep Vibe couldn’t edit this note’s YAML metadata.",
-  "stale-source": "This note has changed. Reopen it before changing its parent.",
-};
+function parentErrorMessage(reason: ParentError) {
+  switch (reason.kind) {
+    case "not-parentable":
+      return "Only Rooms, Locations, and Factions can have a parent.";
+    case "metadata-unavailable":
+      return "Prep Vibe couldn’t edit this note’s YAML metadata.";
+    case "stale-source":
+      return "This note has changed. Reopen it before changing its parent.";
+    case "wrong-parent-type":
+      return `That note is no longer an available ${noteTypeLabel(reason.parentType)}.`;
+    case "would-cycle":
+      return `Choose a ${noteTypeLabel(reason.parentType)} outside this note’s descendants.`;
+  }
+}
 
 function stageNoteParentEdit(
   snapshot: Snapshot,
@@ -56,7 +67,8 @@ function stageNoteParentEdit(
   handle: WorkspaceHandle,
   current: Campaign | undefined,
 ) {
-  if (current?.workspace !== handle) return Result.fail(parentChangeError("stale-source"));
+  if (current?.workspace !== handle)
+    return Result.fail(parentChangeError({ kind: "stale-source" }));
 
   return Result.pipe(
     planNoteParentChange(snapshot, buildNoteHierarchy(current.notes), request),
@@ -70,7 +82,7 @@ function stageNoteParentEdit(
 }
 
 function parentChangeError(reason: ParentError) {
-  return { kind: "parent-change" as const, message: parentError[reason] };
+  return { kind: "parent-change" as const, message: parentErrorMessage(reason) };
 }
 
 function saveConflict(status: DraftStatus) {
@@ -185,7 +197,7 @@ export function noteParentEdits(host: Host) {
         const accepted = mounted.change(campaign, request);
 
         if (Result.isFailure(accepted)) {
-          host.report(parentError[accepted.error]);
+          host.report(parentErrorMessage(accepted.error));
         }
       } else {
         await editClosedNote(campaign.workspace, request);
