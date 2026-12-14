@@ -6,6 +6,7 @@
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { Snippet } from "svelte";
   import type { NoteRename } from "./rename/note-rename.svelte";
+  import { isCommandClick } from "./writing-shortcuts";
 
   let {
     screen,
@@ -156,8 +157,10 @@
                   {choosingParentFor}
                   onParentSelect={selectNoteParent}
                   onParentDrop={(child, parent) => void changeNoteParent(child, parent)}
-                  onSelect={(path) => {
-                    if (rename.canLeave()) void openNote(path);
+                  onSelect={(path, event) => {
+                    if (rename.canLeave()) {
+                      void openNote(path, isCommandClick(event) ? "append" : "replace");
+                    }
                   }}
                   onDelete={screen.deletion.requestDelete}
                   onRename={(path) => rename.begin(path, "dialog")}

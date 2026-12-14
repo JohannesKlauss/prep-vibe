@@ -16,6 +16,47 @@ import { pfmHeader } from "./draft-fixture.mjs";
 import { commandClick, launchFixture, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 
 export function registerNoteTabsSuite() {
+  it("opens sidebar notes in a new tab with Command-click", async () => {
+    const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-sidebar-tabs-"));
+    const root = join(fixture, "Glass Station");
+    mkdirSync(root);
+
+    for (const title of ["Draft", "Archive", "Gallery"]) {
+      writeFileSync(join(root, `${title}.md`), `${pfmHeader}# ${title}`);
+    }
+
+    let app;
+
+    try {
+      app = await launchFixture(fixture);
+      const { client } = app;
+      const railNote = (title) => `button[data-rail-note="${title}.md"]`;
+      const activeTab = '[role="tab"][aria-selected="true"] .tab-label';
+      const tabTitles = () => client.$$('[role="tab"] .tab-label').map((tab) => tab.getText());
+
+      const open = client.$('.start button[aria-disabled="false"]');
+      await open.waitForDisplayed();
+      await open.click();
+      await client.$(railNote("Draft")).click();
+      await expect(client.$(activeTab)).toHaveText("Draft");
+      await client.$(railNote("Archive")).click();
+      await expect(client.$(activeTab)).toHaveText("Archive");
+      expect(await tabTitles()).toEqual(["Archive"]);
+
+      await commandClick(client, railNote("Gallery"));
+      await client.waitUntil(async () => (await client.$(activeTab).getText()) === "Gallery");
+      expect(await tabTitles()).toEqual(["Archive", "Gallery"]);
+
+      await commandClick(client, railNote("Archive"));
+      await client.waitUntil(async () => (await client.$(activeTab).getText()) === "Archive");
+      expect(await tabTitles()).toEqual(["Archive", "Gallery"]);
+    } finally {
+      app?.child.kill();
+      await app?.exited;
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   it("keeps background writes and recovery attached to their own tab in WKWebView", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-tabs-"));
     const root = join(fixture, "Glass Station");
