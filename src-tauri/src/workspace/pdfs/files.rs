@@ -12,9 +12,6 @@ use uuid::Uuid;
 use super::{PdfEntry, PdfError, PdfFilename};
 use crate::workspace::{draft::sync_directory, file_move::rename_exclusive, fold_filename};
 
-const STAGE_PREFIX: &str = ".prep-vibe-pdf-";
-const STAGE_SUFFIX: &str = ".tmp";
-
 pub(in crate::workspace) fn catalog(root: &Dir) -> io::Result<Vec<PdfEntry>> {
     let mut pdfs = Vec::new();
     for entry in root.entries()? {
@@ -98,7 +95,7 @@ pub(super) fn require_available(
 }
 
 pub(super) fn publish(root: &Dir, name: &PdfFilename, bytes: &[u8]) -> Result<(), PdfError> {
-    let temporary = format!("{STAGE_PREFIX}{}{STAGE_SUFFIX}", Uuid::new_v4());
+    let temporary = format!(".prep-vibe-pdf-{}.tmp", Uuid::new_v4());
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
     let mut file = root
@@ -142,30 +139,5 @@ pub(super) fn confirmed_destination(
     match (matches.next(), matches.next()) {
         (Some(name), None) => Ok(name),
         _ => Err(PdfError::Unconfirmed),
-    }
-}
-
-fn is_stage_name(name: &str) -> bool {
-    name.strip_prefix(STAGE_PREFIX)
-        .and_then(|name| name.strip_suffix(STAGE_SUFFIX))
-        .filter(|id| id.len() == 36)
-        .and_then(|id| Uuid::parse_str(id).ok())
-        .is_some_and(|id| id.get_version_num() == 4)
-}
-
-pub(in crate::workspace) fn reclaim_stages(root: &Dir) {
-    for entry in root
-        .entries()
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-    {
-        let name = entry.file_name();
-        if name.to_str().is_some_and(is_stage_name)
-            && entry.file_type().is_ok_and(|kind| kind.is_file())
-        {
-            let _ = root.remove_file(name);
-        }
     }
 }

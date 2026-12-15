@@ -95,8 +95,10 @@ fn reopen_finds_only_regular_visible_root_pdfs_and_rejects_an_old_handle() {
     fs::create_dir(fixture.root.join("nested.pdf")).unwrap();
     fs::write(fixture.root.join("nested.pdf/log.pdf"), PDF_BYTES).unwrap();
     symlink("Relay.PDF", fixture.root.join("alias.pdf")).unwrap();
-    let stages = ".prep-vibe-pdf-314e924f-2922-4990-bae5-bd03634dfff5.tmp";
-    fs::write(fixture.root.join(stages), b"partial copy").unwrap();
+    let unrelated = fixture
+        .root
+        .join(".prep-vibe-pdf-314e924f-2922-4990-bae5-bd03634dfff5.tmp");
+    fs::write(&unrelated, b"unrelated file").unwrap();
 
     let campaign = restore_campaign(&fixture.store).unwrap().unwrap();
     assert_eq!(
@@ -105,7 +107,7 @@ fn reopen_finds_only_regular_visible_root_pdfs_and_rejects_an_old_handle() {
             name: filename("Relay.PDF")
         }]
     );
-    assert!(!fixture.root.join(stages).exists());
+    assert_eq!(fs::read(unrelated).unwrap(), b"unrelated file");
     assert_eq!(
         read_pdf(&fixture.store, fixture.target("Relay.PDF")),
         Err(PdfError::StaleWorkspace)

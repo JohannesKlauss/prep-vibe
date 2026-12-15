@@ -30,12 +30,19 @@ const legacyLayout = v.pipe(
 );
 
 const savedLayout = v.union([
-  v.object({
-    version: v.literal(2),
-    tabs: v.array(documentRef),
-    active: v.optional(documentRef),
-    pendingMove,
-  }),
+  v.pipe(
+    v.object({
+      version: v.literal(2),
+      documents: v.array(documentRef),
+      activeDocument: v.optional(documentRef),
+      pendingMove,
+    }),
+    v.transform(({ documents, activeDocument, pendingMove }) => ({
+      tabs: documents,
+      active: activeDocument,
+      pendingMove,
+    })),
+  ),
   legacyLayout,
 ]);
 
@@ -75,10 +82,23 @@ export function readTabLayout(
 }
 
 export function writeTabLayout(campaign: CampaignKey, layout: TabLayout, pendingMove?: NoteMove) {
+  const tabs = layout.tabs.flatMap((document) =>
+    document.kind === "note" ? [{ path: document.path }] : [],
+  );
+
+  const active = layout.active?.kind === "note" ? layout.active.path : undefined;
+
   try {
     localStorage.setItem(
       storageKey(campaign),
-      JSON.stringify({ version: 2, ...layout, pendingMove }),
+      JSON.stringify({
+        version: 2,
+        documents: layout.tabs,
+        activeDocument: layout.active,
+        tabs,
+        active,
+        pendingMove,
+      }),
     );
 
     return true;

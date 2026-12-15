@@ -138,7 +138,7 @@ impl From<PdfError> for PdfFailure {
     }
 }
 
-pub(super) use files::{catalog, reclaim_stages};
+pub(super) use files::catalog;
 
 fn active_workspace<'a>(
     active: &'a Option<ActiveWorkspace>,

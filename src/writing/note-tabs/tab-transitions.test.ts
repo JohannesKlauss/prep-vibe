@@ -183,9 +183,36 @@ it("persists and restores PDFs alongside a pending note move", () => {
 
   try {
     expect(writeTabLayout(campaign, layout, { from: from.path, to: to.path })).toBe(true);
+    const saved = storage.values().next().value;
+    expect.assert(saved);
+    expect(JSON.parse(saved)).toMatchObject({
+      tabs: [{ path: from.path }],
+      pendingMove: { from: from.path, to: to.path },
+    });
     expect(readTabLayout(campaign, [{ path: to.path, title: "écho" }])).toEqual({
       tabs: [manual, to],
       active: manual,
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the active note readable by earlier versions in a note-only campaign", () => {
+  const campaign = v.parse(campaignKey, "b".repeat(64));
+  const first = note("First");
+  const second = note("Second");
+  const setItem = vi.fn<(key: string, value: string) => void>();
+
+  vi.stubGlobal("localStorage", { setItem });
+
+  try {
+    expect(writeTabLayout(campaign, { tabs: [first, second], active: second })).toBe(true);
+    const saved = setItem.mock.calls[0]?.[1];
+    expect.assert(saved);
+    expect(JSON.parse(saved)).toMatchObject({
+      tabs: [{ path: first.path }, { path: second.path }],
+      active: second.path,
     });
   } finally {
     vi.unstubAllGlobals();

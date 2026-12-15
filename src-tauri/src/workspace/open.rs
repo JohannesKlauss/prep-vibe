@@ -52,7 +52,6 @@ fn activate_campaign(
     (workspace, mut campaign, mut recovery): (ActiveWorkspace, Campaign, deletion::RecoveryReport),
 ) -> Campaign {
     let active = current.insert(workspace);
-    pdfs::reclaim_stages(&active.root);
     let released = recovery.recover_after_open(store, active);
     if !released.is_empty() {
         let replay_failed = create::resume_on_open(store, active, true).is_err();
