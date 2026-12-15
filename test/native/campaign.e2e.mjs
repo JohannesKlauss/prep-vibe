@@ -30,6 +30,7 @@ import {
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
 import { registerCampaignPdfSuite } from "./campaign-pdfs.mjs";
+import { registerPdfExportSuite } from "./campaign-pdf-export.mjs";
 import { registerDiceRollSuite } from "./dice-roll.mjs";
 import { registerNoteDeletionSuite } from "./note-deletion.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
@@ -1254,6 +1255,8 @@ registerCreateAndLinkSuite();
 registerNoteTabsSuite();
 
 registerCampaignPdfSuite();
+
+registerPdfExportSuite();
 
 registerNoteSearchSuite();
 

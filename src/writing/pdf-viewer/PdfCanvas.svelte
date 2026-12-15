@@ -7,7 +7,14 @@
     page,
     width,
     label,
-  }: { document: PdfDocument; page: number; width: number; label?: string } = $props();
+    onPainted,
+  }: {
+    document: PdfDocument;
+    page: number;
+    width: number;
+    label?: string;
+    onPainted?: (page: number) => void;
+  } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let failed = $state(false);
@@ -21,14 +28,18 @@
     const controller = new AbortController();
     const paint = label ? document.renderPage : document.renderThumbnail;
     const request = revision;
+    const requestedPage = page;
     failed = false;
 
-    void paint(page, target, width, controller.signal).then((outcome) => {
+    void paint(requestedPage, target, width, controller.signal).then((outcome) => {
       if (controller.signal.aborted || revision !== request) return;
 
       failed = outcome === "failed";
 
-      if (outcome === "rendered") target.dataset.renderedPage = String(page);
+      if (outcome === "rendered") {
+        target.dataset.renderedPage = String(requestedPage);
+        onPainted?.(requestedPage);
+      }
     });
 
     return () => {

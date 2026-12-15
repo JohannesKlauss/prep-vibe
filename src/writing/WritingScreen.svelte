@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Printer } from "@lucide/svelte";
   import { untrack } from "svelte";
   import SearchNotes from "../campaign/search/SearchNotes.svelte";
   import CommandPalette from "./command-palette/CommandPalette.svelte";
@@ -17,6 +18,8 @@
   import PdfDialogs from "./pdfs/PdfDialogs.svelte";
   import PdfLibrary from "./pdfs/PdfLibrary.svelte";
   import { writingPdfs } from "./pdfs/writing-pdfs.svelte";
+  import ExportPacketDialog from "./pdf-export/ExportPacketDialog.svelte";
+  import { writingPacket } from "./pdf-export/writing-packet.svelte";
 
   const props: WritingScreenProps = $props();
   const id = $props.id();
@@ -37,7 +40,9 @@
     captureOpen: screen.pdfOpenIsCurrent,
   });
 
-  screen.setRenameInteractionBlocked(() => rename.blocksNavigation);
+  const packet = writingPacket(screen, rename, () => !!pdfs.action || !!screen.palette.view);
+
+  screen.setRenameInteractionBlocked(() => rename.blocksNavigation || !!packet.current);
 
   const {
     campaign,
@@ -54,7 +59,7 @@
   } = $derived(screen);
 
   const overlayHandlesKeys = $derived(
-    rename.draft?.surface === "dialog" || pdfs.action || palette.view,
+    rename.draft?.surface === "dialog" || pdfs.action || palette.view || packet.current,
   );
 
   $effect(() => {
@@ -158,6 +163,14 @@
   {afterNotes}
   search={search.open ? searchOverlay : undefined}
 >
+  {#snippet noteToolbar(path)}
+    <Button
+      class="export-note"
+      disabled={packet.path !== path}
+      onclick={(event) => packet.open(path, event.currentTarget)}
+      ><Printer size={15} aria-hidden="true" /> Export PDF</Button
+    >
+  {/snippet}
   <WritingNotices {screen} beforeDocument />
   <WritingDocument bind:this={documentPane} {screen} {rename}>
     {#snippet importPdf()}
@@ -200,6 +213,18 @@
   {/key}
 {/if}
 
+{#if packet.current}
+  {@const request = packet.current}
+  {#key request}
+    <ExportPacketDialog
+      active={request.active}
+      campaign={request.campaign}
+      reads={request.reads}
+      onDismiss={() => void packet.dismiss()}
+    />
+  {/key}
+{/if}
+
 <span class="dice-announcement" role="status" aria-atomic="true" data-dice-announcement>
   {dice.announcement}
 </span>
@@ -237,6 +262,13 @@
 {/if}
 
 <style>
+  :global(.export-note) {
+    flex: none;
+    gap: 6px;
+    min-width: max-content;
+    padding-inline: 8px;
+  }
+
   .pdf-notice {
     align-items: center;
     background: var(--chrome);

@@ -36,6 +36,12 @@ impl TryFrom<String> for PdfFilename {
     }
 }
 
+impl AsRef<str> for PdfFilename {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Eq, PartialEq, Serialize)]
 pub struct PdfEntry {
     name: PdfFilename,
@@ -159,22 +165,21 @@ pub fn list_pdfs(
     catalog(&workspace.root).map_err(|_| PdfError::ReadFailed)
 }
 
-pub fn pdf_import_target(workspace: &str, name: &str) -> Result<PdfTarget, PdfError> {
+pub(crate) fn decode_pdf_filename(name: &str) -> Result<PdfFilename, PdfError> {
     let name = percent_encoding::percent_decode_str(name)
         .decode_utf8()
         .map_err(|_| PdfError::InvalidRequest)?;
-    let name = PdfFilename::try_from(name.into_owned()).map_err(|_| PdfError::InvalidRequest)?;
+    PdfFilename::try_from(name.into_owned()).map_err(|_| PdfError::InvalidRequest)
+}
+
+pub fn pdf_import_target(workspace: &str, name: &str) -> Result<PdfTarget, PdfError> {
     Ok(PdfTarget {
         workspace: WorkspaceHandle(workspace.to_owned()),
-        name,
+        name: decode_pdf_filename(name)?,
     })
 }
 
-pub fn import_pdf(
-    store: &WorkspaceStore,
-    target: PdfTarget,
-    bytes: &[u8],
-) -> Result<PdfImported, PdfError> {
+pub(crate) fn validate_pdf_bytes(bytes: &[u8]) -> Result<(), PdfError> {
     if bytes.len() > MAX_PDF_BYTES {
         return Err(PdfError::TooLarge);
     }
@@ -184,6 +189,15 @@ pub fn import_pdf(
     {
         return Err(PdfError::InvalidPdf);
     }
+    Ok(())
+}
+
+pub fn import_pdf(
+    store: &WorkspaceStore,
+    target: PdfTarget,
+    bytes: &[u8],
+) -> Result<PdfImported, PdfError> {
+    validate_pdf_bytes(bytes)?;
     let PdfTarget { workspace, name } = target;
     let active = store.active().map_err(|_| PdfError::WriteFailed)?;
     let root = &active_workspace(&active, &workspace)?.root;

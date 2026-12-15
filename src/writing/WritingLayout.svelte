@@ -9,6 +9,7 @@
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { Snippet } from "svelte";
   import type { NoteRename } from "./rename/note-rename.svelte";
+  import type { NotePath } from "../workspace/campaign-workspace";
   import { isCommandClick } from "./writing-shortcuts";
 
   let {
@@ -18,6 +19,7 @@
     diceOverlay,
     search,
     afterNotes,
+    noteToolbar,
   }: {
     screen: WritingScreenModel;
     rename: NoteRename;
@@ -25,6 +27,7 @@
     diceOverlay: Snippet;
     search?: Snippet;
     afterNotes?: Snippet;
+    noteToolbar?: Snippet<[NotePath]>;
   } = $props();
 
   const {
@@ -111,6 +114,9 @@
         ></div>
         {#if updates.offer && !updateInRail}
           <UpdateControls {updates} />
+        {/if}
+        {#if activeTab?.document.kind === "note"}
+          {@render noteToolbar?.(activeTab.document.path)}
         {/if}
         {#if currentRailNote}
           <Button

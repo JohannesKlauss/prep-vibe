@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import type { CampaignWorkspace } from "../../workspace/campaign-workspace";
+import type { CampaignWorkspace, NotePath } from "../../workspace/campaign-workspace";
 import { resolveNoteLink, type NoteContext } from "../../authoring/pfm/pfm";
 import type { EmbedWorkspace } from "../../authoring/embeds/embed-workspace";
 import type { RandomTable } from "../../authoring/random-tables/random-table";
@@ -16,8 +16,12 @@ export type ReaderContext = {
   randomTableAt?: (fromUtf16: number) => RandomTable | undefined;
 };
 
-export async function readNpcBlock(context: ReaderContext, destination: string) {
-  const target = resolveNoteLink(context.note, destination);
+export async function resolveNpcBlock(
+  note: NoteContext,
+  destination: string,
+  isReadable: (path: NotePath) => Promise<boolean>,
+) {
+  const target = resolveNoteLink(note, destination);
   const unavailable = { kind: "unavailable", message: "NPC note unavailable" } as const;
 
   if (target.kind !== "campaign-note") {
@@ -25,14 +29,10 @@ export async function readNpcBlock(context: ReaderContext, destination: string) 
   }
 
   try {
-    const source = await context.workspace.readNote(context.note.campaign.workspace, target.path);
-
-    if (Result.isSuccess(source)) {
+    if (await isReadable(target.path)) {
       return {
         kind: "available",
-        heading:
-          context.note.campaign.notes.find((note) => note.path === target.path)?.title ??
-          target.path,
+        heading: note.campaign.notes.find(({ path }) => path === target.path)?.title ?? target.path,
         sampleStats: ["Guard · Resolve 3"],
       } as const;
     }
@@ -41,4 +41,12 @@ export async function readNpcBlock(context: ReaderContext, destination: string) 
   }
 
   return unavailable;
+}
+
+export function readNpcBlock(context: ReaderContext, destination: string) {
+  return resolveNpcBlock(context.note, destination, async (path) => {
+    const source = await context.workspace.readNote(context.note.campaign.workspace, path);
+
+    return Result.isSuccess(source);
+  });
 }
