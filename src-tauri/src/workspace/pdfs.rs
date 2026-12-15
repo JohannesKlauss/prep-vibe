@@ -1,11 +1,12 @@
 use std::{
-    fs,
     io::{Read, Write},
-    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
 };
 
-use cap_std::fs::MetadataExt as _;
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, MetadataExt as _},
+};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
@@ -211,11 +212,12 @@ pub(crate) fn publish_export_pdf(
 ) -> Result<(), PdfError> {
     let failed = |_| PdfError::WriteFailed;
     let directory = destination.parent().ok_or(PdfError::WriteFailed)?;
+    let parent = Dir::open_ambient_dir(directory, ambient_authority()).map_err(failed)?;
     let active = store.active().map_err(|_| PdfError::WriteFailed)?;
 
     if let Some(workspace) = active.as_ref() {
         let root = workspace.root.dir_metadata().map_err(failed)?;
-        let selected = fs::metadata(directory).map_err(failed)?;
+        let selected = parent.dir_metadata().map_err(failed)?;
 
         if (root.dev(), root.ino()) == (selected.dev(), selected.ino()) {
             return Err(PdfError::CampaignDestination);
@@ -228,7 +230,7 @@ pub(crate) fn publish_export_pdf(
     staged
         .persist(destination)
         .map_err(|_| PdfError::WriteFailed)?;
-    Ok(())
+    sync_directory(&parent).map_err(|_| PdfError::Unconfirmed)
 }
 
 pub fn import_pdf(
