@@ -8,45 +8,65 @@ import {
 import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
 import { parentTypeFor } from "../notes/note-properties";
 
-type RailRow = { note: NoteEntry; parent?: NoteEntry; depth: number };
+export type RailNode = {
+  note: TypedNoteEntry;
+  parent?: TypedNoteEntry;
+  children: RailNode[];
+};
 
-function flattenRows(roots: readonly NoteEntry[], hierarchy: NoteHierarchy) {
-  const rows: RailRow[] = [];
-  const pending: RailRow[] = roots.map((note) => ({ note, depth: 0 })).reverse();
+export type RailGroup = {
+  folder: string;
+  label: string;
+  roots: readonly RailNode[];
+};
 
-  while (pending.length) {
-    const row = pending.pop()!;
+function noteFolder(path: NotePath) {
+  return path.slice(0, Math.max(0, path.lastIndexOf("/")));
+}
 
-    rows.push(row);
+export function activeRailPath(hierarchy: NoteHierarchy, current: NotePath | undefined) {
+  const ancestors = new Set<NotePath>();
 
-    const children = hierarchy
-      .childrenOf(row.note.path)
-      .map((path) => hierarchy.noteAt(path)!)
-      .sort(compareNotes);
+  if (current === undefined || !hierarchy.noteAt(current)) return { ancestors };
 
-    for (const note of children.reverse()) {
-      pending.push({ note, parent: row.note, depth: row.depth + 1 });
-    }
+  let root = current;
+
+  for (let placement = hierarchy.placementFor(root); placement.kind === "resolved";) {
+    root = placement.path;
+    ancestors.add(root);
+    placement = hierarchy.placementFor(root);
   }
 
-  return rows;
+  return { folder: noteFolder(root), ancestors };
 }
 
 export function noteRail(notes: readonly TypedNoteEntry[], hierarchy = buildNoteHierarchy(notes)) {
   const roots: NoteEntry[] = [];
+
+  const nodes = new Map<NotePath, RailNode>(
+    notes.map((note) => [note.path, { note, children: [] }]),
+  );
+
   const draggablePaths = new Set<NotePath>();
   const dropParents = new Map<NotePath, NotePath>();
 
-  for (const note of notes) {
+  for (const node of nodes.values()) {
     const {
       path,
       properties: { type },
-    } = note;
+    } = node.note;
 
     const placement = hierarchy.placementFor(path);
     const parentType = parentTypeFor(type);
 
-    if (placement.kind !== "resolved") roots.push(note);
+    node.children = hierarchy
+      .childrenOf(path)
+      .map((child) => nodes.get(child)!)
+      .sort((left, right) => compareNotes(left.note, right.note));
+
+    for (const child of node.children) child.parent = node.note;
+
+    if (placement.kind !== "resolved") roots.push(node.note);
 
     if (parentType) draggablePaths.add(path);
 
@@ -54,9 +74,10 @@ export function noteRail(notes: readonly TypedNoteEntry[], hierarchy = buildNote
     else if (placement.kind === "resolved") dropParents.set(path, placement.path);
   }
 
-  const groups = groupNotes(roots).map(({ label, notes }) => ({
+  const groups: RailGroup[] = groupNotes(roots).map(({ label, notes }) => ({
+    folder: noteFolder(notes[0].path),
     label,
-    rows: flattenRows(notes, hierarchy),
+    roots: notes.map(({ path }) => nodes.get(path)!),
   }));
 
   return { groups, draggablePaths, dropParents };

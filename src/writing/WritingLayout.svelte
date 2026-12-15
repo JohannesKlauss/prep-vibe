@@ -170,23 +170,25 @@
                 tabindex="-1"
                 bind:this={railSheet}
               >
-                <NotesRail
-                  hidden={!railOpen}
-                  notes={campaign.notes}
-                  {afterNotes}
-                  hierarchy={screen.noteHierarchy}
-                  current={currentRailNote}
-                  {choosingParentFor}
-                  onParentSelect={selectNoteParent}
-                  onParentDrop={(child, parent) => void changeNoteParent(child, parent)}
-                  onSelect={(path, event) => {
-                    if (rename.canLeave()) {
-                      void openNote(path, isCommandClick(event) ? "append" : "replace");
-                    }
-                  }}
-                  onDelete={screen.deletion.requestDelete}
-                  onRename={(path) => rename.begin(path, "dialog")}
-                />
+                {#key campaign.workspace}
+                  <NotesRail
+                    hidden={!railOpen}
+                    notes={campaign.notes}
+                    {afterNotes}
+                    hierarchy={screen.noteHierarchy}
+                    current={currentRailNote}
+                    {choosingParentFor}
+                    onParentSelect={selectNoteParent}
+                    onParentDrop={(child, parent) => void changeNoteParent(child, parent)}
+                    onSelect={(path, event) => {
+                      if (rename.canLeave()) {
+                        void openNote(path, isCommandClick(event) ? "append" : "replace");
+                      }
+                    }}
+                    onDelete={screen.deletion.requestDelete}
+                    onRename={(path) => rename.begin(path, "dialog")}
+                  />
+                {/key}
                 {#if updates.offer && updateInRail}
                   <UpdateControls {updates} inRail />
                 {/if}

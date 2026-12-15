@@ -503,13 +503,19 @@ function readRoomPlacement(path, parent) {
   const buttons = [...document.querySelectorAll("button[data-rail-note]")];
   const index = buttons.findIndex((button) => button.dataset.railNote === path);
   const parentIndex = buttons.findIndex((button) => button.dataset.railNote === parent);
-  const item = buttons[index]?.closest("li");
+  const child = buttons[index];
+  const parentButton = buttons[parentIndex];
 
-  if (!item) return null;
+  if (!child) return null;
+
+  const enclosingItem = child.closest("li")?.parentElement?.closest("li");
 
   return {
-    depth: Number(item.style.getPropertyValue("--depth")),
-    indented: Number.parseFloat(getComputedStyle(item).paddingInlineStart) > 0,
+    parent: enclosingItem?.querySelector("button[data-rail-note]")?.dataset.railNote ?? null,
+    indented: Boolean(
+      parentButton &&
+      child.getBoundingClientRect().left > parentButton.getBoundingClientRect().left,
+    ),
     followsParent: parentIndex >= 0 && index > parentIndex,
   };
 }
@@ -521,7 +527,7 @@ async function expectRoomPlacement(client, path, parent) {
   await expect(client.$$(row)).toBeElementsArrayOfSize(1);
   await expect(client.$(`${row}${placement}`)).toBeDisplayed();
   expect(await client.execute(readRoomPlacement, path, parent ?? null)).toEqual({
-    depth: parent ? 1 : 0,
+    parent: parent ?? null,
     indented: Boolean(parent),
     followsParent: Boolean(parent),
   });
