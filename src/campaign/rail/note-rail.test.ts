@@ -3,7 +3,58 @@ import * as v from "valibot";
 import { expect, it } from "vitest";
 import { notePath, type TypedNoteEntry } from "../../workspace/campaign-workspace";
 import { buildNoteHierarchy } from "../note-parents/note-hierarchy";
-import { noteRail } from "./note-rail";
+import { activeRailPath, noteRail, type RailNode } from "./note-rail";
+
+function notesIn(nodes: readonly RailNode[]): TypedNoteEntry[] {
+  return nodes.flatMap(({ note, children }) => [note, ...notesIn(children)]);
+}
+
+it("locates the current note's section through its strict ancestors", () => {
+  fc.assert(
+    fc.property(fc.integer({ min: 1, max: 30 }), fc.nat(), (length, selection) => {
+      const root: TypedNoteEntry = {
+        path: v.parse(notePath, "Harbor.md"),
+        title: "Harbor",
+        properties: { type: "location" },
+      };
+
+      const nested: TypedNoteEntry[] = Array.from({ length }, (_, index) => ({
+        path: v.parse(notePath, `Campaign/Level${index}.md`),
+        title: `Level ${index}`,
+        properties: {
+          type: "location",
+          parent: index === 0 ? "../Harbor.md" : `Level${index - 1}.md`,
+        },
+      }));
+
+      const other: TypedNoteEntry = {
+        path: v.parse(notePath, "Campaign/Island.md"),
+        title: "Island",
+        properties: { type: "location" },
+      };
+
+      const chain = [root, ...nested];
+      const notes = [...chain, other];
+      const hierarchy = buildNoteHierarchy(notes);
+      const index = selection % chain.length;
+
+      expect(activeRailPath(hierarchy, chain[index].path)).toEqual({
+        folder: "",
+        ancestors: new Set(chain.slice(0, index).map(({ path }) => path)),
+      });
+      expect(activeRailPath(hierarchy, other.path)).toEqual({
+        folder: "Campaign",
+        ancestors: new Set(),
+      });
+      expect(
+        noteRail(notes, hierarchy).groups.map(({ folder, label }) => ({ folder, label })),
+      ).toEqual([
+        { folder: "", label: "Campaign" },
+        { folder: "Campaign", label: "Campaign" },
+      ]);
+    }),
+  );
+});
 
 it("allows a drop on a Location or one of its Rooms to select the same parent", () => {
   fc.assert(
@@ -52,10 +103,11 @@ it.each(["location", "faction"] as const)(
 
         const notes = [...members, child];
         const hierarchy = buildNoteHierarchy(notes);
-        const rows = noteRail(notes, hierarchy).groups.flatMap(({ rows }) => rows);
+        const roots = noteRail(notes, hierarchy).groups.flatMap((group) => group.roots);
+        const visibleNotes = notesIn(roots);
 
-        expect(rows).toHaveLength(notes.length);
-        expect(new Set(rows.map(({ note }) => note.path))).toEqual(
+        expect(visibleNotes).toHaveLength(notes.length);
+        expect(new Set(visibleNotes.map(({ path }) => path))).toEqual(
           new Set(notes.map(({ path }) => path)),
         );
 
@@ -65,11 +117,12 @@ it.each(["location", "faction"] as const)(
             path: members[(index + 1) % cycleLength].path,
           });
           expect(hierarchy.placementFor(member.path)).toMatchObject({ kind: "cycle" });
-          expect(rows.find(({ note }) => note.path === member.path)).toMatchObject({ depth: 0 });
+          expect(roots.find(({ note }) => note.path === member.path)).toBeDefined();
         }
 
-        const parentIndex = rows.findIndex(({ note }) => note.path === parent.path);
-        expect(rows[parentIndex + 1]).toMatchObject({ note: child, parent, depth: 1 });
+        expect(roots.find(({ note }) => note.path === parent.path)?.children).toMatchObject([
+          { note: child, parent },
+        ]);
       }),
     );
   },

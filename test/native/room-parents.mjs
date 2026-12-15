@@ -474,7 +474,78 @@ async function checkMountedParentConflict(client, root) {
   expect(readFileSync(annexFile, "utf8")).toBe(diskAnnex);
 }
 
+async function checkRailDisclosure(client) {
+  const section = client.$("button=Locations");
+  const branch = (title) => client.$(`button[aria-label^="Child notes under ${title}"]`);
+  const outer = () => branch("Outer Relay");
+  const inner = () => branch("West Annex");
+  const galleryRow = () => client.$(row(gallery));
+  const editor = () => client.$(`${active} .cm-content`);
+  const containsCurrent = expect.stringContaining("contains current note");
+
+  async function press(button, key) {
+    const id = await button.getAttribute("id");
+    await client.execute((id) => document.getElementById(id).focus(), id);
+    await expect(button).toBeFocused();
+    await client.keys(key);
+  }
+
+  await expect(section).toHaveAttribute("aria-expanded", "true");
+  await expect(outer()).toHaveAttribute("aria-expanded", "true");
+  await expect(inner()).toHaveAttribute("aria-expanded", "true");
+  await expect(branch("The Relay Gallery")).not.toExist();
+  await galleryRow().click();
+  await expect(editor()).toHaveText(expect.stringContaining(galleryProse));
+
+  await press(inner(), Key.Return);
+  await expect(inner()).toHaveAttribute("aria-expanded", "false");
+  await expect(inner()).toHaveAttribute("aria-label", containsCurrent);
+  await expect(galleryRow()).not.toBeDisplayed();
+  await expect(editor()).toHaveText(expect.stringContaining(galleryProse));
+  captureTestArtifact("sidebar-collapsed-branch.png");
+
+  await section.click();
+  await expect(section).toHaveAttribute("aria-expanded", "false");
+  await expect(section).toHaveAttribute("aria-label", containsCurrent);
+  await expect(outer()).not.toBeDisplayed();
+  await expect(client.$(row(session))).toBeDisplayed();
+  await expect(editor()).toHaveText(expect.stringContaining(galleryProse));
+  captureTestArtifact("sidebar-collapsed-section.png");
+
+  await press(section, Key.Space);
+  await expect(section).toHaveAttribute("aria-expanded", "true");
+  await expect(inner()).toHaveAttribute("aria-expanded", "false");
+  await expect(galleryRow()).not.toBeDisplayed();
+
+  await outer().click();
+  await expect(outer()).toHaveAttribute("aria-expanded", "false");
+  await expect(outer()).toHaveAttribute("aria-label", containsCurrent);
+  await expect(inner()).not.toBeDisplayed();
+  await expect(editor()).toHaveText(expect.stringContaining(galleryProse));
+  await press(outer(), Key.Space);
+  await expect(inner()).toHaveAttribute("aria-expanded", "false");
+  await inner().click();
+  await expect(galleryRow()).toHaveAttribute("aria-current", "true");
+  await expect(inner()).not.toHaveAttribute("aria-label", containsCurrent);
+  captureTestArtifact("sidebar-expanded-tree.png");
+
+  await client.$(row(annex)).click();
+  await expect(editor()).toHaveText(expect.stringContaining("A raised gangway overlooks the bay."));
+  await expect(inner()).toHaveAttribute("aria-expanded", "true");
+  await inner().click();
+  await expect(inner()).toHaveAttribute("aria-expanded", "false");
+  await expect(inner()).not.toHaveAttribute("aria-label", containsCurrent);
+  await expect(client.$(row(annex))).toHaveAttribute("aria-current", "true");
+}
+
 export function registerRoomParentSuite() {
+  it("remembers collapsed branches while the hidden note stays open in the editor", async () => {
+    await withCampaign(checkRailDisclosure, [
+      [annex, nestedLocationFixture().annexBody],
+      [gallery, gallerySource("parent: ../Places/West%20Annex.md\n")],
+    ]);
+  });
+
   it("reconciles a mounted parent save conflict from disk and releases other notes", async () => {
     await withCampaign(checkMountedParentConflict, [[relay, linkedRelay]]);
   });

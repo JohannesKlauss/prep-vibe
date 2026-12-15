@@ -172,20 +172,12 @@ it("adds a relative parent property and groups the existing path under its Locat
       "lf",
     ]);
     const campaign = campaignFor(next.sliceDoc());
-    expect(
-      noteRail(campaign.notes).groups.map((group) => [
-        group.label,
-        group.rows.map(({ note, depth }) => [note.path, depth]),
-      ]),
-    ).toEqual([
-      [
-        "Locations",
-        [
-          [location, 0],
-          [room, 1],
-        ],
-      ],
-      ["Sessions", [[session, 0]]],
+    expect(noteRail(campaign.notes).groups).toMatchObject([
+      {
+        label: "Locations",
+        roots: [{ note: { path: location }, children: [{ note: { path: room }, children: [] }] }],
+      },
+      { label: "Sessions", roots: [{ note: { path: session }, children: [] }] },
     ]);
   });
 });
@@ -225,7 +217,7 @@ it("leaves missing, non-Location, and malformed destinations in their Room folde
     });
     expect(noteRail(campaign.notes).groups[0]).toMatchObject({
       label: "Deck Plans",
-      rows: [{ note: { path: room }, depth: 0 }],
+      roots: [{ note: { path: room }, children: [] }],
     });
   }
 });

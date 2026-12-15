@@ -1,11 +1,13 @@
 <script lang="ts">
   import { DragDropProvider, DragOverlay, PointerSensor } from "@dnd-kit/svelte";
   import { tick, type ComponentProps, type Snippet } from "svelte";
-  import type { NoteEntry, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
+  import { SvelteSet } from "svelte/reactivity";
+  import type { NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
   import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
   import { noteTypeLabel, parentTypeFor } from "../notes/note-properties";
-  import { noteRail } from "./note-rail";
+  import { activeRailPath, noteRail } from "./note-rail";
   import NoteRailRow from "./NoteRailRow.svelte";
+  import NoteRailTree from "./NoteRailTree.svelte";
 
   type Props = {
     id?: string;
@@ -39,6 +41,9 @@
 
   const parentIndex = $derived(hierarchy ?? buildNoteHierarchy(notes));
   const { groups, dropParents, draggablePaths } = $derived(noteRail(notes, parentIndex));
+  const active = $derived(activeRailPath(parentIndex, current));
+  const collapsedSections = new SvelteSet<string>();
+  const collapsedBranches = new SvelteSet<NotePath>();
   const child = $derived(choosingParentFor && parentIndex.noteAt(choosingParentFor));
   const parentType = $derived(parentTypeFor(child?.properties.type));
   const parentLabel = $derived(parentType && noteTypeLabel(parentType));
@@ -57,10 +62,6 @@
 
   const destination = $derived(target && dropParentOf(target));
   let originalScroll = 0;
-
-  function noteFolder(path: NotePath) {
-    return path.slice(0, Math.max(0, path.lastIndexOf("/")));
-  }
 
   function notePath(id: string | number | undefined) {
     return notes.find((note) => note.path === id)?.path;
@@ -135,34 +136,50 @@
     focusedPath = undefined;
   });
 
+  function noteNavigationAnchor(target: EventTarget | null, buttons: HTMLButtonElement[]) {
+    if (!(target instanceof HTMLElement)) return;
+
+    const railControl = target.matches(
+      "button:is([data-rail-note], [data-rail-note-actions], [data-collapsible-trigger])",
+    );
+
+    if (target !== rail && !railControl) return;
+
+    return (
+      buttons.find((button) => button.dataset.railNote === target.dataset.railNoteActions) ?? target
+    );
+  }
+
   function moveBetweenNotes(event: KeyboardEvent) {
-    const target = event.target;
-
-    const path =
-      target instanceof HTMLButtonElement
-        ? (target.dataset.railNote ?? target.dataset.railNoteActions)
-        : undefined;
-
-    if (!path && target !== rail) return;
-
     const buttons = Array.from(
       rail?.querySelectorAll<HTMLButtonElement>("button[data-rail-note]") ?? [],
     );
 
-    const index = buttons.findIndex((button) => button.dataset.railNote === path);
+    const anchor = noteNavigationAnchor(event.target, buttons);
+
+    if (!anchor) return;
+
+    const first = buttons[0];
+    const last = buttons.at(-1);
+
+    const before = buttons.findLast(
+      (button) => anchor.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_PRECEDING,
+    );
+
+    const after = buttons.find(
+      (button) => anchor.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
 
     const directions = new Map([
-      ["ArrowUp", index < 0 ? buttons.length - 1 : index - 1],
-      ["ArrowDown", index + 1],
-      ["Home", 0],
-      ["End", buttons.length - 1],
+      ["ArrowUp", before ?? (anchor === rail ? last : anchor)],
+      ["ArrowDown", after ?? anchor],
+      ["Home", first],
+      ["End", last],
     ]);
 
-    const next = directions.get(event.key);
-
-    if (next !== undefined) {
+    if (directions.has(event.key)) {
       event.preventDefault();
-      buttons[Math.max(0, Math.min(next, buttons.length - 1))]?.focus();
+      directions.get(event.key)?.focus();
     }
   }
 
@@ -215,18 +232,7 @@
         {/if}
       </section>
     {:else}
-      {#each groups as group (noteFolder(group.rows[0].note.path))}
-        <section>
-          <h2>{group.label}</h2>
-          <ul>
-            {#each group.rows as { note, parent, depth } (note.path)}
-              <li style:--depth={depth}>
-                {@render row(note, parent)}
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/each}
+      <NoteRailTree {groups} {active} {collapsedSections} {collapsedBranches} {row} />
       {@render afterNotes?.()}
     {/if}
   </nav>
@@ -240,13 +246,13 @@
   </DragOverlay>
 </DragDropProvider>
 
-{#snippet row(note: NoteEntry, parent?: NoteEntry)}
+{#snippet row(note: TypedNoteEntry, parent?: TypedNoteEntry)}
   <NoteRailRow
     {note}
     current={current === note.path}
     draggable={!!onParentDrop && draggablePaths.has(note.path)}
     dropParent={onParentDrop ? dropParentOf(note.path) : undefined}
-    parent={parent && parentIndex.noteAt(parent.path)}
+    {parent}
     {source}
     {target}
     {destination}
@@ -302,10 +308,6 @@
     padding: 0;
   }
 
-  li {
-    padding-inline-start: min(calc(var(--depth, 0) * 14px), 35%);
-  }
-
   nav :global(.rail-note) {
     background: transparent;
     border: 0;
@@ -324,7 +326,7 @@
   }
 
   nav :global(.rail-note:hover) {
-    background: var(--hover);
+    background: var(--rail-note-hover, var(--hover));
   }
 
   nav :global(.rail-note:focus-visible) {
