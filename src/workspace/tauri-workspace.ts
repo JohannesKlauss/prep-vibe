@@ -12,6 +12,8 @@ import {
   notePath,
 } from "./campaign-workspace";
 import { tauriNoteImages } from "./tauri-note-images";
+import { type PdfRename, type PdfTarget } from "./campaign-pdf-store";
+import { tauriCampaignPdfs } from "./tauri-campaign-pdfs";
 import * as protocol from "./workspace-protocol";
 
 type CommandArgs =
@@ -21,6 +23,8 @@ type CommandArgs =
   | { request: v.InferOutput<typeof protocol.deleteRequest> }
   | { request: v.InferOutput<typeof protocol.restoreRequest> }
   | { request: v.InferOutput<typeof protocol.renameRequest> }
+  | { request: PdfRename }
+  | { target: PdfTarget }
   | v.InferOutput<typeof protocol.referenceSourcesRequest>
   | { draft: v.InferOutput<typeof protocol.draftRequest> };
 
@@ -230,6 +234,7 @@ export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): 
     openLast: () => open("open_last"),
     chooseAndOpen: () => open("choose_and_open"),
     ...tauriNoteImages(invokeCommand),
+    ...tauriCampaignPdfs(invokeCommand),
     ...deletionCommands(call),
     ...renameCommands(call),
     createNote: (input) =>

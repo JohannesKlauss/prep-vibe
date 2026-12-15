@@ -17,12 +17,14 @@
     children,
     diceOverlay,
     search,
+    afterNotes,
   }: {
     screen: WritingScreenModel;
     rename: NoteRename;
     children: Snippet;
     diceOverlay: Snippet;
     search?: Snippet;
+    afterNotes?: Snippet;
   } = $props();
 
   const {
@@ -171,6 +173,7 @@
                 <NotesRail
                   hidden={!railOpen}
                   notes={campaign.notes}
+                  {afterNotes}
                   hierarchy={screen.noteHierarchy}
                   current={currentRailNote}
                   {choosingParentFor}

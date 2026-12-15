@@ -7,7 +7,7 @@ import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation, type GoView } from "./navigation/go-navigation";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
-import { type NoteTab, type TabTransition } from "./note-tabs/tab-transitions";
+import { noteTabPath, type DocumentTab, type TabTransition } from "./note-tabs/tab-transitions";
 import {
   noteTitleFromPath,
   type RenameReceipt,
@@ -52,11 +52,11 @@ export type WritingNoteMutationsHost = {
   readonly session: EditingSession | undefined;
   readonly errorMessage: (error: NavigationError) => string;
   readonly goView: GoView<EditingSession>;
-  readonly tabs: readonly NoteTab[];
+  readonly tabs: readonly DocumentTab[];
   readonly restoration: ReturnType<typeof writingRestoration>;
   readonly editors: SvelteMap<EditingSession, Editor>;
   readonly embeds: ReturnType<typeof embedWorkspace>;
-  readonly activeTab: NoteTab | undefined;
+  readonly activeTab: DocumentTab | undefined;
   readonly focusActiveTab: (focus?: boolean) => Promise<void>;
 };
 
@@ -77,7 +77,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
 
     if (host.compact) host.rail.open = false;
 
-    host.mountSnapshot(created, host.tabSessions.planOpen(created.path, "replace"));
+    host.mountSnapshot(created, host.tabSessions.planOpenNote(created.path, "replace"));
   }
 
   function creationBlocked() {
@@ -137,7 +137,7 @@ export function writingNoteMutations(host: WritingNoteMutationsHost) {
       ...host.state.campaign,
       notes: host.state.campaign.notes.filter((note) => note.path !== path),
     };
-    const tab = host.tabs.find((item) => item.path === path);
+    const tab = host.tabs.find((item) => noteTabPath(item) === path);
     const removal = tab && host.tabSessions.planClose(tab.id);
 
     if (removal) host.tabSessions.commit(removal);

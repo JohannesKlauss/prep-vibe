@@ -19,7 +19,8 @@ mod trash;
 pub(super) use journal::DeletionSession;
 use journal::{CampaignJournal, DeleteJournal, Intent};
 pub use restoration::{RestoreNoteRequest, RestoreReceipt, restore_note};
-use trash::{TrashError, TrashTarget};
+use trash::TrashTarget;
+pub(super) use trash::{TrashError, trash_regular_file};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

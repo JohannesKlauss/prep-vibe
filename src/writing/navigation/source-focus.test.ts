@@ -20,6 +20,7 @@ const context = {
   campaign: {
     workspace: v.parse(workspaceHandle, tab),
     notes: [{ path: other, title: "Other", properties: { type: "general" as const } }],
+    pdfs: [],
     createDirectories: defaultCreateDirectories,
   },
 };

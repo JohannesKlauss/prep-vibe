@@ -29,10 +29,16 @@ export function registerNoteConnectionsSuite() {
       app = await launchFixture(fixture);
       const { client } = app;
       const railNote = (title) => client.$(`button[data-rail-note="${title}.md"]`);
-      const activeTab = () => client.$('[role="tab"][aria-selected="true"] .tab-label');
       const toggle = client.$('button[aria-label="Connections sidebar"]');
       const sidebar = () => client.$('aside[aria-label="Note connections"]');
       const rows = (group) => group.$$("button").map((button) => button.getText());
+
+      const expectActiveTab = (title) =>
+        client.waitUntil(
+          async () =>
+            (await client.$('[role="tab"][aria-selected="true"] .tab-label').getText()) === title,
+          { timeoutMsg: `Expected “${title}” to be the selected tab.` },
+        );
 
       const shortcutInsets = () =>
         client.execute(() => {
@@ -67,7 +73,7 @@ export function registerNoteConnectionsSuite() {
       await expect(sidebar()).not.toBeDisplayed();
       expect(await shortcutInsets()).toEqual(insets);
       await railNote("Station").click();
-      await expect(activeTab()).toHaveText("Station");
+      await expectActiveTab("Station");
       await expect(toggle).toHaveAttribute("aria-pressed", "false");
       await expect(sidebar()).not.toBeDisplayed();
 
@@ -77,16 +83,16 @@ export function registerNoteConnectionsSuite() {
       await expect(sidebar().$$("section")).toBeElementsArrayOfSize(1);
       await expect(sidebar().$("h2")).toHaveText(expect.stringContaining("Links to"));
       await sidebar().$('button[aria-label="Open Relay"]').click();
-      await expect(activeTab()).toHaveText("Relay");
+      await expectActiveTab("Relay");
       await sidebar().$('button[aria-label="Open Log Book"]').click();
-      await expect(activeTab()).toHaveText("Log Book");
+      await expectActiveTab("Log Book");
       await expect(sidebar().$$("section")).toBeElementsArrayOfSize(1);
       await expect(sidebar().$("h2")).toHaveText(expect.stringContaining("Linked from"));
       await sidebar().$('button[aria-label="Open Relay"]').click();
-      await expect(activeTab()).toHaveText("Relay");
+      await expectActiveTab("Relay");
 
       await railNote("Isolated").click();
-      await expect(activeTab()).toHaveText("Isolated");
+      await expectActiveTab("Isolated");
       await expect(toggle).toHaveAttribute("aria-pressed", "true");
       await expect(sidebar()).not.toBeDisplayed();
     } finally {

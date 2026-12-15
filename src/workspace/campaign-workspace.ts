@@ -8,6 +8,7 @@ import type {
   RestoreNoteRequest,
   RestoreReceipt,
 } from "../campaign/deletion/note-deletion-contract";
+import type { CampaignPdfStore, PdfEntry } from "./campaign-pdf-store";
 import type { NoteImageStore } from "./note-image-store";
 import type { NoteProperties, NoteType } from "../campaign/notes/note-properties";
 
@@ -95,6 +96,7 @@ export type Campaign = {
   workspace: WorkspaceHandle;
   key?: CampaignKey;
   notes: readonly TypedNoteEntry[];
+  pdfs: readonly PdfEntry[];
   createDirectories: CreateDirectories;
   deletionRecovery?: readonly NotePath[];
   deletionRecoveryWarning?: string;
@@ -197,7 +199,7 @@ export type NoteGroup = { label: string; notes: readonly NoteEntry[] };
 
 export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>;
 
-export interface CampaignWorkspace extends NoteImageStore {
+export interface CampaignWorkspace extends NoteImageStore, CampaignPdfStore {
   openLast(): Promise<OpenOutcome>;
   chooseAndOpen(): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;

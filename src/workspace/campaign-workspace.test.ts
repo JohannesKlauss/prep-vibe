@@ -22,6 +22,7 @@ const sessionPath = "Sessions/Signal.md";
 const catalog = {
   workspace: workspaceId,
   key: "b".repeat(64),
+  pdfs: [{ name: "Docking Log.PDF" }],
   createDirectories: { ...defaultCreateDirectories, room: "rooms" },
   notes: [
     { path: sessionPath, title: "Signal at Glass Station", yamlFrontmatterLf: "type: session\n" },
@@ -57,6 +58,7 @@ describe("campaign workspace", () => {
     expect(campaign).toMatchObject({
       key: catalog.key,
       createDirectories: { room: "rooms" },
+      pdfs: catalog.pdfs,
       notes: expect.arrayContaining([
         {
           path: sessionPath,

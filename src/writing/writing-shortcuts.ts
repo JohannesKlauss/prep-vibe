@@ -1,9 +1,9 @@
-import type { NoteTab, TabId } from "./note-tabs/tab-transitions";
+import type { DocumentTab, TabId } from "./note-tabs/tab-transitions";
 
 type ShortcutHost = {
   readonly isMac: boolean;
   readonly canCreateNote: boolean;
-  readonly tabs: readonly NoteTab[];
+  readonly tabs: readonly DocumentTab[];
   readonly activeTab?: TabId;
   activateTab(tab: TabId): void;
   closeTab(tab: TabId): void;

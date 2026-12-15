@@ -1,6 +1,6 @@
 <script lang="ts">
   import { DragDropProvider, DragOverlay, PointerSensor } from "@dnd-kit/svelte";
-  import { tick, type ComponentProps } from "svelte";
+  import { tick, type ComponentProps, type Snippet } from "svelte";
   import type { NoteEntry, NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
   import { buildNoteHierarchy, type NoteHierarchy } from "../note-parents/note-hierarchy";
   import { noteTypeLabel, parentTypeFor } from "../notes/note-properties";
@@ -19,6 +19,7 @@
     onRename?: (path: NotePath) => boolean;
     onParentSelect?: (path: NotePath) => void;
     onParentDrop?: (child: NotePath, parent: NotePath) => void;
+    afterNotes?: Snippet;
   };
 
   let {
@@ -33,6 +34,7 @@
     onRename,
     onParentSelect,
     onParentDrop,
+    afterNotes,
   }: Props = $props();
 
   const parentIndex = $derived(hierarchy ?? buildNoteHierarchy(notes));
@@ -225,6 +227,7 @@
           </ul>
         </section>
       {/each}
+      {@render afterNotes?.()}
     {/if}
   </nav>
 

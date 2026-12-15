@@ -9,7 +9,12 @@ import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation } from "./navigation/go-navigation";
 import { firstBlockedDraft, type DraftTarget } from "../drafts/draft";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
-import { type NoteTab, type TabId, type TabLayout } from "./note-tabs/tab-transitions";
+import {
+  noteTabPath,
+  type DocumentTab,
+  type TabId,
+  type TabLayout,
+} from "./note-tabs/tab-transitions";
 import { readTabLayout } from "./note-tabs/tab-layout";
 import {
   chooseCampaign,
@@ -53,7 +58,7 @@ export type WritingWorkspaceHost = {
   readonly rail: ReturnType<typeof writingRail>;
   readonly workspace: CampaignWorkspace;
   readonly errorMessage: (error: NavigationError) => string;
-  readonly activeTab: NoteTab | undefined;
+  readonly activeTab: DocumentTab | undefined;
   readonly focusActiveTab: (focus?: boolean) => Promise<void>;
   readonly changingWorkspaceBlocked: boolean;
   readonly reviewingDraft: boolean;
@@ -62,7 +67,7 @@ export type WritingWorkspaceHost = {
   readonly draftsToSettle: () => Iterable<DraftTarget>;
   readonly overlayVisible: boolean;
   readonly closeRail: () => void;
-  readonly tabs: readonly NoteTab[];
+  readonly tabs: readonly DocumentTab[];
   readonly activateNoteTab: (tab: TabId) => void;
   readonly focusNote: () => Promise<void>;
   readonly requestExit: WritingScreenProps["requestExit"];
@@ -80,7 +85,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     const startingTabs =
       host.initialTabLayout ?? (opened.key ? readTabLayout(opened.key, opened.notes) : undefined);
 
-    host.tabSessions.reset(startingTabs, opened.notes);
+    host.tabSessions.reset(startingTabs, opened);
     host.state.updateBlockedPath = undefined;
     host.goNavigation.clearReturn();
     host.state.tabFailure = undefined;
@@ -189,7 +194,8 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
   function keepEditing() {
     host.state.approvedDiscards.clear();
     host.state.closeBlocked = false;
-    const blockedTab = host.tabs.find((tab) => tab.path === host.state.exitBlocked?.path);
+    const path = host.state.exitBlocked?.path;
+    const blockedTab = path && host.tabs.find((tab) => noteTabPath(tab) === path);
 
     if (blockedTab) {
       host.activateNoteTab(blockedTab.id);

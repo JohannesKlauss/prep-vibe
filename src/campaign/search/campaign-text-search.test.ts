@@ -16,7 +16,7 @@ import { campaignTextSearch } from "./campaign-text-search";
 const handle = v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e");
 const base = v.parse(revision, "0".repeat(64));
 const transmission = { text: "transmission", words: ["transmission"] };
-const campaign = { workspace: handle, createDirectories: defaultCreateDirectories };
+const campaign = { workspace: handle, createDirectories: defaultCreateDirectories, pdfs: [] };
 
 it("searches live drafts and identifies unreadable notes in a partial result", async () => {
   const draft = note("Relay");

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Tabs } from "bits-ui";
   import type { NoteEntry } from "../../workspace/campaign-workspace";
-  import type { NoteTab, TabId } from "./tab-transitions";
+  import { pdfTitle } from "../../workspace/campaign-pdf-store";
+  import type { DocumentRef, DocumentTab, TabId } from "./tab-transitions";
 
   type Props = {
     prefix: string;
-    tabs: readonly NoteTab[];
+    tabs: readonly DocumentTab[];
     notes: readonly NoteEntry[];
     commandHeld: boolean;
     active: TabId | undefined;
@@ -38,13 +39,19 @@
   function hasModifiers(event: KeyboardEvent) {
     return event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
   }
+
+  function documentTitle(document: DocumentRef) {
+    return document.kind === "note"
+      ? (notes.find(({ path }) => path === document.path)?.title ?? document.path)
+      : pdfTitle(document.name);
+  }
 </script>
 
-<Tabs.List aria-label="Open notes" bind:ref={tabList}>
+<Tabs.List aria-label="Open documents" bind:ref={tabList}>
   {#snippet child({ props: listProps })}
     <div {...listProps} class="tabs" class:command-held={commandHeld}>
       {#each tabs as tab, index (tab.id)}
-        {@const title = notes.find((note) => note.path === tab.path)?.title ?? tab.path}
+        {@const title = documentTitle(tab.document)}
         <div class="tab-card">
           <Tabs.Trigger value={tab.id} id={`${prefix}-tab-${tab.id}`}>
             {#snippet child({ props })}

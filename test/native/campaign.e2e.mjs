@@ -29,6 +29,7 @@ import {
 } from "./draft-fixture.mjs";
 
 import { registerCreateAndLinkSuite } from "./create-and-link.mjs";
+import { registerCampaignPdfSuite } from "./campaign-pdfs.mjs";
 import { registerDiceRollSuite } from "./dice-roll.mjs";
 import { registerNoteDeletionSuite } from "./note-deletion.mjs";
 import { registerNoteEmbedsSuite } from "./note-embeds.mjs";
@@ -1248,6 +1249,8 @@ describe("save recovery and external edits in bundled WKWebView", () => {
 registerCreateAndLinkSuite();
 
 registerNoteTabsSuite();
+
+registerCampaignPdfSuite();
 
 registerNoteSearchSuite();
 

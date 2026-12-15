@@ -36,6 +36,7 @@ function planChange(markdownLf: string, campaign: Campaign, change: NoteParentCh
 function campaignFor(markdownLf: string): Campaign {
   return {
     workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+    pdfs: [],
     createDirectories: defaultCreateDirectories,
     notes: [
       {

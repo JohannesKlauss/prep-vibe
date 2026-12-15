@@ -17,6 +17,7 @@ const note = { path: v.parse(notePath, "NPCs/The Custodian.md"), title: "The Cus
 
 const campaign = {
   notes: [{ ...note, properties: { type: "npc" as const } }],
+  pdfs: [],
   createDirectories: defaultCreateDirectories,
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
 };

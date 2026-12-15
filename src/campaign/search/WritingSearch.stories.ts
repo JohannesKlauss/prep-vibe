@@ -180,7 +180,10 @@ let releaseRestore: () => void;
 
 export const DismissDuringTabRestore: Story = {
   args: {
-    initialTabLayout: { active: restoringPath, tabs: [{ path: restoringPath }] },
+    initialTabLayout: {
+      active: { kind: "note", path: restoringPath },
+      tabs: [{ kind: "note", path: restoringPath }],
+    },
     workspace: {
       ...restoringWorkspace,
       async openDraft(handle: WorkspaceHandle, path: NotePath) {

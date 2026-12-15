@@ -80,7 +80,7 @@ pub(super) enum TrashContent<'a> {
 }
 
 #[derive(Debug)]
-pub(super) enum TrashError {
+pub(in crate::workspace) enum TrashError {
     TargetChanged,
     Unconfirmed,
 }
@@ -175,10 +175,43 @@ fn url_path(url: &objc2_foundation::NSURL) -> PathBuf {
 
 #[cfg(target_os = "macos")]
 pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashError> {
+    move_verified_item_to_trash(
+        target.path,
+        matches!(target.content, TrashContent::Sidecar),
+        || target.verify(),
+    )
+}
+
+pub(in crate::workspace) fn trash_regular_file(
+    path: &Path,
+    file: &fs::File,
+) -> Result<(), TrashError> {
+    let identity = FileIdentity::of(&file.metadata()?).ok_or(TrashError::TargetChanged)?;
+    let item = move_verified_item_to_trash(path, false, || {
+        let visible = fs::symlink_metadata(path).map_err(|_| TrashError::TargetChanged)?;
+        (visible.is_file() && FileIdentity::of(&visible) == Some(identity))
+            .then_some(())
+            .ok_or(TrashError::TargetChanged)
+    })?;
+    let absent =
+        fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+    let trashed = fs::symlink_metadata(item)
+        .is_ok_and(|metadata| metadata.is_file() && FileIdentity::of(&metadata) == Some(identity));
+    (absent && trashed)
+        .then_some(())
+        .ok_or(TrashError::Unconfirmed)
+}
+
+#[cfg(target_os = "macos")]
+fn move_verified_item_to_trash(
+    path: &Path,
+    is_directory: bool,
+    verify: impl FnOnce() -> Result<(), TrashError>,
+) -> Result<PathBuf, TrashError> {
     use objc2_foundation::{NSFileManager, NSURL};
     use std::{ffi::CString, os::unix::ffi::OsStrExt, ptr::NonNull};
 
-    let mut bytes = CString::new(target.path.as_os_str().as_bytes())
+    let mut bytes = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| TrashError::Unconfirmed)?
         .into_bytes_with_nul();
     let pointer = NonNull::new(bytes.as_mut_ptr().cast()).expect("non-empty C string");
@@ -186,7 +219,7 @@ pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashErr
     let path_url = unsafe {
         NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
             pointer,
-            matches!(target.content, TrashContent::Sidecar),
+            is_directory,
             None,
         )
     };
@@ -204,11 +237,11 @@ pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashErr
         .filePathURL()
         .map(|url| url_path(&url))
         .ok_or(TrashError::TargetChanged)?;
-    if resolved != target.path {
+    if resolved != path {
         return Err(TrashError::TargetChanged);
     }
     let reference = NSURL::URLWithString(&encoded).ok_or(TrashError::Unconfirmed)?;
-    target.verify()?;
+    verify()?;
 
     let mut resulting_url = None;
     NSFileManager::defaultManager()
@@ -220,5 +253,14 @@ pub(super) fn move_to_trash(target: TrashTarget<'_>) -> Result<PathBuf, TrashErr
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn move_to_trash(_target: TrashTarget<'_>) -> Result<PathBuf, TrashError> {
+    Err(TrashError::Unconfirmed)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn move_verified_item_to_trash(
+    _path: &Path,
+    _is_directory: bool,
+    _verify: impl FnOnce() -> Result<(), TrashError>,
+) -> Result<PathBuf, TrashError> {
     Err(TrashError::Unconfirmed)
 }

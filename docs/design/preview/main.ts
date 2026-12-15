@@ -41,10 +41,10 @@ if (target && Result.isSuccess(sample)) {
       nativeTitleBar: true,
       initialTabLayout: {
         tabs: [
-          { path: gallery, format: "pfm" },
-          { path: scene, format: "pfm" },
+          { kind: "note", path: gallery },
+          { kind: "note", path: scene },
         ],
-        active: scene,
+        active: { kind: "note", path: scene },
       },
     },
   });

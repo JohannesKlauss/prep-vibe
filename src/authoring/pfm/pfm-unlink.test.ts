@@ -23,6 +23,7 @@ const context = {
       { path: gate, title: "Gate", properties: { type: "general" as const } },
       { path: bridge, title: "Bridge", properties: { type: "general" as const } },
     ],
+    pdfs: [],
     createDirectories: defaultCreateDirectories,
   },
 };
