@@ -4,7 +4,7 @@ import { planUnlink, type PfmUnlinkPlan, type UnlinkReopen } from "./pfm-unlink-
 import { pfmReferencesTo } from "./pfm-references";
 import type { PfmSourceError } from "./pfm-syntax";
 import { readPfmContent, type PfmContent, type PfmRegion } from "./pfm-content-regions";
-import type { Cursor } from "@mdsvex/parse/cursor";
+import { Cursor } from "@mdsvex/parse/cursor";
 import { collectBlockTargets } from "../blocks/pfm-blocks";
 import { blockPreview } from "../embeds/pfm-embed-preview";
 import { escapedTextStart, visibleInline } from "./pfm-inline";
@@ -292,6 +292,10 @@ function failedProjection(markdownLf: string) {
   return { projection, protection };
 }
 
+function copyContentCursor({ tree, regions }: PfmContent): PfmContent {
+  return { tree: new Cursor(tree.buffer, tree.source), regions };
+}
+
 export function projectPfm(markdownLf: string, context: NoteContext) {
   const syntax = readPfmContent(markdownLf, context);
 
@@ -340,6 +344,7 @@ export function projectPfm(markdownLf: string, context: NoteContext) {
     titleHeading: leadingHeading(markdownLf, projection),
     read: () => readProjection().content,
     readProjection,
+    readContent: () => Result.pipe(syntax, Result.map(copyContentCursor)),
     readPassages,
     editableTextStart: (span: SourceRange) => firstEditableText(syntax, span),
     readBindings: () =>

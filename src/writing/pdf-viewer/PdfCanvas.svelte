@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import Button from "../../ui/Button.svelte";
   import type { PdfDocument } from "./pdf-document";
 
@@ -7,7 +8,14 @@
     page,
     width,
     label,
-  }: { document: PdfDocument; page: number; width: number; label?: string } = $props();
+    onPaintChange,
+  }: {
+    document: PdfDocument;
+    page: number;
+    width: number;
+    label?: string;
+    onPaintChange?: (page: number | undefined) => void;
+  } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let failed = $state(false);
@@ -21,14 +29,18 @@
     const controller = new AbortController();
     const paint = label ? document.renderPage : document.renderThumbnail;
     const request = revision;
+    const requestedPage = page;
     failed = false;
 
-    void paint(page, target, width, controller.signal).then((outcome) => {
+    void paint(requestedPage, target, width, controller.signal).then((outcome) => {
       if (controller.signal.aborted || revision !== request) return;
 
       failed = outcome === "failed";
 
-      if (outcome === "rendered") target.dataset.renderedPage = String(page);
+      if (outcome === "rendered") {
+        target.dataset.renderedPage = String(requestedPage);
+        onPaintChange?.(requestedPage);
+      }
     });
 
     return () => {
@@ -36,6 +48,7 @@
       target.removeAttribute("data-rendered-page");
       target.width = 0;
       target.height = 0;
+      untrack(() => onPaintChange?.(undefined));
     };
   });
 </script>

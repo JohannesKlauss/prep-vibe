@@ -93,6 +93,8 @@ function pdfDocument(source: PDFDocumentProxy): PdfDocument {
 }
 
 async function pdfEngine() {
+  if (import.meta.env.SSR) return import("pdfjs-dist/legacy/build/pdf.mjs");
+
   const [engine, worker] = await Promise.all([
     import("pdfjs-dist"),
     import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
@@ -117,9 +119,9 @@ async function openPdf<Document>(
 
   const task = engine.getDocument({
     data: new Uint8Array(bytes),
-    cMapUrl: assetUrl("cmaps"),
-    standardFontDataUrl: assetUrl("standard_fonts"),
-    wasmUrl: assetUrl("wasm"),
+    cMapUrl: import.meta.env.SSR ? undefined : assetUrl("cmaps"),
+    standardFontDataUrl: import.meta.env.SSR ? undefined : assetUrl("standard_fonts"),
+    wasmUrl: import.meta.env.SSR ? undefined : assetUrl("wasm"),
     useWasm: false,
     useSystemFonts: true,
     maxImageSize: 64 * 1024 * 1024,
@@ -141,6 +143,66 @@ async function openPdf<Document>(
 
 export function loadPdf(bytes: ArrayBuffer) {
   return openPdf(bytes, pdfDocument);
+}
+
+async function containsMissingGlyphs(document: PDFDocumentProxy, signal: AbortSignal) {
+  for (let number = 1; number <= document.numPages; number++) {
+    if (signal.aborted) return false;
+
+    const page = await document.getPage(number);
+    const { items } = await page.getTextContent();
+
+    if (items.some((item) => "str" in item && item.str.includes("\0"))) return true;
+  }
+
+  return false;
+}
+
+export async function readPdfPageMap(
+  bytes: ArrayBuffer,
+  ids: readonly string[],
+  signal: AbortSignal,
+) {
+  const task = await openPdf(bytes, async (document) => {
+    const destinations = new Map<string, number>();
+
+    for (const id of ids) {
+      if (signal.aborted) return;
+
+      const location = await document.getDestination(id);
+
+      if (!location) return;
+
+      const [reference] = location;
+
+      const index = Number.isInteger(reference)
+        ? Number(reference)
+        : await document.getPageIndex(reference);
+
+      destinations.set(id, index + 1);
+    }
+
+    const hasMissingGlyphs = await containsMissingGlyphs(document, signal);
+
+    return { destinations, hasMissingGlyphs };
+  });
+
+  const dispose = () => void task.dispose();
+
+  signal.addEventListener("abort", dispose, { once: true });
+
+  try {
+    if (signal.aborted) return;
+
+    const result = await task.ready;
+
+    if (result === "password-required" || result === "unreadable") return;
+
+    return result;
+  } finally {
+    signal.removeEventListener("abort", dispose);
+    await task.dispose();
+  }
 }
 
 export async function inspectPdf(bytes: ArrayBuffer): Promise<PdfInspection> {

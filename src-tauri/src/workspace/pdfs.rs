@@ -1,5 +1,12 @@
-use std::{io::Read, path::PathBuf};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, MetadataExt as _},
+};
 use serde::{Deserialize, Serialize};
 
 use super::{ActiveWorkspace, WorkspaceHandle, WorkspaceStore, deletion, draft::sync_directory};
@@ -33,6 +40,12 @@ impl TryFrom<String> for PdfFilename {
             return Err("Choose one visible PDF filename.");
         }
         Ok(Self(name))
+    }
+}
+
+impl AsRef<str> for PdfFilename {
+    fn as_ref(&self) -> &str {
+        &self.0
     }
 }
 
@@ -92,6 +105,7 @@ pub enum PdfError {
     NameTaken(PdfFilename),
     InvalidPdf,
     TooLarge,
+    CampaignDestination,
     ReadFailed,
     WriteFailed,
     Unconfirmed,
@@ -122,6 +136,10 @@ impl From<PdfError> for PdfFailure {
             ),
             InvalidPdf => ("invalid-pdf", "Choose a readable PDF."),
             TooLarge => ("too-large", "That PDF is larger than 128 MiB."),
+            CampaignDestination => (
+                "campaign-destination",
+                "Choose a different folder to save the PDF. The campaign folder is managed by the PDF library.",
+            ),
             ReadFailed => ("read-failed", "Prep Vibe couldn’t read that PDF."),
             WriteFailed => ("write-failed", "Prep Vibe couldn’t change that PDF."),
             Unconfirmed => ("unconfirmed", "Prep Vibe couldn’t confirm the PDF change."),
@@ -159,22 +177,21 @@ pub fn list_pdfs(
     catalog(&workspace.root).map_err(|_| PdfError::ReadFailed)
 }
 
-pub fn pdf_import_target(workspace: &str, name: &str) -> Result<PdfTarget, PdfError> {
+pub(crate) fn decode_pdf_filename(name: &str) -> Result<PdfFilename, PdfError> {
     let name = percent_encoding::percent_decode_str(name)
         .decode_utf8()
         .map_err(|_| PdfError::InvalidRequest)?;
-    let name = PdfFilename::try_from(name.into_owned()).map_err(|_| PdfError::InvalidRequest)?;
+    PdfFilename::try_from(name.into_owned()).map_err(|_| PdfError::InvalidRequest)
+}
+
+pub fn pdf_import_target(workspace: &str, name: &str) -> Result<PdfTarget, PdfError> {
     Ok(PdfTarget {
         workspace: WorkspaceHandle(workspace.to_owned()),
-        name,
+        name: decode_pdf_filename(name)?,
     })
 }
 
-pub fn import_pdf(
-    store: &WorkspaceStore,
-    target: PdfTarget,
-    bytes: &[u8],
-) -> Result<PdfImported, PdfError> {
+pub(crate) fn validate_pdf_bytes(bytes: &[u8]) -> Result<(), PdfError> {
     if bytes.len() > MAX_PDF_BYTES {
         return Err(PdfError::TooLarge);
     }
@@ -184,6 +201,38 @@ pub fn import_pdf(
     {
         return Err(PdfError::InvalidPdf);
     }
+    Ok(())
+}
+
+pub(crate) fn publish_export_pdf(
+    store: &WorkspaceStore,
+    destination: &Path,
+    bytes: &[u8],
+) -> Result<(), PdfError> {
+    let failed = |_| PdfError::WriteFailed;
+    let directory = destination.parent().ok_or(PdfError::WriteFailed)?;
+    let name = destination.file_name().ok_or(PdfError::WriteFailed)?;
+    let parent = Dir::open_ambient_dir(directory, ambient_authority()).map_err(failed)?;
+    let active = store.active().map_err(|_| PdfError::WriteFailed)?;
+
+    if let Some(workspace) = active.as_ref() {
+        let root = workspace.root.dir_metadata().map_err(failed)?;
+        let selected = parent.dir_metadata().map_err(failed)?;
+
+        if (root.dev(), root.ino()) == (selected.dev(), selected.ino()) {
+            return Err(PdfError::CampaignDestination);
+        }
+    }
+
+    files::publish_export(&parent, name, bytes)
+}
+
+pub fn import_pdf(
+    store: &WorkspaceStore,
+    target: PdfTarget,
+    bytes: &[u8],
+) -> Result<PdfImported, PdfError> {
+    validate_pdf_bytes(bytes)?;
     let PdfTarget { workspace, name } = target;
     let active = store.active().map_err(|_| PdfError::WriteFailed)?;
     let root = &active_workspace(&active, &workspace)?.root;

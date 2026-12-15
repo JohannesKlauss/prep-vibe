@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf};
+use std::{ffi::OsStr, fs, path::PathBuf};
 
 use tempfile::TempDir;
 
@@ -52,6 +52,27 @@ impl Fixture {
 
 fn filename(name: &str) -> PdfFilename {
     PdfFilename::try_from(name.to_owned()).unwrap()
+}
+
+#[test]
+fn export_stays_in_the_open_directory_when_its_previous_path_is_replaced() {
+    let area = tempfile::tempdir().unwrap();
+    let selected = area.path().join("Selected");
+    let relocated = area.path().join("Relocated");
+    fs::create_dir(&selected).unwrap();
+    let parent = Dir::open_ambient_dir(&selected, ambient_authority()).unwrap();
+
+    fs::rename(&selected, &relocated).unwrap();
+    fs::create_dir(&selected).unwrap();
+    fs::write(selected.join("Packet.pdf"), b"Existing PDF").unwrap();
+
+    files::publish_export(&parent, OsStr::new("Packet.pdf"), PDF_BYTES).unwrap();
+
+    assert_eq!(
+        fs::read(selected.join("Packet.pdf")).unwrap(),
+        b"Existing PDF"
+    );
+    assert_eq!(fs::read(relocated.join("Packet.pdf")).unwrap(), PDF_BYTES);
 }
 
 #[test]

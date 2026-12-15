@@ -1,4 +1,5 @@
 mod pdf_commands;
+mod pdf_export_commands;
 mod updater;
 mod workspace;
 
@@ -811,6 +812,7 @@ fn main() {
             pdf_commands::read_pdf,
             pdf_commands::rename_pdf,
             pdf_commands::delete_pdf,
+            pdf_export_commands::save_export_pdf,
             deletion_catalog,
             list_reference_sources,
             rename_note,
