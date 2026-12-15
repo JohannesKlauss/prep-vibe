@@ -27,6 +27,8 @@ type Notice = { kind: "error" | "success"; message: string; workspace?: Workspac
 
 type ImportBatch = { imported: PdfFilename[]; errors: string[] };
 
+const campaignChanging = "The campaign is changing. Try again after it opens.";
+
 export function writingPdfs(host: Host) {
   let action = $state.raw<PdfAction>();
   let pending = $state<WorkspaceHandle>();
@@ -63,7 +65,7 @@ export function writingPdfs(host: Host) {
     workspace: WorkspaceHandle,
     perform: () => Promise<string | undefined>,
   ) {
-    if (!canWrite(workspace)) return "The campaign is changing. Try again after it opens.";
+    if (!canWrite(workspace)) return campaignChanging;
 
     if (pending === workspace)
       return "Wait for the current PDF operation to finish, then try again.";
@@ -74,7 +76,9 @@ export function writingPdfs(host: Host) {
     try {
       const blocked = needsRefresh === workspace ? await reconcile(workspace) : undefined;
 
-      if (blocked || !canWrite(workspace)) return blocked;
+      if (blocked) return blocked;
+
+      if (!canWrite(workspace)) return campaignChanging;
 
       return await perform();
     } finally {
