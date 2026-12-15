@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Tabs } from "bits-ui";
   import { SvelteMap } from "svelte/reactivity";
+  import type { Snippet } from "svelte";
   import HeadlineIndicator from "./headlines/HeadlineIndicator.svelte";
   import NoteEditor from "./editor/NoteEditor.svelte";
   import NoteReader from "./reader/NoteReader.svelte";
@@ -22,7 +23,12 @@
     "parent-save-pending": "Save the other parent change before replaying this one.",
   };
 
-  let { screen, rename }: { screen: WritingScreenModel; rename: NoteRename } = $props();
+  let {
+    screen,
+    rename,
+    importPdf,
+  }: { screen: WritingScreenModel; rename: NoteRename; importPdf: Snippet } = $props();
+
   let pane = $state<HTMLElement>();
 
   const readers = new SvelteMap<NonNullable<WritingScreenModel["session"]>, HTMLElement>();
@@ -272,6 +278,7 @@
           <ul class="shortcuts" aria-label="Active shortcuts">
             <li><kbd>{commandModifier}N</kbd><span>New Note</span></li>
           </ul>
+          {@render importPdf()}
         </section>
       {:else}
         <div class="document">
@@ -447,6 +454,10 @@
     font: 600 20px/1.3 var(--chrome-family);
     letter-spacing: 0;
     margin: 0 0 14px;
+  }
+
+  .empty-campaign :global(.empty-pdf-import) {
+    margin-top: 12px;
   }
 
   .shortcuts {

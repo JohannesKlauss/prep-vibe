@@ -12,7 +12,7 @@ import {
   type TabLayout,
   planOpen,
   planClose,
-  rekeyPdfTab,
+  planRekeyPdf,
   restoreLayout,
   sameDocument,
   tabId,
@@ -159,7 +159,9 @@ export class TabSessions<Session extends SessionWithPath> {
   }
 
   rekeyPdf(move: PdfMove) {
-    this.#state = rekeyPdfTab(this.#state, move);
+    const transition = planRekeyPdf(this.#state, move);
+
+    if (transition) this.commit(transition);
   }
 
   removePdf(name: PdfFilename) {

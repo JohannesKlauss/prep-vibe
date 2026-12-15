@@ -159,7 +159,13 @@
   search={search.open ? searchOverlay : undefined}
 >
   <WritingNotices {screen} beforeDocument />
-  <WritingDocument bind:this={documentPane} {screen} {rename} />
+  <WritingDocument bind:this={documentPane} {screen} {rename}>
+    {#snippet importPdf()}
+      <Button class="empty-pdf-import" disabled={pdfs.busy} onclick={() => picker.click()}>
+        Import PDF
+      </Button>
+    {/snippet}
+  </WritingDocument>
   <WritingNotices {screen} {rename} />
   {#if pdfs.notice}
     <div class="pdf-notice">

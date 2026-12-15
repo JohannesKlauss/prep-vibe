@@ -147,6 +147,11 @@ export const CreateFirstNote: Story = {
 
     await userEvent.click(await canvas.findByRole("button", { name: "Open Campaign Folder…" }));
     await expect(await canvas.findByRole("heading", { name: "No notes yet" })).toBeVisible();
+    const picker = canvas.getByLabelText("Choose PDFs to import");
+    const openedPicker = fn((event: Event) => event.preventDefault());
+    picker.addEventListener("click", openedPicker, { once: true });
+    await fireEvent.click(canvas.getByRole("button", { name: "Import PDF" }));
+    await expect(openedPicker).toHaveBeenCalledOnce();
     const shortcuts = canvas.getByRole("list", { name: "Active shortcuts" });
     const mod = primaryModifier();
     await expect(shortcuts).toHaveTextContent(mod === "Meta" ? "⌘N" : "Ctrl+N");

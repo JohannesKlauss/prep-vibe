@@ -103,20 +103,27 @@ export function planClose(
   return { before, next: { active, tabs }, retiring: before.tabs[index] };
 }
 
-export function rekeyPdfTab(state: TabState, { from, to }: PdfMove): TabState {
-  if (from === to) return state;
+export function planRekeyPdf(before: TabState, { from, to }: PdfMove): TabTransition | undefined {
+  if (from === to) return undefined;
 
-  const target = state.tabs.find(
-    ({ document }) => document.kind === "pdf" && document.name === from,
-  );
+  const replacement: DocumentRef = { kind: "pdf", name: to };
+  const original: DocumentRef = { kind: "pdf", name: from };
+  const destination = before.tabs.find(({ document }) => sameDocument(document, replacement));
+  const closed = destination && planClose(before, destination.id);
+  const remaining = closed?.next ?? before;
+  const source = remaining.tabs.find(({ document }) => sameDocument(document, original));
 
-  if (!target) return state;
+  if (!source) return closed;
 
   return {
-    ...state,
-    tabs: state.tabs.map((tab) =>
-      tab === target ? { ...target, document: { kind: "pdf", name: to } } : tab,
-    ),
+    before,
+    retiring: closed?.retiring,
+    next: {
+      ...remaining,
+      tabs: remaining.tabs.map((tab) =>
+        tab === source ? { ...source, document: replacement } : tab,
+      ),
+    },
   };
 }
 

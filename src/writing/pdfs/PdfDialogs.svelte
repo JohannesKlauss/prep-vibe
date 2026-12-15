@@ -29,13 +29,21 @@
   function onOpenChange(open: boolean) {
     if (!open && !busy) onDismiss();
   }
+
+  function preventDismissalWhileBusy(event: Event) {
+    if (busy) event.preventDefault();
+  }
 </script>
 
 {#if action.kind === "rename"}
   <Dialog.Root open {onOpenChange}>
     <Dialog.Portal>
       <Dialog.Overlay class="note-mutation-overlay" />
-      <Dialog.Content class="note-mutation-dialog pdf-dialog">
+      <Dialog.Content
+        class="note-mutation-dialog pdf-dialog"
+        onEscapeKeydown={preventDismissalWhileBusy}
+        onInteractOutside={preventDismissalWhileBusy}
+      >
         <Dialog.Title>Rename PDF</Dialog.Title>
         <Dialog.Description class="visually-hidden">Choose a name for {name}.</Dialog.Description>
         <form onsubmit={submit}>
@@ -67,7 +75,10 @@
   <AlertDialog.Root open {onOpenChange}>
     <AlertDialog.Portal>
       <AlertDialog.Overlay class="note-mutation-overlay" />
-      <AlertDialog.Content class="note-mutation-dialog pdf-dialog">
+      <AlertDialog.Content
+        class="note-mutation-dialog pdf-dialog"
+        onEscapeKeydown={preventDismissalWhileBusy}
+      >
         <AlertDialog.Title>Delete PDF?</AlertDialog.Title>
         <AlertDialog.Description>“{name}” will be moved to the Mac Trash.</AlertDialog.Description>
         {#if error}<p class="form-error" role="alert">{error}</p>{/if}

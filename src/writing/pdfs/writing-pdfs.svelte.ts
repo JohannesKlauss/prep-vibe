@@ -209,20 +209,13 @@ export function writingPdfs(host: Host) {
 
       if (!applied) return;
 
-      if (Result.isSuccess(applied)) {
-        action = undefined;
+      if (Result.isFailure(applied)) {
+        if (applied.error.kind !== "unconfirmed") return applied.error.message;
 
-        return;
-      }
-
-      if (applied.error.kind === "unconfirmed") {
         report("error", applied.error.message, workspace);
-        action = undefined;
-
-        return;
       }
 
-      return applied.error.message;
+      if (action === active) action = undefined;
     });
   }
 

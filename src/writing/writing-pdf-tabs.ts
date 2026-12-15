@@ -52,13 +52,13 @@ export function writingPdfTabs({ state, tabs, focusAfterRemoval }: PdfTabsHost) 
 
     state.campaign = pdfCatalogAfterChange(campaign, change);
 
+    const previous = tabs.active?.id;
+
     if (change.kind === "renamed") tabs.rekeyPdf(change.move);
 
-    if (change.kind === "deleted") {
-      const previous = tabs.active?.id;
-      tabs.removePdf(change.name);
-      restoreFocusAfterRemoval(previous);
-    }
+    if (change.kind === "deleted") tabs.removePdf(change.name);
+
+    restoreFocusAfterRemoval(previous);
   }
 
   function refreshPdfs(workspace: WorkspaceHandle, pdfs: readonly PdfEntry[]) {

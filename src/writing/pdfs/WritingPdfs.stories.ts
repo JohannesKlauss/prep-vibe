@@ -1,8 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, waitFor } from "storybook/test";
+import { Result } from "@praha/byethrow";
+import { expect, fn, mocked, waitFor, within } from "storybook/test";
 import { glassStationWorkspace } from "../../../test/glass-station-workspace";
 import { setViewport } from "../../../test/writing-screen";
 import guideUrl from "../../../test/fixtures/pdf/glass-station-field-guide.pdf?url";
+import missingFirstPageUrl from "../../../test/fixtures/pdf/missing-first-page.pdf?url";
+import type { CampaignPdfStore, PdfMutationError } from "../../workspace/campaign-pdf-store";
 import WritingScreen from "../WritingScreen.svelte";
 
 const meta = {
@@ -67,5 +70,102 @@ export const ThumbnailAlignment: Story = {
     viewport.focus();
     await userEvent.keyboard("{ArrowRight}");
     await expect(await canvas.findByLabelText("Page 2 of Field Guide.pdf")).toBeVisible();
+  },
+};
+
+const validationWorkspace = glassStationWorkspace();
+
+export const RejectMissingFirstPage: Story = {
+  args: {
+    workspace: {
+      ...validationWorkspace,
+      importPdf: fn<CampaignPdfStore["importPdf"]>((request) =>
+        validationWorkspace.importPdf(request),
+      ),
+    },
+  },
+  play: async ({ args, canvas, userEvent }) => {
+    const picker = canvas.getByLabelText<HTMLInputElement>("Choose PDFs to import");
+    const bytes = await (await fetch(missingFirstPageUrl)).arrayBuffer();
+    await canvas.findByRole("region", { name: "PDFs" });
+    await userEvent.upload(picker, new File([bytes], "Missing first page.pdf"));
+
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("couldn’t open");
+    await expect(args.workspace.importPdf).not.toHaveBeenCalled();
+  },
+};
+
+function pendingFailure() {
+  let fail = (_message: string) => {};
+
+  const result = new Promise<Result.Result<never, PdfMutationError>>((resolve) => {
+    fail = (message) => resolve(Result.fail({ kind: "write-failed", message }));
+  });
+
+  return { result, fail };
+}
+
+export const PendingMutationDialogs: Story = {
+  args: {
+    workspace: {
+      ...glassStationWorkspace(),
+      renamePdf: fn<CampaignPdfStore["renamePdf"]>(),
+      deletePdf: fn<CampaignPdfStore["deletePdf"]>(),
+    },
+  },
+  play: async ({ args, canvas, userEvent }) => {
+    const renaming = pendingFailure();
+    const deleting = pendingFailure();
+    mocked(args.workspace.renamePdf).mockReturnValue(renaming.result);
+    mocked(args.workspace.deletePdf).mockReturnValue(deleting.result);
+    const body = within(document.body);
+    await canvas.findByRole("region", { name: "PDFs" });
+    const picker = canvas.getByLabelText<HTMLInputElement>("Choose PDFs to import");
+    const bytes = await (await fetch(guideUrl)).arrayBuffer();
+    await userEvent.upload(picker, new File([bytes], "Field Guide.pdf"));
+    const actions = await canvas.findByRole("button", { name: "Actions for Field Guide.pdf" });
+
+    await userEvent.click(actions);
+    await userEvent.click(await body.findByRole("menuitem", { name: "Rename PDF…" }));
+    const rename = within(await body.findByRole("dialog", { name: "Rename PDF" }));
+    const renameButton = rename.getByRole("button", { name: "Rename" });
+    await userEvent.click(renameButton);
+    await expect(renameButton).toBeDisabled();
+    const overlay = document.querySelector<HTMLElement>("[data-dialog-overlay]");
+
+    if (!overlay) throw new Error("PDF rename overlay missing");
+
+    await userEvent.click(overlay);
+    await expect(body.getByRole("dialog", { name: "Rename PDF" })).toHaveAttribute(
+      "data-state",
+      "open",
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect(body.getByRole("dialog", { name: "Rename PDF" })).toHaveAttribute(
+      "data-state",
+      "open",
+    );
+    renaming.fail("Could not rename PDF.");
+    await expect(await rename.findByRole("alert")).toHaveTextContent("Could not rename PDF.");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(body.queryByRole("dialog", { name: "Rename PDF" })).toBeNull());
+
+    await userEvent.click(actions);
+    await userEvent.click(await body.findByRole("menuitem", { name: "Delete…" }));
+    const deletion = within(await body.findByRole("alertdialog", { name: "Delete PDF?" }));
+    const deleteButton = deletion.getByRole("button", { name: "Move to Trash" });
+    await userEvent.click(deleteButton);
+    await expect(deleteButton).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await expect(body.getByRole("alertdialog", { name: "Delete PDF?" })).toHaveAttribute(
+      "data-state",
+      "open",
+    );
+    deleting.fail("Could not delete PDF.");
+    await expect(await deletion.findByRole("alert")).toHaveTextContent("Could not delete PDF.");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(body.queryByRole("alertdialog", { name: "Delete PDF?" })).toBeNull(),
+    );
   },
 };

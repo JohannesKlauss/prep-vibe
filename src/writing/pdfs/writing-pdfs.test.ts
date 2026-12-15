@@ -59,3 +59,63 @@ it("reports when switching campaigns interrupts a PDF operation during catalog r
   expect(await retry).toBe("The campaign is changing. Try again after it opens.");
   expect(deletePdf).toHaveBeenCalledOnce();
 });
+
+it("keeps the new campaign's PDF action when a previous mutation finishes reconciling", async () => {
+  const firstWorkspace = v.parse(workspaceHandle, "12827043-4dd0-4b6a-9c2c-a57d05cd19d7");
+  const secondWorkspace = v.parse(workspaceHandle, "1d76308d-bd1f-4879-86e2-7bf2416972c0");
+  const name = v.parse(pdfFilename, "Relay.pdf");
+
+  let campaign = {
+    workspace: firstWorkspace,
+    notes: [],
+    pdfs: [{ name }],
+    createDirectories: defaultCreateDirectories,
+  };
+
+  let markStarted = () => {};
+  let finishRefresh = () => {};
+
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+
+  const catalog = new Promise<Awaited<ReturnType<CampaignPdfStore["listPdfs"]>>>((resolve) => {
+    finishRefresh = () => resolve(Result.succeed([]));
+  });
+
+  const store: CampaignPdfStore = {
+    ...glassStationWorkspace(),
+    async deletePdf() {
+      return Result.fail({ kind: "unconfirmed", message: "Could not confirm the deletion." });
+    },
+    listPdfs() {
+      markStarted();
+
+      return catalog;
+    },
+  };
+
+  const pdfs = writingPdfs({
+    campaign: () => campaign,
+    store: () => store,
+    changing: () => false,
+    apply: vi.fn(),
+    refresh: vi.fn(),
+    open: vi.fn(),
+    captureOpen: () => () => true,
+  });
+
+  pdfs.begin("delete", name);
+  const deleting = pdfs.action;
+  expect.assert(deleting);
+  const completion = pdfs.submit(deleting);
+  await started;
+
+  campaign = { ...campaign, workspace: secondWorkspace };
+  pdfs.begin("rename", name);
+  finishRefresh();
+  await completion;
+
+  expect(pdfs.action).toEqual({ kind: "rename", target: { workspace: secondWorkspace, name } });
+  expect(pdfs.notice).toBeUndefined();
+});

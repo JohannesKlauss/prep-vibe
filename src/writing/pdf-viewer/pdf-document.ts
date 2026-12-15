@@ -109,7 +109,10 @@ function assetUrl(directory: string): string {
   return new URL(`${import.meta.env.BASE_URL}${base}${directory}/`, window.location.href).href;
 }
 
-export async function loadPdf(bytes: ArrayBuffer) {
+async function openPdf<Document>(
+  bytes: ArrayBuffer,
+  prepare: (document: PDFDocumentProxy) => Document | Promise<Document>,
+) {
   const engine = await pdfEngine();
 
   const task = engine.getDocument({
@@ -124,10 +127,11 @@ export async function loadPdf(bytes: ArrayBuffer) {
 
   let disposal: Promise<void> | undefined;
 
-  const ready: Promise<PdfDocument | PdfLoadFailure> = task.promise.then(
-    (document) => (document.numPages > 0 ? pdfDocument(document) : "unreadable"),
-    (reason) => (reason instanceof engine.PasswordException ? "password-required" : "unreadable"),
-  );
+  const ready = task.promise
+    .then((document) => (document.numPages > 0 ? prepare(document) : ("unreadable" as const)))
+    .catch((reason): PdfLoadFailure =>
+      reason instanceof engine.PasswordException ? "password-required" : "unreadable",
+    );
 
   return {
     ready,
@@ -135,16 +139,20 @@ export async function loadPdf(bytes: ArrayBuffer) {
   };
 }
 
+export function loadPdf(bytes: ArrayBuffer) {
+  return openPdf(bytes, pdfDocument);
+}
+
 export async function inspectPdf(bytes: ArrayBuffer): Promise<PdfInspection> {
   try {
-    const task = await loadPdf(bytes);
-
-    try {
-      const result = await task.ready;
-
-      if (result === "password-required" || result === "unreadable") return result;
+    const task = await openPdf(bytes, async (document): Promise<"valid"> => {
+      await document.getPage(1);
 
       return "valid";
+    });
+
+    try {
+      return await task.ready;
     } finally {
       await task.dispose();
     }

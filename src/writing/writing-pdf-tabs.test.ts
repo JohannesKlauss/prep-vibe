@@ -21,7 +21,7 @@ it("uses only current campaign receipts and keeps the PDF position through renam
     workspace,
     createDirectories: defaultCreateDirectories,
     notes: [{ path, title: "Relay", properties: { type: "general" as const } }],
-    pdfs: [{ name: from }],
+    pdfs: [{ name: from }, { name: to }],
   };
 
   const state = { campaign };
@@ -29,6 +29,7 @@ it("uses only current campaign receipts and keeps the PDF position through renam
   const focusAfterRemoval = vi.fn();
   const actions = writingPdfTabs({ state, tabs, focusAfterRemoval });
   tabs.commit(tabs.planOpenNote(path, "append"));
+  tabs.commit(tabs.planOpen({ kind: "pdf", name: to }, "append"));
   tabs.commit(tabs.planOpen({ kind: "pdf", name: from }, "append"));
   const active = tabs.active;
   expect.assert(active);
@@ -41,6 +42,10 @@ it("uses only current campaign receipts and keeps the PDF position through renam
 
   actions.applyPdfChange({ kind: "renamed", workspace, move: { from, to } });
   expect(state.campaign.pdfs).toEqual([{ name: to }]);
+  expect(tabs.tabs.map(({ document }) => document)).toEqual([
+    { kind: "note", path },
+    { kind: "pdf", name: to },
+  ]);
   expect(tabs.active).toEqual({ id: active.id, document: { kind: "pdf", name: to } });
   expect(tabs.pdfPosition).toEqual({ page: 6, zoom: 1.25 });
 

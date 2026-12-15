@@ -9,7 +9,7 @@ import {
   commitTabLayout,
   planOpen,
   planClose,
-  rekeyPdfTab,
+  planRekeyPdf,
   restoreLayout,
   sameDocument,
   tabId,
@@ -103,15 +103,22 @@ it("keeps tab identity and active selection when rekeying a PDF", () => {
       fc.uniqueArray(fc.nat(20), { maxLength: 8 }),
       fc.nat(20),
       fc.nat(20),
-      (targets, source, selected) => {
+      fc.boolean(),
+      (targets, source, selected, existingName) => {
         const from = pdf(String(source));
-        const to = pdf(`renamed-${source}`);
+        const to = pdf(existingName ? String((source + 1) % 21) : `renamed-${source}`);
         const state = mixedLayout(targets, selected);
         const previous = state.tabs.find((tab) => sameDocument(tab.document, from));
-        const rekeyed = rekeyPdfTab(state, { from: from.name, to: to.name });
-        expect(rekeyed.active).toBe(state.active);
+        const destination = state.tabs.find((tab) => sameDocument(tab.document, to));
+        const rekeyed = planRekeyPdf(state, { from: from.name, to: to.name })?.next ?? state;
+
+        if (state.active !== destination?.id) expect(rekeyed.active).toBe(state.active);
+
+        expect(rekeyed.tabs.some((tab) => tab.id === rekeyed.active)).toBe(rekeyed.tabs.length > 0);
         expect(rekeyed.tabs).toEqual(
-          state.tabs.map((tab) => (tab === previous ? { id: tab.id, document: to } : tab)),
+          state.tabs
+            .filter((tab) => tab !== destination)
+            .map((tab) => (tab === previous ? { id: tab.id, document: to } : tab)),
         );
 
         const reopened = planOpen(rekeyed, { document: to, id: id(100) }, "append").next;
