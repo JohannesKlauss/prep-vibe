@@ -38,6 +38,7 @@ import { registerNoteLinkPreviewSuite } from "./note-link-preview.mjs";
 import { registerNoteConnectionsSuite } from "./note-connections.mjs";
 import { registerNoteRenameSuite } from "./note-rename.mjs";
 import { registerSourceNavigationSuite } from "./source-navigation.mjs";
+import { registerStickyHeadingsTest } from "./sticky-headings.mjs";
 import { registerNoteSearchSuite } from "./note-search.mjs";
 import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
@@ -763,6 +764,8 @@ describe("Command Palette in WKWebView", () => {
 
 describe("PFM reading and import in WKWebView", () => {
   beforeEach(openSharedCampaign);
+
+  registerStickyHeadingsTest();
 
   it("keeps the blank row after a random table reachable and rolls the table in reading mode", async () => {
     await $("button=Block catalog").click();

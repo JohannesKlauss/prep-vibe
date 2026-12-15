@@ -383,6 +383,8 @@
   }
 
   .editor-session {
+    --sticky-heading-height: 24px;
+    --note-intro-space: var(--editor-top);
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -402,6 +404,8 @@
   }
 
   .note-body {
+    --editor-top: calc(var(--note-intro-space) - var(--sticky-heading-height));
+    border-block-start: var(--sticky-heading-height) solid transparent;
     flex: 1;
     min-height: 0;
     position: relative;
@@ -419,6 +423,8 @@
     inset: 0;
     overflow: auto;
     position: absolute;
+    /* Keep scrollIntoView alignment inside the viewport after fractional-pixel rounding. */
+    scroll-padding-block-start: 1px;
   }
 
   .note-preview:focus {
