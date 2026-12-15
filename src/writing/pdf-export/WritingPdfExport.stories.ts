@@ -38,20 +38,24 @@ export const SavesOnlyAfterRepainting: Story = {
     const save = dialog.getByRole("button", { name: "Save PDF" });
     await waitFor(() => expect(save).toBeEnabled(), { timeout: 15_000 });
 
+    const preview = dialog.getByRole("region", { name: "PDF preview" });
+    const width = preview.style.width;
     const paper = dialog.getByLabelText<HTMLCanvasElement>("A4 page 1");
     const getContext = paper.getContext.bind(paper);
 
     try {
       paper.getContext = () => null;
-      await setViewport(820, 850);
+      preview.style.width = preview.clientWidth > 420 ? "360px" : "480px";
       await expect(await dialog.findByText("Page unavailable")).toBeVisible();
       await expect(save).toBeDisabled();
+
+      paper.getContext = getContext;
+      await userEvent.click(dialog.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(save).toBeEnabled());
     } finally {
       paper.getContext = getContext;
+      preview.style.width = width;
     }
-
-    await userEvent.click(dialog.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(save).toBeEnabled());
   },
 };
 
