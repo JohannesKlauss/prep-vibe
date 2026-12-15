@@ -95,15 +95,18 @@ export const RetryDiscoversRecoveredLinks: Story = {
     const body = within(document.body);
     const dialog = within(await body.findByRole("dialog", { name: "Export PDF" }));
     const title = await dialog.findByRole("textbox", { name: "Export title" });
-    await userEvent.type(title, " packet");
-    await expect(dialog.queryByRole("checkbox", { name: "Include Log" })).toBeNull();
+    await userEvent.clear(title);
+    await userEvent.type(title, "Relay reference");
+    await expect(dialog.getByRole("checkbox", { name: "Include Log" })).not.toBeChecked();
 
     const retry = await dialog.findByRole("button", { name: "Retry preview" });
     relayAvailable = true;
     await userEvent.click(retry);
-    await expect(await dialog.findByRole("checkbox", { name: "Include Log" })).toBeVisible();
+    await waitFor(() =>
+      expect(dialog.getByRole("checkbox", { name: "Include Log" })).toBeChecked(),
+    );
     await expect(dialog.getByRole("textbox", { name: "Export title" })).toHaveValue(
-      "Station packet",
+      "Relay reference",
     );
     await expect(dialog.queryByText("Links unchecked")).toBeNull();
   },
@@ -121,22 +124,19 @@ export const EditsRetireTheReviewedPreview: Story = {
     const save = dialog.getByRole("button", { name: "Save PDF" });
     await waitFor(() => expect(save).toBeEnabled(), { timeout: 15_000 });
 
-    const galleryHeading = dialog.getByRole<HTMLSelectElement>("combobox", {
-      name: "Heading level for Gallery",
-    });
-
-    await expect(galleryHeading).toHaveValue("2");
-    await userEvent.selectOptions(galleryHeading, "4");
-    await expect(save).toBeDisabled();
+    await expect(dialog.queryByRole("combobox")).toBeNull();
     await userEvent.click(dialog.getByRole("button", { name: "Detach Gallery" }));
-    await expect(dialog.getByRole("combobox", { name: "Heading level for Gallery" })).toHaveValue(
-      "4",
-    );
+    await expect(save).toBeDisabled();
+    await expect(dialog.queryByRole("button", { name: "Detach Gallery" })).toBeNull();
 
     const search = dialog.getByRole("searchbox", { name: "Find a note" });
     await userEvent.type(search, "Dispatch");
-    await userEvent.click(dialog.getByRole("button", { name: "Add Dispatch Notes" }));
     const dispatch = dialog.getByRole("checkbox", { name: "Include Dispatch Notes" });
+    await expect(dispatch).not.toBeChecked();
+    await userEvent.click(dialog.getByText("Dispatch Notes", { exact: true }));
+    await expect(dispatch).toBeChecked();
+    await expect(search).toHaveValue("Dispatch");
+    await userEvent.clear(search);
     dispatch.focus();
     await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
 
@@ -144,9 +144,9 @@ export const EditsRetireTheReviewedPreview: Story = {
     const order = () => Array.from(outline.children, (row) => row.getAttribute("data-export-note"));
     await expect(order()).toEqual([
       "Station.md",
-      "Signal Log.md",
-      "Dispatch Notes.md",
       "Gallery.md",
+      "Dispatch Notes.md",
+      "Signal Log.md",
     ]);
 
     const grip = dispatch.closest("li")?.querySelector<HTMLElement>("[draggable=true]");
@@ -158,28 +158,39 @@ export const EditsRetireTheReviewedPreview: Story = {
       dataTransfer,
       clientY: outline.getBoundingClientRect().bottom,
     });
+    const signal = dialog.getByRole("checkbox", { name: "Include Signal Log" });
+
+    const aboveSignal = () =>
+      dispatch.getBoundingClientRect().top < signal.getBoundingClientRect().top;
+
+    await waitFor(() => expect(aboveSignal()).toBe(false));
+    await fireEvent.dragEnd(grip, { dataTransfer });
+    await waitFor(() => expect(aboveSignal()).toBe(true));
+
+    await fireEvent.dragStart(grip, { dataTransfer });
+    await fireEvent.dragOver(outline, {
+      dataTransfer,
+      clientY: outline.getBoundingClientRect().bottom,
+    });
     await fireEvent.drop(outline, { dataTransfer });
     await expect(order()).toEqual([
       "Station.md",
-      "Signal Log.md",
       "Gallery.md",
+      "Signal Log.md",
       "Dispatch Notes.md",
     ]);
 
     await userEvent.click(dialog.getByRole("checkbox", { name: "Include Station" }));
-    await expect(
-      dialog.queryByRole("checkbox", { name: "Include Station" }),
-    ).not.toBeInTheDocument();
-    await expect(dialog.getByRole("checkbox", { name: "Include Gallery" })).toBeVisible();
+    await expect(dialog.getByRole("checkbox", { name: "Include Station" })).not.toBeChecked();
+    await expect(dialog.getByRole("checkbox", { name: "Include Gallery" })).toBeChecked();
     await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(launch).toHaveFocus());
 
     await userEvent.click(launch);
     const reopened = within(await body.findByRole("dialog", { name: "Export PDF" }));
     await expect(await reopened.findByRole("button", { name: "Detach Gallery" })).toBeVisible();
-    await expect(reopened.getByRole("combobox", { name: "Heading level for Gallery" })).toHaveValue(
-      "2",
-    );
-    await expect(reopened.queryByRole("checkbox", { name: "Include Dispatch Notes" })).toBeNull();
+    await expect(
+      reopened.getByRole("checkbox", { name: "Include Dispatch Notes" }),
+    ).not.toBeChecked();
   },
 };

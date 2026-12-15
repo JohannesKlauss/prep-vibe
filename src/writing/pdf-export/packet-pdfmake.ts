@@ -12,7 +12,6 @@ import { pdfmake, registerCjkFont } from "./pdf-fonts";
 import { preparePdfPacket, type PdfNote } from "./pdf-sources";
 import { bodyStyle, heading, muted, packetMargin, packetWidth, pdfText, rule } from "./pdf-style";
 
-const headingSizes = [24, 19, 16, 14, 12, 11] as const;
 const pageMapPasses = 5;
 const headerCaptionLimit = 72;
 const scalarContent = v.union([v.string(), v.number(), v.undefined()]);
@@ -56,13 +55,14 @@ function printNote(
   destinations: ReadonlyMap<NotePath, PdfTitleDestination>,
 ): Content[] {
   const body = printPdfSource(note.source, { width: packetWidth, destinations });
+  const level = note.standalone ? 1 : 2;
 
   return [
     {
-      ...heading(pdfText(note.title), headingSizes[note.placement.level - 1]),
+      ...heading(pdfText(note.title), note.standalone ? 24 : 19),
       id: destinations.get(note.placement.path)?.id,
       pageBreak: note.startsPage ? "before" : undefined,
-      headlineLevel: body.length > 0 ? note.placement.level : undefined,
+      headlineLevel: body.length > 0 ? level : undefined,
     },
     ...body,
   ];

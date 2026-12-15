@@ -68,10 +68,8 @@ it("follows readable links and adds newly reachable notes on retry without undoi
 
   expect(packet).toBeSuccess(({ plan, unavailable }) => {
     expect(unavailable).toEqual([blocked]);
+    expect(plan.title).toBe(`${active} · GM packet`);
     expect(plan.roots.map(({ path }) => path)).toEqual([active, blocked, sibling, leaf]);
-    expect(editPacket(plan, { kind: "exclude", path: blocked })).toBeSuccess(({ roots }) => {
-      expect(roots.map(({ path }) => path)).toEqual([active, sibling, leaf]);
-    });
   });
 
   await Promise.all([reads.readNote(sibling), reads.readNote(sibling)]);
@@ -80,7 +78,7 @@ it("follows readable links and adds newly reachable notes on retry without undoi
   if (Result.isFailure(packet)) throw new Error("Could not open the packet");
 
   const edited = Result.pipe(
-    editPacket(packet.value.plan, { kind: "exclude", path: sibling }),
+    editPacket(packet.value.plan, { kind: "set-included", path: sibling, included: false }),
     Result.andThen((plan) => editPacket(plan, { kind: "move", path: leaf, before: active })),
     Result.andThen((plan) => editPacket(plan, { kind: "set-title", title: "Reviewed title" })),
   );

@@ -3,43 +3,71 @@ import type { PacketEdit, PacketNote } from "./packet-plan";
 
 type Move = Extract<PacketEdit, { kind: "move" }>;
 
-type Placement = Omit<Move, "kind">;
+type Slot = { path: NotePath; midpoint: number };
 
-type Drag = Placement & { list: HTMLUListElement };
+type Drag = {
+  path: NotePath;
+  list: HTMLUListElement;
+  slots: readonly Slot[];
+  entryBefore?: NotePath;
+  before?: NotePath;
+  afterVisible?: NotePath;
+};
 
 type ListDrag = DragEvent & { currentTarget: HTMLUListElement };
 
-function beforeDraggedRow(event: ListDrag, siblings: readonly PacketNote[], path: NotePath) {
-  const index = Array.from(event.currentTarget.children).findIndex((row, index) => {
-    if (siblings[index].path === path) return false;
-    const { top, height } = row.getBoundingClientRect();
+function afterLastVisible(visible: readonly NotePath[], siblings: readonly PacketNote[]) {
+  const last = siblings.findIndex(({ path }) => path === visible.at(-1));
 
-    return event.clientY < top + height / 2;
+  return siblings[last + 1]?.path;
+}
+
+function dropSlots(list: HTMLUListElement, visible: readonly NotePath[], path: NotePath): Slot[] {
+  const origin = list.getBoundingClientRect().top;
+
+  return Array.from(list.children).flatMap((element, index) => {
+    if (visible[index] === path) return [];
+
+    const { top, height } = element.getBoundingClientRect();
+
+    return [{ path: visible[index], midpoint: top - origin + height / 2 }];
   });
-
-  return siblings[index]?.path;
 }
 
 export function reorderPacket(move: (edit: Move) => void) {
   let drag = $state.raw<Drag>();
 
-  function start(event: DragEvent & { currentTarget: HTMLSpanElement }, path: NotePath) {
+  function start(
+    event: DragEvent & { currentTarget: HTMLSpanElement },
+    path: NotePath,
+    visible: readonly NotePath[],
+    siblings: readonly PacketNote[],
+  ) {
     const { currentTarget, dataTransfer, clientX, clientY } = event;
 
     if (!dataTransfer) return;
+
     const row = currentTarget.closest("li");
     const list = row?.parentElement;
 
     if (!row || !(list instanceof HTMLUListElement)) return;
 
     const bounds = row.getBoundingClientRect();
+    const entryBefore = visible[visible.indexOf(path) + 1];
     dataTransfer.effectAllowed = "move";
     dataTransfer.setData("text/plain", path);
     dataTransfer.setDragImage(row, clientX - bounds.left, clientY - bounds.top);
-    drag = { path, list, before: path };
+    drag = {
+      path,
+      list,
+      slots: dropSlots(list, visible, path),
+      entryBefore,
+      before: entryBefore,
+      afterVisible: afterLastVisible(visible, siblings),
+    };
   }
 
-  function preview(event: ListDrag, siblings: readonly PacketNote[]) {
+  function preview(event: ListDrag) {
     const current = drag;
 
     if (current?.list !== event.currentTarget) return;
@@ -49,7 +77,8 @@ export function reorderPacket(move: (edit: Move) => void) {
 
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
 
-    const before = beforeDraggedRow(event, siblings, current.path);
+    const position = event.clientY - current.list.getBoundingClientRect().top;
+    const before = current.slots.find(({ midpoint }) => position < midpoint)?.path;
 
     if (current.before !== before) drag = { ...current, before };
   }
@@ -59,10 +88,20 @@ export function reorderPacket(move: (edit: Move) => void) {
 
     event.preventDefault();
     event.stopPropagation();
-    const { path, before } = drag;
+    const { path, before, entryBefore, afterVisible } = drag;
     drag = undefined;
 
-    if (path !== before) move({ kind: "move", path, before });
+    if (before !== entryBefore) move({ kind: "move", path, before: before ?? afterVisible });
+  }
+
+  function order(paths: readonly NotePath[], current: Drag | undefined) {
+    if (!current || !paths.includes(current.path)) return;
+
+    const before = current.before === undefined ? paths.length : paths.indexOf(current.before);
+
+    return new Map(
+      paths.map((path, index) => [path, path === current.path ? 2 * before - 1 : 2 * index]),
+    );
   }
 
   return {
@@ -72,6 +111,7 @@ export function reorderPacket(move: (edit: Move) => void) {
     start,
     preview,
     drop,
+    order,
     cancel() {
       drag = undefined;
     },
@@ -80,17 +120,18 @@ export function reorderPacket(move: (edit: Move) => void) {
 
 export function keyboardPacketMove(
   event: KeyboardEvent,
+  visible: readonly NotePath[],
   siblings: readonly PacketNote[],
   index: number,
 ): Move | undefined {
   if (!event.altKey) return;
   const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
 
-  if (!step || !siblings[index + step]) return;
+  if (!step || !visible[index + step]) return;
 
   return {
     kind: "move",
-    path: siblings[index].path,
-    before: siblings[step < 0 ? index - 1 : index + 2]?.path,
+    path: visible[index],
+    before: visible[step < 0 ? index - 1 : index + 2] ?? afterLastVisible(visible, siblings),
   };
 }

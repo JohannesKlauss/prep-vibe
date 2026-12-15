@@ -125,5 +125,7 @@ export async function openPacket(
     next = visit.next(result.value.outgoing);
   }
 
-  return Result.succeed({ plan: createPacketPlan(campaign, activeNote.title, paths), unavailable });
+  const plan = createPacketPlan(campaign, `${activeNote.title} · GM packet`, paths);
+
+  return Result.succeed({ plan, unavailable });
 }

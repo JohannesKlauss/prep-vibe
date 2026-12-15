@@ -163,7 +163,7 @@
                 {#if !session.plan.title.trim()}
                   <p>Enter an export title.</p>
                 {:else if !session.plan.roots.length}
-                  <p>Add a note to preview the packet.</p>
+                  <p>Check a note to preview the packet.</p>
                 {:else if output?.kind === "failed"}
                   <p role="alert">{output.message}</p>
                   <Button onclick={retryPreview}>Retry preview</Button>
@@ -231,9 +231,10 @@
   }
 
   :global(.packet-dialog) {
+    --packet-surface: color-mix(in srgb, var(--elevated) 78%, var(--canvas));
     color: var(--ink);
     font: 13px/1.4 var(--chrome-family);
-    background: color-mix(in srgb, var(--elevated) 78%, var(--canvas));
+    background: var(--packet-surface);
     width: min(1060px, calc(100vw - 42px));
     height: min(800px, calc(100dvh - 44px));
     display: flex;

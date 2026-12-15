@@ -83,7 +83,7 @@ async function print(plan: PacketPlan, reads: PacketReads) {
   try {
     const pdf = await loading.promise;
     const sheets = [];
-    const textBounds: { text: string; left: number; right: number }[] = [];
+    const textBounds: { text: string; left: number; right: number; height: number }[] = [];
     const anchors = new Map<string, number>();
 
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
@@ -94,9 +94,9 @@ async function print(plan: PacketPlan, reads: PacketReads) {
       const pageText = items.filter((item) => "str" in item);
       sheets.push(pageText.map(({ str }) => str).join(""));
 
-      for (const { str, transform, width } of pageText) {
+      for (const { str, transform, width, height } of pageText) {
         const left = Number(transform[4]);
-        textBounds.push({ text: str, left, right: left + width });
+        textBounds.push({ text: str, left, right: left + width, height });
       }
 
       await readAnchors(pdf, page, anchors);
@@ -231,6 +231,11 @@ it("prints the final title page in wrapped links and updates it when a room is d
   expect(detached.sheets[0]).toContain("relay room (p. 2)");
   expect(detached.sheets[0]).toMatch(/Off\s*Packet\./u);
   expect(detached.sheets[1]).toContain("Inner Relay");
+  const attachedTitle = attached.textBounds.find(({ text }) => text === "Inner Relay");
+  const detachedTitle = detached.textBounds.find(({ text }) => text === "Inner Relay");
+  const rootTitle = detached.textBounds.find(({ text }) => text === "Glass Station");
+  expect(detachedTitle?.height).toBeGreaterThan(attachedTitle?.height ?? Number.POSITIVE_INFINITY);
+  expect(detachedTitle?.height).toEqual(rootTitle?.height);
   expect([...attached.anchors.values()]).toEqual([1]);
   expect([...detached.anchors.values()]).toEqual([2]);
 });

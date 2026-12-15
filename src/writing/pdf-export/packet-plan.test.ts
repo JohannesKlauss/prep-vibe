@@ -67,38 +67,51 @@ it("discovers each reachable path once in breadth-first order", () => {
   );
 });
 
-it("keeps a detached branch and independent notes when an old parent is excluded", () => {
+it("keeps detached branches in place when their former parent is unchecked", () => {
   fc.assert(
     fc.property(fc.shuffledSubarray(paths, { minLength: paths.length }), (order) => {
       const plan = createPacketPlan(campaign, "Packet", order);
 
+      const expected = order
+        .filter((path) => path !== child && path !== branch)
+        .flatMap((path) => (path === parent ? [parent, child] : [path]));
+
+      const detached = editPacket(plan, { kind: "detach", path: child });
+      expect(detached).toBeSuccess(({ roots }) => {
+        expect(roots.map(({ path }) => path)).toEqual(expected);
+      });
+
       const edited = Result.pipe(
-        editPacket(plan, { kind: "detach", path: child }),
-        Result.andThen((detached) => editPacket(detached, { kind: "exclude", path: parent })),
+        detached,
+        Result.andThen((selection) =>
+          editPacket(selection, { kind: "set-included", path: parent, included: false }),
+        ),
       );
 
-      expect(edited).toBeSuccess(({ roots }) => {
-        expect([...flatten(roots)]).toEqual([
-          ...order.filter((path) => path === active || path === other),
-          child,
-          branch,
-        ]);
-        expect(roots.at(-1)).toMatchObject({ path: child, level: 2, children: [{ path: branch }] });
+      expect(edited).toBeSuccess(({ outline, roots }) => {
+        expect(outline.map(({ path }) => path)).toEqual(expected);
+        expect(roots.map(({ path }) => path)).toEqual(expected.filter((path) => path !== parent));
+        expect(outline.find((note) => note.path === parent)?.included).toBe(false);
+        expect(roots.find((note) => note.path === child)?.children.map(({ path }) => path)).toEqual(
+          [branch],
+        );
       });
       expect(plan.roots.find((note) => note.path === parent)?.children[0]?.path).toBe(child);
     }),
   );
 });
 
-it("adds a note once, keeps descendants attached on root moves, and rejects cross-group moves", () => {
+it("checks a note in place, keeps descendants attached on moves, and rejects cross-group moves", () => {
   const plan = createPacketPlan(campaign, "Packet", [active, parent, branch, other]);
 
-  const added = Result.pipe(
-    editPacket(plan, { kind: "add", path: child }),
-    Result.andThen((packet) => editPacket(packet, { kind: "add", path: child })),
+  const checked = Result.pipe(
+    editPacket(plan, { kind: "set-included", path: child, included: true }),
+    Result.andThen((packet) =>
+      editPacket(packet, { kind: "set-included", path: child, included: true }),
+    ),
   );
 
-  expect(added).toBeSuccess((packet) => {
+  expect(checked).toBeSuccess((packet) => {
     expect([...flatten(packet.roots)]).toEqual([active, parent, child, branch, other]);
     expect(editPacket(packet, { kind: "move", path: child, before: other })).toBeFailure();
     expect(editPacket(packet, { kind: "move", path: parent, before: active })).toBeSuccess(
@@ -107,12 +120,35 @@ it("adds a note once, keeps descendants attached on root moves, and rejects cros
   });
 });
 
+it("only prints independently checked descendants and leaves the visible hierarchy in place", () => {
+  fc.assert(
+    fc.property(fc.shuffledSubarray(paths, { minLength: paths.length }), (order) => {
+      const plan = createPacketPlan(campaign, "Packet", order);
+      const unchecked = editPacket(plan, { kind: "set-included", path: parent, included: false });
+
+      expect(unchecked).toBeSuccess((selection) => {
+        expect([...flatten(selection.outline)]).toEqual([...flatten(plan.outline)]);
+        expect([...flatten(selection.roots)]).toEqual(
+          order.filter((path) => path === active || path === other),
+        );
+        expect(
+          editPacket(selection, { kind: "set-included", path: child, included: true }),
+        ).toBeSuccess(({ outline, roots }) => {
+          expect([...flatten(outline)]).toEqual([...flatten(plan.outline)]);
+          expect(roots.find(({ path }) => path === child)).toMatchObject({ children: [] });
+          expect([...flatten(roots)]).not.toContain(branch);
+        });
+      });
+    }),
+  );
+});
+
 it("keeps excluded branches out when a discovery retry proposes them again", () => {
   fc.assert(
     fc.property(fc.shuffledSubarray(paths, { minLength: paths.length }), (order) => {
       const plan = createPacketPlan(campaign, "Packet", [active, parent, child, branch]);
       const discovered = createPacketPlan(campaign, "Packet", order);
-      const edited = editPacket(plan, { kind: "exclude", path: parent });
+      const edited = editPacket(plan, { kind: "set-included", path: parent, included: false });
 
       expect(edited).toBeSuccess((selection) => {
         expect(

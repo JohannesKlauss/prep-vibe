@@ -33,9 +33,13 @@ export type PdfSource = {
   body: PdfMarkup | { kind: "literal"; text: string };
 };
 
-export type PdfNote = {
+type PdfPlacement = {
   placement: PacketNote;
+  standalone: boolean;
   startsPage: boolean;
+};
+
+export type PdfNote = PdfPlacement & {
   title: string;
   source: PdfSource;
 };
@@ -243,12 +247,9 @@ async function prepareDocument(
   };
 }
 
-function* placements(
-  roots: readonly PacketNote[],
-  standalone = true,
-): Generator<{ placement: PacketNote; startsPage: boolean }> {
+function* placements(roots: readonly PacketNote[], standalone = true): Generator<PdfPlacement> {
   for (const [index, placement] of roots.entries()) {
-    yield { placement, startsPage: standalone && index !== 0 };
+    yield { placement, standalone, startsPage: standalone && index !== 0 };
     yield* placements(placement.children, false);
   }
 }
@@ -261,16 +262,16 @@ export async function preparePdfPacket(
   const notes: PdfNote[] = [];
   const assets: PacketAssets = { reads, signal, warnings: [], images: new Map() };
 
-  for (const { placement, startsPage } of placements(plan.roots)) {
+  for (const position of placements(plan.roots)) {
     if (signal.aborted) return Result.fail({ kind: "cancelled" });
 
-    const read = await reads.readNote(placement.path);
+    const read = await reads.readNote(position.placement.path);
 
     if (Result.isFailure(read)) return read;
 
     const { document, title }: PacketSource = read.value;
     const source = await prepareDocument(document, assets);
-    notes.push({ placement, startsPage, title, source });
+    notes.push({ ...position, title, source });
   }
 
   if (signal.aborted) return Result.fail({ kind: "cancelled" });

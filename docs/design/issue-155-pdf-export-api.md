@@ -6,29 +6,27 @@ Use the browser build of pdfmake with direct TypeScript document definitions. Gi
 
 ## Export plan
 
-The plan is an ordered forest of distinct `NotePath` values. A note in the root list starts on a new sheet. Its attached children follow its body in depth-first order. A move changes sibling order. Detach moves the entire branch into the root list. Exclude removes exactly the selected branch. A standalone note remains included even when the note that discovered it is excluded. The plan owns the export title and each title's H1–H6 level.
+The plan keeps an ordered outline of distinct `NotePath` values, including unchecked notes. The PDF uses the checked projection. A checked note whose parent is unchecked starts on a new sheet. Attached children follow the parent body in depth-first order. A move changes sibling order. Detach moves the entire branch immediately after its containing root. Unchecking a note also unchecks its attached descendants. Standalone titles use H1 size and attached titles use H2 size.
 
-Start with a fast-check property over ordered link graphs that include duplicate edges and cycles, and a separate campaign parent forest. Compare discovery with a breadth-first oracle and assert each reachable note appears once. Group the result, detach a descendant, reorder its siblings, and exclude the ancestor. Assert that the detached subtree and unrelated roots survive with unique paths and unchanged heading levels. Exercise the same detach at the export boundary with a Room whose printed page reference changes.
+Start with a fast-check property over ordered link graphs that include duplicate edges and cycles, and a separate campaign parent forest. Compare discovery with a breadth-first oracle and assert each reachable note appears once. Group the result, detach a descendant, reorder its siblings, and uncheck the ancestor. Assert that the detached subtree and unrelated roots stay checked with unique paths. Exercise the same detach at the export boundary with a Room whose printed page reference and title size change.
 
 - Use `linkedNotePaths` for resolved note links in authored order. Enqueue each path once, starting with the active note. Consume the queue in breadth-first order. An embed or image can load a dependency without adding another note to the packet. [Link bindings](../../src/writing/navigation/note-connections.ts)
 - Group using `buildNoteHierarchy().placementFor`. Attach a node if its resolved campaign parent is also proposed. Unresolved and cyclic placements become roots. Preserve discovery rank within each resulting sibling list. [Campaign hierarchy](../../src/campaign/note-parents/note-hierarchy.ts)
-- Search across the campaign catalog. Append a newly added note to its included parent's children, or to the roots if the parent is absent. Adding a parent later preserves placements already visible in the session. Adding an included note keeps one occurrence. Reopening derives a fresh plan from the active note and current links.
-- Use the active note's title as the default packet title. Initialize title levels by depth from H1 through H6, capped at H6. A move or detach preserves the chosen level. The app supplies title defaults from the approved modal when specified there.
+- Search filters the current outline by note title and retains a matching note's ancestors and descendants. Checking a note keeps its outline position. Reopening derives a fresh plan from the active note and current links.
+- Use the active note's title followed by ` · GM packet` as the default export title.
 
 ## Type and effect boundaries
 
-The writing screen owns the session and calls the packet workflow. Capture open note source before asynchronous reads. Use `CampaignWorkspace.readNote` for other notes. Cache each successfully loaded `PfmDocument` by path for that session so discovery and rendering use the same source. Resolve assets and embedded content against that cache. Reopening refreshes the source inputs. Keep unreadable linked notes in the outline and continue visiting readable siblings. A preview reports the path if an included note still cannot be read. Retrying incomplete discovery adds newly reachable notes and preserves the edited title, placements, heading levels, and exclusions. Malformed PFM follows the reader's literal fallback. [Live-first source reads](../../src/authoring/embeds/embed-workspace.ts) · [Workspace types](../../src/workspace/campaign-workspace.ts)
+The writing screen owns the session and calls the packet workflow. Capture open note source before asynchronous reads. Use `CampaignWorkspace.readNote` for other notes. Cache each successfully loaded `PfmDocument` by path for that session so discovery and rendering use the same source. Resolve assets and embedded content against that cache. Reopening refreshes the source inputs. Keep unreadable linked notes in the outline and continue visiting readable siblings. A preview reports the path if an included note still cannot be read. Retrying incomplete discovery checks newly reachable notes and preserves the edited title, placements, and explicit exclusions. Malformed PFM follows the reader's literal fallback. [Live-first source reads](../../src/authoring/embeds/embed-workspace.ts) · [Workspace types](../../src/workspace/campaign-workspace.ts)
 
 ```ts
 import type { Result } from "@praha/byethrow"
 import type { PfmDocument } from "../../src/authoring/pfm/pfm"
 import type { Campaign, NoteImageRef, NoteImageStore, NotePath, WorkspaceHandle } from "../../src/workspace/campaign-workspace"
 
-type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
-
 type PacketNote = Readonly<{
 	path: NotePath
-	level: HeadingLevel
+	included: boolean
 	children: readonly PacketNote[]
 }>
 
@@ -37,16 +35,15 @@ declare class PacketPlan {
 	private readonly nominal: true
 	readonly workspace: WorkspaceHandle
 	readonly title: string
+	readonly outline: readonly PacketNote[]
 	readonly roots: readonly PacketNote[]
 }
 
 type PacketEdit =
 	| { kind: "set-title"; title: string }
-	| { kind: "set-level"; path: NotePath; level: HeadingLevel }
-	| { kind: "add"; path: NotePath }
+	| { kind: "set-included"; path: NotePath; included: boolean }
 	| { kind: "move"; path: NotePath; before?: NotePath }
-	| { kind: "detach"; path: NotePath; beforeRoot?: NotePath }
-	| { kind: "exclude"; path: NotePath }
+	| { kind: "detach"; path: NotePath }
 
 type PacketSource = Readonly<{ title: string; document: PfmDocument }>
 type PacketWarning = Readonly<{

@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { Checkbox } from "bits-ui";
-  import { Check, GripVertical, Plus, Search, Unlink } from "@lucide/svelte";
+  import { Checkbox, Tooltip } from "bits-ui";
+  import { Check, GripVertical, Search, Unlink } from "@lucide/svelte";
   import { tick } from "svelte";
   import { noteTypeLabel } from "../../campaign/notes/note-properties";
   import Button from "../../ui/Button.svelte";
   import type { NotePath, TypedNoteEntry } from "../../workspace/campaign-workspace";
-  import { headingLevels, type PacketEdit, type PacketPlan } from "./packet-plan";
+  import type { PacketEdit, PacketNote, PacketPlan } from "./packet-plan";
   import { keyboardPacketMove, reorderPacket } from "./packet-reorder.svelte";
 
-  type Branches = PacketPlan["roots"];
+  type Row = { note: PacketNote; children: readonly Row[] };
 
   let {
     plan,
@@ -26,40 +26,19 @@
 
   const id = $props.id();
   let query = $state("");
-  let search: HTMLInputElement;
   const reorder = reorderPacket((edit) => onEdit(edit));
   const drag = $derived(reorder.current);
-
   const byPath = $derived(new Map(catalog.map((note) => [note.path, note])));
-  const included = $derived(includedPaths(plan.roots));
-  const filter = $derived(query.trim().toLowerCase());
+  const matching = $derived(filterNotes(plan.outline, query.trim().toLowerCase()));
 
-  const matches = $derived(
-    filter
-      ? catalog.filter(
-          ({ path, title }) =>
-            !included.has(path) &&
-            (title.toLowerCase().includes(filter) || path.toLowerCase().includes(filter)),
-        )
-      : [],
-  );
+  function filterNotes(branches: readonly PacketNote[], filter: string): Row[] {
+    return branches.flatMap((note) => {
+      const title = byPath.get(note.path)?.title ?? note.path;
+      const showGroup = title.toLowerCase().includes(filter);
+      const children = filterNotes(note.children, showGroup ? "" : filter);
 
-  function includedPaths(roots: Branches): ReadonlySet<NotePath> {
-    const result = new Set<NotePath>();
-    const pending = [...roots];
-
-    for (const { path, children } of pending) {
-      result.add(path);
-      pending.push(...children);
-    }
-
-    return result;
-  }
-
-  async function editAndFocusSearch(edit: PacketEdit) {
-    onEdit(edit);
-    await tick();
-    search?.focus({ preventScroll: true });
+      return showGroup || children.length ? [{ note, children }] : [];
+    });
   }
 
   function checkboxId(path: NotePath) {
@@ -74,10 +53,11 @@
 
   async function reorderFromCheckbox(
     event: KeyboardEvent & { currentTarget: HTMLButtonElement },
-    siblings: Branches,
+    visible: readonly NotePath[],
+    siblings: readonly PacketNote[],
     index: number,
   ) {
-    const move = keyboardPacketMove(event, siblings, index);
+    const move = keyboardPacketMove(event, visible, siblings, index);
 
     if (!move) return;
 
@@ -94,6 +74,7 @@
     class="title-input"
     aria-label="Export title"
     placeholder="Export title"
+    maxlength={90}
     value={plan.title}
     {disabled}
     oninput={(event) => onEdit({ kind: "set-title", title: event.currentTarget.value })}
@@ -102,7 +83,6 @@
   <label class="search-field">
     <Search size={15} aria-hidden="true" />
     <input
-      bind:this={search}
       bind:value={query}
       type="search"
       placeholder="Find a note…"
@@ -111,109 +91,90 @@
     />
   </label>
 
-  {#if filter}
-    {#if matches.length}
-      <ul class="results" aria-label="Notes to add">
-        {#each matches as note (note.path)}
-          <li>
-            <Button
-              class="add-note"
-              {disabled}
-              aria-label={`Add ${note.title}`}
-              onclick={() => {
-                query = "";
-                void editAndFocusSearch({ kind: "add", path: note.path });
-              }}
-            >
-              <Plus size={14} aria-hidden="true" />
-              <span><strong>{note.title}</strong><small>{note.path}</small></span>
-            </Button>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="empty-search" role="status">No matching notes to add.</p>
-    {/if}
-  {/if}
-
-  {#if plan.roots.length}
-    {@render rows(plan.roots, 0)}
+  {#if matching.length}
+    <Tooltip.Provider delayDuration={450} ignoreNonKeyboardFocus>
+      {@render rows(matching, plan.outline, 0)}
+    </Tooltip.Provider>
   {:else}
-    <p class="empty-outline">Find a note to add to the packet.</p>
+    <p class="empty-outline" role="status">No matching notes.</p>
   {/if}
 </section>
 
-{#snippet rows(siblings: Branches, depth: number)}
+{#snippet rows(visible: readonly Row[], siblings: readonly PacketNote[], depth: number)}
+  {@const paths = visible.map(({ note }) => note.path)}
+  {@const order = reorder.order(paths, drag)}
   <ul
     class="packet-tree"
     class:nested={depth > 0}
-    class:drop-end={drag?.before === undefined &&
-      drag &&
-      siblings.some(({ path }) => path === drag?.path)}
     aria-label={depth ? "Nested notes" : "Campaign notes in export order"}
-    ondragover={(event) => reorder.preview(event, siblings)}
+    ondragover={reorder.preview}
     ondrop={reorder.drop}
   >
-    {#each siblings as branch, index (branch.path)}
-      {@const { path, children, level } = branch}
+    {#each visible as { note: branch, children }, index (branch.path)}
+      {@const { path, included } = branch}
       {@const note = byPath.get(path)}
       {@const title = note?.title ?? path}
-      <li data-export-note={path} class:drop-before={drag?.before === path && drag.path !== path}>
-        <div class="packet-note" role="group" aria-label={title}>
+      {@const checkbox = checkboxId(path)}
+      <li
+        data-export-note={path}
+        class:drop-position={drag?.path === path}
+        style:order={order?.get(path)}
+      >
+        <div class="packet-note" class:excluded={!included} role="group" aria-label={title}>
           <span
             class="grip"
             draggable={!disabled}
-            ondragstart={(event) => reorder.start(event, path)}
+            ondragstart={(event) => reorder.start(event, path, paths, siblings)}
             ondragend={reorder.cancel}
             title="Drag to reorder, or focus the checkbox and press Option + Up or Down"
             aria-hidden="true"><GripVertical size={15} /></span
           >
-          <Checkbox.Root
-            id={checkboxId(path)}
-            class="include-note"
-            checked
-            {disabled}
-            aria-label={`Include ${title}`}
-            aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-            onCheckedChange={(checked) => {
-              if (!checked) void editAndFocusSearch({ kind: "exclude", path });
-            }}
-            onkeydown={(event) => void reorderFromCheckbox(event, siblings, index)}
-          >
-            <Check size={13} strokeWidth={2.5} aria-hidden="true" />
-          </Checkbox.Root>
-          <span class="note-label" title={path}>
-            <strong>{title}</strong>
+          <label class="note-label" for={checkbox}>
+            <Checkbox.Root
+              id={checkbox}
+              class="include-note"
+              checked={included}
+              {disabled}
+              aria-label={`Include ${title}`}
+              aria-describedby={`${checkbox}-type`}
+              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+              onCheckedChange={(checked) =>
+                onEdit({ kind: "set-included", path, included: checked })}
+              onkeydown={(event) => void reorderFromCheckbox(event, paths, siblings, index)}
+            >
+              {#if included}<Check size={13} strokeWidth={2.5} aria-hidden="true" />{/if}
+            </Checkbox.Root>
+            <strong {title}>{title}</strong>
+            <small id={`${checkbox}-type`}>
+              {(note && noteTypeLabel(note.properties.type)) ?? "General"}
+            </small>
             {#if unavailable.includes(path)}
               <small class="unavailable">Links unchecked</small>
-            {:else if note}
-              <small>{noteTypeLabel(note.properties.type) ?? "General"}</small>
             {/if}
-          </span>
-          <select
-            aria-label={`Heading level for ${title}`}
-            value={level}
-            {disabled}
-            onchange={(event) => {
-              const next = headingLevels[event.currentTarget.selectedIndex];
-              if (next !== undefined) onEdit({ kind: "set-level", path, level: next });
-            }}
-          >
-            {#each headingLevels as option (option)}
-              <option value={option}>H{option}</option>
-            {/each}
-          </select>
+          </label>
           {#if depth > 0}
-            <Button
-              size="icon"
-              {disabled}
-              aria-label={`Detach ${title}`}
-              title="Detach for PDF export"
-              onclick={() => void detach(path)}><Unlink size={14} aria-hidden="true" /></Button
-            >
+            <Tooltip.Root>
+              <Tooltip.Trigger>
+                {#snippet child({ props })}
+                  <Button
+                    {...props}
+                    size="icon"
+                    {disabled}
+                    aria-label={`Detach ${title}`}
+                    onclick={() => void detach(path)}
+                    ><Unlink size={14} aria-hidden="true" /></Button
+                  >
+                {/snippet}
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content class="packet-tooltip" sideOffset={4}>
+                  Unlink for PDF Export
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
           {/if}
         </div>
-        {#if children.length}{@render rows(children, depth + 1)}{/if}
+        {#if children.length}{@render rows(children, branch.children, depth + 1)}{/if}
       </li>
     {/each}
   </ul>
@@ -243,6 +204,11 @@
     padding: 7px 10px;
   }
 
+  .title-input:focus-visible {
+    outline: 1px solid var(--focus);
+    outline-offset: -2px;
+  }
+
   .search-field {
     display: flex;
     align-items: center;
@@ -268,8 +234,7 @@
     outline: none;
   }
 
-  .packet-tree,
-  .results {
+  .packet-tree {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
@@ -278,34 +243,9 @@
     padding: 0;
   }
 
-  .results {
-    border-block-end: 1px solid var(--divider);
-    margin-block-end: 10px;
-    padding-block-end: 8px;
-  }
-
-  .packet-editor :global(.add-note) {
-    justify-content: flex-start;
-    gap: 8px;
-    color: var(--ink);
-    text-align: start;
-    width: 100%;
-    padding: 4px 6px;
-  }
-
-  .packet-editor :global(.add-note > span) {
-    min-width: 0;
-  }
-
-  .packet-editor :global(.add-note :is(strong, small)) {
-    display: block;
-    overflow-wrap: anywhere;
-  }
-
   .nested {
-    margin: 2px 0 0 10px;
-    padding-inline-start: 6px;
-    border-inline-start: 1px solid var(--divider);
+    margin: 2px 0 0 12px;
+    padding-inline-start: 10px;
   }
 
   .packet-note {
@@ -319,15 +259,16 @@
 
   .packet-note:hover,
   .packet-note:focus-within {
-    background: color-mix(in srgb, var(--accent) 10%, var(--elevated));
+    background: color-mix(in srgb, var(--accent) 10%, var(--packet-surface));
   }
 
-  .drop-before {
-    box-shadow: inset 0 2px var(--accent);
+  .drop-position {
+    background: var(--selection);
+    border-radius: 6px;
   }
 
-  .drop-end {
-    box-shadow: 0 2px var(--accent);
+  .drop-position > :is(.packet-note, .packet-tree) {
+    opacity: 0.45;
   }
 
   .grip {
@@ -345,31 +286,44 @@
     height: 17px;
     border-radius: 4px;
     border: 0;
-    background: var(--accent);
+    background: color-mix(in srgb, var(--secondary) 62%, var(--canvas));
     color: var(--primary-ink);
     padding: 0;
     flex: none;
     cursor: pointer;
   }
 
+  .packet-editor :global(.include-note[aria-checked="true"]) {
+    background: var(--accent);
+  }
+
+  .packet-editor :global(button:focus-visible) {
+    outline: 1px solid var(--focus);
+    outline-offset: 1px;
+  }
+
   .note-label {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
+    align-items: center;
+    align-self: stretch;
+    gap: 7px;
     flex: 1;
     min-width: 0;
-    font-size: 12px;
+    cursor: pointer;
   }
 
   .note-label strong {
+    min-width: 0;
+    font-size: 12px;
     font-weight: 560;
+    line-height: 1.3;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   small,
-  .empty-search,
+  .excluded strong,
   .empty-outline {
     color: var(--secondary);
   }
@@ -383,24 +337,23 @@
     color: var(--danger);
   }
 
-  select {
-    background: var(--chrome);
-    border: 1px solid var(--divider);
-    border-radius: var(--control-radius);
-    color: var(--ink);
-    flex: none;
-    font: inherit;
-    font-size: 11px;
-    min-height: 23px;
-  }
-
-  .empty-search {
-    margin: 4px 0 12px;
-  }
-
   .empty-outline {
+    display: grid;
+    place-items: center;
+    min-height: 180px;
+    margin-block-start: 12px;
     text-align: center;
-    padding: 28px 8px;
+    padding: 24px 12px;
+  }
+
+  :global(.packet-tooltip) {
+    z-index: 32;
+    background: var(--elevated);
+    border-radius: var(--control-radius);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 35%);
+    color: var(--ink);
+    font: 12px/1.4 var(--chrome-family);
+    padding: 4px 8px;
   }
 
   @media (width <= 760px) {

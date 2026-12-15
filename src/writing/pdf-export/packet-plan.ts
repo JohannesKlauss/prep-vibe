@@ -1,84 +1,101 @@
 import { Result } from "@praha/byethrow";
-import { buildNoteHierarchy, type NoteHierarchy } from "../../campaign/note-parents/note-hierarchy";
+import { buildNoteHierarchy } from "../../campaign/note-parents/note-hierarchy";
 import type { Campaign, NotePath, WorkspaceHandle } from "../../workspace/campaign-workspace";
-
-export const headingLevels = [1, 2, 3, 4, 5, 6] as const;
-
-export type HeadingLevel = (typeof headingLevels)[number];
 
 export type PacketNote = Readonly<{
   path: NotePath;
-  level: HeadingLevel;
+  included: boolean;
   children: readonly PacketNote[];
 }>;
 
 export type PacketEdit =
   | { kind: "set-title"; title: string }
-  | { kind: "set-level"; path: NotePath; level: HeadingLevel }
-  | { kind: "add"; path: NotePath }
+  | { kind: "set-included"; path: NotePath; included: boolean }
   | { kind: "move"; path: NotePath; before?: NotePath }
-  | { kind: "detach"; path: NotePath; beforeRoot?: NotePath }
-  | { kind: "exclude"; path: NotePath };
+  | { kind: "detach"; path: NotePath };
 
 type PacketEditError = {
   kind: "note-unavailable" | "invalid-placement";
   path: NotePath;
 };
 
-type Placement = { note: PacketNote; parent?: NotePath; depth: number };
+type Placement = { note: PacketNote; parent?: NotePath; root: NotePath };
 
-function headingAt(depth: number): HeadingLevel {
-  return headingLevels[Math.min(depth, headingLevels.length - 1)];
-}
-
-function initialRoots(discovered: readonly NotePath[], hierarchy: NoteHierarchy) {
+function initialOutline(catalog: Campaign["notes"], discovered: readonly NotePath[]) {
+  const hierarchy = buildNoteHierarchy(catalog);
   const included = new Set(discovered.filter((path) => hierarchy.noteAt(path)));
+  const ordered = new Set([...included, ...catalog.map(({ path }) => path)]);
   const children = new Map<NotePath | undefined, NotePath[]>();
 
-  for (const path of included) {
+  for (const path of ordered) {
     const placement = hierarchy.placementFor(path);
 
     const parent =
-      placement.kind === "resolved" && included.has(placement.path) ? placement.path : undefined;
+      placement.kind === "resolved" && (!included.has(path) || included.has(placement.path))
+        ? placement.path
+        : undefined;
 
     const siblings = children.get(parent) ?? [];
     siblings.push(path);
     children.set(parent, siblings);
   }
 
-  function branch(parent: NotePath | undefined, depth: number): readonly PacketNote[] {
+  function branches(parent?: NotePath): readonly PacketNote[] {
     return (children.get(parent) ?? []).map((path) => ({
       path,
-      level: headingAt(depth),
-      children: branch(path, depth + 1),
+      included: included.has(path),
+      children: branches(path),
     }));
   }
 
-  return branch(undefined, 0);
+  return branches();
+}
+
+function selectedRoots(outline: readonly PacketNote[]): readonly PacketNote[] {
+  const roots: PacketNote[] = [];
+
+  function collect(notes: readonly PacketNote[], siblings: PacketNote[]) {
+    for (const note of notes) {
+      if (!note.included) {
+        collect(note.children, roots);
+        continue;
+      }
+
+      const children: PacketNote[] = [];
+      siblings.push({ ...note, children });
+      collect(note.children, children);
+    }
+  }
+
+  collect(outline, roots);
+
+  return roots;
 }
 
 function findNote(
-  roots: readonly PacketNote[],
+  outline: readonly PacketNote[],
   path: NotePath,
   parent?: NotePath,
-  depth = 0,
+  root?: NotePath,
 ): Placement | undefined {
-  for (const note of roots) {
-    if (note.path === path) return { note, parent, depth };
-    const nested = findNote(note.children, path, note.path, depth + 1);
+  for (const note of outline) {
+    const containingRoot = root ?? note.path;
+
+    if (note.path === path) return { note, parent, root: containingRoot };
+    const nested = findNote(note.children, path, note.path, containingRoot);
 
     if (nested) return nested;
   }
 }
 
 function updateSiblings(
-  roots: readonly PacketNote[],
+  outline: readonly PacketNote[],
   parent: NotePath | undefined,
   update: (siblings: readonly PacketNote[]) => readonly PacketNote[],
 ): readonly PacketNote[] {
-  if (parent === undefined) return update(roots);
+  if (parent === undefined) return update(outline);
 
-  return roots.map((note) => {
+  return outline.map((note) => {
     const children =
       note.path === parent ? update(note.children) : updateSiblings(note.children, parent, update);
 
@@ -97,54 +114,52 @@ function insert(
   return [...siblings.slice(0, index), note, ...siblings.slice(index)];
 }
 
-function remove(roots: readonly PacketNote[], { note, parent }: Placement): readonly PacketNote[] {
-  return updateSiblings(roots, parent, (siblings) =>
+function remove(
+  outline: readonly PacketNote[],
+  { note, parent }: Placement,
+): readonly PacketNote[] {
+  return updateSiblings(outline, parent, (siblings) =>
     siblings.filter(({ path }) => path !== note.path),
   );
 }
 
 function moveNote(
-  roots: readonly PacketNote[],
+  outline: readonly PacketNote[],
   from: Placement,
-  parent: NotePath | undefined,
   before: NotePath | undefined,
 ): Result.Result<readonly PacketNote[], PacketEditError> {
-  if (before === from.note.path && from.parent === parent) return Result.succeed(roots);
+  if (before === from.note.path) return Result.succeed(outline);
 
   if (before !== undefined) {
-    const target = findNote(roots, before);
+    const target = findNote(outline, before);
 
-    if (!target || target.parent !== parent) {
+    if (!target || target.parent !== from.parent) {
       return Result.fail({ kind: "invalid-placement", path: before });
     }
   }
 
   return Result.succeed(
-    updateSiblings(remove(roots, from), parent, (siblings) => insert(siblings, from.note, before)),
+    updateSiblings(remove(outline, from), from.parent, (siblings) =>
+      insert(siblings, from.note, before),
+    ),
   );
 }
 
-function addNote(
-  roots: readonly PacketNote[],
-  hierarchy: NoteHierarchy,
-  path: NotePath,
+function detachNote(
+  outline: readonly PacketNote[],
+  from: Placement,
 ): Result.Result<readonly PacketNote[], PacketEditError> {
-  if (!hierarchy.noteAt(path)) return Result.fail({ kind: "note-unavailable", path });
+  if (from.parent === undefined) {
+    return Result.fail({ kind: "invalid-placement", path: from.note.path });
+  }
 
-  if (findNote(roots, path)) return Result.succeed(roots);
-  const placement = hierarchy.placementFor(path);
-  const parent = placement.kind === "resolved" ? findNote(roots, placement.path) : undefined;
-  const node = { path, level: headingAt(parent ? parent.depth + 1 : 0), children: [] };
+  const rootIndex = outline.findIndex(({ path }) => path === from.root);
 
-  return Result.succeed(
-    updateSiblings(roots, parent?.note.path, (siblings) => [...siblings, node]),
-  );
+  return Result.succeed(insert(remove(outline, from), from.note, outline[rootIndex + 1]?.path));
 }
 
-function changeLevel(roots: readonly PacketNote[], from: Placement, level: HeadingLevel) {
-  return updateSiblings(roots, from.parent, (siblings) =>
-    siblings.map((note) => (note === from.note ? { ...note, level } : note)),
-  );
+function uncheck(note: PacketNote): PacketNote {
+  return { ...note, included: false, children: note.children.map(uncheck) };
 }
 
 function* branchPaths(notes: readonly PacketNote[]): Generator<NotePath> {
@@ -154,70 +169,42 @@ function* branchPaths(notes: readonly PacketNote[]): Generator<NotePath> {
   }
 }
 
-function editRoots(
-  roots: readonly PacketNote[],
-  hierarchy: NoteHierarchy,
-  edit: Exclude<PacketEdit, { kind: "set-title" }>,
-): Result.Result<readonly PacketNote[], PacketEditError> {
-  if (edit.kind === "add") return addNote(roots, hierarchy, edit.path);
-  const from = findNote(roots, edit.path);
-
-  if (!from) return Result.fail({ kind: "note-unavailable", path: edit.path });
-
-  switch (edit.kind) {
-    case "exclude":
-      return Result.succeed(remove(roots, from));
-    case "move":
-      return moveNote(roots, from, from.parent, edit.before);
-    case "detach":
-      return from.parent === undefined
-        ? Result.fail({ kind: "invalid-placement", path: edit.path })
-        : moveNote(roots, from, undefined, edit.beforeRoot);
-    case "set-level":
-      return Result.succeed(changeLevel(roots, from, edit.level));
-  }
+function checkDiscovered(
+  outline: readonly PacketNote[],
+  discovered: ReadonlySet<NotePath>,
+  excluded: ReadonlySet<NotePath>,
+): readonly PacketNote[] {
+  return outline.map((note) => ({
+    ...note,
+    included: note.included || (discovered.has(note.path) && !excluded.has(note.path)),
+    children: checkDiscovered(note.children, discovered, excluded),
+  }));
 }
 
 export class PacketPlan {
-  readonly #hierarchy: NoteHierarchy;
+  readonly roots: readonly PacketNote[];
   readonly #excluded: ReadonlySet<NotePath>;
 
   private constructor(
     readonly workspace: WorkspaceHandle,
     readonly title: string,
-    readonly roots: readonly PacketNote[],
-    hierarchy: NoteHierarchy,
+    readonly outline: readonly PacketNote[],
     excluded: ReadonlySet<NotePath> = new Set(),
   ) {
-    this.#hierarchy = hierarchy;
+    this.roots = selectedRoots(outline);
     this.#excluded = excluded;
   }
 
   static addDiscovered(plan: PacketPlan, discovered: PacketPlan) {
     if (plan.workspace !== discovered.workspace) return plan;
-    const hierarchy = plan.#hierarchy;
     const excluded = plan.#excluded;
-    let roots = plan.roots;
+    const updated = checkDiscovered(plan.outline, new Set(branchPaths(discovered.roots)), excluded);
 
-    for (const path of branchPaths(discovered.roots)) {
-      if (excluded.has(path)) continue;
-      const added = addNote(roots, hierarchy, path);
-
-      if (Result.isSuccess(added)) roots = added.value;
-    }
-
-    return new PacketPlan(plan.workspace, plan.title, roots, hierarchy, excluded);
+    return new PacketPlan(plan.workspace, plan.title, updated, excluded);
   }
 
   static create(this: void, campaign: Campaign, title: string, discovered: readonly NotePath[]) {
-    const hierarchy = buildNoteHierarchy(campaign.notes);
-
-    return new PacketPlan(
-      campaign.workspace,
-      title,
-      initialRoots(discovered, hierarchy),
-      hierarchy,
-    );
+    return new PacketPlan(campaign.workspace, title, initialOutline(campaign.notes, discovered));
   }
 
   static edit(
@@ -225,24 +212,37 @@ export class PacketPlan {
     plan: PacketPlan,
     edit: PacketEdit,
   ): Result.Result<PacketPlan, PacketEditError> {
-    const { workspace, roots, title } = plan;
-    const hierarchy = plan.#hierarchy;
+    const { workspace, outline, title } = plan;
+    const excluded = plan.#excluded;
 
     if (edit.kind === "set-title") {
-      return Result.succeed(
-        new PacketPlan(workspace, edit.title, roots, hierarchy, plan.#excluded),
-      );
+      return Result.succeed(new PacketPlan(workspace, edit.title, outline, excluded));
     }
 
-    const removed = edit.kind === "exclude" ? findNote(roots, edit.path) : undefined;
+    const from = findNote(outline, edit.path);
 
-    const excluded = removed
-      ? new Set([...plan.#excluded, ...branchPaths([removed.note])])
-      : plan.#excluded;
+    if (!from) return Result.fail({ kind: "note-unavailable", path: edit.path });
+
+    if (edit.kind === "set-included") {
+      const replacement = edit.included ? { ...from.note, included: true } : uncheck(from.note);
+
+      const updated = updateSiblings(outline, from.parent, (siblings) =>
+        siblings.map((note) => (note === from.note ? replacement : note)),
+      );
+
+      const omitted = edit.included
+        ? excluded
+        : new Set([...excluded, ...branchPaths([from.note])]);
+
+      return Result.succeed(new PacketPlan(workspace, title, updated, omitted));
+    }
+
+    const updated =
+      edit.kind === "move" ? moveNote(outline, from, edit.before) : detachNote(outline, from);
 
     return Result.pipe(
-      editRoots(roots, hierarchy, edit),
-      Result.map((updated) => new PacketPlan(workspace, title, updated, hierarchy, excluded)),
+      updated,
+      Result.map((notes) => new PacketPlan(workspace, title, notes, excluded)),
     );
   }
 }
