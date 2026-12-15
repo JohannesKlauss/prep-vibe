@@ -43,7 +43,7 @@ export function reorderPacket(move: (edit: Move) => void) {
     visible: readonly NotePath[],
     siblings: readonly PacketNote[],
   ) {
-    const { currentTarget, dataTransfer, clientX, clientY } = event;
+    const { currentTarget, dataTransfer } = event;
 
     if (!dataTransfer) return;
 
@@ -52,11 +52,9 @@ export function reorderPacket(move: (edit: Move) => void) {
 
     if (!row || !(list instanceof HTMLUListElement)) return;
 
-    const bounds = row.getBoundingClientRect();
     const entryBefore = visible[visible.indexOf(path) + 1];
     dataTransfer.effectAllowed = "move";
     dataTransfer.setData("text/plain", path);
-    dataTransfer.setDragImage(row, clientX - bounds.left, clientY - bounds.top);
     drag = {
       path,
       list,
