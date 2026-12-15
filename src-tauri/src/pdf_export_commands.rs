@@ -1,18 +1,19 @@
-use std::{
-    io::{self, Write},
-    path::{Path, PathBuf},
-};
+use std::{path::PathBuf, sync::Arc};
 
+use crate::{
+    SharedStore,
+    workspace::{
+        PdfError, PdfFilename, WorkspaceStore, decode_pdf_filename, publish_export_pdf,
+        validate_pdf_bytes,
+    },
+};
 use serde::Serialize;
 use tauri::{
-    WebviewWindow,
+    Manager, WebviewWindow,
     async_runtime::spawn_blocking,
     ipc::{InvokeBody, Request},
 };
 use tauri_plugin_dialog::DialogExt;
-use tempfile::NamedTempFile;
-
-use crate::workspace::{PdfError, PdfFilename, decode_pdf_filename, validate_pdf_bytes};
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -43,25 +44,15 @@ fn choose_destination(
         .transpose()
 }
 
-fn publish_pdf(destination: &Path, bytes: &[u8]) -> io::Result<()> {
-    let directory = destination
-        .parent()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let mut staged = NamedTempFile::new_in(directory)?;
-    staged.write_all(bytes)?;
-    staged.as_file().sync_all()?;
-    staged.persist(destination)?;
-    Ok(())
-}
-
 fn export_pdf(
+    store: &WorkspaceStore,
     bytes: &[u8],
     choose: impl FnOnce() -> Result<Option<PathBuf>, PdfError>,
 ) -> Result<ExportPdfOutcome, PdfError> {
     let Some(destination) = choose()? else {
         return Ok(ExportPdfOutcome::Cancelled);
     };
-    publish_pdf(&destination, bytes).map_err(|_| PdfError::WriteFailed)?;
+    publish_export_pdf(store, &destination, bytes)?;
     Ok(ExportPdfOutcome::Saved)
 }
 
@@ -97,18 +88,44 @@ pub(crate) async fn save_export_pdf(
         .ok_or(PdfError::InvalidRequest)?;
     let (name, bytes) = decode_export(encoded, request.body())?;
     let bytes = bytes.to_vec();
-    spawn_blocking(move || export_pdf(&bytes, || choose_destination(&window, name)))
+    let store = Arc::clone(window.state::<SharedStore>().inner());
+    spawn_blocking(move || export_pdf(&store, &bytes, || choose_destination(&window, name)))
         .await
         .map_err(|_| PdfError::Unconfirmed)?
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, os::unix::fs::symlink};
 
     use super::*;
+    use crate::workspace::open_campaign;
 
     const PDF: &[u8] = b"%PDF-1.7\nExport bytes";
+
+    #[test]
+    fn refuses_to_create_or_replace_a_pdf_in_the_managed_campaign_directory() {
+        let area = tempfile::tempdir().unwrap();
+        let root = area.path().join("Campaign");
+        fs::create_dir(&root).unwrap();
+        let alias = area.path().join("Alias");
+        symlink(&root, &alias).unwrap();
+        let store = WorkspaceStore::new(area.path().join("workspace.json"));
+        let previous = root.join("Library.pdf");
+        fs::write(&previous, b"%PDF-1.7\nLibrary bytes").unwrap();
+        open_campaign(&store, root.clone()).unwrap();
+
+        assert_eq!(
+            export_pdf(&store, PDF, || Ok(Some(alias.join("Library.pdf")))),
+            Err(PdfError::CampaignDestination),
+        );
+        assert_eq!(fs::read(previous).unwrap(), b"%PDF-1.7\nLibrary bytes");
+        assert_eq!(
+            export_pdf(&store, PDF, || Ok(Some(root.join("New.pdf")))),
+            Err(PdfError::CampaignDestination),
+        );
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
 
     #[test]
     fn validates_the_binary_request_before_the_picker() {
@@ -134,21 +151,29 @@ mod tests {
     #[test]
     fn writes_the_pdf_to_the_confirmed_destination() {
         let directory = tempfile::tempdir().unwrap();
-        let destination = directory.path().join("Packet.pdf");
+        let root = directory.path().join("Campaign");
+        let subdirectory = root.join("Exports");
+        fs::create_dir_all(&subdirectory).unwrap();
+        let store = WorkspaceStore::new(directory.path().join("workspace.json"));
+        open_campaign(&store, root).unwrap();
+        let destination = subdirectory.join("Packet.pdf");
         fs::write(&destination, b"Previous bytes").unwrap();
 
         assert_eq!(
-            export_pdf(PDF, || Ok(Some(destination.clone()))),
+            export_pdf(&store, PDF, || Ok(Some(destination.clone()))),
             Ok(ExportPdfOutcome::Saved)
         );
         assert_eq!(fs::read(destination).unwrap(), PDF);
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(subdirectory).unwrap().count(), 1);
     }
 
     #[test]
     fn cancelled_picker_writes_no_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(directory.path().join("workspace.json"));
+
         assert_eq!(
-            export_pdf(PDF, || Ok(None)),
+            export_pdf(&store, PDF, || Ok(None)),
             Ok(ExportPdfOutcome::Cancelled)
         );
     }
@@ -156,13 +181,14 @@ mod tests {
     #[test]
     fn failed_publish_leaves_the_destination_and_cleans_up_staging() {
         let directory = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::new(directory.path().join("workspace.json"));
         let destination = directory.path().join("Packet.pdf");
         fs::create_dir(&destination).unwrap();
         let original = destination.join("Existing data.txt");
         fs::write(&original, b"Existing data").unwrap();
 
         assert_eq!(
-            export_pdf(PDF, || Ok(Some(destination))),
+            export_pdf(&store, PDF, || Ok(Some(destination))),
             Err(PdfError::WriteFailed)
         );
         assert_eq!(fs::read(original).unwrap(), b"Existing data");

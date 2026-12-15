@@ -7,13 +7,11 @@
   let {
     document,
     disabled,
-    onPainted,
-    onPageChange,
+    onPaintChange,
   }: {
     document: PdfDocument;
     disabled: boolean;
-    onPainted: () => void;
-    onPageChange: () => void;
+    onPaintChange: (painted: boolean) => void;
   } = $props();
 
   let page = $state(1);
@@ -23,7 +21,7 @@
   const paperWidth = $derived(Math.max(0, Math.min(560, width - 36)));
 
   function go(next: number) {
-    onPageChange();
+    onPaintChange(false);
     page = next;
     viewport.scrollTop = 0;
   }
@@ -55,9 +53,7 @@
         {page}
         width={paperWidth}
         label={`A4 page ${page}`}
-        onPainted={(painted) => {
-          if (painted === page) onPainted();
-        }}
+        onPaintChange={(painted) => onPaintChange(painted === page)}
       />
     </div>
   </div>

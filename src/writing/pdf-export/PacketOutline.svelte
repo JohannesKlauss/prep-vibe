@@ -185,7 +185,7 @@
           <span class="note-label" title={path}>
             <strong>{title}</strong>
             {#if unavailable.includes(path)}
-              <small class="unavailable">Unavailable</small>
+              <small class="unavailable">Links unchecked</small>
             {:else if note}
               <small>{noteTypeLabel(note.properties.type) ?? "General"}</small>
             {/if}

@@ -9,7 +9,7 @@ import {
   type Campaign,
   type NotePath,
 } from "../../workspace/campaign-workspace";
-import { createPacketPlan, editPacket, type PacketNote } from "./packet-plan";
+import { createPacketPlan, editPacket, PacketPlan, type PacketNote } from "./packet-plan";
 import { packetDiscovery } from "./packet-sources";
 
 const paths = ["Active", "Parent", "Child", "Branch", "Other"].map((name) =>
@@ -105,4 +105,20 @@ it("adds a note once, keeps descendants attached on root moves, and rejects cros
       ({ roots }) => expect([...flatten(roots)]).toEqual([parent, child, active, branch, other]),
     );
   });
+});
+
+it("keeps excluded branches out when a discovery retry proposes them again", () => {
+  fc.assert(
+    fc.property(fc.shuffledSubarray(paths, { minLength: paths.length }), (order) => {
+      const plan = createPacketPlan(campaign, "Packet", [active, parent, child, branch]);
+      const discovered = createPacketPlan(campaign, "Packet", order);
+      const edited = editPacket(plan, { kind: "exclude", path: parent });
+
+      expect(edited).toBeSuccess((selection) => {
+        expect(
+          PacketPlan.addDiscovered(selection, discovered).roots.map(({ path }) => path),
+        ).toEqual([active, other]);
+      });
+    }),
+  );
 });

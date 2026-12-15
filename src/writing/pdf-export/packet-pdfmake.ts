@@ -1,5 +1,5 @@
 import { Result } from "@praha/byethrow";
-import type { Content, TDocumentDefinitions } from "pdfmake/interfaces";
+import type { Content, TableCell, TDocumentDefinitions } from "pdfmake/interfaces";
 import * as v from "valibot";
 import type { NotePath } from "../../workspace/campaign-workspace";
 import { MAX_PDF_BYTES, pdfFilename } from "../../workspace/campaign-pdf-store";
@@ -9,20 +9,16 @@ import type { PacketArtifact, PacketReads, PacketRenderError } from "./packet-ty
 import { printPdfSource } from "./pdf-blocks";
 import type { PdfTitleDestination } from "./pdf-inline";
 import { pdfmake, registerCjkFont } from "./pdf-fonts";
-import { preparePdfPacket, type PdfNote, type PdfSource } from "./pdf-sources";
-import {
-  bodyStyle,
-  heading,
-  muted,
-  packetMargin,
-  packetWidth,
-  pdfText,
-  rule,
-  usesCjk,
-} from "./pdf-style";
+import { preparePdfPacket, type PdfNote } from "./pdf-sources";
+import { bodyStyle, heading, muted, packetMargin, packetWidth, pdfText, rule } from "./pdf-style";
 
 const headingSizes = [24, 19, 16, 14, 12, 11] as const;
 const pageMapPasses = 5;
+const headerCaptionLimit = 72;
+const scalarContent = v.union([v.string(), v.number(), v.undefined()]);
+const cjkFontStyle = v.looseObject({ font: v.literal("CJK") });
+
+type ContentBranch = Content | TableCell | ContentBranch[] | undefined;
 
 function suggestedFilename(title: string) {
   const name = title
@@ -36,24 +32,23 @@ function suggestedFilename(title: string) {
   return v.is(pdfFilename, filename) ? filename : "Notes.pdf";
 }
 
-function hasCjkContent({ document, body }: PdfSource): boolean {
-  if (usesCjk(document.markdownLf)) return true;
+function usesCjkFont(content: ContentBranch): boolean {
+  if (Array.isArray(content)) return content.some(usesCjkFont);
 
-  if (body.kind === "literal") return false;
+  if (v.is(scalarContent, content)) return false;
 
-  return Array.from(body.resources.values()).some((resource) => {
-    if (resource.kind !== "inset") return false;
-
-    const { title, body } = resource.value;
-
-    if (usesCjk(title)) return true;
-
-    return "document" in body ? hasCjkContent(body) : body.some(usesCjk);
-  });
-}
-
-function noteUsesCjk(note: PdfNote) {
-  return usesCjk(note.title) || usesCjk(note.placement.path) || hasCjkContent(note.source);
+  return (
+    v.is(cjkFontStyle, content) ||
+    [
+      content.text,
+      content.stack,
+      content.columns,
+      content.ul,
+      content.ol,
+      content.section,
+      content.table?.body,
+    ].some(usesCjkFont)
+  );
 }
 
 function printNote(
@@ -77,10 +72,11 @@ function documentDefinition(
   title: string,
   notes: readonly PdfNote[],
   destinations: ReadonlyMap<NotePath, PdfTitleDestination>,
-): TDocumentDefinitions {
+) {
   const content = notes.flatMap((note) => printNote(note, destinations));
-  const printTitle = Array.from(title).slice(0, 122).join("");
-  const abbreviated = printTitle !== title;
+  const caption = title.replace(/\s+/gu, " ");
+  const printTitle = Array.from(caption).slice(0, headerCaptionLimit).join("");
+  const abbreviated = printTitle !== caption;
 
   if (abbreviated) content.unshift(heading(pdfText(title), 20));
 
@@ -91,10 +87,11 @@ function documentDefinition(
     header: {
       stack: [
         {
-          text: pdfText(abbreviated ? `${printTitle}…` : title),
+          text: pdfText(abbreviated ? `${printTitle}…` : caption),
           font: "Roboto",
           fontSize: 10,
           bold: true,
+          lineHeight: 1,
           wordBreak: "break-all",
         },
         rule(packetWidth),
@@ -118,7 +115,7 @@ function documentDefinition(
       );
     },
     content,
-  };
+  } satisfies TDocumentDefinitions;
 }
 
 type PageMap = NonNullable<Awaited<ReturnType<typeof readPdfPageMap>>>;
@@ -192,8 +189,6 @@ async function paginate(
   notes: readonly PdfNote[],
   signal: AbortSignal,
 ): Result.ResultAsync<Blob, PacketRenderError> {
-  if (usesCjk(title) || notes.some(noteUsesCjk)) await registerCjkFont();
-
   const destinations = new Map(
     notes.map(({ placement }, index) => [placement.path, { id: `note-${index + 1}`, page: 1 }]),
   );
@@ -201,7 +196,13 @@ async function paginate(
   const ids = Array.from(destinations.values(), ({ id }) => id);
 
   for (let pass = 0; pass < pageMapPasses; pass++) {
-    const result = await renderPass(documentDefinition(title, notes, destinations), ids, signal);
+    const definition = documentDefinition(title, notes, destinations);
+
+    if (pass === 0 && usesCjkFont([definition.header, definition.content])) {
+      await registerCjkFont();
+    }
+
+    const result = await renderPass(definition, ids, signal);
 
     if (Result.isFailure(result)) return result;
 

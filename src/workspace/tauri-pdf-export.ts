@@ -7,7 +7,14 @@ import type { InvokeCommand } from "./tauri-workspace";
 const receipt = v.picklist(["saved", "cancelled"]);
 
 const failure = v.strictObject({
-  kind: v.picklist(["invalid-request", "invalid-pdf", "too-large", "write-failed", "unconfirmed"]),
+  kind: v.picklist([
+    "invalid-request",
+    "invalid-pdf",
+    "too-large",
+    "campaign-destination",
+    "write-failed",
+    "unconfirmed",
+  ]),
   message: v.pipe(v.string(), v.nonEmpty()),
 });
 

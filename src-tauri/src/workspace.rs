@@ -45,7 +45,7 @@ pub use pdfs::{
     MAX_PDF_BYTES, PdfDeleted, PdfEntry, PdfError, PdfImported, PdfRename, PdfRenamed, PdfTarget,
     delete_pdf, import_pdf, list_pdfs, pdf_import_target, read_pdf, rename_pdf,
 };
-pub(crate) use pdfs::{PdfFilename, decode_pdf_filename, validate_pdf_bytes};
+pub(crate) use pdfs::{PdfFilename, decode_pdf_filename, publish_export_pdf, validate_pdf_bytes};
 pub use recovery::{discard_recovery, recover_draft};
 #[cfg(feature = "native-test")]
 pub(crate) use rename::{Checkpoint as RenameCheckpoint, rename_at_checkpoints};

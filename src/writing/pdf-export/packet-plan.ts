@@ -147,6 +147,13 @@ function changeLevel(roots: readonly PacketNote[], from: Placement, level: Headi
   );
 }
 
+function* branchPaths(notes: readonly PacketNote[]): Generator<NotePath> {
+  for (const note of notes) {
+    yield note.path;
+    yield* branchPaths(note.children);
+  }
+}
+
 function editRoots(
   roots: readonly PacketNote[],
   hierarchy: NoteHierarchy,
@@ -173,14 +180,33 @@ function editRoots(
 
 export class PacketPlan {
   readonly #hierarchy: NoteHierarchy;
+  readonly #excluded: ReadonlySet<NotePath>;
 
   private constructor(
     readonly workspace: WorkspaceHandle,
     readonly title: string,
     readonly roots: readonly PacketNote[],
     hierarchy: NoteHierarchy,
+    excluded: ReadonlySet<NotePath> = new Set(),
   ) {
     this.#hierarchy = hierarchy;
+    this.#excluded = excluded;
+  }
+
+  static addDiscovered(plan: PacketPlan, discovered: PacketPlan) {
+    if (plan.workspace !== discovered.workspace) return plan;
+    const hierarchy = plan.#hierarchy;
+    const excluded = plan.#excluded;
+    let roots = plan.roots;
+
+    for (const path of branchPaths(discovered.roots)) {
+      if (excluded.has(path)) continue;
+      const added = addNote(roots, hierarchy, path);
+
+      if (Result.isSuccess(added)) roots = added.value;
+    }
+
+    return new PacketPlan(plan.workspace, plan.title, roots, hierarchy, excluded);
   }
 
   static create(this: void, campaign: Campaign, title: string, discovered: readonly NotePath[]) {
@@ -203,12 +229,20 @@ export class PacketPlan {
     const hierarchy = plan.#hierarchy;
 
     if (edit.kind === "set-title") {
-      return Result.succeed(new PacketPlan(workspace, edit.title, roots, hierarchy));
+      return Result.succeed(
+        new PacketPlan(workspace, edit.title, roots, hierarchy, plan.#excluded),
+      );
     }
+
+    const removed = edit.kind === "exclude" ? findNote(roots, edit.path) : undefined;
+
+    const excluded = removed
+      ? new Set([...plan.#excluded, ...branchPaths([removed.note])])
+      : plan.#excluded;
 
     return Result.pipe(
       editRoots(roots, hierarchy, edit),
-      Result.map((updated) => new PacketPlan(workspace, title, updated, hierarchy)),
+      Result.map((updated) => new PacketPlan(workspace, title, updated, hierarchy, excluded)),
     );
   }
 }

@@ -83,6 +83,7 @@ async function print(plan: PacketPlan, reads: PacketReads) {
   try {
     const pdf = await loading.promise;
     const sheets = [];
+    const textBounds: { text: string; left: number; right: number }[] = [];
     const anchors = new Map<string, number>();
 
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
@@ -90,16 +91,65 @@ async function print(plan: PacketPlan, reads: PacketReads) {
       expect(page.view[2]).toBeCloseTo(595.28);
       expect(page.view[3]).toBeCloseTo(841.89);
       const { items } = await page.getTextContent();
-      sheets.push(items.flatMap((item) => ("str" in item ? [item.str] : [])).join(""));
+      const pageText = items.filter((item) => "str" in item);
+      sheets.push(pageText.map(({ str }) => str).join(""));
+
+      for (const { str, transform, width } of pageText) {
+        const left = Number(transform[4]);
+        textBounds.push({ text: str, left, right: left + width });
+      }
 
       await readAnchors(pdf, page, anchors);
     }
 
-    return { sheets, anchors, suggestedFilename: artifact.suggestedFilename };
+    return { sheets, textBounds, anchors, suggestedFilename: artifact.suggestedFilename };
   } finally {
     await loading.destroy();
   }
 }
+
+it("prints a character reference that needs a CJK font in the first export", async () => {
+  const plan = createPacketPlan(campaign, "GM packet", [root]);
+  const { sheets } = await print(plan, sources(new Map([[root, "&#20013; and &#x6587;"]])));
+
+  expect(sheets[0]).toContain("中 and 文");
+});
+
+it("prints the whole repeated caption when a title contains line separators", async () => {
+  const title = "A\u2028".repeat(20) + "Tail of packet title";
+  const plan = createPacketPlan(campaign, title, [root, excluded]);
+
+  const reads = sources(
+    new Map([
+      [root, "Relay."],
+      [excluded, "Beacon."],
+    ]),
+  );
+
+  const { sheets } = await print(plan, reads);
+
+  expect(sheets).toHaveLength(2);
+  expect(sheets.every((sheet) => sheet.includes("Tail of packet title"))).toBe(true);
+});
+
+it("keeps the complete title in the body when the repeated caption is abbreviated", async () => {
+  const title = "W".repeat(116) + " Packet end";
+  const plan = createPacketPlan(campaign, title, [root, excluded]);
+
+  const reads = sources(
+    new Map([
+      [root, "Relay."],
+      [excluded, "Beacon."],
+    ]),
+  );
+
+  const { sheets } = await print(plan, reads);
+
+  expect(sheets).toHaveLength(2);
+  expect(sheets[0].replace(/\s/gu, "")).toContain(title.replace(/\s/gu, ""));
+  expect(sheets.every((sheet) => sheet.includes("…"))).toBe(true);
+  expect(sheets[1]).not.toContain("Packet end");
+});
 
 it("suggests a visible filename for packet titles beginning with dots and spaces", async () => {
   const plan = createPacketPlan(campaign, ". . Packet", [root]);
@@ -234,7 +284,7 @@ it("preserves rich block text, the emoji, and long tokens inside printable margi
   ].join("\n\n");
 
   const plan = createPacketPlan(campaign, "GM packet", [root]);
-  const { sheets } = await print(plan, sources(new Map([[root, markdown]])));
+  const { sheets, textBounds } = await print(plan, sources(new Map([[root, markdown]])));
   const printed = sheets.join("").replace(/\s/gu, "");
 
   expect(printed).toContain("Thebeaconpulses🛰twice.");
@@ -243,6 +293,13 @@ it("preserves rich block text, the emoji, and long tokens inside printable margi
   expect(printed).toContain("Resolve:8");
   expect(printed).toContain("ActionsOfferthecrewaccess.");
   expect(printed.split(token)).toHaveLength(3);
+
+  for (const { text, left, right } of textBounds) {
+    if (!text.trim()) continue;
+
+    expect(left, text).toBeGreaterThanOrEqual(44 - 0.05);
+    expect(right, text).toBeLessThanOrEqual(595.28 - 44 + 0.05);
+  }
 });
 
 it("repeats the header for a random table nested within a long read-aloud block", async () => {

@@ -1,3 +1,4 @@
+import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { glassStationWorkspaceFromNotes } from "../../../test/glass-station-workspace";
@@ -25,6 +26,84 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
+
+export const SavesOnlyAfterRepainting: Story = {
+  beforeEach: () => setViewport(1200, 850),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Station" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Export PDF" }));
+
+    const body = within(document.body);
+    const dialog = within(await body.findByRole("dialog", { name: "Export PDF" }));
+    const save = dialog.getByRole("button", { name: "Save PDF" });
+    await waitFor(() => expect(save).toBeEnabled(), { timeout: 15_000 });
+
+    const paper = dialog.getByLabelText<HTMLCanvasElement>("A4 page 1");
+    const getContext = paper.getContext.bind(paper);
+
+    try {
+      paper.getContext = () => null;
+      await setViewport(820, 850);
+      await expect(await dialog.findByText("Page unavailable")).toBeVisible();
+      await expect(save).toBeDisabled();
+    } finally {
+      paper.getContext = getContext;
+    }
+
+    await userEvent.click(dialog.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(save).toBeEnabled());
+  },
+};
+
+const retryWorkspace = glassStationWorkspaceFromNotes(
+  new Map([
+    ["Station.md", "See [Relay](Relay.md)."],
+    ["Relay.md", "See [Log](Log.md)."],
+    ["Log.md", "The relay is online."],
+  ]),
+);
+
+let relayAvailable = false;
+
+export const RetryDiscoversRecoveredLinks: Story = {
+  args: {
+    workspace: {
+      ...retryWorkspace,
+      async readNote(...args: Parameters<typeof retryWorkspace.readNote>) {
+        const [, path] = args;
+
+        if (path === "Relay.md" && !relayAvailable) {
+          return Result.fail({ kind: "note-unavailable", message: "The relay is unavailable." });
+        }
+
+        return retryWorkspace.readNote(...args);
+      },
+    },
+  },
+  beforeEach: async () => {
+    relayAvailable = false;
+    await setViewport(1200, 850);
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Station" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Export PDF" }));
+
+    const body = within(document.body);
+    const dialog = within(await body.findByRole("dialog", { name: "Export PDF" }));
+    const title = await dialog.findByRole("textbox", { name: "Export title" });
+    await userEvent.type(title, " packet");
+    await expect(dialog.queryByRole("checkbox", { name: "Include Log" })).toBeNull();
+
+    const retry = await dialog.findByRole("button", { name: "Retry preview" });
+    relayAvailable = true;
+    await userEvent.click(retry);
+    await expect(await dialog.findByRole("checkbox", { name: "Include Log" })).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: "Export title" })).toHaveValue(
+      "Station packet",
+    );
+    await expect(dialog.queryByText("Links unchecked")).toBeNull();
+  },
+};
 
 export const EditsRetireTheReviewedPreview: Story = {
   beforeEach: () => setViewport(1200, 850),

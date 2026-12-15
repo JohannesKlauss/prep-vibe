@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import Button from "../../ui/Button.svelte";
   import type { PdfDocument } from "./pdf-document";
 
@@ -7,13 +8,13 @@
     page,
     width,
     label,
-    onPainted,
+    onPaintChange,
   }: {
     document: PdfDocument;
     page: number;
     width: number;
     label?: string;
-    onPainted?: (page: number) => void;
+    onPaintChange?: (page: number | undefined) => void;
   } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
@@ -38,7 +39,7 @@
 
       if (outcome === "rendered") {
         target.dataset.renderedPage = String(requestedPage);
-        onPainted?.(requestedPage);
+        onPaintChange?.(requestedPage);
       }
     });
 
@@ -47,6 +48,7 @@
       target.removeAttribute("data-rendered-page");
       target.width = 0;
       target.height = 0;
+      untrack(() => onPaintChange?.(undefined));
     };
   });
 </script>

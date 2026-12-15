@@ -58,8 +58,11 @@ async function openPreview(
   }
 
   ownTask(task.dispose);
+  const document = await task.ready;
 
-  return task.ready;
+  if (document === "unreadable" || document === "password-required") await task.dispose();
+
+  return document;
 }
 
 type PreviewRequest = {

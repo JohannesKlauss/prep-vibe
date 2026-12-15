@@ -2,13 +2,14 @@
   import { Result } from "@praha/byethrow";
   import { Check, Download, FileText, X } from "@lucide/svelte";
   import { Dialog } from "bits-ui";
+  import { untrack } from "svelte";
   import "../../ui/note-dialog.css";
   import Button from "../../ui/Button.svelte";
   import type { Campaign, NotePath } from "../../workspace/campaign-workspace";
   import PacketOutline from "./PacketOutline.svelte";
   import PacketPages from "./PacketPages.svelte";
   import { exportPreview } from "./export-preview.svelte";
-  import { editPacket, type PacketEdit, type PacketPlan } from "./packet-plan";
+  import { editPacket, type PacketEdit, PacketPlan } from "./packet-plan";
   import { openPacket } from "./packet-sources";
   import type { PacketReads } from "./packet-types";
 
@@ -46,6 +47,8 @@
     const request = attempt;
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && request === attempt;
+    const previous = untrack(() => session);
+    const existing = previous.kind === "editing" ? previous.plan : undefined;
     session = { kind: "loading" };
 
     void openPacket(active, campaign, reads, controller.signal)
@@ -53,17 +56,41 @@
         if (!current()) return;
 
         if (Result.isSuccess(opened)) {
-          session = { kind: "editing", ...opened.value };
+          const { plan, unavailable } = opened.value;
+          session = {
+            kind: "editing",
+            plan: existing ? PacketPlan.addDiscovered(existing, plan) : plan,
+            unavailable,
+          };
         } else if (opened.error.kind === "note-unreadable") {
           session = { kind: "failed", message: opened.error.message };
         }
       })
       .catch(() => {
-        if (current()) session = { kind: "failed", message: "Could not read the campaign notes." };
+        if (!current()) return;
+
+        const message = "Could not read the campaign notes.";
+
+        if (previous.kind === "editing") {
+          session = previous;
+          editError = message;
+        } else {
+          session = { kind: "failed", message };
+        }
       });
 
     return () => controller.abort();
   });
+
+  function retryPreview() {
+    if (session.kind === "editing" && session.unavailable.length) {
+      editError = undefined;
+      preview.clearSaveNotice();
+      attempt += 1;
+    } else {
+      preview.retry();
+    }
+  }
 
   function apply(edit: PacketEdit) {
     if (busy || session.kind !== "editing") return;
@@ -125,8 +152,7 @@
               <PacketPages
                 document={rendered.document}
                 disabled={busy}
-                onPainted={() => preview.setPainted(rendered, true)}
-                onPageChange={() => preview.setPainted(rendered, false)}
+                onPaintChange={(painted) => preview.setPainted(rendered, painted)}
               />
             {/key}
           {:else}
@@ -140,7 +166,7 @@
                   <p>Add a note to preview the packet.</p>
                 {:else if output?.kind === "failed"}
                   <p role="alert">{output.message}</p>
-                  <Button onclick={preview.retry}>Retry preview</Button>
+                  <Button onclick={retryPreview}>Retry preview</Button>
                 {:else}
                   <p role="status">Preparing preview…</p>
                 {/if}
@@ -182,6 +208,9 @@
             </details>
           {/if}
         </div>
+        {#if session.kind === "editing" && session.unavailable.length && preview.current?.kind === "available"}
+          <Button onclick={retryPreview} disabled={busy}>Retry linked notes</Button>
+        {/if}
         <Dialog.Close class="packet-cancel" disabled={busy}>Cancel</Dialog.Close>
         <Button
           class="packet-primary"

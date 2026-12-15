@@ -1,6 +1,13 @@
-use std::{io::Read, path::PathBuf};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::unix::fs::MetadataExt as _,
+    path::{Path, PathBuf},
+};
 
+use cap_std::fs::MetadataExt as _;
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 
 use super::{ActiveWorkspace, WorkspaceHandle, WorkspaceStore, deletion, draft::sync_directory};
 
@@ -98,6 +105,7 @@ pub enum PdfError {
     NameTaken(PdfFilename),
     InvalidPdf,
     TooLarge,
+    CampaignDestination,
     ReadFailed,
     WriteFailed,
     Unconfirmed,
@@ -128,6 +136,10 @@ impl From<PdfError> for PdfFailure {
             ),
             InvalidPdf => ("invalid-pdf", "Choose a readable PDF."),
             TooLarge => ("too-large", "That PDF is larger than 128 MiB."),
+            CampaignDestination => (
+                "campaign-destination",
+                "Choose a different folder to save the PDF. The campaign folder is managed by the PDF library.",
+            ),
             ReadFailed => ("read-failed", "Prep Vibe couldn’t read that PDF."),
             WriteFailed => ("write-failed", "Prep Vibe couldn’t change that PDF."),
             Unconfirmed => ("unconfirmed", "Prep Vibe couldn’t confirm the PDF change."),
@@ -189,6 +201,33 @@ pub(crate) fn validate_pdf_bytes(bytes: &[u8]) -> Result<(), PdfError> {
     {
         return Err(PdfError::InvalidPdf);
     }
+    Ok(())
+}
+
+pub(crate) fn publish_export_pdf(
+    store: &WorkspaceStore,
+    destination: &Path,
+    bytes: &[u8],
+) -> Result<(), PdfError> {
+    let failed = |_| PdfError::WriteFailed;
+    let directory = destination.parent().ok_or(PdfError::WriteFailed)?;
+    let active = store.active().map_err(|_| PdfError::WriteFailed)?;
+
+    if let Some(workspace) = active.as_ref() {
+        let root = workspace.root.dir_metadata().map_err(failed)?;
+        let selected = fs::metadata(directory).map_err(failed)?;
+
+        if (root.dev(), root.ino()) == (selected.dev(), selected.ino()) {
+            return Err(PdfError::CampaignDestination);
+        }
+    }
+
+    let mut staged = NamedTempFile::new_in(directory).map_err(failed)?;
+    staged.write_all(bytes).map_err(failed)?;
+    staged.as_file().sync_all().map_err(failed)?;
+    staged
+        .persist(destination)
+        .map_err(|_| PdfError::WriteFailed)?;
     Ok(())
 }
 

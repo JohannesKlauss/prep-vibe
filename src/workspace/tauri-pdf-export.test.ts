@@ -53,3 +53,16 @@ test("separates cancellation, an explicit write failure, and an unconfirmed save
     expect(error.kind).toBe("unconfirmed"),
   );
 });
+
+test("forwards the managed destination error from the native picker", async () => {
+  const failure = {
+    kind: "campaign-destination",
+    message: "Choose a different folder to save the PDF.",
+  };
+
+  const invoke = vi.fn<InvokeCommand>().mockRejectedValue(failure);
+
+  expect(await saveExportPdf({ suggestedFilename, pdf }, invoke)).toBeFailure((error) =>
+    expect(error).toEqual(failure),
+  );
+});

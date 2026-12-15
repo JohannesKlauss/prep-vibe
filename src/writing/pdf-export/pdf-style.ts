@@ -36,7 +36,7 @@ const hasEmoji = /\p{Emoji_Presentation}|\uFE0F|\u20E3/u;
 const cjkScript =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303f\uff01-\uffef]/u;
 
-export function usesCjk(value: string) {
+function usesCjk(value: string) {
   return cjkScript.test(value);
 }
 

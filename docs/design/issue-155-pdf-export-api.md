@@ -17,7 +17,7 @@ Start with a fast-check property over ordered link graphs that include duplicate
 
 ## Type and effect boundaries
 
-The writing screen owns the session and calls the packet workflow. Capture open note source before asynchronous reads. Use `CampaignWorkspace.readNote` for other notes. Cache each successfully loaded `PfmDocument` by path for that session so discovery and rendering use the same source. Resolve assets and embedded content against that cache. Reopening refreshes the source inputs. Keep unreadable linked notes in the outline and continue visiting readable siblings. A preview reports the path if an included note still cannot be read. The GM can retry or exclude that note. Malformed PFM follows the reader's literal fallback. [Live-first source reads](../../src/authoring/embeds/embed-workspace.ts) · [Workspace types](../../src/workspace/campaign-workspace.ts)
+The writing screen owns the session and calls the packet workflow. Capture open note source before asynchronous reads. Use `CampaignWorkspace.readNote` for other notes. Cache each successfully loaded `PfmDocument` by path for that session so discovery and rendering use the same source. Resolve assets and embedded content against that cache. Reopening refreshes the source inputs. Keep unreadable linked notes in the outline and continue visiting readable siblings. A preview reports the path if an included note still cannot be read. Retrying incomplete discovery adds newly reachable notes and preserves the edited title, placements, heading levels, and exclusions. Malformed PFM follows the reader's literal fallback. [Live-first source reads](../../src/authoring/embeds/embed-workspace.ts) · [Workspace types](../../src/workspace/campaign-workspace.ts)
 
 ```ts
 import type { Result } from "@praha/byethrow"
@@ -72,7 +72,7 @@ type PacketRenderError =
 	| { kind: "empty-packet" | "missing-title" }
 	| { kind: "layout-failed" | "reference-failed"; message: string }
 type PacketSaveError = {
-	kind: "invalid-request" | "invalid-pdf" | "too-large" | "write-failed" | "unconfirmed"
+	kind: "invalid-request" | "invalid-pdf" | "too-large" | "campaign-destination" | "write-failed" | "unconfirmed"
 	message: string
 }
 
@@ -142,7 +142,7 @@ Use white paper, dark ink, and light versions of the existing fills and rules. M
 2. Resolve a note link against packet membership by path. Preserve the visible label, and append `(p. N)` for included targets. Make the label link to the title destination in the PDF. An outside or unresolved target retains its label. References inside embedded passages and rich blocks follow the same rule. Ordinary URLs follow the reader's allowed schemes if retained as PDF links.
 3. Generate literal suffixes from the PDF's named destinations. Read the resulting page map with PDF.js and regenerate when a referenced title moves. Publish output only when every emitted reference agrees with its destination in that output. Reject PDFs whose extracted text contains missing glyphs. Bound retries and show a preview error if pagination fails to settle. The stock `pageReference` can print `00000` after a line wrap even when the clickable destination is correct. Exercise a wrapped reference and a 9-to-10 page transition. [pdfmake page references](https://github.com/bpampuch/pdfmake/blob/master/examples/pageReference.js) · [Placeholder implementation](https://github.com/bpampuch/pdfmake/blob/0.3.16/src/DocPreprocessor.js)
 4. Publish one immutable PDF Blob. Open a dialog-owned PDF.js task using `artifact.pdf.arrayBuffer()`, which gives its worker a disposable copy. Reuse `loadPdf` and `PdfCanvas`. The tab viewer's `showPdf` holds a global queue until its current document closes. Cancel or discard superseded generations and dispose their preview tasks. Enable Save once the current generation has a displayable preview. Bind the suggested filename to that artifact. [PDF loader](../../src/writing/pdf-viewer/pdf-document.ts) · [Canvas](../../src/writing/pdf-viewer/PdfCanvas.svelte) · [Viewer task lifetime](../../src/writing/pdf-viewer/pdf-viewer-load.ts)
-5. Add a dedicated Rust `save_export_pdf` command with raw PDF bytes and a validated suggested basename. The native Save panel owns the destination and overwrite confirmation, including paths outside the campaign. Stage the complete bytes beside the chosen target and publish after the write succeeds. Report cancel, success, and write failures separately. A failure leaves the preview available for retry. Saving reads the existing Blob and runs zero render passes. [Binary IPC precedent](../../src-tauri/src/pdf_commands.rs) · [Tauri raw command bodies](https://v2.tauri.app/develop/calling-rust/)
+5. Add a dedicated Rust `save_export_pdf` command with raw PDF bytes and a validated suggested basename. The native Save panel owns the destination and overwrite confirmation. The active campaign root belongs to the PDF library. Choose another folder or a campaign subfolder for exports. Stage the complete bytes beside the chosen target and publish after the write succeeds. Report cancel, success, and write failures separately. A failure leaves the preview available for retry. Saving reads the existing Blob and runs zero render passes. [Binary IPC precedent](../../src-tauri/src/pdf_commands.rs) · [Tauri raw command bodies](https://v2.tauri.app/develop/calling-rust/)
 
 ## Arena decision
 
