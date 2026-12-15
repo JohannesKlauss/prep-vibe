@@ -12,6 +12,15 @@ use uuid::Uuid;
 use super::{PdfEntry, PdfError, PdfFilename};
 use crate::workspace::{draft::sync_directory, file_move::rename_exclusive, fold_filename};
 
+pub(super) fn publish_export(parent: &Dir, name: &OsStr, bytes: &[u8]) -> Result<(), PdfError> {
+    stage_pdf(parent, bytes, |source| {
+        parent
+            .rename(source, parent, Path::new(name))
+            .map_err(|_| PdfError::WriteFailed)
+    })?;
+    sync_directory(parent).map_err(|_| PdfError::Unconfirmed)
+}
+
 pub(in crate::workspace) fn catalog(root: &Dir) -> io::Result<Vec<PdfEntry>> {
     let mut pdfs = Vec::new();
     for entry in root.entries()? {
@@ -95,6 +104,14 @@ pub(super) fn require_available(
 }
 
 pub(super) fn publish(root: &Dir, name: &PdfFilename, bytes: &[u8]) -> Result<(), PdfError> {
+    stage_pdf(root, bytes, |source| move_file(root, source, name))
+}
+
+fn stage_pdf(
+    root: &Dir,
+    bytes: &[u8],
+    publish_staged: impl FnOnce(&str) -> Result<(), PdfError>,
+) -> Result<(), PdfError> {
     let temporary = format!(".prep-vibe-pdf-{}.tmp", Uuid::new_v4());
     let mut options = OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
@@ -105,7 +122,7 @@ pub(super) fn publish(root: &Dir, name: &PdfFilename, bytes: &[u8]) -> Result<()
         .write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|_| PdfError::WriteFailed)
-        .and_then(|()| move_file(root, &temporary, name));
+        .and_then(|()| publish_staged(&temporary));
     if result.is_err() {
         let _ = root.remove_file(&temporary);
     }

@@ -1,5 +1,5 @@
 use std::{
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -8,7 +8,6 @@ use cap_std::{
     fs::{Dir, MetadataExt as _},
 };
 use serde::{Deserialize, Serialize};
-use tempfile::NamedTempFile;
 
 use super::{ActiveWorkspace, WorkspaceHandle, WorkspaceStore, deletion, draft::sync_directory};
 
@@ -212,6 +211,7 @@ pub(crate) fn publish_export_pdf(
 ) -> Result<(), PdfError> {
     let failed = |_| PdfError::WriteFailed;
     let directory = destination.parent().ok_or(PdfError::WriteFailed)?;
+    let name = destination.file_name().ok_or(PdfError::WriteFailed)?;
     let parent = Dir::open_ambient_dir(directory, ambient_authority()).map_err(failed)?;
     let active = store.active().map_err(|_| PdfError::WriteFailed)?;
 
@@ -224,13 +224,7 @@ pub(crate) fn publish_export_pdf(
         }
     }
 
-    let mut staged = NamedTempFile::new_in(directory).map_err(failed)?;
-    staged.write_all(bytes).map_err(failed)?;
-    staged.as_file().sync_all().map_err(failed)?;
-    staged
-        .persist(destination)
-        .map_err(|_| PdfError::WriteFailed)?;
-    sync_directory(&parent).map_err(|_| PdfError::Unconfirmed)
+    files::publish_export(&parent, name, bytes)
 }
 
 pub fn import_pdf(
