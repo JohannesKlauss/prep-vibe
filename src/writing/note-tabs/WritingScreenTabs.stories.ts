@@ -102,10 +102,10 @@ export const CompactRailBlocksBackgroundTabs: Story = {
   args: {
     workspace: glassStationWorkspace(),
     initialTabLayout: {
-      active: v.parse(notePath, "Sessions/Signal Under Glass.md"),
+      active: { kind: "note", path: v.parse(notePath, "Sessions/Signal Under Glass.md") },
       tabs: [
-        { path: v.parse(notePath, "Rooms/The Relay Gallery.md") },
-        { path: v.parse(notePath, "Sessions/Signal Under Glass.md") },
+        { kind: "note", path: v.parse(notePath, "Rooms/The Relay Gallery.md") },
+        { kind: "note", path: v.parse(notePath, "Sessions/Signal Under Glass.md") },
       ],
     },
   },
@@ -131,6 +131,7 @@ export const CompactRailBlocksBackgroundTabs: Story = {
 };
 
 const tabCampaign = {
+  pdfs: [],
   createDirectories: defaultCreateDirectories,
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
   notes: Array.from({ length: 9 }, (_, index) => ({
@@ -464,6 +465,6 @@ export const CloseUnmarkedTab: Story = {
     await userEvent.keyboard("{Meta>}w{/Meta}");
 
     await expect(await canvas.findByText("Choose a note to edit.")).toBeVisible();
-    await expect(canvas.queryByRole("tablist", { name: "Open notes" })).toBeNull();
+    await expect(canvas.queryByRole("tablist", { name: "Open documents" })).toBeNull();
   },
 };

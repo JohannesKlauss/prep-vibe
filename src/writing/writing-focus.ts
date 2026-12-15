@@ -5,7 +5,7 @@ import { writingSearch } from "../campaign/search/writing-search.svelte";
 import type { RankedExcerpt, SearchResult } from "../campaign/search/note-search";
 import { tick } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
-import { type NoteTab, type OpenMode } from "./note-tabs/tab-transitions";
+import { noteTabPath, type DocumentTab, type OpenMode } from "./note-tabs/tab-transitions";
 import { type NotePath } from "../workspace/campaign-workspace";
 import type { SourceTarget } from "../authoring/note-links/source-target";
 import { embedUnavailableMessages } from "../authoring/embeds/embed-content";
@@ -20,7 +20,7 @@ import {
 import type { EditingSession, Editor } from "./writing-screen-types";
 
 export type WritingFocusHost = {
-  readonly activeTab: NoteTab | undefined;
+  readonly activeTab: DocumentTab | undefined;
   readonly state: Pick<
     WritingScreenState,
     "opening" | "closing" | "documentPane" | "readerJump" | "campaign" | "noteRequest"
@@ -61,7 +61,11 @@ export function writingFocus(host: WritingFocusHost) {
   }
 
   function focusDocument() {
-    if (host.readingDocument) {
+    if (host.activeTab?.document.kind === "pdf") {
+      const pane = host.state.documentPane;
+      const viewport = pane.querySelector<HTMLElement>("[data-pdf-viewport]");
+      (viewport ?? pane).focus({ preventScroll: true });
+    } else if (host.readingDocument) {
       host.reading.focus();
     } else if (host.editor) {
       host.editor.focus();
@@ -75,7 +79,7 @@ export function writingFocus(host: WritingFocusHost) {
 
     const { activeTab: tab, session } = host;
 
-    return tab?.path === path && session ? { tab, session } : undefined;
+    return tab && noteTabPath(tab) === path && session ? { tab, session } : undefined;
   }
 
   function unavailableSource(
@@ -117,7 +121,7 @@ export function writingFocus(host: WritingFocusHost) {
     session: EditingSession,
     editor: Editor,
     target: SourceTarget,
-    request: { tab: NoteTab["id"]; requestId: number },
+    request: { tab: DocumentTab["id"]; requestId: number },
   ): SourceFocusOutcome {
     session.view.sourceNotice = undefined;
 

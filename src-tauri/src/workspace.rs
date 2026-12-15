@@ -21,6 +21,7 @@ mod draft;
 mod file_move;
 mod images;
 mod open;
+mod pdfs;
 mod record;
 mod rename;
 pub use deletion::{
@@ -40,6 +41,10 @@ pub use images::{
     read_note_image,
 };
 pub use open::{open_campaign, restore_campaign};
+pub use pdfs::{
+    MAX_PDF_BYTES, PdfDeleted, PdfEntry, PdfError, PdfImported, PdfRename, PdfRenamed, PdfTarget,
+    delete_pdf, import_pdf, list_pdfs, pdf_import_target, read_pdf, rename_pdf,
+};
 pub use recovery::{discard_recovery, recover_draft};
 #[cfg(feature = "native-test")]
 pub(crate) use rename::{Checkpoint as RenameCheckpoint, rename_at_checkpoints};
@@ -138,6 +143,7 @@ pub struct Campaign {
     workspace: WorkspaceHandle,
     key: String,
     notes: Vec<NoteEntry>,
+    pdfs: Vec<PdfEntry>,
     create_directories: create::CreateDirectories,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     deletion_recovery: Vec<NotePath>,

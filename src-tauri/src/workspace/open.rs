@@ -9,7 +9,7 @@ use cap_std::{ambient_authority, fs::Dir};
 
 use super::{
     ActiveWorkspace, Campaign, NoteEntry, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    catalog_entry, create, deletion, digest, recovery, rename, visit_notes,
+    catalog_entry, create, deletion, digest, pdfs, recovery, rename, visit_notes,
 };
 
 pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, WorkspaceError> {
@@ -52,6 +52,7 @@ fn activate_campaign(
     (workspace, mut campaign, mut recovery): (ActiveWorkspace, Campaign, deletion::RecoveryReport),
 ) -> Campaign {
     let active = current.insert(workspace);
+    pdfs::reclaim_stages(&active.root);
     let released = recovery.recover_after_open(store, active);
     if !released.is_empty() {
         let replay_failed = create::resume_on_open(store, active, true).is_err();
@@ -123,6 +124,7 @@ fn read_campaign_catalog(
         workspace: active.handle.clone(),
         key: active.recovery_key.clone(),
         notes,
+        pdfs: pdfs::catalog(&active.root).map_err(|_| WorkspaceError::folder_unavailable())?,
         create_directories: active.create_directories.clone(),
         deletion_recovery: Vec::new(),
         deletion_recovery_warning: None,

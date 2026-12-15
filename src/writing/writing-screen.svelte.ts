@@ -31,6 +31,8 @@ import type { EditorGoState } from "./editor/note-editor";
 import { firstBlockedDraft } from "../drafts/draft";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
 import { writeTabLayout } from "./note-tabs/tab-layout";
+import { noteTabPath } from "./note-tabs/tab-transitions";
+import { writingPdfTabs } from "./writing-pdf-tabs";
 import { type EditStep, type NoteMove, type NotePath } from "../workspace/campaign-workspace";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
@@ -221,6 +223,13 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const railId = `${id}-notes`;
   const tabSessions = new TabSessions<EditingSession>();
+
+  const pdfTabs = writingPdfTabs({
+    state,
+    tabs: tabSessions,
+    focusAfterRemoval: noteTabs.focusAfterPdfRemoval,
+  });
+
   const tabs = $derived(tabSessions.tabs);
   const activeTab = $derived(tabSessions.active);
   const session = $derived(tabSessions.current);
@@ -232,7 +241,11 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const openEditors = $derived.by(() => {
     const mounted = new Map<NotePath, EditingSession>();
 
-    for (const { path } of tabs) {
+    for (const tab of tabs) {
+      const path = noteTabPath(tab);
+
+      if (!path) continue;
+
       const opened = tabSessions.find(path);
 
       if (opened && editors.has(opened)) mounted.set(path, opened);
@@ -297,9 +310,13 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
   const tabWarnings = $derived.by(() => {
     const failure = state.tabFailure;
 
-    const warnings = tabs
-      .filter(({ path }) => path !== failure?.path && tabSessions.find(path)?.view.settlementFailed)
-      .map(({ path }) => ({ path, retry: undefined }));
+    const warnings = tabs.flatMap((tab) => {
+      const path = noteTabPath(tab);
+
+      return path && path !== failure?.path && tabSessions.find(path)?.view.settlementFailed
+        ? [{ path, retry: undefined }]
+        : [];
+    });
 
     return failure ? [failure, ...warnings] : warnings;
   });
@@ -381,7 +398,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
 
   const currentRailNote = $derived(snapshot?.path);
 
-  const emptyCampaign = $derived(state.campaign?.notes.length === 0);
+  const emptyCampaign = $derived(
+    state.campaign?.notes.length === 0 && state.campaign.pdfs.length === 0,
+  );
+
   const compact = $derived(rail.compact);
   const railOpen = $derived(rail.open || !!parentChooser.choosingFor);
   const overlayVisible = $derived(Boolean(!emptyCampaign && railOpen && (compact || !rail.open)));
@@ -431,7 +451,9 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     findSession: (path) => tabSessions.find(path),
     async showLinkedNote(destination) {
       if (destination.kind === "live") {
-        noteOpening.showNote(tabSessions.planOpen(destination.session.snapshot.path, "replace"));
+        noteOpening.showNote(
+          tabSessions.planOpenNote(destination.session.snapshot.path, "replace"),
+        );
       } else {
         await noteOpening.finishOpen({
           snapshot: destination.snapshot,
@@ -447,7 +469,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     showSession(next) {
       flushSync(() => {
         next.view.reading = undefined;
-        noteOpening.showNote(tabSessions.planOpen(next.snapshot.path, "replace"));
+        noteOpening.showNote(tabSessions.planOpenNote(next.snapshot.path, "replace"));
       });
     },
     onStart() {
@@ -614,7 +636,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     );
   }
 
-  const showGo = $derived(!going && goInteractionAvailable() && state.goState?.available);
+  const showGo = $derived(
+    !!session && !going && goInteractionAvailable() && state.goState?.available,
+  );
+
   const isMac = /Mac/.test(navigator.platform);
   const commandModifier = isMac ? "⌘" : "Ctrl+";
 
@@ -891,6 +916,13 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     get activeTab() {
       return activeTab;
     },
+    get pdfPosition() {
+      return tabSessions.pdfPosition;
+    },
+    setPdfPosition: tabSessions.setPdfPosition.bind(tabSessions),
+    get isChangingCampaign() {
+      return state.opening || state.closing || state.changingCampaign;
+    },
     get focusInOverlay() {
       return focusInOverlay;
     },
@@ -1007,6 +1039,10 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     toggleRail,
     activateNoteTab: noteTabs.activateNoteTab,
     closeNoteTab: noteTabs.closeNoteTab,
+    openPdf: noteTabs.openPdf,
+    pdfOpenIsCurrent: noteTabs.pdfOpenIsCurrent,
+    applyPdfChange: pdfTabs.applyPdfChange,
+    refreshPdfs: pdfTabs.refreshPdfs,
     openNote: noteOpening.openNote,
     openFolder: campaignSession.openFolder,
     linkedNote: input.linkedNote,

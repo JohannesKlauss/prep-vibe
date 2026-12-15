@@ -18,7 +18,8 @@ import {
   type SelectionAvailability,
 } from "./note-tabs/note-selection";
 import {
-  type NoteTab,
+  noteTabPath,
+  type DocumentTab,
   type OpenMode,
   type TabId,
   type TabTransition,
@@ -60,7 +61,7 @@ export type WritingNoteOpeningHost = {
   readonly handleSaveStatus: (path: NotePath, opened: EditingSession, status: DraftStatus) => void;
   readonly canNavigate: () => boolean;
   readonly settleTab: (
-    tab: NoteTab,
+    tab: DocumentTab,
     retry: () => void,
     retrySave: boolean,
     sourceRequest?: number,
@@ -71,17 +72,17 @@ export type WritingNoteOpeningHost = {
   readonly focusSource: (target: SourceTarget, requestId: number) => Promise<SourceFocusOutcome>;
   readonly search: ReturnType<typeof writingSearch<EditingSession>>;
   readonly goNavigation: GoNavigation<EditingSession>;
-  readonly activeTab: NoteTab | undefined;
+  readonly activeTab: DocumentTab | undefined;
   readonly focusActiveTab: (focus?: boolean) => Promise<void>;
   readonly overlayVisible: boolean;
   readonly activateNoteTab: (tab: TabId) => void;
-  readonly recoverUnavailableTab: (tab: NoteTab, focus: boolean) => Promise<void>;
+  readonly recoverUnavailableTab: (tab: DocumentTab, focus: boolean) => Promise<void>;
   readonly errorMessage: (error: NavigationError) => string;
   readonly rail: ReturnType<typeof writingRail>;
   readonly flushBeforeLeaving: () => Promise<boolean>;
   readonly closeRail: () => void;
   readonly parentChooser: ReturnType<typeof writingNoteParent>;
-  readonly tabs: readonly NoteTab[];
+  readonly tabs: readonly DocumentTab[];
 };
 
 export function writingNoteOpening(host: WritingNoteOpeningHost) {
@@ -144,7 +145,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     mount: (transition: TabTransition) => boolean,
     placement: { focus: boolean; retry?: boolean },
   ) {
-    const transition = host.tabSessions.planOpen(path, intent.mode);
+    const transition = host.tabSessions.planOpenNote(path, intent.mode);
 
     if (intent.mode === "append" && transition.retiring) {
       const retryOpen = () =>
@@ -224,7 +225,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     );
   }
 
-  function selectMountedTab(tab: NoteTab, mode: OpenMode) {
+  function selectMountedTab(tab: DocumentTab, mode: OpenMode) {
     const reselecting = mode === "replace" && tab.id === host.activeTab?.id;
     const obscured = host.overlayVisible;
 
@@ -241,7 +242,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     path: NotePath;
     mode: OpenMode;
     focus: boolean;
-    tab?: NoteTab;
+    tab?: DocumentTab;
     wasOverlay: boolean;
     excerpt?: RankedExcerpt;
     source?: NoteIntent["source"];
@@ -355,7 +356,7 @@ export function writingNoteOpening(host: WritingNoteOpeningHost) {
     if (!campaign || !canOpenSelection(path, mounted)) return;
 
     const { mode, focus, excerpt, target } = options;
-    const tab = host.tabs.find((item) => item.path === path);
+    const tab = host.tabs.find((item) => noteTabPath(item) === path);
 
     const tabToActivate = excerpt || target ? undefined : tab;
 

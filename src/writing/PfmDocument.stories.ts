@@ -25,6 +25,7 @@ function workspaceFor(files: Record<string, string>) {
   const campaign = {
     workspace: workspaceId,
     notes,
+    pdfs: [],
     createDirectories: defaultCreateDirectories,
   };
 

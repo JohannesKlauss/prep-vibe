@@ -15,6 +15,7 @@ import {
   type Revision,
   type Snapshot,
 } from "../src/workspace/campaign-workspace";
+import type { PdfFilename } from "../src/workspace/campaign-pdf-store";
 import { deletionId, type DeletionId } from "../src/campaign/deletion/note-deletion-contract";
 import { applySourceEditStep } from "../src/drafts/source-edits";
 import { notePropertiesFromSnapshot } from "../src/campaign/notes/note-properties";
@@ -46,6 +47,7 @@ function campaignFrom(documents: ReadonlyMap<string, string>): Campaign {
     workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
     createDirectories: defaultCreateDirectories,
     notes: [],
+    pdfs: [],
   };
 
   return {
@@ -137,6 +139,12 @@ export function glassStationWorkspace(
   const revisions = new Map<string, number>();
   const trash = new Map<DeletionId, { path: string; markdownLf: string }>();
   const renames = new Map<string, RenameReceipt>();
+  const pdfs = new Map<PdfFilename, ArrayBuffer>();
+  const pdfEntries = () => [...pdfs.keys()].map((name) => ({ name }));
+  const pdfMissing = { kind: "pdf-unavailable", message: "That PDF is unavailable." } as const;
+
+  const pdfTaken = (name: PdfFilename) =>
+    ({ kind: "name-taken", name, message: "That PDF already exists." }) as const;
 
   function revisionFor(version: number): Revision {
     return v.parse(revision, version.toString(16).padStart(64, "0"));
@@ -177,6 +185,38 @@ export function glassStationWorkspace(
   }
 
   return {
+    async listPdfs() {
+      return Result.succeed(pdfEntries());
+    },
+    async importPdf({ workspace, name, bytes }) {
+      if (pdfs.has(name)) return Result.fail(pdfTaken(name));
+
+      pdfs.set(name, bytes.slice(0));
+
+      return Result.succeed({ kind: "imported", workspace, name });
+    },
+    async readPdf({ name }) {
+      const bytes = pdfs.get(name);
+
+      return bytes ? Result.succeed(bytes.slice(0)) : Result.fail(pdfMissing);
+    },
+    async renamePdf({ workspace, move }) {
+      const bytes = pdfs.get(move.from);
+
+      if (!bytes) return Result.fail(pdfMissing);
+
+      if (move.from !== move.to && pdfs.has(move.to)) return Result.fail(pdfTaken(move.to));
+
+      pdfs.delete(move.from);
+      pdfs.set(move.to, bytes);
+
+      return Result.succeed({ kind: "renamed", workspace, move });
+    },
+    async deletePdf({ workspace, name }) {
+      return pdfs.delete(name)
+        ? Result.succeed({ kind: "deleted", workspace, name })
+        : Result.fail(pdfMissing);
+    },
     async importNoteImage() {
       return Result.fail({ kind: "write-failed", message: "Image storage is unavailable." });
     },
@@ -351,12 +391,14 @@ export function glassStationWorkspace(
       return Result.succeed({ path: plan.target, revision: saved.value.revision });
     },
     async openLast() {
-      return restore;
+      return Result.isSuccess(restore) && Option.isSome(restore.value) && pdfs.size
+        ? Result.succeed(Option.some({ ...restore.value.value, pdfs: pdfEntries() }))
+        : restore;
     },
     async chooseAndOpen() {
       return Result.isSuccess(restore) && Option.isSome(restore.value)
         ? Result.succeed(Option.none())
-        : Result.succeed(Option.some(campaign));
+        : Result.succeed(Option.some({ ...campaign, pdfs: pdfEntries() }));
     },
     async openDraft(workspace, path) {
       const result = await this.readNote(workspace, path);

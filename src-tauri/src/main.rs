@@ -1,3 +1,4 @@
+mod pdf_commands;
 mod updater;
 mod workspace;
 
@@ -750,6 +751,21 @@ fn paste_plain(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    app.manage(Arc::new(workspace_store(app.handle())?));
+    #[cfg(target_os = "macos")]
+    register_go_shortcuts(app.handle().clone());
+    #[cfg(feature = "native-test")]
+    if native_test_directory().is_some()
+        && let Some(window) = app.get_webview_window("main")
+    {
+        // WKWebView reports DOM-only selection changes to the editor only
+        // while this bundled test window is the active native window.
+        window.set_focus()?;
+    }
+    Ok(())
+}
+
 fn main() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
 
@@ -770,20 +786,7 @@ fn main() {
         .on_menu_event(|app, event| {
             let _ = dispatch_menu_command(app, event.id().as_ref());
         })
-        .setup(|app| {
-            app.manage(Arc::new(workspace_store(app.handle())?));
-            #[cfg(target_os = "macos")]
-            register_go_shortcuts(app.handle().clone());
-            #[cfg(feature = "native-test")]
-            if native_test_directory().is_some()
-                && let Some(window) = app.get_webview_window("main")
-            {
-                // WKWebView reports DOM-only selection changes to the editor only
-                // while this bundled test window is the active native window.
-                window.set_focus()?;
-            }
-            Ok(())
-        })
+        .setup(setup_app)
         .invoke_handler(tauri::generate_handler![
             updater::check_for_update,
             #[cfg(all(
@@ -803,6 +806,11 @@ fn main() {
             read_note,
             import_note_image,
             read_note_image,
+            pdf_commands::list_pdfs,
+            pdf_commands::import_pdf,
+            pdf_commands::read_pdf,
+            pdf_commands::rename_pdf,
+            pdf_commands::delete_pdf,
             deletion_catalog,
             list_reference_sources,
             rename_note,

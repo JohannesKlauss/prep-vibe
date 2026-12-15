@@ -13,12 +13,29 @@
   import { writingScreen, type WritingScreenProps } from "./writing-screen.svelte";
   import { createNoteRename } from "./rename/note-rename.svelte";
   import RenameNoteDialog from "./rename/RenameNoteDialog.svelte";
+  import Button from "../ui/Button.svelte";
+  import PdfDialogs from "./pdfs/PdfDialogs.svelte";
+  import PdfLibrary from "./pdfs/PdfLibrary.svelte";
+  import { writingPdfs } from "./pdfs/writing-pdfs.svelte";
 
   const props: WritingScreenProps = $props();
   const id = $props.id();
   const screen = writingScreen(id, () => props);
   const rename = createNoteRename(screen);
   let documentPane: WritingDocument;
+  let picker: HTMLInputElement;
+
+  const pdfs = writingPdfs({
+    campaign: () => screen.campaign,
+    store: screen.workspace,
+    changing: () => screen.isChangingCampaign,
+    apply: screen.applyPdfChange,
+    refresh: screen.refreshPdfs,
+    open: async (name) => {
+      if (!rename.draft) await screen.openPdf(name);
+    },
+    captureOpen: screen.pdfOpenIsCurrent,
+  });
 
   screen.setRenameInteractionBlocked(() => rename.blocksNavigation);
 
@@ -35,6 +52,10 @@
     newNote,
     handleWindowKey,
   } = $derived(screen);
+
+  const overlayHandlesKeys = $derived(
+    rename.draft?.surface === "dialog" || pdfs.action || palette.view,
+  );
 
   $effect(() => {
     const activePath = screen.snapshot?.path;
@@ -55,7 +76,7 @@
   function onWindowKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
 
-    if (rename.draft?.surface === "dialog" || palette.view) return;
+    if (overlayHandlesKeys) return;
 
     if (handleRenameKey(event.key)) event.preventDefault();
     else handleWindowKey(event);
@@ -87,6 +108,8 @@
 <svelte:window
   onclickcapture={onWindowClick}
   onkeydown={onWindowKey}
+  ondragovercapture={pdfs.onDragOver}
+  ondropcapture={pdfs.onDrop}
   onkeyup={(event) => (screen.commandHeld = event.metaKey)}
   onblur={() => (screen.commandHeld = false)}
 />
@@ -112,11 +135,64 @@
   {/each}
 {/snippet}
 
-<WritingLayout {screen} {rename} {diceOverlay} search={search.open ? searchOverlay : undefined}>
+{#snippet afterNotes()}
+  {#if campaign}
+    {@const active = screen.activeTab?.document}
+    <PdfLibrary
+      files={campaign.pdfs}
+      active={active?.kind === "pdf" ? active.name : undefined}
+      busy={pdfs.busy}
+      onOpen={(name) => {
+        if (rename.canLeave()) void screen.openPdf(name);
+      }}
+      onImport={() => picker.click()}
+      onAction={pdfs.begin}
+    />
+  {/if}
+{/snippet}
+
+<WritingLayout
+  {screen}
+  {rename}
+  {diceOverlay}
+  {afterNotes}
+  search={search.open ? searchOverlay : undefined}
+>
   <WritingNotices {screen} beforeDocument />
   <WritingDocument bind:this={documentPane} {screen} {rename} />
   <WritingNotices {screen} {rename} />
+  {#if pdfs.notice}
+    <div class="pdf-notice">
+      <p role={pdfs.notice.kind === "error" ? "alert" : "status"}>{pdfs.notice.message}</p>
+      <Button onclick={pdfs.clearNotice}>Close</Button>
+    </div>
+  {/if}
 </WritingLayout>
+
+<input
+  type="file"
+  accept=".pdf,application/pdf"
+  multiple
+  hidden
+  aria-label="Choose PDFs to import"
+  bind:this={picker}
+  onchange={({ currentTarget }) => {
+    const files = Array.from(currentTarget.files ?? []);
+    currentTarget.value = "";
+    if (files.length) void pdfs.importFiles(files);
+  }}
+/>
+
+{#if pdfs.action}
+  {#key pdfs.action}
+    <PdfDialogs
+      action={pdfs.action}
+      busy={pdfs.busy}
+      onSubmit={pdfs.submit}
+      onDismiss={pdfs.dismiss}
+    />
+  {/key}
+{/if}
 
 <span class="dice-announcement" role="status" aria-atomic="true" data-dice-announcement>
   {dice.announcement}
@@ -155,6 +231,19 @@
 {/if}
 
 <style>
+  .pdf-notice {
+    align-items: center;
+    background: var(--chrome);
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    padding: 6px 12px;
+  }
+
+  .pdf-notice p {
+    margin: 0;
+  }
+
   .dice-announcement {
     position: absolute;
     inset: 0 auto auto 0;

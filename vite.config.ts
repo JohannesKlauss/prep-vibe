@@ -2,6 +2,7 @@ import byethrow from "@praha/byethrow-oxlint";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import byenull from "byenull-oxlint";
 import { defineConfig } from "vite-plus";
+import { pdfAssets } from "./src/writing/pdf-viewer/pdf-assets";
 
 const ignores = [
   ".agents/**",
@@ -15,7 +16,7 @@ const ignores = [
 ];
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), pdfAssets()],
   clearScreen: false,
   server: { host: "localhost", port: 1420, strictPort: true },
   fmt: { svelte: true, ignorePatterns: [...ignores, "DESIGN.md", "test/fixtures/**"] },

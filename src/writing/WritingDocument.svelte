@@ -14,6 +14,8 @@
   import type { WritingScreenModel } from "./writing-screen.svelte";
   import type { NoteRename } from "./rename/note-rename.svelte";
   import RenameNoteTitle from "./rename/RenameNoteTitle.svelte";
+  import PdfViewer from "./pdf-viewer/PdfViewer.svelte";
+  import { initialPdfPosition } from "./pdf-viewer/pdf-position";
 
   const blockedEditMessages = {
     "parent-cycle": "That parent would create a cycle.",
@@ -34,6 +36,7 @@
     linkedNote,
     openLinkedTab,
     openFolder,
+    activeTab,
     tabs,
     tabSessions,
     editorSessions,
@@ -48,6 +51,8 @@
     emptyCampaign,
     commandModifier,
   } = $derived(screen);
+
+  const activePdf = $derived(activeTab?.document.kind === "pdf" ? activeTab : undefined);
 
   export function revealTitle() {
     if (!session) return;
@@ -71,10 +76,13 @@
   tabindex="-1"
   aria-label="Campaign document"
   onbeforeinputcapture={(event) => {
-    if (!(event.target instanceof HTMLInputElement)) goNavigation.bufferReturnInput(event);
+    if (!activePdf && !(event.target instanceof HTMLInputElement)) {
+      goNavigation.bufferReturnInput(event);
+    }
   }}
   onkeydowncapture={(event) => {
-    if (!(event.target instanceof HTMLInputElement)) goNavigation.handleReturnKey(event);
+    if (!activePdf && !(event.target instanceof HTMLInputElement))
+      goNavigation.handleReturnKey(event);
   }}
   oncompositionstartcapture={goNavigation.interruptReturn}
   onpointerdowncapture={goNavigation.interruptReturn}
@@ -103,13 +111,32 @@
     </div>
   {:else}
     {#each tabs as tab (tab.id)}
-      {#if !tabSessions.find(tab.path)}
+      {#if tab.id !== activePdf?.id && (tab.document.kind !== "note" || !tabSessions.find(tab.document.path))}
         <Tabs.Content id={`${id}-panel-${tab.id}`} value={tab.id} hidden />
       {/if}
     {/each}
+    {#if activePdf?.document.kind === "pdf"}
+      {@const tab = activePdf}
+      {@const name = activePdf.document.name}
+      {@const target = { workspace: campaign.workspace, name }}
+      <Tabs.Content class="pdf-panel" id={`${id}-panel-${tab.id}`} value={tab.id}>
+        {#key target.workspace}
+          {#key name}
+            <PdfViewer
+              {name}
+              read={() => screen.workspace().readPdf(target)}
+              position={screen.pdfPosition ?? initialPdfPosition}
+              onPosition={(position) => screen.setPdfPosition(tab, position)}
+            />
+          {/key}
+        {/key}
+      </Tabs.Content>
+    {/if}
     {#each editorSessions as opened (opened)}
       {@const active = opened === session}
-      {@const tab = tabs.find((item) => item.path === opened.snapshot.path)}
+      {@const tab = tabs.find(
+        (item) => item.document.kind === "note" && item.document.path === opened.snapshot.path,
+      )}
       {@const reading = opened.view.reading}
       {@const title = campaign.notes.find((note) => note.path === opened.snapshot.path)?.title}
       {@const context = { campaign, path: opened.snapshot.path, title }}
@@ -224,7 +251,7 @@
         {/snippet}
       </Tabs.Content>
     {/each}
-    {#if !session}
+    {#if !session && !activePdf}
       {#if emptyCampaign}
         <section class="empty-campaign" aria-labelledby={`${id}-empty-campaign`}>
           <span class="empty-icon" aria-hidden="true">
@@ -247,7 +274,11 @@
           </ul>
         </section>
       {:else}
-        <div class="document"><p class="empty">Choose a note to edit.</p></div>
+        <div class="document">
+          <p class="empty">
+            {campaign.pdfs.length ? "Choose a note or PDF." : "Choose a note to edit."}
+          </p>
+        </div>
       {/if}
     {/if}
   {/if}
@@ -282,6 +313,11 @@
 
   main:focus {
     outline: none;
+  }
+
+  main :global(.pdf-panel) {
+    height: 100%;
+    min-height: 0;
   }
 
   main :global([data-note-missing]) {

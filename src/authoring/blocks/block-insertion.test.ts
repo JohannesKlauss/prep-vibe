@@ -18,6 +18,7 @@ const context = {
   campaign: {
     workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
     notes: [],
+    pdfs: [],
     createDirectories: defaultCreateDirectories,
   },
   path: v.parse(notePath, "Notes/Test.md"),

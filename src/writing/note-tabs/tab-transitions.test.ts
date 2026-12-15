@@ -1,17 +1,21 @@
 import fc from "fast-check";
 import * as v from "valibot";
 import { expect, it, vi } from "vitest";
-import { campaignKey, notePath, type NotePath } from "../../workspace/campaign-workspace";
+import { campaignKey, notePath } from "../../workspace/campaign-workspace";
+import { pdfFilename } from "../../workspace/campaign-pdf-store";
 import { readTabLayout, writeTabLayout } from "./tab-layout";
 import {
   activeTab,
   commitTabLayout,
   planOpen,
   planClose,
+  rekeyPdfTab,
   restoreLayout,
+  sameDocument,
   tabId,
+  type DocumentRef,
+  type DocumentTab,
   type TabState,
-  type NoteTab,
   type OpenMode,
 } from "./tab-transitions";
 
@@ -20,8 +24,20 @@ const navigation = fc.record({
   target: fc.nat(12),
 });
 
-function closePath(state: TabState, path: NotePath): TabState {
-  const index = state.tabs.findIndex((tab) => tab.path === path);
+function note(name: string): Extract<DocumentRef, { kind: "note" }> {
+  return { kind: "note", path: v.parse(notePath, name + ".md") };
+}
+
+function pdf(name: string): Extract<DocumentRef, { kind: "pdf" }> {
+  return { kind: "pdf", name: v.parse(pdfFilename, name + ".pdf") };
+}
+
+function id(index: number) {
+  return v.parse(tabId, "00000000-0000-4000-8000-" + String(index).padStart(12, "0"));
+}
+
+function closeDocument(state: TabState, document: DocumentRef): TabState {
+  const index = state.tabs.findIndex((tab) => sameDocument(tab.document, document));
   const tab = state.tabs[index];
 
   if (!tab) return state;
@@ -33,29 +49,46 @@ function closePath(state: TabState, path: NotePath): TabState {
   return next.next;
 }
 
-function openPath(state: TabState, candidate: NoteTab, mode: OpenMode) {
-  const existing = state.tabs.find((tab) => tab.path === candidate.path);
+function openDocument(state: TabState, candidate: DocumentTab, mode: OpenMode) {
+  const existing = state.tabs.find((tab) => sameDocument(tab.document, candidate.document));
   const opened = planOpen(state, candidate, mode);
 
   if (existing) expect(opened.next.active).toBe(existing.id);
   else if (mode === "append" && state.tabs.length === 8)
     expect(opened.retiring).toEqual(state.tabs[0]);
-  expect(activeTab(opened.next)?.path).toBe(candidate.path);
+  expect(activeTab(opened.next)?.document).toEqual(candidate.document);
 
   return opened.next;
 }
 
-it("keeps a unique bounded strip and its active neighbor across navigation", () => {
+function mixedLayout(targets: readonly number[], selected: number): TabState {
+  let state: TabState = { tabs: [] };
+
+  for (const [index, target] of targets.entries()) {
+    const document = target % 2 === 0 ? note(String(target)) : pdf(String(target));
+    state = planOpen(state, { document, id: id(index) }, "append").next;
+  }
+
+  const chosen = state.tabs[selected % state.tabs.length];
+
+  return chosen ? planOpen(state, chosen, "append").next : state;
+}
+
+it("keeps a unique bounded strip and its active neighbor across mixed navigation", () => {
   fc.assert(
     fc.property(fc.array(navigation, { minLength: 10, maxLength: 80 }), (actions) => {
       let state: TabState = { tabs: [] };
 
       for (const [index, { mode, target }] of actions.entries()) {
-        const path = v.parse(notePath, target + ".md");
-        const id = v.parse(tabId, "00000000-0000-4000-8000-" + String(index).padStart(12, "0"));
-        state = mode === "close" ? closePath(state, path) : openPath(state, { path, id }, mode);
+        const document = target % 2 === 0 ? note(String(target)) : pdf(String(target));
+        state =
+          mode === "close"
+            ? closeDocument(state, document)
+            : openDocument(state, { document, id: id(index) }, mode);
         expect(state.tabs.length).toBeLessThanOrEqual(8);
-        expect(new Set(state.tabs.map((tab) => tab.path)).size).toBe(state.tabs.length);
+        expect(new Set(state.tabs.map(({ document }) => JSON.stringify(document))).size).toBe(
+          state.tabs.length,
+        );
         expect(state.tabs.filter((tab) => tab.id === state.active)).toHaveLength(
           Number(state.tabs.length > 0),
         );
@@ -64,21 +97,77 @@ it("keeps a unique bounded strip and its active neighbor across navigation", () 
   );
 });
 
-it("restores only distinct available notes and activates the next surviving note", () => {
-  const notes = ["a", "b", "c"].map((title) => ({ path: v.parse(notePath, title + ".md"), title }));
-  const [a, b, c] = notes;
-  const tabs = [a, b, b, c];
-  expect(restoreLayout({ tabs, active: b.path }, [a, c])).toEqual({ tabs: [a, c], active: c.path });
+it("keeps tab identity and active selection when rekeying a PDF", () => {
+  fc.assert(
+    fc.property(
+      fc.uniqueArray(fc.nat(20), { maxLength: 8 }),
+      fc.nat(20),
+      fc.nat(20),
+      (targets, source, selected) => {
+        const from = pdf(String(source));
+        const to = pdf(`renamed-${source}`);
+        const state = mixedLayout(targets, selected);
+        const previous = state.tabs.find((tab) => sameDocument(tab.document, from));
+        const rekeyed = rekeyPdfTab(state, { from: from.name, to: to.name });
+        expect(rekeyed.active).toBe(state.active);
+        expect(rekeyed.tabs).toEqual(
+          state.tabs.map((tab) => (tab === previous ? { id: tab.id, document: to } : tab)),
+        );
+
+        const reopened = planOpen(rekeyed, { document: to, id: id(100) }, "append").next;
+        expect(activeTab(reopened)?.document).toEqual(to);
+
+        if (previous) {
+          expect(reopened.active).toBe(previous.id);
+          expect(reopened.tabs).toBe(rekeyed.tabs);
+        }
+      },
+    ),
+  );
 });
 
-it("restores the same tab slot from a pending move and the reopened catalog", () => {
+it("restores only distinct available documents and activates the next surviving tab", () => {
+  const [a, b, c] = [note("a"), pdf("a"), pdf("c")];
+  const tabs = [a, b, b, c];
+  expect(restoreLayout({ tabs, active: b }, [a, c])).toEqual({ tabs: [a, c], active: c });
+});
+
+it("restores the same note slot from legacy storage with a pending move", () => {
+  const campaign = v.parse(campaignKey, "b".repeat(64));
+  const from = note("Notes/Écho");
+  const to = note("Notes/écho");
+  const actual = { ...to, path: v.parse(notePath, to.path.normalize("NFD")) };
+  const sibling = note("Notes/Dispatch");
+
+  const legacy = {
+    tabs: [{ path: sibling.path }, { path: from.path }],
+    active: from.path,
+    pendingMove: { from: from.path, to: to.path },
+  };
+
+  vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(legacy) });
+
+  try {
+    expect(readTabLayout(campaign, [{ path: from.path, title: "Écho" }])).toEqual({
+      tabs: [sibling, from],
+      active: from,
+    });
+    expect(readTabLayout(campaign, [{ path: actual.path, title: "écho" }])).toEqual({
+      tabs: [sibling, actual],
+      active: actual,
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("persists and restores PDFs alongside a pending note move", () => {
   const storage = new Map<string, string>();
   const campaign = v.parse(campaignKey, "b".repeat(64));
-  const from = v.parse(notePath, "Notes/Écho.md");
-  const to = v.parse(notePath, "Notes/écho.md");
-  const actual = v.parse(notePath, to.normalize("NFD"));
-  const sibling = v.parse(notePath, "Notes/Dispatch.md");
-  const layout = { tabs: [{ path: sibling }, { path: from }], active: from };
+  const from = note("Écho");
+  const to = note("écho");
+  const manual = pdf("Écho");
+  const layout = { tabs: [manual, from], active: manual };
 
   vi.stubGlobal("localStorage", {
     setItem: (key: string, value: string) => storage.set(key, value),
@@ -86,11 +175,10 @@ it("restores the same tab slot from a pending move and the reopened catalog", ()
   });
 
   try {
-    expect(writeTabLayout(campaign, layout, { from, to })).toBe(true);
-    expect(readTabLayout(campaign, [{ path: from, title: "Écho" }])).toEqual(layout);
-    expect(readTabLayout(campaign, [{ path: actual, title: "écho" }])).toEqual({
-      tabs: [{ path: sibling }, { path: actual }],
-      active: actual,
+    expect(writeTabLayout(campaign, layout, { from: from.path, to: to.path })).toBe(true);
+    expect(readTabLayout(campaign, [{ path: to.path, title: "écho" }])).toEqual({
+      tabs: [manual, to],
+      active: manual,
     });
   } finally {
     vi.unstubAllGlobals();
@@ -99,14 +187,11 @@ it("restores the same tab slot from a pending move and the reopened catalog", ()
 
 it("rejects a stale transition after a competing tab opens", () => {
   const initial: TabState = { tabs: [] };
-  const id = v.parse(tabId, "00000000-0000-4000-8000-000000000001");
+  const open = (document: DocumentRef) => planOpen(initial, { id: id(1), document }, "append");
 
-  const open = (name: string) =>
-    planOpen(initial, { id, path: v.parse(notePath, name + ".md") }, "append");
-
-  const earlier = open("A");
-  const later = commitTabLayout(initial, open("B"));
+  const earlier = open(note("A"));
+  const later = commitTabLayout(initial, open(pdf("B")));
   expect.assert(later);
   expect(commitTabLayout(later, earlier)).toBeUndefined();
-  expect(activeTab(later)?.path).toBe("B.md");
+  expect(activeTab(later)?.document).toEqual(pdf("B"));
 });

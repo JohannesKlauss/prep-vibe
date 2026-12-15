@@ -93,6 +93,7 @@ test("redirects a block embed to the same anchored section in the renamed note",
 
     const campaign = {
       workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
+      pdfs: [],
       createDirectories: defaultCreateDirectories,
       notes: [{ path: to, title: "New", properties: notePropertiesFromSnapshot(target) }],
     };

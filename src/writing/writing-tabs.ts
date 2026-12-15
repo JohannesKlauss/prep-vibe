@@ -3,12 +3,14 @@ import type { WritingScreenState } from "./writing-screen-state.svelte";
 import type { RankedExcerpt } from "../campaign/search/note-search";
 import { TabSessions } from "./note-tabs/note-tabs.svelte";
 import {
-  type NoteTab,
+  noteTabPath,
+  type DocumentTab,
   type OpenMode,
   type TabId,
   type TabTransition,
 } from "./note-tabs/tab-transitions";
 import { type NotePath, type WorkspaceError } from "../workspace/campaign-workspace";
+import type { PdfFilename } from "../workspace/campaign-pdf-store";
 
 import { writingRail } from "../campaign/rail/writing-rail.svelte";
 
@@ -19,13 +21,16 @@ export type TabSettlementError = WorkspaceError | "busy";
 export type WritingTabsHost = {
   readonly tabSessions: TabSessions<EditingSession>;
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
-  readonly state: Pick<WritingScreenState, "settlingSession" | "tabFailure" | "noteRequest">;
+  readonly state: Pick<
+    WritingScreenState,
+    "campaign" | "settlingSession" | "tabFailure" | "noteRequest"
+  >;
   readonly canNavigate: () => boolean;
   readonly session: EditingSession | undefined;
-  readonly activeTab: NoteTab | undefined;
+  readonly activeTab: DocumentTab | undefined;
   readonly compact: boolean;
   readonly rail: ReturnType<typeof writingRail>;
-  readonly tabs: readonly NoteTab[];
+  readonly tabs: readonly DocumentTab[];
   readonly focusNote: () => Promise<void>;
   readonly openNote: (
     path: NotePath,
@@ -39,12 +44,16 @@ export type WritingTabsHost = {
 
 export function writingTabs(host: WritingTabsHost) {
   async function settleTab(
-    tab: NoteTab,
+    tab: DocumentTab,
     retry: () => void,
     retrySave: boolean,
     sourceRequest?: number,
   ): Result.ResultAsync<void, TabSettlementError> {
-    const opened = host.tabSessions.find(tab.path);
+    const path = noteTabPath(tab);
+
+    if (!path) return Result.succeed(undefined);
+
+    const opened = host.tabSessions.find(path);
 
     if (!host.canLeave(opened)) {
       return Result.fail("busy");
@@ -61,7 +70,7 @@ export function writingTabs(host: WritingTabsHost) {
 
       if (Result.isFailure(settled)) {
         opened.view.settlementFailed = true;
-        reportTabFailure(tab.path, retry, sourceRequest);
+        reportTabFailure(path, retry, sourceRequest);
       }
 
       return settled;
@@ -117,8 +126,10 @@ export function writingTabs(host: WritingTabsHost) {
       return;
     }
 
-    if (!host.tabSessions.find(opened.path)) {
-      void host.openNote(opened.path);
+    const path = noteTabPath(opened);
+
+    if (path && !host.tabSessions.find(path)) {
+      void host.openNote(path);
 
       return;
     }
@@ -130,23 +141,60 @@ export function writingTabs(host: WritingTabsHost) {
       host.rail.open = false;
     }
 
-    host.showNote(host.tabSessions.planOpen(opened.path, "replace"));
+    host.showNote(host.tabSessions.planOpen(opened.document, "replace"));
     void host.focusNote();
   }
 
-  function needsOpening() {
-    return !host.session;
+  function pdfOpenIsCurrent() {
+    const workspace = host.state.campaign?.workspace;
+    const request = host.state.noteRequest;
+
+    return () => workspace === host.state.campaign?.workspace && request === host.state.noteRequest;
+  }
+
+  async function openPdf(name: PdfFilename, retry = false) {
+    if (!canOpenPdf(name)) return;
+
+    const request = ++host.state.noteRequest;
+    host.state.tabFailure = undefined;
+    const isCurrent = pdfOpenIsCurrent();
+    const transition = host.tabSessions.planOpen({ kind: "pdf", name }, "append");
+
+    if (transition.retiring) {
+      const settled = await settleTab(
+        transition.retiring,
+        () => void openPdf(name, true),
+        retry,
+        request,
+      );
+
+      if (Result.isFailure(settled)) return;
+
+      if (!isCurrent() || !canOpenPdf(name)) return;
+    }
+
+    if (!host.showNote(transition)) return;
+
+    if (host.overlayVisible) host.rail.open = false;
+
+    await host.focusNote();
+  }
+
+  function canOpenPdf(name: PdfFilename) {
+    return canChangeTab() && host.state.campaign?.pdfs.some((entry) => entry.name === name);
   }
 
   async function focusActiveTab(focus = true) {
-    if (host.activeTab && needsOpening()) {
-      await host.openNote(host.activeTab.path, "replace", focus);
+    const path = noteTabPath(host.activeTab);
+
+    if (path && !host.session) {
+      await host.openNote(path, "replace", focus);
     } else if (focus) {
       await host.focusNote();
     }
   }
 
-  async function recoverUnavailableTab(tab: NoteTab, focus: boolean) {
+  async function recoverUnavailableTab(tab: DocumentTab, focus: boolean) {
     const removal = host.tabSessions.planClose(tab.id);
 
     if (removal && host.tabSessions.commit(removal)) {
@@ -154,5 +202,20 @@ export function writingTabs(host: WritingTabsHost) {
     }
   }
 
-  return { settleTab, focusActiveTab, activateNoteTab, recoverUnavailableTab, closeNoteTab };
+  function focusAfterPdfRemoval() {
+    showAfterClosingActiveTab();
+
+    if (canChangeTab()) void focusActiveTab();
+  }
+
+  return {
+    settleTab,
+    focusActiveTab,
+    activateNoteTab,
+    recoverUnavailableTab,
+    closeNoteTab,
+    openPdf,
+    pdfOpenIsCurrent,
+    focusAfterPdfRemoval,
+  };
 }

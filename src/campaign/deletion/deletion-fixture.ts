@@ -27,6 +27,7 @@ export function deletionFixture(files: Record<string, string>) {
       title: "Same title",
       properties: notePropertiesFromSnapshot(source),
     })),
+    pdfs: [],
     createDirectories: defaultCreateDirectories,
   };
 

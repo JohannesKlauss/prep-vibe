@@ -16,6 +16,7 @@ import { notePropertiesFromSnapshot, noteType } from "../notes/note-properties";
 const campaign: Campaign = {
   workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
   notes: [],
+  pdfs: [],
   createDirectories: defaultCreateDirectories,
 };
 

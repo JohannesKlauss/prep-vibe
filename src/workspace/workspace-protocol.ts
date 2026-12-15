@@ -17,6 +17,7 @@ import {
 } from "./campaign-workspace";
 import { deleteOperationId, deletionId } from "../campaign/deletion/note-deletion-contract";
 import { noteType, parseNoteProperties } from "../campaign/notes/note-properties";
+import { pdfCatalog } from "./campaign-pdf-store";
 
 const normalizedMarkdown = v.pipe(
   v.string(),
@@ -53,6 +54,7 @@ export const catalog = v.nullable(
     workspace: workspaceHandle,
     key: campaignKey,
     notes: v.array(v.pipe(catalogEntryWire, v.transform(decodeNoteEntry))),
+    pdfs: pdfCatalog,
     createDirectories,
     deletionRecovery: v.optional(v.array(notePath)),
     deletionRecoveryWarning: v.optional(v.pipe(v.string(), v.nonEmpty())),
