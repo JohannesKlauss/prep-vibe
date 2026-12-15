@@ -46,6 +46,10 @@
   }
 </script>
 
+{#if view?.stickyTitle}
+  <div class="sticky-heading" aria-hidden="true">{view.stickyTitle}</div>
+{/if}
+
 {#if view?.headings.length}
   <nav class="headline-navigation" aria-label="Note headings" bind:this={navigation}>
     <Tooltip.Provider delayDuration={0} ignoreNonKeyboardFocus>
@@ -94,6 +98,19 @@
 {/if}
 
 <style>
+  .sticky-heading {
+    border-block-end: 1px solid var(--divider);
+    color: var(--secondary);
+    font: 600 13px / calc(var(--sticky-heading-height) - 1px) var(--chrome-family);
+    inset: 0 0 auto;
+    overflow: hidden;
+    padding-inline: max(var(--editor-gutter), (100% - var(--note-text-width)) / 2);
+    pointer-events: none;
+    position: absolute;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .headline-navigation {
     --marker-width: 34px;
     --hover-scale: 2.4;

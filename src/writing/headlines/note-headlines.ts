@@ -127,6 +127,7 @@ function measureHeadlines(headings: readonly Headline[], viewport: HTMLElement) 
   const bottom = top + clientHeight;
   const inView = new Set<number>();
   let current = 0;
+  let stickyTitle: string | undefined;
 
   for (const [index, headline] of headings.entries()) {
     const bounds = headline.bounds();
@@ -138,19 +139,24 @@ function measureHeadlines(headings: readonly Headline[], viewport: HTMLElement) 
     if (bounds.top <= top + jumpInset + 2) {
       current = index;
     }
+
+    if (bounds.top < top) {
+      stickyTitle = headline.title;
+    }
   }
 
   if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) {
     current = Math.max(0, headings.length - 1);
   }
 
-  return { current, inView };
+  return { current, inView, stickyTitle };
 }
 
 export type VisibleHeadlines = {
   headings: readonly Headline[];
   inView: ReadonlySet<number>;
   current: number;
+  stickyTitle?: string;
   jump: (index: number) => void;
 };
 
@@ -188,12 +194,13 @@ export function observeHeadlines(
     }
 
     changed = false;
-    const { current, inView } = measureHeadlines(headings, viewport);
+    const { current, inView, stickyTitle } = measureHeadlines(headings, viewport);
 
     publish({
       headings,
       inView,
       current: jumpedHeading(viewport.scrollTop, inView) ?? current,
+      stickyTitle,
       jump,
     });
   };
