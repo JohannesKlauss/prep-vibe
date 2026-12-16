@@ -26,7 +26,7 @@ Domain documentation uses a single-context layout: root `GLOSSARY.md` and `docs/
 
 ## Functional architecture
 
-When implementing or reviewing TypeScript domain behavior, follow the [functional architecture guide](docs/agents/functional-architecture.md). Include it in the inputs for delegated implementation and Standards review. Start with the domain rule and its fast-check property, then compose the pure decisions into the workflow that performs the effects.
+When implementing or reviewing TypeScript domain behavior, follow functional architecture and design of pure domain core with side effects in the outer shell. Include it in the inputs for delegated implementation and Standards review. Start with the domain rule and its fast-check property, then compose the pure decisions into the workflow that performs the effects.
 
 ## Code Health
 
