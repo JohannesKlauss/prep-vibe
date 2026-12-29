@@ -2,7 +2,7 @@ import { Result } from "@praha/byethrow";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { glassStationWorkspaceFromNotes } from "../../../test/glass-station-workspace";
-import { setViewport } from "../../../test/writing-screen";
+import { primaryModifier, setViewport } from "../../../test/writing-screen";
 import WritingScreen from "../WritingScreen.svelte";
 
 const meta = {
@@ -27,14 +27,23 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
+async function openExport({ canvas, userEvent }: Parameters<NonNullable<Story["play"]>>[0]) {
+  const mod = primaryModifier();
+  await expect(canvas.queryByRole("button", { name: "Export PDF" })).toBeNull();
+  await userEvent.keyboard(`{${mod}>}p{/${mod}}`);
+  await canvas.findByRole("combobox", { name: "Search commands" });
+  await userEvent.keyboard("pdf");
+  await userEvent.click(await canvas.findByRole("option", { name: "Export PDF" }));
+
+  return within(await within(document.body).findByRole("dialog", { name: "Export PDF" }));
+}
+
 export const SavesOnlyAfterRepainting: Story = {
   beforeEach: () => setViewport(1200, 850),
-  play: async ({ canvas, userEvent }) => {
+  play: async (context) => {
+    const { canvas, userEvent } = context;
     await userEvent.click(await canvas.findByRole("button", { name: "Station" }));
-    await userEvent.click(canvas.getByRole("button", { name: "Export PDF" }));
-
-    const body = within(document.body);
-    const dialog = within(await body.findByRole("dialog", { name: "Export PDF" }));
+    const dialog = await openExport(context);
     const save = dialog.getByRole("button", { name: "Save PDF" });
     await waitFor(() => expect(save).toBeEnabled(), { timeout: 15_000 });
 
@@ -88,12 +97,10 @@ export const RetryDiscoversRecoveredLinks: Story = {
     relayAvailable = false;
     await setViewport(1200, 850);
   },
-  play: async ({ canvas, userEvent }) => {
+  play: async (context) => {
+    const { canvas, userEvent } = context;
     await userEvent.click(await canvas.findByRole("button", { name: "Station" }));
-    await userEvent.click(canvas.getByRole("button", { name: "Export PDF" }));
-
-    const body = within(document.body);
-    const dialog = within(await body.findByRole("dialog", { name: "Export PDF" }));
+    const dialog = await openExport(context);
     const title = await dialog.findByRole("textbox", { name: "Export title" });
     await userEvent.clear(title);
     await userEvent.type(title, "Relay reference");
@@ -114,13 +121,12 @@ export const RetryDiscoversRecoveredLinks: Story = {
 
 export const EditsRetireTheReviewedPreview: Story = {
   beforeEach: () => setViewport(1200, 850),
-  play: async ({ canvas, userEvent }) => {
+  play: async (context) => {
+    const { canvas, userEvent } = context;
     await userEvent.click(await canvas.findByRole("button", { name: "Station" }));
-    const launch = canvas.getByRole("button", { name: "Export PDF" });
-    await userEvent.click(launch);
-
-    const body = within(document.body);
-    const dialog = within(await body.findByRole("dialog", { name: "Export PDF" }));
+    const launch = await canvas.findByRole("textbox", { name: "Campaign note" });
+    launch.focus();
+    const dialog = await openExport(context);
     const save = dialog.getByRole("button", { name: "Save PDF" });
     await waitFor(() => expect(save).toBeEnabled(), { timeout: 15_000 });
 
@@ -186,8 +192,7 @@ export const EditsRetireTheReviewedPreview: Story = {
     await userEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(launch).toHaveFocus());
 
-    await userEvent.click(launch);
-    const reopened = within(await body.findByRole("dialog", { name: "Export PDF" }));
+    const reopened = await openExport(context);
     await expect(await reopened.findByRole("button", { name: "Detach Gallery" })).toBeVisible();
     await expect(
       reopened.getByRole("checkbox", { name: "Include Dispatch Notes" }),

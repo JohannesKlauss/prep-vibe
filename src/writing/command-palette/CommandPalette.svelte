@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Command, Dialog } from "bits-ui";
   import FilePlus from "@lucide/svelte/icons/file-plus";
+  import Printer from "@lucide/svelte/icons/printer";
   import Search from "@lucide/svelte/icons/search";
   import { isComposingKey } from "../writing-shortcuts";
   import type { PaletteView } from "./writing-command-palette.svelte";
@@ -96,6 +97,7 @@
                   }}
                 >
                   {#if row.id === "new-note"}<FilePlus size={16} aria-hidden="true" />{/if}
+                  {#if row.id === "export-pdf"}<Printer size={16} aria-hidden="true" />{/if}
                   <span>{row.label}</span>
                   {#if row.kind === "needs-input"}
                     <span class="problem">{row.problem.message}</span>

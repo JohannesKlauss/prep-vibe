@@ -28,6 +28,14 @@ export const CreateFromPalette: StoryObj<typeof meta> = {
     await expect(shortcuts).toHaveTextContent(`${keyLabel}P Command Palette`);
     await expect(shortcuts).toHaveTextContent(`${keyLabel}O Search Notes`);
 
+    await userEvent.keyboard(paletteShortcut);
+    await canvas.findByRole("option", { name: "New Note" });
+    await expect(canvas.queryByRole("option", { name: "Export PDF" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(canvas.queryByRole("dialog", { name: "Command Palette" })).toBeNull(),
+    );
+
     await userEvent.click(note);
     const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
     editor.focus();

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Printer } from "@lucide/svelte";
   import { untrack } from "svelte";
   import SearchNotes from "../campaign/search/SearchNotes.svelte";
   import CommandPalette from "./command-palette/CommandPalette.svelte";
@@ -23,7 +22,7 @@
 
   const props: WritingScreenProps = $props();
   const id = $props.id();
-  const screen = writingScreen(id, () => props);
+  const screen = writingScreen(id, () => props, openExport);
   const rename = createNoteRename(screen);
   let documentPane: WritingDocument;
   let picker: HTMLInputElement;
@@ -40,7 +39,11 @@
     captureOpen: screen.pdfOpenIsCurrent,
   });
 
-  const packet = writingPacket(screen, rename, () => !!pdfs.action || !!screen.palette.view);
+  const packet = writingPacket(screen, rename, () => !!pdfs.action);
+
+  function openExport() {
+    packet.open();
+  }
 
   screen.setRenameInteractionBlocked(() => rename.blocksNavigation || !!packet.current);
 
@@ -163,14 +166,6 @@
   {afterNotes}
   search={search.open ? searchOverlay : undefined}
 >
-  {#snippet noteToolbar(path)}
-    <Button
-      class="export-note"
-      disabled={packet.path !== path}
-      onclick={(event) => packet.open(path, event.currentTarget)}
-      ><Printer size={15} aria-hidden="true" /> Export PDF</Button
-    >
-  {/snippet}
   <WritingNotices {screen} beforeDocument />
   <WritingDocument bind:this={documentPane} {screen} {rename}>
     {#snippet importPdf()}
@@ -262,13 +257,6 @@
 {/if}
 
 <style>
-  :global(.export-note) {
-    flex: none;
-    gap: 6px;
-    min-width: max-content;
-    padding-inline: 8px;
-  }
-
   .pdf-notice {
     align-items: center;
     background: var(--chrome);

@@ -43,7 +43,7 @@ import type { EditingSession, Editor, WritingScreenProps } from "./writing-scree
 
 export type { WritingScreenProps } from "./writing-screen-types";
 
-export function writingScreen(id: string, props: () => WritingScreenProps) {
+export function writingScreen(id: string, props: () => WritingScreenProps, openExport: () => void) {
   const state = new WritingScreenState();
   const dice = writingDice(Math.random);
   const noteHierarchy = $derived(buildNoteHierarchy(state.campaign?.notes ?? []));
@@ -531,26 +531,41 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     errorMessage,
   });
 
+  function exportPdf() {
+    if (canOpenPalette() && !palette.view) openExport();
+  }
+
+  const overlayFocus = {
+    captureFocus() {
+      const element = document.activeElement;
+
+      return element instanceof HTMLElement && element !== document.body ? element : undefined;
+    },
+    restoreFocus(origin: HTMLElement | undefined) {
+      const target =
+        origin?.isConnected && !origin.closest("[inert], [hidden]") ? origin : state.documentPane;
+
+      target.focus({ preventScroll: true });
+    },
+  };
+
   const palette = writingCommandPalette(
     [
       { id: "new-note", label: "New Note", kind: "action", run: newNote.show },
+      {
+        id: "export-pdf",
+        label: "Export PDF",
+        kind: "action",
+        available: () => !!snapshot,
+        run: exportPdf,
+      },
       rollDiceCommand(dice.start),
     ],
     {
       workspace: () => state.campaign?.workspace,
       transition: () => state.noteRequest,
       canOpen: canOpenPalette,
-      captureFocus: () => {
-        const element = document.activeElement;
-
-        return element instanceof HTMLElement && element !== document.body ? element : undefined;
-      },
-      restoreFocus: (origin) => {
-        const target =
-          origin?.isConnected && !origin.closest("[inert], [hidden]") ? origin : state.documentPane;
-
-        target.focus({ preventScroll: true });
-      },
+      ...overlayFocus,
       afterClose: tick,
     },
   );
@@ -843,6 +858,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       go: input.runGo,
       openFolder: () => void campaignSession.openFolder(),
       newNote: newNote.show,
+      exportPdf,
       toggleRail,
       toggleReading: input.shortcuts.toggleReading,
       close: () => void campaignSession.closeApp(),
@@ -883,6 +899,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     search,
     connections,
     palette,
+    overlayFocus,
     dice,
     openSearchResult: focus.openSearchResult,
     readingJump: focus.readingJump,
