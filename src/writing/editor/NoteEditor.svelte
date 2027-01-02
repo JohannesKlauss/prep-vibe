@@ -60,6 +60,10 @@
     return editor?.watchHeadlines;
   }
 
+  export function findInNote() {
+    return editor?.find;
+  }
+
   export function goState() {
     return editor?.goState();
   }

@@ -10,6 +10,7 @@ import type {
   Snapshot,
 } from "../../workspace/campaign-workspace";
 import { editorLineEndings, endingState } from "./editor-line-endings";
+import { createNoteFind } from "./editor-find.svelte";
 import type { MountNoteTitle } from "./editor-note-title";
 import { updateCommittedSource } from "./editor-committed-source";
 import type { CommittedRewrite } from "../../campaign/deletion/note-deletion-contract";
@@ -212,6 +213,34 @@ function campaignLinkAtCaret(state: EditorState) {
     : undefined;
 }
 
+function editorDocument(view: EditorView, contextSlot: Compartment) {
+  function readDocument() {
+    return readPfmDocument(view.state);
+  }
+
+  return {
+    readDocument,
+    readDraftSource() {
+      return {
+        markdownLf: view.state.sliceDoc(),
+        lineEndings: view.state.field(endingState).endings,
+        document: readDocument(),
+      };
+    },
+    readEmbedSource(context: NoteContext): EmbedSource {
+      return { context, markdown: view.state.sliceDoc(), document: readDocument() };
+    },
+    updateContext(context: NoteContext) {
+      const current = view.state.facet(noteContext);
+      const sameNote = current?.path === context.path && current.title === context.title;
+
+      if (!sameNote || current?.campaign !== context.campaign) {
+        view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
+      }
+    },
+  };
+}
+
 export function mountNoteEditor(
   parent: HTMLElement,
   id: string,
@@ -407,10 +436,13 @@ export function mountNoteEditor(
     };
   }
 
+  const find = createNoteFind();
+
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
       editorLineEndings(snapshot.lineEndings),
+      find.extension,
       history(),
       orderedWritingHistory(callbacks.nextActionOrder),
       keymap.of([
@@ -519,33 +551,17 @@ export function mountNoteEditor(
   }
 
   return {
+    find: find.connect(view),
     changeNoteParent,
     applyCommittedRewrite(rewrite: CommittedRewrite) {
       const step = updateCommittedSource(view, rewrite);
 
       if (step) callbacks.onEdit(step, "saved");
     },
-    readDraftSource() {
-      return {
-        markdownLf: view.state.sliceDoc(),
-        lineEndings: view.state.field(endingState).endings,
-        document: readPfmDocument(view.state),
-      };
-    },
-    readEmbedSource(context: NoteContext): EmbedSource {
-      return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };
-    },
+    ...editorDocument(view, contextSlot),
     anchorEmbedTarget,
     watchHeadlines,
     goState: () => goState(view),
-    updateContext(context: NoteContext) {
-      const current = view.state.facet(noteContext);
-      const sameNote = current?.path === context.path && current.title === context.title;
-
-      if (!sameNote || current?.campaign !== context.campaign) {
-        view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
-      }
-    },
     captureReturnPoint: () =>
       captureReturnPoint(view, view.state.facet(noteContext)?.path ?? context.path),
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
@@ -595,10 +611,10 @@ export function mountNoteEditor(
     runHistory: (redoing: boolean) => (redoing ? redo : undo)(view),
     nextWritingUndo: () => nextWritingUndo(view.state),
     isolateWritingGroup: () => isolateWritingGroup(view),
-    readDocument: () => readPfmDocument(view.state),
     isComposing: transactions.isComposing,
     isCreating: transactions.isCreating,
     destroy: () => {
+      find.destroy();
       stopTransactions();
       view.destroy();
     },

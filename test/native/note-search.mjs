@@ -36,6 +36,45 @@ async function emitSearch(client) {
 
 export function registerNoteSearchSuite() {
   describe("Search Notes in installed WKWebView", () => {
+    it("finds fragments in the active note and returns focus to the editor", async () => {
+      const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-find-"));
+      let app;
+
+      try {
+        writeCampaign(fixture);
+        app = await launchFixture(fixture);
+        const { client } = app;
+        const open = client.$('.start button[aria-disabled="false"]');
+        await open.waitForDisplayed();
+        await open.click();
+        await client.$("button=Departure").click();
+        const editor = client.$(".editor-session:not([inert]) .cm-content");
+        await editor.click();
+        await client.execute(() =>
+          window.__TAURI_INTERNALS__.invoke("emit_test_go_command", { command: "find-in-note" }),
+        );
+
+        const field = client.$('input[aria-label="Find in note"]');
+        const status = client.$('[role="search"] [role="status"]');
+        await expect(field).toBeFocused();
+        await field.setValue("PART");
+        await expect(status).toHaveText("1 of 2");
+        await client.keys(Key.Enter);
+        await expect(status).toHaveText("2 of 2");
+        await expect(editor.$(".find-current")).toHaveText("part");
+        await client.keys([Key.Shift, Key.Enter]);
+        await expect(status).toHaveText("1 of 2");
+        await client.keys(Key.Escape);
+        await expect(field).not.toExist();
+        await expect(editor).toBeFocused();
+        await expect(editor.$(".find-current")).not.toExist();
+      } finally {
+        app?.child.kill();
+        await app?.exited;
+        rmSync(fixture, { recursive: true, force: true });
+      }
+    });
+
     it("keeps modal focus and opens a text-only match at its passage with outgoing network access denied", async () => {
       const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-offline-search-"));
       let app;

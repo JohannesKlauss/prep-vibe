@@ -4,6 +4,7 @@
   import type { Snippet } from "svelte";
   import HeadlineIndicator from "./headlines/HeadlineIndicator.svelte";
   import NoteEditor from "./editor/NoteEditor.svelte";
+  import FindInNote from "./editor/FindInNote.svelte";
   import NoteReader from "./reader/NoteReader.svelte";
   import NoteLinkPreview from "./navigation/NoteLinkPreview.svelte";
   import NoteParentByline from "../campaign/note-parents/NoteParentByline.svelte";
@@ -39,8 +40,7 @@
     opening,
     folderError,
     goNavigation,
-    linkedNote,
-    openLinkedTab,
+    input,
     openFolder,
     activeTab,
     tabs,
@@ -92,8 +92,8 @@
   }}
   oncompositionstartcapture={goNavigation.interruptReturn}
   onpointerdowncapture={goNavigation.interruptReturn}
-  onmousedowncapture={linkedNote}
-  onclickcapture={openLinkedTab}
+  onmousedowncapture={input.linkedNote}
+  onclickcapture={input.openLinkedTab}
   onpastecapture={goNavigation.interruptReturn}
   oncutcapture={goNavigation.interruptReturn}
 >
@@ -245,6 +245,10 @@
               {/if}
             </div>
             {#if active}
+              {@const find = editors.get(opened)?.findInNote()}
+              {#if find?.results && !reading && input.canFind()}
+                <FindInNote {find} />
+              {/if}
               {#key reading}
                 <NoteLinkPreview {pane} {context} read={embeds.read} />
               {/key}

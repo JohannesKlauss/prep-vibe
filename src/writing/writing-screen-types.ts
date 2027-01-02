@@ -70,6 +70,7 @@ export type Editor = Pick<
   | "anchorEmbedTarget"
   | "changeNoteParent"
 > & {
+  findInNote(): ReturnType<typeof mountNoteEditor>["find"] | undefined;
   readDraftSource(): ReturnType<ReturnType<typeof mountNoteEditor>["readDraftSource"]> | undefined;
   readEmbedSource(context: NoteContext): EmbedSource | undefined;
   goState(): EditorGoState | undefined;
