@@ -308,14 +308,23 @@ export function registerPdfExportSuite() {
       await dialog.$("button=Save PDF").click();
       await client.waitUntil(() => dialog.$("button=Save PDF").isEnabled());
       expect(existsSync(destination)).toBe(false);
+      await expect(client.$("button=Show in Finder")).not.toExist();
       rmSync(cancel);
       await dialog.$("button=Save PDF").click();
       await client.waitUntil(() => existsSync(destination));
       expect(readFileSync(destination).equals(detached)).toBe(true);
+      await expect(dialog).not.toExist();
+      await expect(editor).toBeFocused();
+      await expect(client.$("div=PDF exported.")).toBeDisplayed();
+      await expect(client.$("button=Show in Finder")).toBeDisplayed();
 
       if (process.env.PREP_VIBE_PDF_EVIDENCE === "1") {
         await capturePacketStep("packet-pdf-saved.png");
       }
+
+      rmSync(destination);
+      await client.$("button=Show in Finder").click();
+      await expect(client.$("div=Could not show the PDF in Finder.")).toBeDisplayed();
     } finally {
       app?.child.kill();
       await app?.exited;

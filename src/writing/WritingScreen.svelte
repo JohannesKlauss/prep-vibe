@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { Toaster } from "svelte-sonner";
   import SearchNotes from "../campaign/search/SearchNotes.svelte";
   import CommandPalette from "./command-palette/CommandPalette.svelte";
   import WritingLayout from "./WritingLayout.svelte";
@@ -216,9 +217,12 @@
       campaign={request.campaign}
       reads={request.reads}
       onDismiss={() => void packet.dismiss()}
+      onSaved={(path) => void packet.saved(request, path)}
     />
   {/key}
 {/if}
+
+<Toaster duration={8000} offset={{ bottom: 44 }} toastOptions={{ class: "pdf-export-toast" }} />
 
 <span class="dice-announcement" role="status" aria-atomic="true" data-dice-announcement>
   {dice.announcement}
@@ -257,6 +261,24 @@
 {/if}
 
 <style>
+  :global(.pdf-export-toast) {
+    --normal-bg: var(--elevated);
+    --normal-text: var(--ink);
+    --normal-border: var(--divider);
+    font-family: var(--chrome-family);
+  }
+
+  :global(.pdf-export-toast[data-sonner-toast] button[data-button]) {
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    text-decoration: underline;
+  }
+
+  :global(.pdf-export-toast[data-sonner-toast] button[data-button]:focus-visible) {
+    outline: 2px solid var(--focus);
+  }
+
   .pdf-notice {
     align-items: center;
     background: var(--chrome);

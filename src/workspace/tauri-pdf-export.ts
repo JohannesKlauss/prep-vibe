@@ -4,7 +4,17 @@ import * as v from "valibot";
 import { MAX_PDF_BYTES, pdfFilename } from "./campaign-pdf-store";
 import type { InvokeCommand } from "./tauri-workspace";
 
-const receipt = v.picklist(["saved", "cancelled"]);
+const receipt = v.variant("kind", [
+  v.strictObject({
+    kind: v.literal("saved"),
+    path: v.pipe(v.string(), v.startsWith("/"), v.excludes("\0")),
+  }),
+  v.strictObject({ kind: v.literal("cancelled") }),
+]);
+
+export function revealExportPdf(path: string): Promise<void> {
+  return invoke("reveal_export_pdf", { path });
+}
 
 const failure = v.strictObject({
   kind: v.picklist([

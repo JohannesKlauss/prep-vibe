@@ -16,9 +16,9 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum ExportPdfOutcome {
-    Saved,
+    Saved { path: PathBuf },
     Cancelled,
 }
 
@@ -53,7 +53,7 @@ fn export_pdf(
         return Ok(ExportPdfOutcome::Cancelled);
     };
     publish_export_pdf(store, &destination, bytes)?;
-    Ok(ExportPdfOutcome::Saved)
+    Ok(ExportPdfOutcome::Saved { path: destination })
 }
 
 fn decode_export<'a>(
@@ -92,6 +92,29 @@ pub(crate) async fn save_export_pdf(
     spawn_blocking(move || export_pdf(&store, &bytes, || choose_destination(&window, name)))
         .await
         .map_err(|_| PdfError::Unconfirmed)?
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(crate) async fn reveal_export_pdf(window: WebviewWindow, path: String) -> Result<(), PdfError> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSArray, NSString, NSURL};
+
+    if !std::path::Path::new(&path).is_absolute() {
+        return Err(PdfError::InvalidRequest);
+    }
+    let path = spawn_blocking(move || std::path::Path::new(&path).is_file().then_some(path))
+        .await
+        .map_err(|_| PdfError::Unavailable)?
+        .ok_or(PdfError::Unavailable)?;
+
+    window
+        .run_on_main_thread(move || {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&path));
+            NSWorkspace::sharedWorkspace()
+                .activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
+        })
+        .map_err(|_| PdfError::Unavailable)
 }
 
 #[cfg(test)]
@@ -159,9 +182,10 @@ mod tests {
         let destination = subdirectory.join("Packet.pdf");
         fs::write(&destination, b"Previous bytes").unwrap();
 
+        let receipt = export_pdf(&store, PDF, || Ok(Some(destination.clone()))).unwrap();
         assert_eq!(
-            export_pdf(&store, PDF, || Ok(Some(destination.clone()))),
-            Ok(ExportPdfOutcome::Saved)
+            serde_json::to_value(receipt).unwrap(),
+            serde_json::json!({ "kind": "saved", "path": destination })
         );
         assert_eq!(fs::read(destination).unwrap(), PDF);
         assert_eq!(fs::read_dir(subdirectory).unwrap().count(), 1);
@@ -174,7 +198,12 @@ mod tests {
         let destination = directory.path().join("Packet.pdf");
         let result = export_with_folder_mode(&destination, 0o300);
 
-        assert_eq!(result, Ok(ExportPdfOutcome::Saved));
+        assert_eq!(
+            result,
+            Ok(ExportPdfOutcome::Saved {
+                path: destination.clone()
+            })
+        );
         assert_eq!(fs::read(destination).unwrap(), PDF);
     }
 
@@ -216,9 +245,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = WorkspaceStore::new(directory.path().join("workspace.json"));
 
+        let receipt = export_pdf(&store, PDF, || Ok(None)).unwrap();
         assert_eq!(
-            export_pdf(&store, PDF, || Ok(None)),
-            Ok(ExportPdfOutcome::Cancelled)
+            serde_json::to_value(receipt).unwrap(),
+            serde_json::json!({ "kind": "cancelled" })
         );
     }
 
