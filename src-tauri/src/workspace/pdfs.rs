@@ -3,10 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cap_std::{
-    ambient_authority,
-    fs::{Dir, MetadataExt as _},
-};
+use cap_std::fs::MetadataExt as _;
+#[cfg(test)]
+use cap_std::{ambient_authority, fs::Dir};
 use serde::{Deserialize, Serialize};
 
 use super::{ActiveWorkspace, WorkspaceHandle, WorkspaceStore, deletion, draft::sync_directory};
@@ -106,6 +105,8 @@ pub enum PdfError {
     InvalidPdf,
     TooLarge,
     CampaignDestination,
+    ExportFailed(&'static str),
+    ExportUnconfirmed,
     ReadFailed,
     WriteFailed,
     Unconfirmed,
@@ -139,6 +140,11 @@ impl From<PdfError> for PdfFailure {
             CampaignDestination => (
                 "campaign-destination",
                 "Choose a different folder to save the PDF. The campaign folder is managed by the PDF library.",
+            ),
+            ExportFailed(message) => ("write-failed", *message),
+            ExportUnconfirmed => (
+                "unconfirmed",
+                "The PDF may have been saved. Check the destination before trying again.",
             ),
             ReadFailed => ("read-failed", "Prep Vibe couldn’t read that PDF."),
             WriteFailed => ("write-failed", "Prep Vibe couldn’t change that PDF."),
@@ -209,15 +215,26 @@ pub(crate) fn publish_export_pdf(
     destination: &Path,
     bytes: &[u8],
 ) -> Result<(), PdfError> {
-    let failed = |_| PdfError::WriteFailed;
-    let directory = destination.parent().ok_or(PdfError::WriteFailed)?;
-    let name = destination.file_name().ok_or(PdfError::WriteFailed)?;
-    let parent = Dir::open_ambient_dir(directory, ambient_authority()).map_err(failed)?;
-    let active = store.active().map_err(|_| PdfError::WriteFailed)?;
+    let (directory, name) =
+        destination
+            .parent()
+            .zip(destination.file_name())
+            .ok_or(PdfError::ExportFailed(
+                "Choose a filename and folder for the PDF.",
+            ))?;
+    let parent = files::open_export_directory(directory).map_err(files::export_failure)?;
+    let active = store.active().map_err(|_| {
+        PdfError::ExportFailed(
+            "Prep Vibe couldn’t check the campaign folder. Reopen the campaign and try again.",
+        )
+    })?;
 
     if let Some(workspace) = active.as_ref() {
-        let root = workspace.root.dir_metadata().map_err(failed)?;
-        let selected = parent.dir_metadata().map_err(failed)?;
+        let root = workspace
+            .root
+            .dir_metadata()
+            .map_err(files::export_failure)?;
+        let selected = parent.dir_metadata().map_err(files::export_failure)?;
 
         if (root.dev(), root.ino()) == (selected.dev(), selected.ino()) {
             return Err(PdfError::CampaignDestination);
