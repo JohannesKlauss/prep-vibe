@@ -4,6 +4,7 @@
   import type { Snippet } from "svelte";
   import HeadlineIndicator from "./headlines/HeadlineIndicator.svelte";
   import NoteEditor from "./editor/NoteEditor.svelte";
+  import FindInNote from "./editor/FindInNote.svelte";
   import NoteReader from "./reader/NoteReader.svelte";
   import NoteLinkPreview from "./navigation/NoteLinkPreview.svelte";
   import NoteParentByline from "../campaign/note-parents/NoteParentByline.svelte";
@@ -245,6 +246,10 @@
               {/if}
             </div>
             {#if active}
+              {@const find = editors.get(opened)?.findInNote()}
+              {#if find?.results && !reading && screen.canFind()}
+                <FindInNote {find} />
+              {/if}
               {#key reading}
                 <NoteLinkPreview {pane} {context} read={embeds.read} />
               {/key}

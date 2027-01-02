@@ -5,7 +5,13 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import type { EditStep, NotePath, WorkspaceError } from "../../workspace/campaign-workspace";
 
-export const nativeGoCommand = v.picklist(["follow", "return", "search-notes", "command-palette"]);
+export const nativeGoCommand = v.picklist([
+  "follow",
+  "return",
+  "search-notes",
+  "find-in-note",
+  "command-palette",
+]);
 
 export type NativeGoCommand = v.InferOutput<typeof nativeGoCommand>;
 

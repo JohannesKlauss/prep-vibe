@@ -57,6 +57,8 @@ export function writingOverlayShortcut(event: KeyboardEvent, isMac: boolean) {
   if (key === "p") return "command-palette";
 
   if (key === "o") return "search-notes";
+
+  if (key === "f") return "find-in-note";
 }
 
 export function undoShortcut(event: KeyboardEvent, isMac: boolean) {

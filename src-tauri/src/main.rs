@@ -52,6 +52,7 @@ enum GoCommand {
     Follow,
     Return,
     SearchNotes,
+    FindInNote,
     CommandPalette,
 }
 
@@ -100,6 +101,7 @@ fn register_go_shortcuts(app: AppHandle) {
                 match characters.as_deref() {
                     Some("p" | "P") => GoCommand::CommandPalette,
                     Some("o" | "O") => GoCommand::SearchNotes,
+                    Some("f" | "F") => GoCommand::FindInNote,
                     _ => return event.as_ptr(),
                 }
             }

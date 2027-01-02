@@ -175,6 +175,11 @@
           {#if !rename.locked}<span><kbd>Esc</kbd> Revert</span>{/if}
         {/if}
       {:else}
+        {#if screen.canFind()}
+          <button type="button" onclick={screen.findInNote}>
+            <kbd>{commandModifier}F</kbd> Find in Note
+          </button>
+        {/if}
         <span><kbd>{commandModifier}P</kbd> Command Palette</span>
         <span><kbd>{commandModifier}O</kbd> Search Notes</span>
         {#if snapshot}<span><kbd>Fn+F6</kbd> Rename Note</span>{/if}
@@ -245,6 +250,19 @@
     background: var(--canvas);
     pointer-events: auto;
     white-space: nowrap;
+  }
+
+  footer button {
+    background: var(--canvas);
+    border: 0;
+    color: var(--secondary);
+    padding: 0;
+    pointer-events: auto;
+    white-space: nowrap;
+  }
+
+  footer button:hover {
+    color: var(--ink);
   }
 
   footer span:hover,

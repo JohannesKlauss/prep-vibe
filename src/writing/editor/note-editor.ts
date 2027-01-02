@@ -10,6 +10,7 @@ import type {
   Snapshot,
 } from "../../workspace/campaign-workspace";
 import { editorLineEndings, endingState } from "./editor-line-endings";
+import { createNoteFind } from "./editor-find.svelte";
 import type { MountNoteTitle } from "./editor-note-title";
 import { updateCommittedSource } from "./editor-committed-source";
 import type { CommittedRewrite } from "../../campaign/deletion/note-deletion-contract";
@@ -407,10 +408,13 @@ export function mountNoteEditor(
     };
   }
 
+  const find = createNoteFind();
+
   const state = EditorState.create({
     doc: snapshot.markdownLf,
     extensions: [
       editorLineEndings(snapshot.lineEndings),
+      find.extension,
       history(),
       orderedWritingHistory(callbacks.nextActionOrder),
       keymap.of([
@@ -519,6 +523,7 @@ export function mountNoteEditor(
   }
 
   return {
+    find: find.connect(view),
     changeNoteParent,
     applyCommittedRewrite(rewrite: CommittedRewrite) {
       const step = updateCommittedSource(view, rewrite);
@@ -599,6 +604,7 @@ export function mountNoteEditor(
     isComposing: transactions.isComposing,
     isCreating: transactions.isCreating,
     destroy: () => {
+      find.destroy();
       stopTransactions();
       view.destroy();
     },

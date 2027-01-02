@@ -100,9 +100,27 @@ export function writingInput(host: WritingInputHost) {
     return host.search.open || !!host.palette.view;
   }
 
+  function canFind() {
+    return (
+      host.canNavigate() &&
+      !writingOverlayOpen() &&
+      !host.overlayVisible &&
+      !host.readingDocument &&
+      !host.state.closing &&
+      !!host.editor &&
+      !host.editor.isComposing() &&
+      !host.editor.isCreating()
+    );
+  }
+
+  function findInNote() {
+    if (canFind()) host.editor?.findInNote()?.open();
+  }
+
   function runGo(command: NativeGoCommand) {
     if (command === "command-palette") void host.palette.toggle();
     else if (command === "search-notes") host.search.toggle();
+    else if (command === "find-in-note") findInNote();
     else if (!writingOverlayOpen()) void host.goNavigation.run(command);
   }
 
@@ -237,6 +255,8 @@ export function writingInput(host: WritingInputHost) {
   }
 
   return {
+    canFind,
+    findInNote,
     handleGoKey,
     runGo,
     handleUndoKey,

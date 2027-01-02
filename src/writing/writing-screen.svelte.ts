@@ -1020,6 +1020,8 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
       state.goState = value;
     },
     handleWindowKey: input.handleWindowKey,
+    canFind: input.canFind,
+    findInNote: input.findInNote,
     openNoteParentChooser: parentChooser.open,
     changeNoteParent: parentChooser.change,
     selectNoteParent: parentChooser.select,

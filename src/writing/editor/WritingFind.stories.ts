@@ -1,0 +1,90 @@
+import { EditorView } from "@codemirror/view";
+import type { Meta, StoryObj } from "@storybook/svelte-vite";
+import { expect, waitFor, within } from "storybook/test";
+import { glassStationWorkspaceFromNotes } from "../../../test/glass-station-workspace";
+import { primaryModifier, readingShortcut, setViewport } from "../../../test/writing-screen";
+import { pfmMarker } from "../../authoring/pfm/note-protection";
+import WritingScreen from "../WritingScreen.svelte";
+
+const meta = {
+  title: "Writing/Find in Note",
+  component: WritingScreen,
+  args: {
+    workspace: glassStationWorkspaceFromNotes(
+      new Map([
+        ["Notes/Relay.md", `${pfmMarker}\n\n## **Signal**\n\nAnother signal.\n\n<!-- signal -->`],
+        ["Notes/Log.md", "The signal is lost."],
+      ]),
+    ),
+  },
+} satisfies Meta<typeof WritingScreen>;
+
+export default meta;
+
+export const FindInNote: StoryObj<typeof meta> = {
+  beforeEach: () => setViewport(1080),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Relay" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const mod = primaryModifier();
+    const shortcut = `{${mod}>}f{/${mod}}`;
+    editor.focus();
+    await userEvent.keyboard(shortcut);
+    const bar = within(await canvas.findByRole("search", { name: "Find in note" }));
+    const input = bar.getByRole("textbox", { name: "Find in note" });
+    const status = bar.getByRole("status");
+    await expect(input).toHaveFocus();
+    await userEvent.keyboard("GNa");
+    await expect(status).toHaveTextContent("1 of 2");
+    await expect(editor.querySelector(".find-current")).toHaveTextContent("gna");
+    await expect(editor.querySelector(".find-match")).toHaveTextContent("gna");
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect(status).toHaveTextContent("2 of 2");
+    await userEvent.keyboard("{Enter}");
+    await expect(status).toHaveTextContent("1 of 2");
+    await userEvent.click(bar.getByRole("button", { name: "Next match" }));
+    await expect(status).toHaveTextContent("2 of 2");
+    await expect(input).toHaveFocus();
+    await userEvent.keyboard(shortcut);
+    await userEvent.keyboard("[[");
+    await expect(status).toHaveTextContent("No matches");
+    await expect(bar.getByRole("button", { name: "Next match" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await expect(editor).toHaveFocus();
+    await expect(canvas.queryByRole("search", { name: "Find in note" })).toBeNull();
+
+    const view = EditorView.findFromDOM(editor);
+
+    if (!view) throw new Error("Missing editor");
+
+    const selection = {
+      anchor: 0,
+      head: view.state.sliceDoc().indexOf("Signal") + "Signal".length,
+    };
+
+    view.dispatch({ selection });
+    await userEvent.click(canvas.getByRole("button", { name: /Find in Note/ }));
+    const reopened = canvas.getByRole("textbox", { name: "Find in note" });
+    await expect(reopened).toHaveValue("Signal");
+    await userEvent.keyboard("{Escape}");
+    await expect(view.state.selection.main.anchor).toBe(selection.anchor);
+    await expect(view.state.selection.main.head).toBe(selection.head);
+    await userEvent.keyboard(shortcut);
+    await userEvent.keyboard("signal");
+    await expect(editor.querySelector(".find-current")).toHaveTextContent("Signal");
+    await userEvent.click(canvas.getByRole("button", { name: "Log" }));
+    await waitFor(() => expect(canvas.queryByRole("search", { name: "Find in note" })).toBeNull());
+    await waitFor(() =>
+      expect(canvas.getByRole("textbox", { name: "Campaign note" })).toHaveTextContent(
+        "The signal is lost.",
+      ),
+    );
+    await expect(
+      canvas.getByRole("textbox", { name: "Campaign note" }).querySelector(".find-current"),
+    ).toBeNull();
+    await userEvent.keyboard(readingShortcut());
+    await canvas.findByRole("article", { name: "Note preview" });
+    await userEvent.keyboard(shortcut);
+    await expect(canvas.queryByRole("search", { name: "Find in note" })).toBeNull();
+  },
+};
