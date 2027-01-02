@@ -10,14 +10,12 @@ it("keeps navigation and thumbnail pages inside the document", () => {
         page: requestedPage,
       });
 
-      const thumbnails = thumbnailPages(position.page, pageCount);
+      const thumbnails = thumbnailPages(pageCount);
 
       expect(position.page).toBeGreaterThanOrEqual(1);
       expect(position.page).toBeLessThanOrEqual(pageCount);
-      expect(thumbnails.length).toBe(Math.min(12, pageCount));
-      expect(thumbnails).toContain(position.page);
-      expect(thumbnails[0]).toBeGreaterThanOrEqual(1);
-      expect(thumbnails.at(-1)).toBeLessThanOrEqual(pageCount);
+      expect(thumbnails.length).toBe(pageCount);
+      expect(thumbnails.every((number, index) => number === index + 1)).toBe(true);
     }),
   );
 });

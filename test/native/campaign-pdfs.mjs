@@ -156,11 +156,11 @@ export function registerCampaignPdfSuite() {
 
       await client.execute(() => document.querySelector('[aria-label="Go to page 2"]')?.focus());
       await client.waitUntil(() =>
-        client.execute(
-          () =>
-            Number(getComputedStyle(document.querySelector('[aria-label="PDF pages"]')).opacity) ===
-            1,
-        ),
+        client.execute(() => {
+          const sidebar = document.querySelector('[aria-label="PDF pages"]')?.parentElement;
+
+          return sidebar && getComputedStyle(sidebar).opacity === "1";
+        }),
       );
       captureTestArtifact("campaign-pdf-thumbnails.png");
 

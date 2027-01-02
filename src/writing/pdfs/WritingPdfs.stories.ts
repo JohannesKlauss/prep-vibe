@@ -73,6 +73,70 @@ export const ThumbnailAlignment: Story = {
   },
 };
 
+export const ScrollThumbnails: Story = {
+  args: { workspace: glassStationWorkspace() },
+  beforeEach: () => setViewport(1280, 720),
+  play: async ({ canvas, userEvent }) => {
+    const { pdfmake } = await import("../pdf-export/pdf-fonts");
+
+    const content = Array.from({ length: 24 }, (_, index) => ({
+      text: `Page ${index + 1}`,
+      pageBreak: index ? ("before" as const) : undefined,
+    }));
+
+    const bytes = await pdfmake.createPdf({ content }).getBuffer();
+    await canvas.findByRole("region", { name: "PDFs" });
+    await userEvent.upload(
+      canvas.getByLabelText<HTMLInputElement>("Choose PDFs to import"),
+      new File([new Uint8Array(bytes)], "Guide.pdf", { type: "application/pdf" }),
+    );
+
+    const viewport = await canvas.findByRole("region", { name: "PDF page" });
+    const strip = await canvas.findByRole("navigation", { name: "PDF pages" });
+    const page = await canvas.findByLabelText("Page 1 of Guide.pdf");
+    await waitFor(() => expect(page).toHaveAttribute("data-rendered-page", "1"));
+    const top = strip.getBoundingClientRect().top;
+    viewport.scrollTop = viewport.scrollHeight;
+    const bottom = viewport.scrollTop;
+    await expect(bottom).toBeGreaterThan(0);
+    await expect(strip.getBoundingClientRect().top).toBe(top);
+
+    const first = canvas.getByRole("button", { name: "Go to page 1" });
+    const last = canvas.getByRole("button", { name: "Go to page 24" });
+    await expect(last.querySelector("canvas")).toBeNull();
+    strip.scrollTop = strip.scrollHeight;
+    await waitFor(() =>
+      expect(last.querySelector("canvas")).toHaveAttribute("data-rendered-page", "24"),
+    );
+    await waitFor(() => expect(first.querySelector("canvas")).toBeNull());
+    await expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      viewport.getBoundingClientRect().bottom,
+    );
+    await expect(viewport.scrollTop).toBe(bottom);
+    await userEvent.click(last);
+    await expect(await canvas.findByLabelText("Page 24 of Guide.pdf")).toBeVisible();
+    viewport.focus();
+    await userEvent.tab();
+    await expect(last).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    await expect(first).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    await expect(last).toHaveFocus();
+    await userEvent.keyboard("{Home}{ArrowDown}");
+    await expect(canvas.getByRole("button", { name: "Go to page 2" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect(first).toHaveFocus();
+    await expect(last).toHaveAttribute("aria-current", "page");
+    await userEvent.tab();
+    await expect(strip.contains(document.activeElement)).toBe(false);
+    const number = canvas.getByRole("spinbutton", { name: "Page number" });
+    await userEvent.clear(number);
+    await userEvent.type(number, "1{Enter}");
+    await waitFor(() => expect(first).toHaveAttribute("aria-current", "page"));
+    await expect(strip.scrollTop).toBe(0);
+  },
+};
+
 const validationWorkspace = glassStationWorkspace();
 
 export const RejectMissingFirstPage: Story = {
