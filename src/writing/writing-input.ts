@@ -26,7 +26,6 @@ import type { EditingSession, Editor } from "./writing-screen-types";
 
 export type WritingInputHost = {
   readonly hasNativeGo: boolean;
-  readonly exportPdf: () => void;
   readonly canNavigate: () => boolean;
   readonly canLeave: (opened: EditingSession | undefined) => boolean;
   readonly session: EditingSession | undefined;
@@ -57,7 +56,7 @@ export type WritingInputHost = {
   readonly reviewingDraft: boolean;
 };
 
-export function writingInput(host: WritingInputHost) {
+export function writingInput(host: WritingInputHost, exportPdf: () => void) {
   function linkedNote(event: MouseEvent) {
     if (!isCommandClick(event)) return;
 
@@ -166,7 +165,7 @@ export function writingInput(host: WritingInputHost) {
     activateTab: (tab: TabId) => host.activateNoteTab(tab),
     closeTab: (tab: TabId) => void host.closeNoteTab(tab),
     showNewNote: () => host.newNote.show(),
-    exportPdf: host.exportPdf,
+    exportPdf,
     toggleReading: () => {
       if (!writingOverlayOpen()) void host.reading.toggle();
     },
