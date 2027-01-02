@@ -10,7 +10,7 @@ type ExportRequest = {
   active: NotePath;
   campaign: Campaign;
   reads: PacketReads;
-  trigger: HTMLButtonElement;
+  trigger?: HTMLElement;
 };
 
 function mountedDocuments(screen: WritingScreenModel): ReadonlyMap<NotePath, PfmDocument> {
@@ -34,22 +34,18 @@ export function writingPacket(
 
   const campaign = $derived(screen.isChangingCampaign ? undefined : screen.campaign);
 
-  function launchPath() {
-    if (current || blocked()) return;
-
-    return campaign && screen.snapshot?.path;
-  }
-
-  const path = $derived(launchPath());
-
   $effect.pre(() => {
     if (current?.campaign.workspace !== campaign?.workspace) {
       current = undefined;
     }
   });
 
-  function open(active: NotePath, trigger: HTMLButtonElement) {
-    if (!campaign || path !== active) return;
+  function open() {
+    const active = screen.snapshot?.path;
+
+    if (current || blocked()) return;
+
+    if (!campaign || !active) return;
 
     if (!rename.canLeave()) return;
 
@@ -57,7 +53,7 @@ export function writingPacket(
       active,
       campaign,
       reads: createPacketReads(screen.workspace(), campaign, mountedDocuments(screen)),
-      trigger,
+      trigger: screen.overlayFocus.captureFocus(),
     };
   }
 
@@ -66,15 +62,12 @@ export function writingPacket(
     current = undefined;
     await tick();
 
-    if (!current && trigger?.isConnected) trigger.focus({ preventScroll: true });
+    if (!current) screen.overlayFocus.restoreFocus(trigger);
   }
 
   return {
     get current() {
       return current;
-    },
-    get path() {
-      return path;
     },
     open,
     dismiss,

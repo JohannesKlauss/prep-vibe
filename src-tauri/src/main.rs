@@ -21,6 +21,7 @@ use workspace::{
 type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
 const NEW_NOTE: &str = "new-note";
+const EXPORT_PDF: &str = "export-pdf";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
 const TOGGLE_READING: &str = "toggle-reading";
 const CHECK_CLOSE: &str = "check-close";
@@ -513,6 +514,38 @@ fn emit_test_go_command(window: WebviewWindow, command: GoCommand) -> Result<(),
     emit_go_to_window(&window, command).map_err(|error| error.to_string())
 }
 
+#[cfg(all(feature = "native-test", target_os = "macos"))]
+#[tauri::command]
+fn perform_test_export_pdf() -> Result<(), String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+
+    if native_test_directory().is_none() {
+        return Err("Missing isolated native test workspace.".into());
+    }
+
+    let main_thread = MainThreadMarker::new().ok_or("Expected the AppKit main thread.")?;
+    let menu = NSApplication::sharedApplication(main_thread)
+        .mainMenu()
+        .ok_or("Missing application menu.")?;
+    let file = menu
+        .itemWithTitle(&NSString::from_str("File"))
+        .and_then(|item| item.submenu())
+        .ok_or("Missing File menu.")?;
+    let export = file
+        .itemWithTitle(&NSString::from_str("Export"))
+        .and_then(|item| item.submenu())
+        .ok_or("Missing Export submenu.")?;
+    let index = export.indexOfItemWithTitle(&NSString::from_str("PDF…"));
+    if index < 0 {
+        return Err("Missing PDF… menu item.".into());
+    }
+
+    export.performActionForItemAtIndex(index);
+    Ok(())
+}
+
 #[cfg(all(
     feature = "release-updater",
     target_os = "macos",
@@ -533,6 +566,15 @@ fn insert_update_menu(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result
 }
 
 fn insert_file_commands(app: &AppHandle, file: &Submenu<tauri::Wry>) -> tauri::Result<()> {
+    let export = Submenu::new(app, "Export", true)?;
+    export.append(&MenuItem::with_id(
+        app,
+        EXPORT_PDF,
+        "PDF…",
+        true,
+        None::<&str>,
+    )?)?;
+    file.prepend(&export)?;
     file.prepend(&MenuItem::with_id(
         app,
         OPEN_FOLDER,
@@ -698,7 +740,7 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
     match command {
-        OPEN_FOLDER | NEW_NOTE | TOGGLE_RAIL | TOGGLE_READING | CHECK_CLOSE => {
+        OPEN_FOLDER | NEW_NOTE | EXPORT_PDF | TOGGLE_RAIL | TOGGLE_READING | CHECK_CLOSE => {
             app.emit(command, ())
         }
         #[cfg(all(
@@ -826,7 +868,9 @@ fn main() {
             recover_draft,
             close_after_flush,
             #[cfg(feature = "native-test")]
-            emit_test_go_command
+            emit_test_go_command,
+            #[cfg(all(feature = "native-test", target_os = "macos"))]
+            perform_test_export_pdf
         ])
         .build(tauri::generate_context!())
         .expect("Prep Vibe could not start")

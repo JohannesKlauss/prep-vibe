@@ -42,6 +42,22 @@ export type WritingFocusHost = {
 };
 
 export function writingFocus(host: WritingFocusHost) {
+  const overlayFocus = {
+    captureFocus() {
+      const element = document.activeElement;
+
+      return element instanceof HTMLElement && element !== document.body ? element : undefined;
+    },
+    restoreFocus(origin: HTMLElement | undefined) {
+      const target =
+        origin?.isConnected && !origin.closest("[inert], [hidden]")
+          ? origin
+          : host.state.documentPane;
+
+      target.focus({ preventScroll: true });
+    },
+  };
+
   async function focusNote() {
     const active = host.activeTab;
     await tick();
@@ -197,6 +213,7 @@ export function writingFocus(host: WritingFocusHost) {
   }
 
   return {
+    overlayFocus,
     focusNote,
     focusSource,
     scrollToPassage,

@@ -265,12 +265,23 @@ export function registerPdfExportSuite() {
       await openStation(client);
       await observePreview(client);
 
-      await client.$("button=Export PDF").click();
+      const open = () =>
+        client.execute(() => window.__TAURI_INTERNALS__.invoke("perform_test_export_pdf"));
+
+      const editor = client.$(".editor-session:not([inert]) .cm-content");
+      const dialog = client.$('[role="dialog"]');
+      await editor.click();
+      await expect(editor).toBeFocused();
+      await open();
+      await dialog.$("button=Cancel").click();
+      await expect(dialog).not.toExist();
+      await expect(editor).toBeFocused();
+
+      await open();
       const attached = await previewBytes(client);
       const attachedPage = await inspectPacket(attached);
       await capturePacketStep("packet-pdf-attached.png");
 
-      const dialog = client.$('[role="dialog"]');
       const previousGeneration = await client.execute(() => window.exportedPreviewGeneration);
       await client.execute(() => (window.holdExportPreview = true));
       await dialog.$('button[aria-label="Detach Relay Gallery"]').click();
@@ -322,7 +333,14 @@ export function registerPdfExportSuite() {
       const detach = (title) => dialog.$(`button[aria-label="Detach ${title}"]`);
       const title = dialog.$('input[aria-label="Export title"]');
       const search = dialog.$('input[aria-label="Find a note"]');
-      const open = () => client.$("button=Export PDF").click();
+
+      const open = async () => {
+        await client.execute(() =>
+          window.__TAURI_INTERNALS__.invoke("emit_test_go_command", { command: "command-palette" }),
+        );
+        await client.$('input[aria-label="Search commands"]').setValue("pdf");
+        await client.$('[role="option"]*=Export PDF').click();
+      };
 
       const initial = [
         ["Glass Station", null],

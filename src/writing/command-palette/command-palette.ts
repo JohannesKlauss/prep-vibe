@@ -18,7 +18,7 @@ export type Invocation = {
 
 export type PaletteCommand = CommandInfo &
   (
-    | { kind: "action"; run: () => void }
+    | { kind: "action"; available?(): boolean; run: () => void }
     | {
         kind: "arguments";
         verb: string;
@@ -78,12 +78,16 @@ function matches(command: PaletteCommand, query: string): boolean {
   return terms.some((term) => term.toLowerCase().includes(query));
 }
 
-function discoveryRow(command: PaletteCommand): PaletteRow {
+function discoveryRows(command: PaletteCommand): PaletteRow[] {
   const { id, label } = command;
 
-  return command.kind === "action"
-    ? { id, label, kind: "ready", run: command.run }
-    : needsInput(command, { kind: "missing-arguments", message: command.usage });
+  if (command.kind === "arguments") {
+    return [needsInput(command, { kind: "missing-arguments", message: command.usage })];
+  }
+
+  if (command.available?.() === false) return [];
+
+  return [{ id, label, kind: "ready", run: command.run }];
 }
 
 export function resolveCommands(
@@ -106,5 +110,5 @@ export function resolveCommands(
 
   const search = input.toLowerCase();
 
-  return commands.flatMap((command) => (matches(command, search) ? [discoveryRow(command)] : []));
+  return commands.flatMap((command) => (matches(command, search) ? discoveryRows(command) : []));
 }

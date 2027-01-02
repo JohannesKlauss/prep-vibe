@@ -3,8 +3,7 @@ import { writingNoteOpening, type WritingNoteOpeningHost } from "./writing-note-
 import { writingSaveStatus, type WritingSaveStatusHost } from "./writing-save-status";
 import { writingWorkspace, type WritingWorkspaceHost } from "./writing-workspace";
 import { writingInput, type WritingInputHost } from "./writing-input";
-import { writingCommandPalette } from "./command-palette/writing-command-palette.svelte";
-import { rollDiceCommand } from "./dice/roll-dice-command";
+import { writingPalette } from "./command-palette/writing-command-palette.svelte";
 import { writingDice } from "./dice/writing-dice.svelte";
 import { writingFocus, type WritingFocusHost } from "./writing-focus";
 import { writingNoteMutations, type WritingNoteMutationsHost } from "./writing-note-mutations";
@@ -23,7 +22,7 @@ import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import type { NoteContext } from "../authoring/pfm/pfm";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
 import { writingConnections } from "./navigation/writing-connections.svelte";
-import { flushSync, onMount, tick } from "svelte";
+import { flushSync, onMount } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation, type GoView } from "./navigation/go-navigation";
@@ -43,7 +42,7 @@ import type { EditingSession, Editor, WritingScreenProps } from "./writing-scree
 
 export type { WritingScreenProps } from "./writing-screen-types";
 
-export function writingScreen(id: string, props: () => WritingScreenProps) {
+export function writingScreen(id: string, props: () => WritingScreenProps, openExport: () => void) {
   const state = new WritingScreenState();
   const dice = writingDice(Math.random);
   const noteHierarchy = $derived(buildNoteHierarchy(state.campaign?.notes ?? []));
@@ -531,29 +530,20 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     errorMessage,
   });
 
-  const palette = writingCommandPalette(
-    [
-      { id: "new-note", label: "New Note", kind: "action", run: newNote.show },
-      rollDiceCommand(dice.start),
-    ],
-    {
-      workspace: () => state.campaign?.workspace,
-      transition: () => state.noteRequest,
-      canOpen: canOpenPalette,
-      captureFocus: () => {
-        const element = document.activeElement;
+  function exportPdf() {
+    if (canOpenPalette() && !palette.view) openExport();
+  }
 
-        return element instanceof HTMLElement && element !== document.body ? element : undefined;
-      },
-      restoreFocus: (origin) => {
-        const target =
-          origin?.isConnected && !origin.closest("[inert], [hidden]") ? origin : state.documentPane;
-
-        target.focus({ preventScroll: true });
-      },
-      afterClose: tick,
-    },
-  );
+  const palette = writingPalette({
+    workspace: () => state.campaign?.workspace,
+    transition: () => state.noteRequest,
+    canOpen: canOpenPalette,
+    ...focus.overlayFocus,
+    newNote: newNote.show,
+    hasNote: () => !!snapshot,
+    exportPdf,
+    rollDice: dice.start,
+  });
 
   const focusInOverlay = $derived(overlayVisible || search.open || !!palette.view);
 
@@ -843,6 +833,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
       go: input.runGo,
       openFolder: () => void campaignSession.openFolder(),
       newNote: newNote.show,
+      exportPdf,
       toggleRail,
       toggleReading: input.shortcuts.toggleReading,
       close: () => void campaignSession.closeApp(),
@@ -883,6 +874,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps) {
     search,
     connections,
     palette,
+    overlayFocus: focus.overlayFocus,
     dice,
     openSearchResult: focus.openSearchResult,
     readingJump: focus.readingJump,
