@@ -103,6 +103,40 @@ export const TypeAfterDeletingBeforeComment: Story = {
   },
 };
 
+export const ComposeAfterSelectAll: Story = {
+  args: relayNote(),
+  play: async (context) => {
+    if (import.meta.env.MODE !== "test") return;
+
+    const { cdp } = await import("vitest/browser");
+    const { view, mod } = await openRelay(context);
+    const selectAll = `{${mod}>}a{/${mod}}`;
+
+    await context.userEvent.keyboard(selectAll);
+    await cdp().send("Input.imeSetComposition", {
+      text: "かな",
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await waitFor(() => expect(view.state.sliceDoc()).toContain("かな"));
+    await cdp().send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(relaySource));
+
+    await context.userEvent.keyboard(selectAll);
+    await cdp().send("Input.imeSetComposition", {
+      text: "かな",
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await cdp().send("Input.insertText", { text: "仮名" });
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "仮名"));
+    await context.userEvent.keyboard("X");
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "仮名X"));
+    await context.userEvent.keyboard(`{${mod}>}z{/${mod}}{${mod}>}z{/${mod}}`);
+    await expect(view.state.sliceDoc()).toBe(relaySource);
+  },
+};
+
 export const SelectMetadataOnlyNote: Story = {
   args: {
     workspace: glassStationWorkspaceFromNotes(new Map([["Notes/Empty.md", pfmMarker]])),

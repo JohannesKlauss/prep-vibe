@@ -15,7 +15,7 @@ import type {
   RangeEdit,
   NoteEntry,
 } from "../../workspace/campaign-workspace";
-import { isHistoryTransaction } from "./editor-commands";
+import { isHistoryTransaction, replaceSelectedText } from "./editor-commands";
 import { endingState, suppliedEndings } from "./editor-line-endings";
 import { blockedEdit } from "./editor-projection";
 import { noteContext, projectEditorChanges, touchesHiddenText } from "./editor-pfm-state";
@@ -56,12 +56,19 @@ type TransactionCallbacks = {
   onInputStateChange: (view: EditorView) => void;
 };
 
-function committedComposition(staged: Composition) {
-  const changes: ChangeSpec[] = [];
+function committedComposition(staged: Composition, current: EditorState) {
+  if (!staged.committed || staged.changes.empty) return;
 
-  if (!staged.committed) {
-    return changes;
+  const { main, ranges } = staged.start.selection;
+
+  if (ranges.length > 1 && ranges.every((range) => !range.empty)) {
+    const from = staged.changes.mapPos(main.from, -1);
+    const to = staged.changes.mapPos(main.to, 1);
+
+    return replaceSelectedText(staged.start, current.sliceDoc(from, to));
   }
+
+  const changes: ChangeSpec[] = [];
 
   staged.changes.iterChanges((from, to, _newFrom, _newTo, insert) => {
     if (staged.start.sliceDoc(from, to) !== insert.toString()) {
@@ -69,7 +76,9 @@ function committedComposition(staged: Composition) {
     }
   });
 
-  return changes;
+  if (changes.length && !current.doc.eq(staged.start.doc)) {
+    return { changes, selection: current.selection };
+  }
 }
 
 function replaceEditorState(view: EditorView, state: EditorState) {
@@ -153,23 +162,17 @@ function updateTransactions(target: EditorView, transactions: readonly Transacti
 }
 
 function commitComposition(view: EditorView, staged: Composition) {
-  const { selection, doc } = view.state;
-  const changes = committedComposition(staged);
-  const sameDocument = doc.eq(staged.start.doc);
+  if (view.state.doc.eq(staged.start.doc) && staged.changes.empty) return;
 
-  if (sameDocument && staged.changes.empty) {
-    return;
-  }
+  const edit = committedComposition(staged, view.state);
 
   const committed =
-    changes.length && !sameDocument
-      ? staged.start.update({
-          changes,
-          selection,
-          annotations: isolateHistory.of("full"),
-          userEvent: "input.type.compose.start",
-        })
-      : undefined;
+    edit &&
+    staged.start.update({
+      ...edit,
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.type.compose.start",
+    });
 
   replaceEditorState(view, staged.start);
 
