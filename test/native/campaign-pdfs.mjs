@@ -74,22 +74,15 @@ async function copyRelayHeading(client) {
   );
 
   const copied = await client.execute(() => {
-    const page = document.querySelector("[data-pdf-viewport] canvas[aria-label]");
+    const viewport = document.querySelector("[data-pdf-viewport]");
+    const page = viewport.querySelector("canvas[aria-label]");
     const { x, y, width } = page.getBoundingClientRect();
     const scale = width / 404.88;
-    const caret = (left) => document.caretRangeFromPoint(x + left * scale, y + 86 * scale);
-    const start = caret(30);
-    const end = caret(184);
-    const selection = getSelection();
-    selection.setBaseAndExtent(
-      start.startContainer,
-      start.startOffset,
-      end.startContainer,
-      end.startOffset,
-    );
+    const heading = document.elementFromPoint(x + 100 * scale, y + 86 * scale);
+    getSelection().selectAllChildren(heading);
 
     const data = new DataTransfer();
-    start.startContainer.parentElement.dispatchEvent(
+    viewport.dispatchEvent(
       new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
     );
 

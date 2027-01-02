@@ -375,6 +375,10 @@
     --scale-round-y: 0.01px;
   }
 
+  .text-layer:empty {
+    pointer-events: none;
+  }
+
   .text-layer :global([data-main-rotation]) {
     position: absolute;
     transform-origin: 0 0;

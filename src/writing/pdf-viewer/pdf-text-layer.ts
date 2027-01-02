@@ -9,7 +9,8 @@ interface TextLayerRequest {
 }
 
 export async function renderTextLayer({ engine, page, host, cssWidth, signal }: TextLayerRequest) {
-  const container = host.ownerDocument.createElement("div");
+  const { ownerDocument } = host;
+  const container = ownerDocument.createElement("div");
 
   try {
     const viewport = page.getViewport({ scale: cssWidth / page.getViewport({ scale: 1 }).width });
@@ -27,14 +28,29 @@ export async function renderTextLayer({ engine, page, host, cssWidth, signal }: 
 
     if (signal.aborted) return;
 
-    container.addEventListener("copy", (event) => {
-      const text = container.ownerDocument.getSelection()?.toString();
+    ownerDocument.addEventListener(
+      "copy",
+      (event) => {
+        const selection = ownerDocument.getSelection();
 
-      if (!text || !event.clipboardData) return;
+        if (!selection || !event.clipboardData) return;
 
-      event.clipboardData.setData("text/plain", engine.normalizeUnicode(text).replaceAll("\0", ""));
-      event.preventDefault();
-    });
+        if (!container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) {
+          return;
+        }
+
+        const text = selection.toString();
+
+        if (!text) return;
+
+        event.clipboardData.setData(
+          "text/plain",
+          engine.normalizeUnicode(text).replaceAll("\0", ""),
+        );
+        event.preventDefault();
+      },
+      { signal },
+    );
     host.replaceChildren(container);
   } catch {
     return;
