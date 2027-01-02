@@ -8,12 +8,14 @@
     page,
     width,
     label,
+    textHost,
     onPaintChange,
   }: {
     document: PdfDocument;
     page: number;
     width: number;
     label?: string;
+    textHost?: HTMLElement;
     onPaintChange?: (page: number | undefined) => void;
   } = $props();
 
@@ -30,21 +32,25 @@
     const paint = label ? document.renderPage : document.renderThumbnail;
     const request = revision;
     const requestedPage = page;
+    const host = textHost;
     failed = false;
 
-    void paint(requestedPage, target, width, controller.signal).then((outcome) => {
-      if (controller.signal.aborted || revision !== request) return;
+    void paint(requestedPage, { canvas: target, textHost: host }, width, controller.signal).then(
+      (outcome) => {
+        if (controller.signal.aborted || revision !== request) return;
 
-      failed = outcome === "failed";
+        failed = outcome === "failed";
 
-      if (outcome === "rendered") {
-        target.dataset.renderedPage = String(requestedPage);
-        onPaintChange?.(requestedPage);
-      }
-    });
+        if (outcome === "rendered") {
+          target.dataset.renderedPage = String(requestedPage);
+          onPaintChange?.(requestedPage);
+        }
+      },
+    );
 
     return () => {
       controller.abort();
+      host?.replaceChildren();
       target.removeAttribute("data-rendered-page");
       target.width = 0;
       target.height = 0;

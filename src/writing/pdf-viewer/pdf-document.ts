@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
+import { renderTextLayer } from "./pdf-text-layer";
 
 export type PdfInspection = "valid" | "unreadable" | "password-required";
 
@@ -6,9 +7,14 @@ type PdfLoadFailure = Exclude<PdfInspection, "valid">;
 
 export type PdfRenderOutcome = "rendered" | "cancelled" | "failed";
 
+interface PageTarget {
+  canvas: HTMLCanvasElement;
+  textHost?: HTMLElement;
+}
+
 type PdfPaint = (
   page: number,
-  canvas: HTMLCanvasElement,
+  target: PageTarget,
   width: number,
   signal: AbortSignal,
 ) => Promise<PdfRenderOutcome>;
@@ -35,8 +41,8 @@ function renderViewport(page: PDFPageProxy, cssWidth: number) {
   return page.getViewport({ scale });
 }
 
-function paintDocument(document: PDFDocumentProxy): PdfPaint {
-  return async function renderPage(pageNumber, canvas, cssWidth, signal) {
+function paintDocument(document: PDFDocumentProxy, engine: typeof import("pdfjs-dist")): PdfPaint {
+  return async function renderPage(pageNumber, { canvas, textHost }, cssWidth, signal) {
     if (signal.aborted) return "cancelled";
 
     let task: RenderTask | undefined;
@@ -65,6 +71,8 @@ function paintDocument(document: PDFDocumentProxy): PdfPaint {
 
       context.drawImage(buffer, 0, 0);
 
+      if (textHost) void renderTextLayer({ engine, page, host: textHost, cssWidth, signal });
+
       return "rendered";
     } catch {
       return signal.aborted ? "cancelled" : "failed";
@@ -76,16 +84,16 @@ function paintDocument(document: PDFDocumentProxy): PdfPaint {
   };
 }
 
-function pdfDocument(source: PDFDocumentProxy): PdfDocument {
+function pdfDocument(source: PDFDocumentProxy, engine: typeof import("pdfjs-dist")): PdfDocument {
   let thumbnails = Promise.resolve<PdfRenderOutcome>("cancelled");
 
-  const render = paintDocument(source);
+  const render = paintDocument(source, engine);
 
   return {
     pageCount: source.numPages,
     renderPage: render,
-    renderThumbnail(page, canvas, width, signal) {
-      thumbnails = thumbnails.then(() => render(page, canvas, width, signal));
+    renderThumbnail(page, target, width, signal) {
+      thumbnails = thumbnails.then(() => render(page, target, width, signal));
 
       return thumbnails;
     },
@@ -113,7 +121,10 @@ function assetUrl(directory: string): string {
 
 async function openPdf<Document>(
   bytes: ArrayBuffer,
-  prepare: (document: PDFDocumentProxy) => Document | Promise<Document>,
+  prepare: (
+    document: PDFDocumentProxy,
+    engine: typeof import("pdfjs-dist"),
+  ) => Document | Promise<Document>,
 ) {
   const engine = await pdfEngine();
 
@@ -130,7 +141,9 @@ async function openPdf<Document>(
   let disposal: Promise<void> | undefined;
 
   const ready = task.promise
-    .then((document) => (document.numPages > 0 ? prepare(document) : ("unreadable" as const)))
+    .then((document) =>
+      document.numPages > 0 ? prepare(document, engine) : ("unreadable" as const),
+    )
     .catch((reason): PdfLoadFailure =>
       reason instanceof engine.PasswordException ? "password-required" : "unreadable",
     );
