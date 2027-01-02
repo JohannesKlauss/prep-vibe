@@ -80,50 +80,59 @@ function noteProse(source: EmbedSource) {
     return text ? [{ from: focusFromUtf16, text }] : [];
   });
 
-  function sectionText(heading: string, paragraphs: readonly NoteParagraph[]) {
-    const section = namedSection(projection, textAt, heading);
-
-    if (!section) return undefined;
-
-    return paragraphs.find(({ from }) => from >= section.fromUtf16 && from < section.toUtf16)?.text;
-  }
-
-  function readAloudText(name: string) {
-    const block = projection.directives.find(
-      ({ value, range }) =>
-        value.kind === "read-aloud" && textAt.get(range.fromUtf16)?.toLowerCase() === name,
-    );
-
-    if (block?.value.kind !== "read-aloud") return undefined;
-
-    const { body } = block.value;
-
-    return passages.find(
-      ({ range }) => range.fromUtf16 >= body.fromUtf16 && range.toUtf16 <= body.toUtf16,
-    )?.text;
-  }
-
-  return { prose, sectionText, readAloudText };
+  return { projection, passages, textAt, prose };
 }
 
-function summaryText(
-  noteType: NoteType,
-  { prose, sectionText, readAloudText }: ReturnType<typeof noteProse>,
-): Pick<LinkedNoteSummary, "fields" | "excerpt"> {
-  if (noteType === "room") {
-    const name = firstImpression.toLowerCase();
-    const impression = readAloudText(name) ?? sectionText(name, prose);
+type NoteProse = ReturnType<typeof noteProse>;
 
-    if (impression) {
-      return {
-        fields: [{ label: firstImpression, text: shortenText(impression, 220) }],
-        excerpt: "",
-      };
-    }
-  }
+function sectionText(
+  { projection, textAt }: NoteProse,
+  heading: string,
+  paragraphs: readonly NoteParagraph[],
+) {
+  const section = namedSection(projection, textAt, heading);
 
-  const selected = noteType === "npc" ? npcSummary(prose) : { prose, fields: [] };
-  const excerpt = sectionText("at a glance", selected.prose) ?? selected.prose[0]?.text ?? "";
+  if (!section) return undefined;
+
+  return paragraphs.find(({ from }) => from >= section.fromUtf16 && from < section.toUtf16)?.text;
+}
+
+function readAloudText({ projection, passages, textAt }: NoteProse, name: string) {
+  const block = projection.directives.find(
+    ({ value, range }) =>
+      value.kind === "read-aloud" && textAt.get(range.fromUtf16)?.toLowerCase() === name,
+  );
+
+  if (block?.value.kind !== "read-aloud") return undefined;
+
+  const { body } = block.value;
+
+  return passages.find(
+    ({ range }) => range.fromUtf16 >= body.fromUtf16 && range.toUtf16 <= body.toUtf16,
+  )?.text;
+}
+
+type SummaryText = Pick<LinkedNoteSummary, "fields" | "excerpt">;
+
+function roomSummary(note: NoteProse): SummaryText | undefined {
+  const name = firstImpression.toLowerCase();
+  const impression = readAloudText(note, name) ?? sectionText(note, name, note.prose);
+
+  if (!impression) return undefined;
+
+  return {
+    fields: [{ label: firstImpression, text: shortenText(impression, 220) }],
+    excerpt: "",
+  };
+}
+
+function summaryText(noteType: NoteType, note: NoteProse): SummaryText {
+  const room = noteType === "room" && roomSummary(note);
+
+  if (room) return room;
+
+  const selected = noteType === "npc" ? npcSummary(note.prose) : { prose: note.prose, fields: [] };
+  const excerpt = sectionText(note, "at a glance", selected.prose) ?? selected.prose[0]?.text ?? "";
 
   return { fields: selected.fields, excerpt: shortenText(excerpt, 220) };
 }
