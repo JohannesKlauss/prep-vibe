@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
-import { launchFixture } from "./webdriver-fixture.mjs";
+import { launchFixture, paste, selectLines } from "./webdriver-fixture.mjs";
 import { captureTestArtifact } from "./wdio.conf.mjs";
 
 const guide = readFileSync(
@@ -66,6 +66,45 @@ async function selectPdfAction(client, name, action) {
   await client.$(`//*[@role="menuitem" and normalize-space(.)="${action}"]`).click();
 }
 
+async function copyRelayHeading(client) {
+  await client.waitUntil(() =>
+    client.execute(() =>
+      document.querySelector("[data-pdf-viewport]").textContent.includes("Relay level"),
+    ),
+  );
+
+  const copied = await client.execute(() => {
+    const page = document.querySelector("[data-pdf-viewport] canvas[aria-label]");
+    const { x, y, width } = page.getBoundingClientRect();
+    const scale = width / 404.88;
+    const caret = (left) => document.caretRangeFromPoint(x + left * scale, y + 86 * scale);
+    const start = caret(30);
+    const end = caret(184);
+    const selection = getSelection();
+    selection.setBaseAndExtent(
+      start.startContainer,
+      start.startOffset,
+      end.startContainer,
+      end.startOffset,
+    );
+
+    const data = new DataTransfer();
+    start.startContainer.parentElement.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+
+    return data.getData("text/plain");
+  });
+
+  expect(copied).toBe("Relay level");
+  await client.$('[role="tab"][title="Prep"]').click();
+  await selectLines("Prep notes", 10, { client });
+  await paste({ "text/plain": copied }, client);
+  await expect(client.$(".editor-session:not([inert]) .cm-content")).toHaveText(
+    expect.stringContaining("Prep notesRelay level"),
+  );
+}
+
 export function registerCampaignPdfSuite() {
   it("imports a campaign PDF, rejects a duplicate, and preserves its tab through rename", async () => {
     const fixture = mkdtempSync(join(tmpdir(), "prep-vibe-pdfs-"));
@@ -97,7 +136,7 @@ export function registerCampaignPdfSuite() {
       await client.keys(Key.ArrowRight);
       await renderedPage(client, name, 2);
 
-      await client.$('[role="tab"][title="Prep"]').click();
+      await copyRelayHeading(client);
       await dropPdf(
         client,
         "e\u0301CHO.PDF",

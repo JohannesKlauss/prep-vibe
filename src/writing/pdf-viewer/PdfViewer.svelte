@@ -37,6 +37,7 @@
   let viewportWidth = $state(0);
   let viewportHeight = $state(0);
   let viewport = $state<HTMLDivElement>();
+  let textHost = $state<HTMLDivElement>();
   let retry = $state(0);
   let viewer = $state.raw<PdfViewerState>({ kind: "loading" });
 
@@ -204,8 +205,10 @@
             document={viewer.document}
             {page}
             width={paperWidth}
+            {textHost}
             label={`Page ${page} of ${name}`}
           />
+          <div class="text-layer" bind:this={textHost}></div>
         </div>
       </div>
     {:else if viewer.kind === "failed"}
@@ -358,6 +361,53 @@
 
   .paper {
     grid-column: 3;
+    position: relative;
+  }
+
+  .text-layer {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    line-height: 1;
+    letter-spacing: normal;
+    word-spacing: normal;
+    --scale-round-x: 0.01px;
+    --scale-round-y: 0.01px;
+  }
+
+  .text-layer :global([data-main-rotation]) {
+    position: absolute;
+    transform-origin: 0 0;
+  }
+
+  .text-layer :global([data-main-rotation="90"]) {
+    transform: rotate(90deg) translateY(-100%);
+  }
+
+  .text-layer :global([data-main-rotation="180"]) {
+    transform: rotate(180deg) translate(-100%, -100%);
+  }
+
+  .text-layer :global([data-main-rotation="270"]) {
+    transform: rotate(270deg) translateX(-100%);
+  }
+
+  .text-layer :global(span),
+  .text-layer :global(br) {
+    position: absolute;
+    color: transparent;
+    white-space: pre;
+    cursor: text;
+    user-select: text;
+    transform-origin: 0 0;
+    font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height));
+    transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1))
+      scale(calc(1 / var(--min-font-size)));
+  }
+
+  .text-layer :global(span::selection) {
+    color: transparent;
+    background: color-mix(in srgb, var(--accent) 55%, transparent);
   }
 
   .paper :global(canvas) {
