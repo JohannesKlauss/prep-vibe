@@ -1,10 +1,11 @@
+import { EditorView } from "@codemirror/view";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import {
   glassStationWorkspace,
   glassStationWorkspaceFromNotes,
 } from "../../../test/glass-station-workspace";
-import { setViewport } from "../../../test/writing-screen";
+import { primaryModifier, setViewport } from "../../../test/writing-screen";
 import WritingScreen from "../WritingScreen.svelte";
 import type { BuiltInBlockKind } from "../../authoring/blocks/pfm-block-catalog";
 import type { BlockSpan, Directive } from "../../authoring/pfm/pfm-tree";
@@ -19,6 +20,140 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
+
+const metadata = `---\ntitle: Relay\n---\n${pfmMarker}\n<!-- hidden -->\n`;
+const relaySource = `---\ntitle: Relay\n---\n${pfmMarker}\n# Signal\n<!-- hidden -->\nListen.`;
+
+function relayNote(source = relaySource) {
+  return { workspace: glassStationWorkspaceFromNotes(new Map([["Notes/Relay.md", source]])) };
+}
+
+async function openRelay({ canvas, userEvent }: Parameters<NonNullable<Story["play"]>>[0]) {
+  await userEvent.click(await canvas.findByRole("button", { name: "Relay" }));
+  const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+  const view = EditorView.findFromDOM(editor);
+
+  if (!view) throw new Error("Missing editor");
+
+  editor.focus();
+
+  return { editor, view, mod: primaryModifier() };
+}
+
+export const SelectEditableText: Story = {
+  args: relayNote(),
+  play: async (context) => {
+    const { userEvent } = context;
+    const { editor, view, mod } = await openRelay(context);
+    const selectAll = `{${mod}>}a{/${mod}}`;
+    await userEvent.keyboard(selectAll);
+    const data = new DataTransfer();
+    editor.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect(data.getData("text/plain")).toBe("# Signal\nListen.");
+
+    await userEvent.keyboard("X");
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "X"));
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await userEvent.keyboard(selectAll);
+    data.setData("text/plain", "Pasted");
+    editor.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect(view.state.sliceDoc()).toBe(metadata + "Pasted");
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await userEvent.keyboard(selectAll);
+    await userEvent.keyboard("{Backspace}");
+    await expect(view.state.sliceDoc()).toBe(metadata);
+    await userEvent.keyboard("Y");
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "Y"));
+  },
+};
+
+export const MoveAfterSelectAll: Story = {
+  args: relayNote(),
+  play: async (context) => {
+    const { view, mod } = await openRelay(context);
+    await context.userEvent.keyboard(`{${mod}>}a{/${mod}}{ArrowRight}X`);
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(relaySource + "X"));
+  },
+};
+
+export const NewlineAfterSelectAll: Story = {
+  args: relayNote(),
+  play: async (context) => {
+    const { view, mod } = await openRelay(context);
+
+    for (const enter of ["{Enter}", "{Shift>}{Enter}{/Shift}"]) {
+      await context.userEvent.keyboard(`{${mod}>}a{/${mod}}${enter}X`);
+      await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "\nX"));
+      await context.userEvent.keyboard(`{${mod}>}z{/${mod}}{${mod}>}z{/${mod}}`);
+      await expect(view.state.sliceDoc()).toBe(relaySource);
+    }
+  },
+};
+
+export const TypeAfterDeletingBeforeComment: Story = {
+  args: relayNote("Text\n<!-- hidden -->\n"),
+  play: async (context) => {
+    const { view, mod } = await openRelay(context);
+    await context.userEvent.keyboard(`{${mod}>}a{/${mod}}{Backspace}X`);
+    await waitFor(() => expect(view.state.sliceDoc()).toBe("<!-- hidden -->\nX"));
+  },
+};
+
+export const ComposeAfterSelectAll: Story = {
+  args: relayNote(),
+  play: async (context) => {
+    if (import.meta.env.MODE !== "test") return;
+
+    const { cdp } = await import("vitest/browser");
+    const { view, mod } = await openRelay(context);
+    const selectAll = `{${mod}>}a{/${mod}}`;
+
+    await context.userEvent.keyboard(selectAll);
+    await cdp().send("Input.imeSetComposition", {
+      text: "かな",
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await waitFor(() => expect(view.state.sliceDoc()).toContain("かな"));
+    await cdp().send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(relaySource));
+
+    await context.userEvent.keyboard(selectAll);
+    await cdp().send("Input.imeSetComposition", {
+      text: "かな",
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await cdp().send("Input.insertText", { text: "仮名" });
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "仮名"));
+    await context.userEvent.keyboard("X");
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "仮名X"));
+    await context.userEvent.keyboard(`{${mod}>}z{/${mod}}{${mod}>}z{/${mod}}`);
+    await expect(view.state.sliceDoc()).toBe(relaySource);
+  },
+};
+
+export const SelectMetadataOnlyNote: Story = {
+  args: {
+    workspace: glassStationWorkspaceFromNotes(new Map([["Notes/Empty.md", pfmMarker]])),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Empty" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const mod = primaryModifier();
+    editor.focus();
+    await userEvent.keyboard(`{${mod}>}a{/${mod}}`);
+    const data = new DataTransfer();
+    editor.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect(data.getData("text/plain")).toBe("");
+  },
+};
 
 export const BlankAfterRandomTable: Story = {
   beforeEach: () => setViewport(1000, 3800),

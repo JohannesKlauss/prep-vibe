@@ -27,6 +27,7 @@ import {
   type SourceRange,
 } from "../../authoring/pfm/pfm";
 import { isHistoryTransaction } from "./editor-commands";
+import { editableSelection } from "./editor-selection";
 import { Option } from "byenull";
 import { suppressStatTitle } from "../../authoring/blocks/pfm-block-catalog";
 import { noteLinkDataAttributes } from "../../authoring/note-links/note-destination";
@@ -1023,6 +1024,7 @@ export function formattedNote(fallbackTitle: string | undefined, actions?: Block
   return [
     pfmDocument,
     projection,
+    editableSelection,
     fieldNavigation,
     EditorView.editorAttributes.of((view) =>
       visibleSelection(view.state).eq(view.state.selection.main)

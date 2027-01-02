@@ -545,10 +545,24 @@ function pasteInsertion(state: EditorState, input: ClipboardInput, url?: string)
   return { ...plain, insert: alignPastedLists(state, plain.insert) };
 }
 
+export function replaceSelectedText(state: EditorState, insert: string) {
+  const { main, mainIndex, ranges } = state.selection;
+
+  const changes = state.changes(
+    ranges.map(({ from, to }, index) => ({
+      from,
+      to,
+      insert: index === mainIndex ? insert : "",
+    })),
+  );
+
+  return { changes, selection: { anchor: changes.mapPos(main.to, 1) } };
+}
+
 export function planPaste(state: EditorState, input: ClipboardInput): EditorPlan {
-  const { from, to } = state.selection.main;
+  const { ranges } = state.selection;
   const url = input.kind === "clipboard" ? webUrl(input.plain) : undefined;
-  const link = url && pastedLink(state, url);
+  const link = url && ranges.length === 1 && pastedLink(state, url);
 
   if (link) {
     const caret = link.from + link.insert.length;
@@ -562,11 +576,12 @@ export function planPaste(state: EditorState, input: ClipboardInput): EditorPlan
     return Result.succeed(Option.none());
   }
 
-  const caret = from + insert.length - trailing;
+  const { changes, selection } = replaceSelectedText(state, insert);
+  const caret = selection.anchor - trailing;
 
   return planChange(
     state,
-    { from, to, insert },
+    changes,
     { anchor: caret, head: caret },
     endings.length ? endings : undefined,
   );

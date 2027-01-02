@@ -39,6 +39,7 @@ import {
   dispatchEditorChange,
   planFormatting,
   planPaste,
+  replaceSelectedText,
   type ClipboardInput,
   type FormattingAction,
 } from "./editor-commands";
@@ -578,7 +579,7 @@ export function mountNoteEditor(
       const before = view.state.doc;
 
       view.dispatch({
-        ...view.state.replaceSelection(text),
+        ...replaceSelectedText(view.state, text),
         scrollIntoView: true,
         userEvent: "input.type",
       });

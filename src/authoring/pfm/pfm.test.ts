@@ -31,6 +31,19 @@ const word = fc.string({
   minLength: 1,
 });
 
+it("returns only editable source between hidden metadata ranges", () => {
+  fc.assert(
+    fc.property(word, fc.array(word), (title, paragraphs) => {
+      const prefix = `---\ntitle: "${title}"\n---\n${pfmMarker}\n`;
+      const body = paragraphs.map((text) => `${text}\n`);
+      const source = prefix + body.join("<!-- hidden -->\n") + "<!-- trailing -->";
+      const { protection } = projectPfm(source, context);
+
+      expect(protection.editableRanges().map((span) => sourceAt(source, span))).toEqual(body);
+    }),
+  );
+});
+
 it("resolves generated block anchors at the authored offsets", async () => {
   await Promise.resolve(
     fc.assert(
