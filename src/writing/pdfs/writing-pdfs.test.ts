@@ -1,10 +1,49 @@
 import { Result } from "@praha/byethrow";
+import fc from "fast-check";
+import { readFileSync } from "node:fs";
 import * as v from "valibot";
 import { expect, it, vi } from "vitest";
 import { glassStationWorkspace } from "../../../test/glass-station-workspace";
 import { defaultCreateDirectories, workspaceHandle } from "../../workspace/campaign-workspace";
 import { pdfFilename, type CampaignPdfStore } from "../../workspace/campaign-pdf-store";
 import { writingPdfs } from "./writing-pdfs.svelte";
+
+it("opens the last successful PDF and reports every failed file in a batch", async () => {
+  const guide = readFileSync(
+    new URL("../../../test/fixtures/pdf/glass-station-field-guide.pdf", import.meta.url),
+  );
+
+  const workspace = v.parse(workspaceHandle, "12827043-4dd0-4b6a-9c2c-a57d05cd19d7");
+  const campaign = { workspace, notes: [], pdfs: [], createDirectories: defaultCreateDirectories };
+
+  await fc.assert(
+    fc.asyncProperty(fc.array(fc.boolean(), { minLength: 1, maxLength: 8 }), async (valid) => {
+      const store = glassStationWorkspace();
+      const open = vi.fn();
+
+      const pdfs = writingPdfs({
+        campaign: () => campaign,
+        store: () => store,
+        changing: () => false,
+        apply: vi.fn(),
+        refresh: vi.fn(),
+        open,
+        captureOpen: () => () => true,
+      });
+
+      const files = valid.map((ok, index) => new File(ok ? [guide] : [], `Guide ${index}.pdf`));
+
+      await pdfs.importFiles(files);
+
+      const last = files.findLast((file) => file.size > 0);
+      expect(open.mock.calls).toEqual(last ? [[last.name]] : []);
+      const failures = files.filter((file) => file.size === 0);
+      const errors = failures.map((file) => `“${file.name}”. Prep Vibe couldn’t open this PDF.`);
+      expect(pdfs.notice?.message).toBe(errors.length ? errors.join(" ") : undefined);
+    }),
+    { examples: [[[true, true, false]]], numRuns: 20 },
+  );
+});
 
 it("reports when switching campaigns interrupts a PDF operation during catalog refresh", async () => {
   const workspace = v.parse(workspaceHandle, "12827043-4dd0-4b6a-9c2c-a57d05cd19d7");
