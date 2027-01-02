@@ -129,6 +129,7 @@ async function inspectPacket(bytes) {
       expect(page.view[3]).toBeCloseTo(841.89, 1);
       const text = (await page.getTextContent()).items.map((item) => item.str ?? "").join(" ");
       expect(text).toContain("Glass Station");
+      expect(text).not.toContain("GM packet");
       pages.push(text);
 
       images.push(await observeImages(page));
@@ -357,7 +358,7 @@ export function registerPdfExportSuite() {
       ];
 
       await open();
-      await expect(title).toHaveValue("Glass Station · GM packet");
+      await expect(title).toHaveValue("Glass Station");
       expect(await outline(client)).toEqual(initial);
       await expect(dialog.$("select")).not.toExist();
       await expect(include("Relay Gallery")).toHaveAttribute("aria-checked", "true");
@@ -440,7 +441,7 @@ export function registerPdfExportSuite() {
       await dialog.$('button[aria-label="Close export"]').click();
       await expect(dialog).not.toExist();
       await open();
-      await expect(title).toHaveValue("Glass Station · GM packet");
+      await expect(title).toHaveValue("Glass Station");
       expect(await outline(client)).toEqual(initial);
       await expect(include("Field Log")).toHaveAttribute("aria-checked", "false");
       await expect(include("Relay Annex")).toHaveAttribute("aria-checked", "true");
