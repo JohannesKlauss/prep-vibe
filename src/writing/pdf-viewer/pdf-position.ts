@@ -25,9 +25,6 @@ export function updatePdfPosition(
   return position;
 }
 
-export function thumbnailPages(page: number, pageCount: number): number[] {
-  const count = Math.min(pageCount, 12);
-  const first = Math.max(1, Math.min(page - 5, pageCount - count + 1));
-
-  return Array.from({ length: count }, (_, index) => first + index);
+export function thumbnailPages(pageCount: number): number[] {
+  return Array.from({ length: pageCount }, (_, index) => index + 1);
 }

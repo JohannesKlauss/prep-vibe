@@ -4,10 +4,10 @@
   import Button from "../../ui/Button.svelte";
   import type { PdfError, PdfFilename } from "../../workspace/campaign-pdf-store";
   import PdfCanvas from "./PdfCanvas.svelte";
+  import PdfThumbnails from "./PdfThumbnails.svelte";
   import {
     maximumPdfZoom,
     minimumPdfZoom,
-    thumbnailPages,
     updatePdfPosition,
     type PdfPosition,
   } from "./pdf-position";
@@ -52,8 +52,6 @@
   const paperStart = $derived(
     thumbnailColumn + Math.max(sideInset, (viewportWidth - thumbnailColumn - paperWidth) / 2),
   );
-
-  const thumbnails = $derived(thumbnailPages(page, pageCount));
 
   $effect(() => {
     const request = retry;
@@ -186,19 +184,9 @@
         style:--page-width={`${paperWidth}px`}
         style:--viewport-height={`${viewportHeight}px`}
       >
-        <nav class="thumbnails" aria-label="PDF pages">
-          {#each thumbnails as number (number)}
-            <button
-              type="button"
-              aria-label={`Go to page ${number}`}
-              aria-current={number === page ? "page" : undefined}
-              onclick={() => goToPage(number)}
-            >
-              <PdfCanvas document={viewer.document} page={number} width={81} />
-              <span>{number}</span>
-            </button>
-          {/each}
-        </nav>
+        <div class="thumbnails">
+          <PdfThumbnails document={viewer.document} {page} onPage={goToPage} />
+        </div>
         <div class="page-gutter" aria-hidden="true"></div>
         <div class="paper">
           <PdfCanvas
@@ -317,41 +305,15 @@
       calc(var(--page-start) - var(--page-side-inset)) var(--page-side-inset)
       var(--page-width) 1fr;
     min-width: calc(var(--page-start) + var(--page-width) + var(--page-side-inset));
-    padding-block: var(--page-top-inset) 30px;
+    padding-block-start: var(--page-top-inset);
   }
 
   .thumbnails {
     grid-column: 1;
-    display: grid;
-    gap: 8px;
+    position: sticky;
+    top: var(--page-top-inset);
     justify-self: end;
     max-height: max(0px, calc(var(--viewport-height) - var(--page-top-inset) * 2));
-    overflow: auto;
-    scrollbar-width: none;
-  }
-
-  .thumbnails button {
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--control-radius);
-    color: var(--secondary);
-    cursor: pointer;
-    display: grid;
-    font: inherit;
-    font-size: 11px;
-    gap: 4px;
-    justify-items: center;
-    padding: 6px 6px 4px;
-  }
-
-  .thumbnails button:hover {
-    background: var(--hover);
-  }
-
-  .thumbnails button[aria-current="page"] {
-    background: var(--selection);
-    border-color: var(--accent);
-    color: var(--ink);
   }
 
   .page-gutter {
@@ -361,6 +323,7 @@
 
   .paper {
     grid-column: 3;
+    margin-bottom: 30px;
     position: relative;
   }
 

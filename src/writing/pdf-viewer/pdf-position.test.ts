@@ -10,7 +10,7 @@ it("keeps navigation and thumbnail pages inside the document", () => {
         page: requestedPage,
       });
 
-      const thumbnails = thumbnailPages(position.page, pageCount);
+      const thumbnails = thumbnailPages(pageCount);
 
       expect(position.page).toBeGreaterThanOrEqual(1);
       expect(position.page).toBeLessThanOrEqual(pageCount);

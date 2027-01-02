@@ -78,10 +78,12 @@ export const ScrollThumbnails: Story = {
   beforeEach: () => setViewport(1280, 720),
   play: async ({ canvas, userEvent }) => {
     const { pdfmake } = await import("../pdf-export/pdf-fonts");
+
     const content = Array.from({ length: 24 }, (_, index) => ({
       text: `Page ${index + 1}`,
       pageBreak: index ? ("before" as const) : undefined,
     }));
+
     const bytes = await pdfmake.createPdf({ content }).getBuffer();
     await canvas.findByRole("region", { name: "PDFs" });
     await userEvent.upload(
@@ -101,12 +103,21 @@ export const ScrollThumbnails: Story = {
 
     strip.scrollTop = strip.scrollHeight;
     const last = canvas.getByRole("button", { name: "Go to page 24" });
+    await waitFor(() =>
+      expect(last.querySelector("canvas")).toHaveAttribute("data-rendered-page", "24"),
+    );
     await expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       viewport.getBoundingClientRect().bottom,
     );
     await expect(viewport.scrollTop).toBe(bottom);
     await userEvent.click(last);
     await expect(await canvas.findByLabelText("Page 24 of Guide.pdf")).toBeVisible();
+    const number = canvas.getByRole("spinbutton", { name: "Page number" });
+    await userEvent.clear(number);
+    await userEvent.type(number, "1{Enter}");
+    const first = canvas.getByRole("button", { name: "Go to page 1" });
+    await waitFor(() => expect(first).toHaveAttribute("aria-current", "page"));
+    await expect(strip.scrollTop).toBe(0);
   },
 };
 
