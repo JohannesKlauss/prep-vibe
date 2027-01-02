@@ -168,6 +168,50 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
+    fn exports_to_a_writable_folder_without_listing_permission() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("Packet.pdf");
+        let result = export_with_folder_mode(&destination, 0o300);
+
+        assert_eq!(result, Ok(ExportPdfOutcome::Saved));
+        assert_eq!(fs::read(destination).unwrap(), PDF);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn explains_missing_write_permission_and_preserves_the_existing_pdf() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("Packet.pdf");
+        fs::write(&destination, b"Previous bytes").unwrap();
+        let result = export_with_folder_mode(&destination, 0o500);
+
+        let failure = serde_json::to_value(result.unwrap_err()).unwrap();
+        assert_eq!(failure["kind"], "write-failed");
+        assert!(
+            failure["message"].as_str().unwrap().contains("permission"),
+            "{failure}"
+        );
+        assert_eq!(fs::read(destination).unwrap(), b"Previous bytes");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn export_with_folder_mode(
+        destination: &std::path::Path,
+        mode: u32,
+    ) -> Result<ExportPdfOutcome, PdfError> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = destination.parent().unwrap();
+        let store = WorkspaceStore::new(folder.join("workspace.json"));
+        let permissions = fs::metadata(folder).unwrap().permissions();
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+        let result = export_pdf(&store, PDF, || Ok(Some(destination.to_owned())));
+        fs::set_permissions(folder, permissions).unwrap();
+        result
+    }
+
+    #[test]
     fn cancelled_picker_writes_no_file() {
         let directory = tempfile::tempdir().unwrap();
         let store = WorkspaceStore::new(directory.path().join("workspace.json"));
@@ -187,9 +231,12 @@ mod tests {
         let original = destination.join("Existing data.txt");
         fs::write(&original, b"Existing data").unwrap();
 
-        assert_eq!(
-            export_pdf(&store, PDF, || Ok(Some(destination))),
-            Err(PdfError::WriteFailed)
+        let result = export_pdf(&store, PDF, || Ok(Some(destination)));
+        let failure = serde_json::to_value(result.unwrap_err()).unwrap();
+        assert_eq!(failure["kind"], "write-failed");
+        assert!(
+            failure["message"].as_str().unwrap().contains("folder"),
+            "{failure}"
         );
         assert_eq!(fs::read(original).unwrap(), b"Existing data");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
