@@ -177,7 +177,7 @@
   <WritingNotices {screen} {rename} />
   {#if pdfs.notice}
     <div class="pdf-notice">
-      <p role={pdfs.notice.kind === "error" ? "alert" : "status"}>{pdfs.notice.message}</p>
+      <p role="alert">{pdfs.notice.message}</p>
       <Button onclick={pdfs.clearNotice}>Close</Button>
     </div>
   {/if}
