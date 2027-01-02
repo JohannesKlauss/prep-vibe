@@ -156,7 +156,11 @@ export function registerCreateAndLinkSuite() {
 
         for (const [path, type, body] of [
           [npcPath, "npc", "## At a glance\n\n**Role:**\n\n**Wants:**\n\n## Notes\n\n"],
-          [roomPath, "room", "## First impression\n\n## Features\n\n## Complications\n\n"],
+          [
+            roomPath,
+            "room",
+            ":::ReadAloud[First impression]\n\n:::\n\n## Features\n\n## Complications\n\n",
+          ],
         ]) {
           await reopened.$(`.note-reader [data-note-path="${path}"]`).waitForDisplayed();
           expect(readFileSync(join(root, path))).toEqual(

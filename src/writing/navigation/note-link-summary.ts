@@ -70,10 +70,9 @@ function namedSection(
 
 function noteProse(source: EmbedSource) {
   const { projection } = source.document;
+  const passages = source.document.readPassages();
 
-  const textAt = new Map(
-    source.document.readPassages().map(({ range, text }) => [range.fromUtf16, text]),
-  );
+  const textAt = new Map(passages.map(({ range, text }) => [range.fromUtf16, text]));
 
   const prose = projection.passages.targets.flatMap(({ kind, focusFromUtf16 }): NoteParagraph[] => {
     const text = kind === "paragraph" && textAt.get(focusFromUtf16);
@@ -89,15 +88,31 @@ function noteProse(source: EmbedSource) {
     return paragraphs.find(({ from }) => from >= section.fromUtf16 && from < section.toUtf16)?.text;
   }
 
-  return { prose, sectionText };
+  function readAloudText(name: string) {
+    const block = projection.directives.find(
+      ({ value, range }) =>
+        value.kind === "read-aloud" && textAt.get(range.fromUtf16)?.toLowerCase() === name,
+    );
+
+    if (block?.value.kind !== "read-aloud") return undefined;
+
+    const { body } = block.value;
+
+    return passages.find(
+      ({ range }) => range.fromUtf16 >= body.fromUtf16 && range.toUtf16 <= body.toUtf16,
+    )?.text;
+  }
+
+  return { prose, sectionText, readAloudText };
 }
 
 function summaryText(
   noteType: NoteType,
-  { prose, sectionText }: ReturnType<typeof noteProse>,
+  { prose, sectionText, readAloudText }: ReturnType<typeof noteProse>,
 ): Pick<LinkedNoteSummary, "fields" | "excerpt"> {
   if (noteType === "room") {
-    const impression = sectionText(firstImpression.toLowerCase(), prose);
+    const name = firstImpression.toLowerCase();
+    const impression = readAloudText(name) ?? sectionText(name, prose);
 
     if (impression) {
       return {

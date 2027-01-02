@@ -34,7 +34,7 @@ test("plans a Room using the campaign directory and its built-in starter", () =>
     expect(value.target).toBe("rooms/Écho [船] #2?.md");
     expect(value.destination).toBe("../rooms/%C3%89cho%20%5B%E8%88%B9%5D%20%232%3F.md");
     expect(value.initialMarkdownLf).toBe(
-      "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n## First impression\n\n## Features\n\n## Complications\n\n",
+      "---\ntype: room\n---\n<!-- prep-vibe: pfm-v1 -->\n\n:::ReadAloud[First impression]\n\n:::\n\n## Features\n\n## Complications\n\n",
     );
   });
 });
@@ -222,6 +222,22 @@ test("an existing title in another directory can be created from the sheet and l
   expect(planLinkedNote({ path, markdownLf }, query, "room", catalog)).toBeFailure((error) =>
     expect(error).toMatchObject({ name: "NoteTitleTakenError", title }),
   );
+});
+
+test.each(["location", "room"] as const)("opens a %s with an empty Read Aloud block", (type) => {
+  const { initialMarkdownLf } = noteStarter(type);
+
+  const { projection } = projectPfm(initialMarkdownLf, {
+    campaign,
+    path: v.parse(notePath, "Draft.md"),
+  });
+
+  const [block] = projection.directives;
+  expect.assert(block?.value.kind === "read-aloud");
+  expect(block.value.label).toBe("First impression");
+
+  const { fromUtf16, toUtf16 } = block.value.body;
+  expect(initialMarkdownLf.slice(fromUtf16, toUtf16)).toBe("\n");
 });
 
 test.each(noteType.options)("creates a %s starter without a title heading", (type) => {
