@@ -1,6 +1,8 @@
 import { tick } from "svelte";
+import { toast } from "svelte-sonner";
 import type { PfmDocument } from "../../authoring/pfm/pfm";
 import type { Campaign, NotePath } from "../../workspace/campaign-workspace";
+import { revealExportPdf } from "../../workspace/tauri-pdf-export";
 import type { NoteRename } from "../rename/note-rename.svelte";
 import type { WritingScreenModel } from "../writing-screen.svelte";
 import { createPacketReads } from "./packet-sources";
@@ -65,11 +67,28 @@ export function writingPacket(
     if (!current) screen.overlayFocus.restoreFocus(trigger);
   }
 
+  async function saved(request: ExportRequest, path: string) {
+    if (request !== current) return;
+
+    await dismiss();
+    toast.success("PDF exported.", {
+      action: {
+        label: "Show in Finder",
+        onClick: () => {
+          void revealExportPdf(path).catch(() => {
+            toast.error("Could not show the PDF in Finder.");
+          });
+        },
+      },
+    });
+  }
+
   return {
     get current() {
       return current;
     },
     open,
     dismiss,
+    saved,
   };
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Result } from "@praha/byethrow";
-  import { Check, Download, FileText, X } from "@lucide/svelte";
+  import { Download, FileText, X } from "@lucide/svelte";
   import { Dialog } from "bits-ui";
   import { untrack } from "svelte";
   import "../../ui/note-dialog.css";
@@ -23,11 +23,13 @@
     campaign,
     reads,
     onDismiss,
+    onSaved,
   }: {
     active: NotePath;
     campaign: Campaign;
     reads: PacketReads;
     onDismiss: () => void;
+    onSaved: (path: string) => void;
   } = $props();
 
   let session = $state.raw<Session>({ kind: "loading" });
@@ -38,6 +40,7 @@
   const preview = exportPreview(
     () => plan,
     () => reads,
+    (path) => onSaved(path),
   );
 
   const busy = $derived(preview.saving.kind === "saving");
@@ -191,8 +194,6 @@
             <p role="alert">{editError}</p>
           {:else if preview.saving.kind === "failed"}
             <p role="alert">{preview.saving.message}</p>
-          {:else if preview.saving.kind === "saved"}
-            <p role="status"><Check size={13} aria-hidden="true" /> PDF saved.</p>
           {:else if preview.current?.kind === "available" && preview.current.preview.artifact.warnings.length}
             {@const warnings = preview.current.preview.artifact.warnings}
             <details>

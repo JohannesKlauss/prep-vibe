@@ -7,14 +7,31 @@ const pdf = new Blob(["%PDF-1.7\nExport bytes"], { type: "application/pdf" });
 const suggestedFilename = "Écho River.pdf";
 
 test("sends the previewed PDF bytes and only the suggested basename", async () => {
-  const invoke = vi.fn<InvokeCommand>().mockResolvedValue("saved");
+  const saved = { kind: "saved", path: "/Exports/Renamed packet.pdf" };
+  const invoke = vi.fn<InvokeCommand>().mockResolvedValue(saved);
 
   expect(await saveExportPdf({ suggestedFilename, pdf }, invoke)).toBeSuccess((value) =>
-    expect(value).toBe("saved"),
+    expect(value).toEqual(saved),
   );
   expect(invoke).toHaveBeenCalledWith("save_export_pdf", await pdf.arrayBuffer(), {
     headers: { "x-pdf-name": "%C3%89cho%20River.pdf" },
   });
+});
+
+test("preserves the exact destination chosen in the save panel", async () => {
+  const invoke = vi.fn<InvokeCommand>();
+  await fc.assert(
+    fc.asyncProperty(
+      fc.string().filter((name) => !name.includes("\0")),
+      async (name) => {
+        const saved = { kind: "saved", path: `/Exports/Packet ${name}.pdf` };
+        invoke.mockResolvedValueOnce(saved);
+        expect(await saveExportPdf({ suggestedFilename, pdf }, invoke)).toBeSuccess((value) =>
+          expect(value).toEqual(saved),
+        );
+      },
+    ),
+  );
 });
 
 test("rejects filenames that could introduce a path before contacting the picker", async () => {
@@ -37,9 +54,9 @@ test("separates cancellation, an explicit write failure, and an unconfirmed save
   const invoke = vi.fn<InvokeCommand>();
   const request = { suggestedFilename, pdf };
 
-  invoke.mockResolvedValueOnce("cancelled");
+  invoke.mockResolvedValueOnce({ kind: "cancelled" });
   expect(await saveExportPdf(request, invoke)).toBeSuccess((value) =>
-    expect(value).toBe("cancelled"),
+    expect(value).toEqual({ kind: "cancelled" }),
   );
 
   const failure = { kind: "write-failed", message: "Prep Vibe couldn’t change that PDF." };
@@ -48,10 +65,17 @@ test("separates cancellation, an explicit write failure, and an unconfirmed save
     expect(error).toEqual(failure),
   );
 
-  invoke.mockResolvedValueOnce({ kind: "saved" });
-  expect(await saveExportPdf(request, invoke)).toBeFailure((error) =>
-    expect(error.kind).toBe("unconfirmed"),
-  );
+  for (const receipt of [
+    { kind: "saved" },
+    { kind: "saved", path: "Packet.pdf" },
+    { kind: "saved", path: "/Exports/Packet\0.pdf" },
+    { kind: "cancelled", path: "/Exports/Packet.pdf" },
+  ]) {
+    invoke.mockResolvedValueOnce(receipt);
+    expect(await saveExportPdf(request, invoke)).toBeFailure((error) =>
+      expect(error.kind).toBe("unconfirmed"),
+    );
+  }
 });
 
 test("forwards the managed destination error from the native picker", async () => {

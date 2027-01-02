@@ -903,6 +903,8 @@ fn main() {
             pdf_commands::rename_pdf,
             pdf_commands::delete_pdf,
             pdf_export_commands::save_export_pdf,
+            #[cfg(target_os = "macos")]
+            pdf_export_commands::reveal_export_pdf,
             deletion_catalog,
             list_reference_sources,
             rename_note,

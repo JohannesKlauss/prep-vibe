@@ -18,11 +18,7 @@ type PreparedPreview = Exclude<PreviewState, { kind: "pending" }>;
 
 type Output = { plan: PacketPlan } & PreviewState;
 
-type Saving =
-  | { kind: "idle" }
-  | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "failed"; message: string };
+type Saving = { kind: "idle" } | { kind: "saving" } | { kind: "failed"; message: string };
 
 function renderError(error: PacketRenderError): string {
   switch (error.kind) {
@@ -140,6 +136,7 @@ function reviewedArtifact(output: Output | undefined, saving: Saving): PacketArt
 export function exportPreview(
   readPlan: () => PacketPlan | undefined,
   readSources: () => PacketReads,
+  onSaved: (path: string) => void,
 ) {
   let output = $state.raw<Output>();
   let attempt = $state(0);
@@ -183,9 +180,14 @@ export function exportPreview(
 
     try {
       const saved = await saveExportPdf(artifact);
-      saving = Result.isFailure(saved)
-        ? { kind: "failed", message: saved.error.message }
-        : { kind: saved.value === "saved" ? "saved" : "idle" };
+
+      if (Result.isFailure(saved)) {
+        saving = { kind: "failed", message: saved.error.message };
+      } else if (saved.value.kind === "cancelled") {
+        saving = { kind: "idle" };
+      } else {
+        onSaved(saved.value.path);
+      }
     } catch {
       saving = { kind: "failed", message: "Could not save the PDF." };
     }
