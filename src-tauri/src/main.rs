@@ -514,14 +514,36 @@ fn emit_test_go_command(window: WebviewWindow, command: GoCommand) -> Result<(),
     emit_go_to_window(&window, command).map_err(|error| error.to_string())
 }
 
-#[cfg(feature = "native-test")]
+#[cfg(all(feature = "native-test", target_os = "macos"))]
 #[tauri::command]
-fn emit_test_export_pdf(app: AppHandle) -> Result<(), String> {
+fn perform_test_export_pdf() -> Result<(), String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+
     if native_test_directory().is_none() {
         return Err("Missing isolated native test workspace.".into());
     }
 
-    dispatch_menu_command(&app, EXPORT_PDF).map_err(|error| error.to_string())
+    let main_thread = MainThreadMarker::new().ok_or("Expected the AppKit main thread.")?;
+    let menu = NSApplication::sharedApplication(main_thread)
+        .mainMenu()
+        .ok_or("Missing application menu.")?;
+    let file = menu
+        .itemWithTitle(&NSString::from_str("File"))
+        .and_then(|item| item.submenu())
+        .ok_or("Missing File menu.")?;
+    let export = file
+        .itemWithTitle(&NSString::from_str("Export"))
+        .and_then(|item| item.submenu())
+        .ok_or("Missing Export submenu.")?;
+    let index = export.indexOfItemWithTitle(&NSString::from_str("PDF…"));
+    if index < 0 {
+        return Err("Missing PDF… menu item.".into());
+    }
+
+    export.performActionForItemAtIndex(index);
+    Ok(())
 }
 
 #[cfg(all(
@@ -847,8 +869,8 @@ fn main() {
             close_after_flush,
             #[cfg(feature = "native-test")]
             emit_test_go_command,
-            #[cfg(feature = "native-test")]
-            emit_test_export_pdf
+            #[cfg(all(feature = "native-test", target_os = "macos"))]
+            perform_test_export_pdf
         ])
         .build(tauri::generate_context!())
         .expect("Prep Vibe could not start")

@@ -535,20 +535,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
     if (canOpenPalette() && !palette.view) openExport();
   }
 
-  const overlayFocus = {
-    captureFocus() {
-      const element = document.activeElement;
-
-      return element instanceof HTMLElement && element !== document.body ? element : undefined;
-    },
-    restoreFocus(origin: HTMLElement | undefined) {
-      const target =
-        origin?.isConnected && !origin.closest("[inert], [hidden]") ? origin : state.documentPane;
-
-      target.focus({ preventScroll: true });
-    },
-  };
-
   const palette = writingCommandPalette(
     [
       { id: "new-note", label: "New Note", kind: "action", run: newNote.show },
@@ -565,7 +551,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
       workspace: () => state.campaign?.workspace,
       transition: () => state.noteRequest,
       canOpen: canOpenPalette,
-      ...overlayFocus,
+      ...focus.overlayFocus,
       afterClose: tick,
     },
   );
@@ -899,7 +885,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
     search,
     connections,
     palette,
-    overlayFocus,
+    overlayFocus: focus.overlayFocus,
     dice,
     openSearchResult: focus.openSearchResult,
     readingJump: focus.readingJump,

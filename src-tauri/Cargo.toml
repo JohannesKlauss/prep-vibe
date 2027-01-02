@@ -6,7 +6,14 @@ publish = false
 
 [features]
 default = []
-native-test = ["dep:tauri-plugin-wdio-webdriver"]
+native-test = [
+  "dep:tauri-plugin-wdio-webdriver",
+  "dep:objc2",
+  "objc2-app-kit/NSApplication",
+  "objc2-app-kit/NSMenu",
+  "objc2-app-kit/NSMenuItem",
+  "objc2-app-kit/NSResponder",
+]
 release-updater = ["dep:semver", "dep:tauri-plugin-updater"]
 
 [build-dependencies]
@@ -40,6 +47,7 @@ rustix = { version = "=1.1.6", features = ["fs"] }
 semver = { version = "=1.0.28", optional = true }
 tauri-plugin-updater = { version = "=2.14.1", optional = true }
 block2 = "=0.6.2"
+objc2 = { version = "=0.6.5", optional = true }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
   "std",
   "NSFileManager",

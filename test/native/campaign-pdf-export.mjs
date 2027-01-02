@@ -265,12 +265,23 @@ export function registerPdfExportSuite() {
       await openStation(client);
       await observePreview(client);
 
-      await client.execute(() => window.__TAURI_INTERNALS__.invoke("emit_test_export_pdf"));
+      const open = () =>
+        client.execute(() => window.__TAURI_INTERNALS__.invoke("perform_test_export_pdf"));
+
+      const editor = client.$(".editor-session:not([inert]) .cm-content");
+      const dialog = client.$('[role="dialog"]');
+      await editor.click();
+      await expect(editor).toBeFocused();
+      await open();
+      await dialog.$("button=Cancel").click();
+      await expect(dialog).not.toExist();
+      await expect(editor).toBeFocused();
+
+      await open();
       const attached = await previewBytes(client);
       const attachedPage = await inspectPacket(attached);
       await capturePacketStep("packet-pdf-attached.png");
 
-      const dialog = client.$('[role="dialog"]');
       const previousGeneration = await client.execute(() => window.exportedPreviewGeneration);
       await client.execute(() => (window.holdExportPreview = true));
       await dialog.$('button[aria-label="Detach Relay Gallery"]').click();
