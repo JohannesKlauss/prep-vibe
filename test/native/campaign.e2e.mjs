@@ -222,7 +222,7 @@ describe("installed campaign workspace in WKWebView", () => {
       const title = dialog.$("input");
       await title.waitForDisplayed();
       await title.setValue("Taken");
-      await client.keys([Key.ArrowDown, Key.ArrowDown, Key.ArrowDown]);
+      await client.keys([Key.ArrowDown, Key.ArrowDown, Key.ArrowDown, Key.ArrowDown]);
       await expect(selected()).toHaveText(
         expect.stringContaining("First impression, Features, Complications"),
       );

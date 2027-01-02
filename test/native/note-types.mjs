@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pfmHeader } from "./draft-fixture.mjs";
 import { launchFixture, paste, selectLines, toggleReading } from "./webdriver-fixture.mjs";
 
-const types = ["General", "Session", "NPC", "Room", "Location", "Item", "Faction"];
+const types = ["General", "Session", "NPC", "PC", "Room", "Location", "Item", "Faction"];
 const npcYaml = 'type: npc\ntags: ["Glass", "Crew"]\nprivate: Keep this\n';
 const npcHeader = '\uFEFF---\r\ntype: npc\rtags: ["Glass", "Crew"]\nprivate: Keep this\r\n---\r\n';
 
@@ -65,7 +65,7 @@ export function registerNoteTypeSuite() {
       if (fixture) rmSync(fixture, { recursive: true, force: true });
     });
 
-    it("opens all seven catalogued types, including different types in the same folder", async () => {
+    it("opens all catalogued types, including different types in the same folder", async () => {
       const { client } = app;
       expect(catalog.status).toBe("ok");
 

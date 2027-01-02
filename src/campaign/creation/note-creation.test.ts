@@ -20,6 +20,31 @@ const campaign: Campaign = {
   createDirectories: defaultCreateDirectories,
 };
 
+test("offers a PC with an Actions checklist and links it from a session", () => {
+  const path = v.parse(notePath, "Sessions/Draft.md");
+  const markdownLf = "@Ada Vale";
+  const query = { fromUtf16: 0, toUtf16: markdownLf.length, title: "Ada Vale" };
+
+  expect(presentNoteTypes(campaign, path, query, { type: "pc", match: 0 })).toMatchObject({
+    kind: "choices",
+    selected: { label: "PC", summary: "At a Glance, Background, Actions" },
+  });
+  expect(planLinkedNote({ path, markdownLf }, query, "pc", campaign)).toBeSuccess((value) => {
+    expect(value.target).toBe("PCs/Ada Vale.md");
+    expect(value.destination).toBe("../PCs/Ada%20Vale.md");
+    expect(value.initialMarkdownLf).toBe(
+      "---\ntype: pc\n---\n<!-- prep-vibe: pfm-v1 -->\n\n## At a Glance\n\n## Background\n\n## Actions\n\n- [ ] What did they do?\n\n",
+    );
+    const { projection } = projectPfm(value.initialMarkdownLf, { campaign, path: value.target });
+    expect(projection.blocks).toContainEqual(
+      expect.objectContaining({
+        kind: "list-item",
+        task: expect.objectContaining({ checked: false }),
+      }),
+    );
+  });
+});
+
 test("plans a Room using the campaign directory and its built-in starter", () => {
   const markdownLf = "🛰 @Écho [船] #2?";
 
