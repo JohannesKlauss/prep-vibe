@@ -26,7 +26,7 @@ it("follows readable links and adds newly reachable notes on retry without undoi
     workspace: v.parse(workspaceHandle, "703eec14-9415-4037-bb19-e656d326d98e"),
     notes: [active, blocked, sibling, leaf, recovered].map((path) => ({
       path,
-      title: path,
+      title: path.replace(/\.md$/, ""),
       properties: { type: "general" },
     })),
     pdfs: [],
@@ -68,7 +68,7 @@ it("follows readable links and adds newly reachable notes on retry without undoi
 
   expect(packet).toBeSuccess(({ plan, unavailable }) => {
     expect(unavailable).toEqual([blocked]);
-    expect(plan.title).toBe(`${active} · GM packet`);
+    expect(plan.title).toBe("Active");
     expect(plan.roots.map(({ path }) => path)).toEqual([active, blocked, sibling, leaf]);
   });
 
