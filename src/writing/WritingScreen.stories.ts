@@ -1368,7 +1368,7 @@ export const KeepTypingWhenDestinationIsProtected: Story = {
   play: async ({ args, canvas, userEvent }) => {
     const { destination, returnShortcut } = await followGallery({ canvas, userEvent });
     const mod = primaryModifier();
-    await userEvent.keyboard(`{End}!{${mod}>}a{/${mod}}${returnShortcut}X`);
+    await userEvent.keyboard(`{End}!{${mod}>}{Shift>}{Home}{/Shift}{/${mod}}${returnShortcut}X`);
     await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
     protectedReturnSave.finish();
 

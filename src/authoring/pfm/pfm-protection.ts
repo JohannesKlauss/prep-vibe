@@ -15,6 +15,20 @@ function concealedRanges(source: string, marker: number, comments: readonly Sour
   return ranges;
 }
 
+function editableRanges(length: number, protectedRanges: readonly SourceRange[]) {
+  const editable: SourceRange[] = [];
+  let start = 0;
+
+  for (const { fromUtf16, toUtf16 } of protectedRanges) {
+    if (start < fromUtf16) editable.push(range(start, fromUtf16));
+    start = Math.max(start, toUtf16);
+  }
+
+  if (start < length) editable.push(range(start, length));
+
+  return editable;
+}
+
 function visibleStart(ranges: readonly SourceRange[]) {
   let position = 0;
 
@@ -71,6 +85,7 @@ export function protectPfm(
 
   return {
     ranges,
+    editableRanges: () => editableRanges(source.length, ranges),
     visibleStart: visibleStart(ranges),
     visibleEndpoint: (position: number) => visibleEndpoint(position, ranges),
     blocksEdit(change: SourceRange, insertsBeforeLineBreak: boolean) {

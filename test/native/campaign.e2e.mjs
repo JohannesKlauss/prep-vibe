@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { Key } from "webdriverio";
 import {
   draftFilename,
+  draftMetadata,
   draftSource,
   formatFilename,
   formatSource,
@@ -330,8 +331,8 @@ describe("installed draft and autosave in WKWebView", () => {
     await selectLines("Before", 0);
     await browser.keys([Key.Command, "a"]);
     await browser.keys(Key.Backspace);
-    await expect($(".cm-line=Before")).toBeDisplayed();
-    await expect($('[role="status"]*=hidden metadata')).not.toExist();
+    await expectBytes(note, draftMetadata);
+    await browser.keys([Key.Command, "z"]);
     await expectBytes(note, draftSource);
 
     await selectLines("::: unfamiliar &NotEqualTilde;", 30);

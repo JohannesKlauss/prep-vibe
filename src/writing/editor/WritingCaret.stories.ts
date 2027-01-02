@@ -1,10 +1,11 @@
+import { EditorView } from "@codemirror/view";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import {
   glassStationWorkspace,
   glassStationWorkspaceFromNotes,
 } from "../../../test/glass-station-workspace";
-import { setViewport } from "../../../test/writing-screen";
+import { primaryModifier, setViewport } from "../../../test/writing-screen";
 import WritingScreen from "../WritingScreen.svelte";
 import type { BuiltInBlockKind } from "../../authoring/blocks/pfm-block-catalog";
 import type { BlockSpan, Directive } from "../../authoring/pfm/pfm-tree";
@@ -19,6 +20,71 @@ const meta = {
 export default meta;
 
 type Story = StoryObj<typeof meta>;
+
+export const SelectEditableText: Story = {
+  args: {
+    workspace: glassStationWorkspaceFromNotes(
+      new Map([
+        [
+          "Notes/Relay.md",
+          `---\ntitle: Relay\n---\n${pfmMarker}\n# Signal\n<!-- hidden -->\nListen.`,
+        ],
+      ]),
+    ),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Relay" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const view = EditorView.findFromDOM(editor);
+
+    if (!view) throw new Error("Missing editor");
+
+    editor.focus();
+    const mod = primaryModifier();
+    const selectAll = `{${mod}>}a{/${mod}}`;
+    await userEvent.keyboard(selectAll);
+    const data = new DataTransfer();
+    editor.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect(data.getData("text/plain")).toBe("# Signal\nListen.");
+
+    const metadata = `---\ntitle: Relay\n---\n${pfmMarker}\n<!-- hidden -->\n`;
+    await userEvent.keyboard("X");
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "X"));
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await userEvent.keyboard(selectAll);
+    data.setData("text/plain", "Pasted");
+    editor.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect(view.state.sliceDoc()).toBe(metadata + "Pasted");
+    await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
+    await userEvent.keyboard(selectAll);
+    await userEvent.keyboard("{Backspace}");
+    await expect(view.state.sliceDoc()).toBe(metadata);
+    await userEvent.keyboard("Y");
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "Y"));
+  },
+};
+
+export const SelectMetadataOnlyNote: Story = {
+  args: {
+    workspace: glassStationWorkspaceFromNotes(new Map([["Notes/Empty.md", pfmMarker]])),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Empty" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const mod = primaryModifier();
+    editor.focus();
+    await userEvent.keyboard(`{${mod}>}a{/${mod}}`);
+    const data = new DataTransfer();
+    editor.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect(data.getData("text/plain")).toBe("");
+  },
+};
 
 export const BlankAfterRandomTable: Story = {
   beforeEach: () => setViewport(1000, 3800),

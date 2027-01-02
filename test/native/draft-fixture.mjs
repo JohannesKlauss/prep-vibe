@@ -13,13 +13,16 @@ export const sceneSource =
     .replace("side of the door.\n", "side of the door.\r");
 
 export const draftFilename = "Draft Fidelity.md";
+const draftPrefix = "\uFEFF---\r\n\nsecret: hidden\r---\n" + pfmHeader.trimEnd() + "\n";
+const draftComment = "<!-- Preserve this comment. -->\n";
+export const draftMetadata = draftPrefix + draftComment;
 
 export const draftSource =
-  "\uFEFF---\r\n\nsecret: hidden\r---\n" +
-  pfmHeader +
-  "# Draft Fidelity\r\n\n" +
+  draftPrefix +
+  "\n# Draft Fidelity\r\n\n" +
   'café 🛰 [Signal](<../Rooms/The%20Relay%20Gallery.md> "Odd spelling")\r' +
-  "Before\r\nAfter!\n::: unfamiliar &NotEqualTilde;\r<!-- Preserve this comment. -->\n";
+  "Before\r\nAfter!\n::: unfamiliar &NotEqualTilde;\r" +
+  draftComment;
 
 export const formatFilename = "Writing Commands.md";
 export const unicodeSelection = "e\u0301👩🏽‍🚀";
