@@ -20,6 +20,11 @@ const starters: Readonly<Record<NoteType, readonly StarterSection[]>> = {
   general: [],
   session: [heading("Recap"), heading("Scenes"), heading("Open threads")],
   npc: [heading("At a glance", ["Role", "Wants"]), heading("Notes")],
+  pc: [
+    heading("At a Glance"),
+    heading("Background"),
+    { label: "Actions", source: "## Actions\n\n- [ ] What did they do?" },
+  ],
   room: [firstImpression, heading("Features"), heading("Complications")],
   location: [firstImpression, heading("Places"), heading("Connections")],
   item: [heading("Description"), heading("Use")],

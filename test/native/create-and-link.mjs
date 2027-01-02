@@ -65,7 +65,7 @@ async function withCreationFixture(run) {
 async function submitCreateAtCaret(client, title, type = "General note") {
   await client.keys([" ", "@"]);
   await paste({ "text/plain": title }, client);
-  const steps = ["General note", "Session", "NPC", "Room"].indexOf(type);
+  const steps = ["General note", "Session", "NPC", "PC", "Room"].indexOf(type);
   const create = client.$(".note-type-picker").$("button*=Create");
   const selected = client.$('[role="option"][aria-selected="true"]');
 
@@ -127,7 +127,7 @@ export function registerCreateAndLinkSuite() {
       });
     });
 
-    it("reopens Unicode NPC and Room starters offline with their relative links", async () => {
+    it("reopens NPC, Room and PC starters offline with their relative links", async () => {
       await withCreationFixture(async ({ root, source, openFixture, interrupt }) => {
         renameSync(join(root, "NPCs"), join(root, "Staging"));
         renameSync(join(root, "Staging"), join(root, "npcs"));
@@ -135,27 +135,37 @@ export function registerCreateAndLinkSuite() {
         const client = await openFixture();
         const npc = "Écho 船";
         const room = "Dépôt 冷蔵";
+        const pc = "Ada Vale";
         await startCreate(client, npc, "NPC");
         await client.$(".cm-line=Record. Écho 船").waitForDisplayed();
         await submitCreateAtCaret(client, room, "Room");
         await client.$(".cm-line=Record. Écho 船 Dépôt 冷蔵").waitForDisplayed();
+        await submitCreateAtCaret(client, pc, "PC");
+        await client.$(".cm-line=Record. Écho 船 Dépôt 冷蔵 Ada Vale").waitForDisplayed();
 
         const npcPath = `npcs/${npc}.md`;
         const roomPath = `rooms/${room}.md`;
+        const pcPath = `PCs/${pc}.md`;
 
         const linked =
           pfmHeader +
           "# Link Draft\r\n\r\nRecord. [Écho 船](<../npcs/%C3%89cho%20%E8%88%B9.md>) " +
-          "[Dépôt 冷蔵](<../rooms/D%C3%A9p%C3%B4t%20%E5%86%B7%E8%94%B5.md>)";
+          "[Dépôt 冷蔵](<../rooms/D%C3%A9p%C3%B4t%20%E5%86%B7%E8%94%B5.md>) " +
+          "[Ada Vale](<../PCs/Ada%20Vale.md>)";
 
         await interrupt();
         const reopened = await openFixture("restore", true);
         await toggleReading(reopened);
         expect(readFileSync(source)).toEqual(Buffer.from(linked));
-        expect(readdirSync(root).sort()).toEqual(["Notes", "Sessions", "npcs", "rooms"]);
+        expect(readdirSync(root).sort()).toEqual(["Notes", "PCs", "Sessions", "npcs", "rooms"]);
 
         for (const [path, type, body] of [
           [npcPath, "npc", "## At a glance\n\n**Role:**\n\n**Wants:**\n\n## Notes\n\n"],
+          [
+            pcPath,
+            "pc",
+            "## At a Glance\n\n## Background\n\n## Actions\n\n- [ ] What did they do?\n\n",
+          ],
           [
             roomPath,
             "room",
@@ -171,6 +181,7 @@ export function registerCreateAndLinkSuite() {
         for (const [title, label] of [
           [npc, "NPC"],
           [room, "Room"],
+          [pc, "PC"],
         ]) {
           await reopened.$(`button=${title}`).click();
           await expect(reopened.$(".editor-session:not([inert]) .note-body")).toHaveAttribute(

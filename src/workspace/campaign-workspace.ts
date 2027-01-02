@@ -50,6 +50,7 @@ export const defaultCreateDirectories = {
   general: "Notes",
   session: "Sessions",
   npc: "NPCs",
+  pc: "PCs",
   room: "Rooms",
   location: "Locations",
   item: "Items",

@@ -9,6 +9,7 @@ pub(in crate::workspace) enum NoteType {
     General,
     Session,
     Npc,
+    Pc,
     Room,
     Location,
     Item,
@@ -17,7 +18,7 @@ pub(in crate::workspace) enum NoteType {
 
 use NoteType::*;
 
-const TYPES: [NoteType; 7] = [General, Session, Npc, Room, Location, Item, Faction];
+const TYPES: [NoteType; 8] = [General, Session, Npc, Pc, Room, Location, Item, Faction];
 
 impl NoteType {
     pub(super) fn slug(self) -> &'static str {
@@ -33,6 +34,7 @@ impl NoteType {
             General => ("general", "Notes"),
             Session => ("session", "Sessions"),
             Npc => ("npc", "NPCs"),
+            Pc => ("pc", "PCs"),
             Room => ("room", "Rooms"),
             Location => ("location", "Locations"),
             Item => ("item", "Items"),

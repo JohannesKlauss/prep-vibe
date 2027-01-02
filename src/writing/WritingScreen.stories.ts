@@ -219,7 +219,7 @@ export const CreateTypedNote: Story = {
 
     const mod = primaryModifier();
     const newNote = `{${mod}>}n{/${mod}}`;
-    const chooseRoom = "{ArrowDown}{ArrowDown}{ArrowDown}";
+    const chooseRoom = "{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}";
     await userEvent.keyboard(`${newNote}Cold Storage${chooseRoom}`);
     const room = canvas.getByRole("option", { name: "Room", selected: true });
     await expect(room).toHaveTextContent("First impression, Features, Complications");
@@ -917,7 +917,7 @@ export const CreateRoomFromDraft: Story = {
     const general = canvas.getByRole("option", { name: "General note" });
     await expect(general).toHaveAttribute("aria-selected", "true");
 
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     const room = canvas.getByRole("option", { name: "Room" });
     await expect(room).toHaveAttribute("aria-selected", "true");
     await expect(editor).toHaveAttribute("aria-activedescendant", room.id);
