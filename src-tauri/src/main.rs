@@ -760,6 +760,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if native_test_directory().is_some()
         && let Some(window) = app.get_webview_window("main")
     {
+        window.set_size(tauri::LogicalSize::new(1024.0, 682.0))?;
         // WKWebView reports DOM-only selection changes to the editor only
         // while this bundled test window is the active native window.
         window.set_focus()?;

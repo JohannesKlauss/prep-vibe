@@ -259,9 +259,22 @@ export function registerSourceNavigationSuite() {
         await commandClick(client, `${activeEditor} [data-note-path="Dispatch.md"]`);
         await expectActiveTab(client, "Dispatch");
         await client.keys([Key.Command, "1"]);
+        await client.execute(
+          async (selector, text) => {
+            const lines = document.querySelectorAll(`${selector} .cm-line`);
+            const line = [...lines].find((line) => line.textContent === text);
+            line.scrollIntoView({ block: "center" });
+            await new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve)),
+            );
+          },
+          activeEditor,
+          handoff,
+        );
         await selectLines(handoff, handoff.length, { client });
         await client.keys(" Ready.");
         const before = await editorPosition(client);
+        expect(before.line).toBe(handoff + " Ready.");
 
         const callbacks = await client.execute(() => [
           ...window.__TAURI_INTERNALS__.callbacks.keys(),

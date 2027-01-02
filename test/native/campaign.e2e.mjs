@@ -289,6 +289,8 @@ describe("installed campaign workspace in WKWebView", () => {
     await expect($(".cm-line*=The receiver repeats")).toHaveText(
       "The receiver repeats the crew manifest until the station answers",
     );
+    const viewport = await browser.execute(() => [window.innerWidth, window.innerHeight]);
+    expect(viewport).toEqual([1024, 680]);
     captureTestArtifact("native-tests.png");
     await expect($("button=Escaping note")).not.toExist();
 
