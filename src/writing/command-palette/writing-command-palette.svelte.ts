@@ -1,3 +1,6 @@
+import { tick } from "svelte";
+import { rollDiceCommand } from "../dice/roll-dice-command";
+import type { DiceRequest } from "../dice/dice-roll";
 import { resolveCommands, type PaletteCommand, type PaletteRow } from "./command-palette";
 
 export type PaletteView = {
@@ -23,6 +26,30 @@ type Origin<Workspace> = {
 type PaletteSession<Workspace> = {
   origin: Origin<Workspace>;
 } & ({ kind: "open"; view: PaletteView } | { kind: "closing" });
+
+type WritingPaletteHost<Workspace> = Omit<PaletteHost<Workspace>, "afterClose"> & {
+  newNote: () => void;
+  hasNote: () => boolean;
+  exportPdf: () => void;
+  rollDice: (request: DiceRequest) => void;
+};
+
+export function writingPalette<Workspace>(host: WritingPaletteHost<Workspace>) {
+  return writingCommandPalette(
+    [
+      { id: "new-note", label: "New Note", kind: "action", run: host.newNote },
+      {
+        id: "export-pdf",
+        label: "Export PDF",
+        kind: "action",
+        available: host.hasNote,
+        run: host.exportPdf,
+      },
+      rollDiceCommand(host.rollDice),
+    ],
+    { ...host, afterClose: tick },
+  );
+}
 
 export function writingCommandPalette<Workspace>(
   commands: readonly PaletteCommand[],

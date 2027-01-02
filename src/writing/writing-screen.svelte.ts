@@ -3,8 +3,7 @@ import { writingNoteOpening, type WritingNoteOpeningHost } from "./writing-note-
 import { writingSaveStatus, type WritingSaveStatusHost } from "./writing-save-status";
 import { writingWorkspace, type WritingWorkspaceHost } from "./writing-workspace";
 import { writingInput, type WritingInputHost } from "./writing-input";
-import { writingCommandPalette } from "./command-palette/writing-command-palette.svelte";
-import { rollDiceCommand } from "./dice/roll-dice-command";
+import { writingPalette } from "./command-palette/writing-command-palette.svelte";
 import { writingDice } from "./dice/writing-dice.svelte";
 import { writingFocus, type WritingFocusHost } from "./writing-focus";
 import { writingNoteMutations, type WritingNoteMutationsHost } from "./writing-note-mutations";
@@ -23,7 +22,7 @@ import { embedWorkspace } from "../authoring/embeds/embed-workspace";
 import type { NoteContext } from "../authoring/pfm/pfm";
 import { writingSearch } from "../campaign/search/writing-search.svelte";
 import { writingConnections } from "./navigation/writing-connections.svelte";
-import { flushSync, onMount, tick } from "svelte";
+import { flushSync, onMount } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import type { NavigationError } from "./navigation/go-command";
 import { GoNavigation, type GoView } from "./navigation/go-navigation";
@@ -535,26 +534,16 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
     if (canOpenPalette() && !palette.view) openExport();
   }
 
-  const palette = writingCommandPalette(
-    [
-      { id: "new-note", label: "New Note", kind: "action", run: newNote.show },
-      {
-        id: "export-pdf",
-        label: "Export PDF",
-        kind: "action",
-        available: () => !!snapshot,
-        run: exportPdf,
-      },
-      rollDiceCommand(dice.start),
-    ],
-    {
-      workspace: () => state.campaign?.workspace,
-      transition: () => state.noteRequest,
-      canOpen: canOpenPalette,
-      ...focus.overlayFocus,
-      afterClose: tick,
-    },
-  );
+  const palette = writingPalette({
+    workspace: () => state.campaign?.workspace,
+    transition: () => state.noteRequest,
+    canOpen: canOpenPalette,
+    ...focus.overlayFocus,
+    newNote: newNote.show,
+    hasNote: () => !!snapshot,
+    exportPdf,
+    rollDice: dice.start,
+  });
 
   const focusInOverlay = $derived(overlayVisible || search.open || !!palette.view);
 
