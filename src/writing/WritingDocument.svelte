@@ -40,8 +40,7 @@
     opening,
     folderError,
     goNavigation,
-    linkedNote,
-    openLinkedTab,
+    input,
     openFolder,
     activeTab,
     tabs,
@@ -93,8 +92,8 @@
   }}
   oncompositionstartcapture={goNavigation.interruptReturn}
   onpointerdowncapture={goNavigation.interruptReturn}
-  onmousedowncapture={linkedNote}
-  onclickcapture={openLinkedTab}
+  onmousedowncapture={input.linkedNote}
+  onclickcapture={input.openLinkedTab}
   onpastecapture={goNavigation.interruptReturn}
   oncutcapture={goNavigation.interruptReturn}
 >
@@ -247,7 +246,7 @@
             </div>
             {#if active}
               {@const find = editors.get(opened)?.findInNote()}
-              {#if find?.results && !reading && screen.canFind()}
+              {#if find?.results && !reading && input.canFind()}
                 <FindInNote {find} />
               {/if}
               {#key reading}

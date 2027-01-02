@@ -1019,9 +1019,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
     set goState(value: EditorGoState | undefined) {
       state.goState = value;
     },
-    handleWindowKey: input.handleWindowKey,
-    canFind: input.canFind,
-    findInNote: input.findInNote,
+    input,
     openNoteParentChooser: parentChooser.open,
     changeNoteParent: parentChooser.change,
     selectNoteParent: parentChooser.select,
@@ -1039,8 +1037,6 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
     refreshPdfs: pdfTabs.refreshPdfs,
     openNote: noteOpening.openNote,
     openFolder: campaignSession.openFolder,
-    linkedNote: input.linkedNote,
-    openLinkedTab: input.openLinkedTab,
     appendEdit,
     onCreateLinkedNote: noteMutations.onCreateLinkedNote,
     canEditNote,

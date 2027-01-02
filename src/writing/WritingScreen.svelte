@@ -58,7 +58,7 @@
     keepEditing,
     closeApp,
     newNote,
-    handleWindowKey,
+    input,
   } = $derived(screen);
 
   const overlayHandlesKeys = $derived(
@@ -87,7 +87,7 @@
     if (overlayHandlesKeys) return;
 
     if (handleRenameKey(event.key)) event.preventDefault();
-    else handleWindowKey(event);
+    else input.handleWindowKey(event);
   }
 
   function handleRenameKey(key: string) {

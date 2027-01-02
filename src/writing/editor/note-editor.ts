@@ -213,6 +213,26 @@ function campaignLinkAtCaret(state: EditorState) {
     : undefined;
 }
 
+function editorSource(view: EditorView) {
+  function readDocument() {
+    return readPfmDocument(view.state);
+  }
+
+  return {
+    readDocument,
+    readDraftSource() {
+      return {
+        markdownLf: view.state.sliceDoc(),
+        lineEndings: view.state.field(endingState).endings,
+        document: readDocument(),
+      };
+    },
+    readEmbedSource(context: NoteContext): EmbedSource {
+      return { context, markdown: view.state.sliceDoc(), document: readDocument() };
+    },
+  };
+}
+
 export function mountNoteEditor(
   parent: HTMLElement,
   id: string,
@@ -530,16 +550,7 @@ export function mountNoteEditor(
 
       if (step) callbacks.onEdit(step, "saved");
     },
-    readDraftSource() {
-      return {
-        markdownLf: view.state.sliceDoc(),
-        lineEndings: view.state.field(endingState).endings,
-        document: readPfmDocument(view.state),
-      };
-    },
-    readEmbedSource(context: NoteContext): EmbedSource {
-      return { context, markdown: view.state.sliceDoc(), document: readPfmDocument(view.state) };
-    },
+    ...editorSource(view),
     anchorEmbedTarget,
     watchHeadlines,
     goState: () => goState(view),
@@ -600,7 +611,6 @@ export function mountNoteEditor(
     runHistory: (redoing: boolean) => (redoing ? redo : undo)(view),
     nextWritingUndo: () => nextWritingUndo(view.state),
     isolateWritingGroup: () => isolateWritingGroup(view),
-    readDocument: () => readPfmDocument(view.state),
     isComposing: transactions.isComposing,
     isCreating: transactions.isCreating,
     destroy: () => {

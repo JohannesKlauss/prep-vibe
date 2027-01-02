@@ -1,4 +1,11 @@
 import type { DocumentTab, TabId } from "./note-tabs/tab-transitions";
+import type { GoCommand, NativeGoCommand } from "./navigation/go-command";
+
+const overlayShortcuts = new Map<string, Exclude<NativeGoCommand, GoCommand>>([
+  ["p", "command-palette"],
+  ["o", "search-notes"],
+  ["f", "find-in-note"],
+]);
 
 type ShortcutHost = {
   readonly isMac: boolean;
@@ -52,13 +59,7 @@ export function writingOverlayShortcut(event: KeyboardEvent, isMac: boolean) {
 
   if (extraModifier || !primaryModifierOnly(event, isMac)) return;
 
-  const key = event.key.toLowerCase();
-
-  if (key === "p") return "command-palette";
-
-  if (key === "o") return "search-notes";
-
-  if (key === "f") return "find-in-note";
+  return overlayShortcuts.get(event.key.toLowerCase());
 }
 
 export function undoShortcut(event: KeyboardEvent, isMac: boolean) {

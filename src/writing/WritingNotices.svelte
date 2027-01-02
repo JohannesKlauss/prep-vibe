@@ -175,8 +175,8 @@
           {#if !rename.locked}<span><kbd>Esc</kbd> Revert</span>{/if}
         {/if}
       {:else}
-        {#if screen.canFind()}
-          <button type="button" onclick={screen.findInNote}>
+        {#if screen.input.canFind()}
+          <button type="button" onclick={screen.input.findInNote}>
             <kbd>{commandModifier}F</kbd> Find in Note
           </button>
         {/if}
