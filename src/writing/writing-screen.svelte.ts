@@ -56,6 +56,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
     WritingFocusHost &
     WritingNoteMutationsHost = {
     state,
+    exportPdf,
     onCampaignChange: dice.reset,
     get tabSessions() {
       return tabSessions;

@@ -613,7 +613,7 @@ fn insert_file_commands(app: &AppHandle, file: &Submenu<tauri::Wry>) -> tauri::R
         EXPORT_PDF,
         "PDF…",
         true,
-        None::<&str>,
+        Some("CmdOrCtrl+E"),
     )?)?;
     file.prepend(&export)?;
     let recent = Submenu::new(app, "Open Recent", false)?;

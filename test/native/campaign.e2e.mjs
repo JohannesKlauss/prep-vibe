@@ -510,7 +510,7 @@ describe("writing commands and clipboard in WKWebView", () => {
     await expectBytes(note, italic);
 
     await selectLines("Recall", 0, { focusOffset: 6 });
-    await browser.keys([Key.Command, "e"]);
+    await browser.keys([Key.Command, Key.Shift, "C"]);
     const code = italic.replace("Recall", "`Recall`");
     await expectBytes(note, code);
     await expect($(".cm-content").$("code=Recall")).toBeDisplayed();
