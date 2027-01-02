@@ -45,6 +45,7 @@ import { registerNoteTabsSuite } from "./note-tabs.mjs";
 import { registerNoteTypeSuite } from "./note-types.mjs";
 import { registerPointerSelectionSuite } from "./pointer-selection.mjs";
 import { expectWrappedBulletNavigation } from "./bullet-navigation.mjs";
+import { registerRecentFoldersSuite } from "./recent-folders.mjs";
 import { registerRoomParentSuite } from "./room-parents.mjs";
 import { expectPastedListAlignment } from "./paste-lists.mjs";
 import { expectListTextWrap } from "./list-text-wrap.mjs";
@@ -1263,6 +1264,8 @@ registerPdfExportSuite();
 registerNoteSearchSuite();
 
 registerNoteTypeSuite();
+
+registerRecentFoldersSuite();
 
 registerRoomParentSuite();
 

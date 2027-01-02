@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { mount } from "svelte";
 import "./ui/station-dark.css";
 import * as v from "valibot";
-import type { DraftChanges } from "./workspace/campaign-workspace";
+import { campaignKey, type CampaignKey, type DraftChanges } from "./workspace/campaign-workspace";
 import { editorMenuAction, type EditorMenuAction } from "./writing/editor/editor-menu";
 import { nativeGoCommand, type NativeGoCommand } from "./writing/navigation/go-command";
 import { createAppUpdate } from "./updates/tauri-update";
@@ -31,7 +31,13 @@ if (target) {
       nativeTitleBar: /Mac/.test(navigator.platform),
       appUpdate: createAppUpdate(),
       subscribeToCheckUpdate: (check: () => void) => listen("check-update", check),
-      subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", openFolder),
+      subscribeToOpenFolder: (openFolder: () => void) => listen("open-folder", () => openFolder()),
+      subscribeToOpenRecent: (openRecent: (key: CampaignKey) => void) =>
+        listen("open-recent", ({ payload }) => {
+          const key = v.safeParse(campaignKey, payload);
+
+          if (key.success) openRecent(key.output);
+        }),
       subscribeToNewNote: (newNote: () => void) => listen("new-note", newNote),
       subscribeToExportPdf: (exportPdf: () => void) => listen("export-pdf", exportPdf),
       requestExit: (discard?: readonly Pick<DraftChanges, "workspace" | "path">[]) =>

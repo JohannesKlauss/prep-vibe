@@ -202,7 +202,7 @@ export type OpenOutcome = Result.Result<Option.Option<Campaign>, WorkspaceError>
 
 export interface CampaignWorkspace extends NoteImageStore, CampaignPdfStore {
   openLast(): Promise<OpenOutcome>;
-  chooseAndOpen(): Promise<OpenOutcome>;
+  chooseAndOpen(recent?: CampaignKey): Promise<OpenOutcome>;
   saveDraft(input: DraftChanges): Result.ResultAsync<SaveReceipt, WorkspaceError>;
   deletionCatalog(
     workspace: WorkspaceHandle,
@@ -235,8 +235,11 @@ export function restoreLastCampaign(workspace: CampaignWorkspace): Promise<OpenO
   return workspace.openLast();
 }
 
-export function chooseCampaign(workspace: CampaignWorkspace): Promise<OpenOutcome> {
-  return workspace.chooseAndOpen();
+export function chooseCampaign(
+  workspace: CampaignWorkspace,
+  recent?: CampaignKey,
+): Promise<OpenOutcome> {
+  return workspace.chooseAndOpen(recent);
 }
 
 export function selectNote(

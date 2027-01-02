@@ -40,7 +40,7 @@ pub use images::{
     ImageError, MAX_IMAGE_BYTES, NoteImageRef, image_import_target, import_note_image,
     read_note_image,
 };
-pub use open::{open_campaign, restore_campaign};
+pub use open::{open_campaign, open_recent, recent_folders, restore_campaign};
 pub use pdfs::{
     MAX_PDF_BYTES, PdfDeleted, PdfEntry, PdfError, PdfImported, PdfRename, PdfRenamed, PdfTarget,
     delete_pdf, import_pdf, list_pdfs, pdf_import_target, read_pdf, rename_pdf,

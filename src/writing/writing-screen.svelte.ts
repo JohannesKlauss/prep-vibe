@@ -831,7 +831,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
 
     const unsubscribe = subscribeToWritingMenu(props(), {
       go: input.runGo,
-      openFolder: () => void campaignSession.openFolder(),
+      openFolder: (recent) => void campaignSession.openFolder(recent),
       newNote: newNote.show,
       exportPdf,
       toggleRail,

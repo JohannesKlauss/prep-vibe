@@ -20,6 +20,8 @@ use workspace::{
 
 type SharedStore = Arc<WorkspaceStore>;
 const OPEN_FOLDER: &str = "open-folder";
+const OPEN_RECENT: &str = "open-recent";
+const RECENT_PREFIX: &str = "open-recent:";
 const NEW_NOTE: &str = "new-note";
 const EXPORT_PDF: &str = "export-pdf";
 const TOGGLE_RAIL: &str = "toggle-notes-rail";
@@ -37,6 +39,7 @@ const REDO: &str = "redo";
 const CHECK_UPDATE: &str = "check-update";
 
 struct NewNoteMenu(MenuItem<tauri::Wry>);
+struct RecentMenu(Submenu<tauri::Wry>);
 
 const MAKE_PASSAGE_LINKABLE: &str = "make-passage-linkable";
 const EDITOR_MENU: &str = "editor-menu";
@@ -191,7 +194,30 @@ async fn open_last(app: AppHandle) -> Outcome<Option<Campaign>> {
     let store = Arc::clone(app.state::<SharedStore>().inner());
     let outcome = run_workspace(move || workspace::restore_campaign(&store)).await;
     enable_new_note_menu(&app, &outcome);
+    let _ = refresh_recent_menu(&app);
     outcome
+}
+
+fn refresh_recent_menu(app: &AppHandle) -> tauri::Result<()> {
+    let Some(menu) = app.try_state::<RecentMenu>() else {
+        return Ok(());
+    };
+    let Ok(folders) = workspace::recent_folders(&app.state::<SharedStore>()) else {
+        return menu.0.set_enabled(false);
+    };
+    for item in menu.0.items()? {
+        menu.0.remove(&item)?;
+    }
+    for (key, path) in &folders {
+        menu.0.append(&MenuItem::with_id(
+            app,
+            format!("{RECENT_PREFIX}{key}"),
+            path.display().to_string().replace('&', "&&"),
+            true,
+            None::<&str>,
+        )?)?;
+    }
+    menu.0.set_enabled(!folders.is_empty())
 }
 
 fn enable_new_note_menu(app: &AppHandle, outcome: &Outcome<Option<Campaign>>) {
@@ -222,16 +248,25 @@ fn choose_folder(window: &WebviewWindow) -> Result<Option<PathBuf>, WorkspaceErr
 }
 
 #[tauri::command]
-async fn choose_and_open(window: WebviewWindow) -> Outcome<Option<Campaign>> {
+async fn choose_and_open(
+    window: WebviewWindow,
+    recent: Option<String>,
+) -> Outcome<Option<Campaign>> {
     let store = Arc::clone(window.state::<SharedStore>().inner());
     let chooser = window.clone();
     let outcome = run_workspace(move || {
+        if let Some(key) = recent {
+            return workspace::open_recent(&store, &key).map(Some);
+        }
         choose_folder(&chooser)?
             .map(|root| workspace::open_campaign(&store, root))
             .transpose()
     })
     .await;
     enable_new_note_menu(window.app_handle(), &outcome);
+    if matches!(outcome, Outcome::Ok { value: Some(_) }) {
+        let _ = refresh_recent_menu(window.app_handle());
+    }
     outcome
 }
 
@@ -518,7 +553,7 @@ fn emit_test_go_command(window: WebviewWindow, command: GoCommand) -> Result<(),
 
 #[cfg(all(feature = "native-test", target_os = "macos"))]
 #[tauri::command]
-fn perform_test_export_pdf() -> Result<(), String> {
+fn perform_test_file_item(submenu: Option<String>, title: String) -> Result<(), String> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
     use objc2_foundation::NSString;
@@ -535,16 +570,20 @@ fn perform_test_export_pdf() -> Result<(), String> {
         .itemWithTitle(&NSString::from_str("File"))
         .and_then(|item| item.submenu())
         .ok_or("Missing File menu.")?;
-    let export = file
-        .itemWithTitle(&NSString::from_str("Export"))
-        .and_then(|item| item.submenu())
-        .ok_or("Missing Export submenu.")?;
-    let index = export.indexOfItemWithTitle(&NSString::from_str("PDF…"));
+    let items = match submenu {
+        Some(name) => file
+            .itemWithTitle(&NSString::from_str(&name))
+            .filter(|item| item.isEnabled())
+            .and_then(|item| item.submenu())
+            .ok_or_else(|| format!("Missing or disabled {name} submenu."))?,
+        None => file,
+    };
+    let index = items.indexOfItemWithTitle(&NSString::from_str(&title));
     if index < 0 {
-        return Err("Missing PDF… menu item.".into());
+        return Err(format!("Missing {title} menu item."));
     }
 
-    export.performActionForItemAtIndex(index);
+    items.performActionForItemAtIndex(index);
     Ok(())
 }
 
@@ -577,6 +616,9 @@ fn insert_file_commands(app: &AppHandle, file: &Submenu<tauri::Wry>) -> tauri::R
         None::<&str>,
     )?)?;
     file.prepend(&export)?;
+    let recent = Submenu::new(app, "Open Recent", false)?;
+    file.prepend(&recent)?;
+    app.manage(RecentMenu(recent));
     file.prepend(&MenuItem::with_id(
         app,
         OPEN_FOLDER,
@@ -741,6 +783,9 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn dispatch_menu_command(app: &AppHandle, command: &str) -> tauri::Result<()> {
+    if let Some(key) = command.strip_prefix(RECENT_PREFIX) {
+        return app.emit_to(tauri::EventTarget::webview_window("main"), OPEN_RECENT, key);
+    }
     match command {
         OPEN_FOLDER | NEW_NOTE | EXPORT_PDF | TOGGLE_RAIL | TOGGLE_READING | CHECK_CLOSE => {
             app.emit(command, ())
@@ -872,7 +917,7 @@ fn main() {
             #[cfg(feature = "native-test")]
             emit_test_go_command,
             #[cfg(all(feature = "native-test", target_os = "macos"))]
-            perform_test_export_pdf
+            perform_test_file_item
         ])
         .build(tauri::generate_context!())
         .expect("Prep Vibe could not start")

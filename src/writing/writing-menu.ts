@@ -1,5 +1,6 @@
 import type { EditorMenuAction } from "./editor/editor-menu";
 import type { NativeGoCommand } from "./navigation/go-command";
+import type { CampaignKey } from "../workspace/campaign-workspace";
 
 type Subscribe<Value> = (run: (value: Value) => void) => Promise<() => void>;
 
@@ -8,6 +9,7 @@ export type WritingMenuSubscriptions = {
   subscribeToNewNote?: Subscribe<void>;
   subscribeToExportPdf?: Subscribe<void>;
   subscribeToOpenFolder?: Subscribe<void>;
+  subscribeToOpenRecent?: Subscribe<CampaignKey>;
   subscribeToToggleRail?: Subscribe<void>;
   subscribeToToggleReading?: Subscribe<void>;
   subscribeToClose?: Subscribe<void>;
@@ -19,7 +21,7 @@ export type WritingMenuSubscriptions = {
 
 type WritingMenuActions = {
   go: (command: NativeGoCommand) => void;
-  openFolder: () => void;
+  openFolder: (recent?: CampaignKey) => void;
   newNote: () => void;
   exportPdf: () => void;
   toggleRail: () => void;
@@ -55,6 +57,7 @@ export function subscribeToWritingMenu(
 
   const subscriptions = [
     menu.subscribeToGo?.(actions.go),
+    menu.subscribeToOpenRecent?.(actions.openFolder),
     ...commands.map(([subscribe, run]) => subscribe?.(run)),
     menu.subscribeToEditorMenu?.(actions.edit),
   ];
