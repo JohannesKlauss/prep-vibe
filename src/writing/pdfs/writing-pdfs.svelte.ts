@@ -23,9 +23,9 @@ type Host = {
   captureOpen: () => () => boolean;
 };
 
-type Notice = { kind: "error" | "success"; message: string; workspace?: WorkspaceHandle };
+type Notice = { message: string; workspace?: WorkspaceHandle };
 
-type ImportBatch = { imported: PdfFilename[]; errors: string[] };
+type ImportBatch = { last: PdfFilename | undefined; errors: string[] };
 
 const campaignChanging = "The campaign is changing. Try again after it opens.";
 
@@ -43,10 +43,10 @@ export function writingPdfs(host: Host) {
     return current(workspace) && !host.changing();
   }
 
-  function report(kind: Notice["kind"], message: string, workspace = host.campaign()?.workspace) {
+  function report(message: string, workspace = host.campaign()?.workspace) {
     if (workspace && !current(workspace)) return;
 
-    notice = { kind, message, workspace };
+    notice = { message, workspace };
   }
 
   async function reconcile(workspace: WorkspaceHandle) {
@@ -124,7 +124,7 @@ export function writingPdfs(host: Host) {
     workspace: WorkspaceHandle,
     files: readonly File[],
   ): Promise<ImportBatch> {
-    const imported: PdfFilename[] = [];
+    let last: PdfFilename | undefined;
     const errors: string[] = [];
 
     for (const file of files) {
@@ -132,28 +132,18 @@ export function writingPdfs(host: Host) {
 
       const result = await importOne(workspace, file);
 
-      if (Result.isSuccess(result)) imported.push(result.value.name);
+      if (Result.isSuccess(result)) last = result.value.name;
       else if (result.error) errors.push(`“${file.name}”. ${result.error}`);
     }
 
-    return { imported, errors };
-  }
-
-  function reportBatch(workspace: WorkspaceHandle, { imported, errors }: ImportBatch) {
-    if (errors.length) {
-      report("error", errors.join(" "), workspace);
-    } else if (imported.length === 1) {
-      report("success", `“${imported[0]}” added to the campaign.`, workspace);
-    } else if (imported.length > 1) {
-      report("success", `${imported.length} PDFs added to the campaign.`, workspace);
-    }
+    return { last, errors };
   }
 
   async function importFiles(files: readonly File[]) {
     const workspace = host.campaign()?.workspace;
 
     if (!workspace) {
-      report("error", "Open a campaign folder before importing PDFs.");
+      report("Open a campaign folder before importing PDFs.");
 
       return;
     }
@@ -161,16 +151,16 @@ export function writingPdfs(host: Host) {
     const stillOwnsOpen = host.captureOpen();
 
     const blocked = await runMutation(workspace, async () => {
-      const batch = await importBatch(workspace, files);
-      const last = batch.imported.at(-1);
-      reportBatch(workspace, batch);
+      const { last, errors } = await importBatch(workspace, files);
+
+      if (errors.length) report(errors.join(" "), workspace);
 
       if (last && stillOwnsOpen()) await host.open(last);
 
       return undefined;
     });
 
-    if (blocked) report("error", blocked, workspace);
+    if (blocked) report(blocked, workspace);
   }
 
   function onDrop(event: DragEvent) {
@@ -212,7 +202,7 @@ export function writingPdfs(host: Host) {
       if (Result.isFailure(applied)) {
         if (applied.error.kind !== "unconfirmed") return applied.error.message;
 
-        report("error", applied.error.message, workspace);
+        report(applied.error.message, workspace);
       }
 
       if (action === active) action = undefined;

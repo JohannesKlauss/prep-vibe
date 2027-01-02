@@ -124,6 +124,7 @@ export function registerCampaignPdfSuite() {
       await renderedPage(client, name, 1);
       expect(readFileSync(join(root, name)).equals(guide)).toBe(true);
       await expect(client.$('[role="tab"][aria-selected="true"] .tab-label')).toHaveText("Écho");
+      await expect(client.$(".pdf-notice")).not.toExist();
 
       await client.$("[data-pdf-viewport]").click();
       await client.keys(Key.ArrowRight);
