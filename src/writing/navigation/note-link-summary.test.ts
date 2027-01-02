@@ -69,6 +69,17 @@ it("uses the room's first impression without repeating it as an excerpt", () => 
   });
 });
 
+it("uses the first paragraph of a room's Read Aloud first impression", () => {
+  expect(
+    summarize(
+      "---\ntype: room\n---\n\n:::ReadAloud[First impression]\n\nThe glass glows **red**.\n\nA bell rings.\n\n:::\n\n## Features\n\nAn access log.",
+    ),
+  ).toMatchObject({
+    fields: [{ label: "First impression", text: "The glass glows red." }],
+    excerpt: "",
+  });
+});
+
 it("uses the available prose when a typed section is empty", () => {
   expect(
     summarize("---\ntype: room\n---\n\n## First impression\n\n## Features\n\nAn access log."),

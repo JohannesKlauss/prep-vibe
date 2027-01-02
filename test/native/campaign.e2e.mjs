@@ -253,7 +253,7 @@ describe("installed campaign workspace in WKWebView", () => {
           room,
           "room",
           "Room",
-          "## First impression\n\n## Features\n\n## Complications\n\n",
+          ":::ReadAloud[First impression]\n\n:::\n\n## Features\n\n## Complications\n\n",
         ],
       ]) {
         await reopened.$(`button=${name}`).click();

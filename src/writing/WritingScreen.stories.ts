@@ -245,7 +245,11 @@ export const CreateTypedNote: Story = {
     const created = canvas.getByRole("textbox", { name: "Campaign note" });
     await expect(created).toHaveFocus();
 
-    for (const name of ["First impression", "Features", "Complications"]) {
+    await expect(canvas.getByRole("heading", { name: "First impression" })).toHaveClass(
+      "note-rich-read-aloud",
+    );
+
+    for (const name of ["Features", "Complications"]) {
       await expect(canvas.getByRole("heading", { name })).toBeVisible();
     }
 
