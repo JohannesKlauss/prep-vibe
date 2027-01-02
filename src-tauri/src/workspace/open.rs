@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -9,40 +8,74 @@ use cap_std::{ambient_authority, fs::Dir};
 
 use super::{
     ActiveWorkspace, Campaign, NoteEntry, WorkspaceError, WorkspaceHandle, WorkspaceStore,
-    catalog_entry, create, deletion, digest, pdfs, recovery, rename, visit_notes,
+    catalog_entry, create, deletion, digest, pdfs, record, recovery, rename, visit_notes,
 };
+
+const RECENT_LIMIT: usize = 10;
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum SavedFolders {
+    Last(PathBuf),
+    Recent(Vec<PathBuf>),
+}
+
+fn saved_folders(store: &WorkspaceStore) -> Result<Option<Vec<PathBuf>>, WorkspaceError> {
+    let bytes = match fs::read(&store.last_file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Some(Vec::new())),
+        Err(_) => return Err(WorkspaceError::recovery_needed()),
+    };
+    let mut paths = match serde_json::from_slice(&bytes) {
+        Ok(SavedFolders::Last(path)) if path.is_absolute() => {
+            vec![fs::canonicalize(&path).unwrap_or(path)]
+        }
+        Ok(SavedFolders::Recent(paths)) => paths,
+        _ => return Ok(None),
+    };
+    paths.truncate(RECENT_LIMIT);
+    Ok(Some(paths))
+}
+
+fn campaign_key(path: &Path) -> String {
+    digest(path.as_os_str().as_encoded_bytes())
+}
+
+pub fn recent_folders(store: &WorkspaceStore) -> Result<Vec<(String, PathBuf)>, WorkspaceError> {
+    Ok(saved_folders(store)?
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| (campaign_key(&path), path))
+        .collect())
+}
 
 pub fn restore_campaign(store: &WorkspaceStore) -> Result<Option<Campaign>, WorkspaceError> {
     let mut active = store.active()?;
-    let bytes = match fs::read(&store.last_file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(WorkspaceError::recovery_needed()),
+    let folders = saved_folders(store)?.ok_or_else(WorkspaceError::recovery_needed)?;
+    let Some(root) = folders.first() else {
+        return Ok(None);
     };
-    let root =
-        serde_json::from_slice::<PathBuf>(&bytes).map_err(|_| WorkspaceError::recovery_needed())?;
-    let prepared = load_campaign(store, &root, active.as_ref())?;
+    let prepared = load_campaign(store, root, active.as_ref())?;
     Ok(Some(activate_campaign(store, &mut active, prepared)))
+}
+
+pub fn open_recent(store: &WorkspaceStore, key: &str) -> Result<Campaign, WorkspaceError> {
+    let root = recent_folders(store)?
+        .into_iter()
+        .find_map(|(id, root)| (id == key).then_some(root))
+        .ok_or_else(WorkspaceError::folder_unavailable)?;
+    open_campaign(store, root)
 }
 
 pub fn open_campaign(store: &WorkspaceStore, root: PathBuf) -> Result<Campaign, WorkspaceError> {
     let mut active = store.active()?;
     let prepared = load_campaign(store, &root, active.as_ref())?;
-    let dir = store
-        .last_file
-        .parent()
-        .ok_or_else(WorkspaceError::recovery_needed)?;
-    fs::create_dir_all(dir).map_err(|_| WorkspaceError::recovery_needed())?;
-    let mut temporary =
-        tempfile::NamedTempFile::new_in(dir).map_err(|_| WorkspaceError::recovery_needed())?;
-    serde_json::to_writer(&mut temporary, &root).map_err(|_| WorkspaceError::recovery_needed())?;
-    temporary
-        .flush()
-        .map_err(|_| WorkspaceError::recovery_needed())?;
-    temporary
-        .persist(&store.last_file)
-        .map_err(|_| WorkspaceError::recovery_needed())?;
-
+    let canonical = &prepared.0.root_path;
+    let mut folders = saved_folders(store)?.unwrap_or_default();
+    folders.retain(|path| path != canonical);
+    folders.insert(0, canonical.clone());
+    folders.truncate(RECENT_LIMIT);
+    record::persist(&store.last_file, &folders, true)?;
     Ok(activate_campaign(store, &mut active, prepared))
 }
 
@@ -83,7 +116,7 @@ fn load_campaign(
     }
 
     let canonical = fs::canonicalize(root).map_err(|_| WorkspaceError::folder_unavailable())?;
-    let recovery_key = digest(canonical.as_os_str().as_encoded_bytes());
+    let recovery_key = campaign_key(&canonical);
     let root = Dir::open_ambient_dir(&canonical, ambient_authority())
         .map_err(|_| WorkspaceError::folder_unavailable())?;
     let mut active = ActiveWorkspace {

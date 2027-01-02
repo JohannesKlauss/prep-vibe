@@ -1,6 +1,8 @@
 use super::draft::{EditStep, RangeEdit};
 use super::*;
 
+mod recent;
+
 fn temporary_campaign(name: &str) -> (tempfile::TempDir, PathBuf) {
     let area = tempfile::tempdir().unwrap();
     let root = area.path().join(name);

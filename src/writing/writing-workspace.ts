@@ -20,6 +20,7 @@ import {
   chooseCampaign,
   restoreLastCampaign,
   type Campaign,
+  type CampaignKey,
   type CampaignWorkspace,
 } from "../workspace/campaign-workspace";
 
@@ -120,13 +121,13 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     return !busy && host.canLeave(host.session);
   }
 
-  async function settleFolderChange(retry: boolean) {
+  async function settleFolderChange(recent: CampaignKey | undefined, retry: boolean) {
     const blocked = await firstBlockedDraft(host.draftsToSettle(), (draft) =>
       draft.saveOrRecover(retry),
     );
 
     host.state.tabFailure = blocked
-      ? { path: blocked.path, retry: () => void openFolder(true) }
+      ? { path: blocked.path, retry: () => void openFolder(recent, true) }
       : undefined;
 
     return !blocked;
@@ -169,7 +170,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     if (focused.isConnected) focused.focus({ preventScroll: true });
   }
 
-  async function openFolder(retry = false) {
+  async function openFolder(recent?: CampaignKey, retry = false) {
     if (!canOpenFolder()) return;
 
     host.parentChooser.close(false);
@@ -178,7 +179,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
     host.state.changingCampaign = true;
     host.state.noteRequest += 1;
 
-    if (!(await settleFolderChange(retry))) {
+    if (!(await settleFolderChange(recent, retry))) {
       finishFolderChange();
 
       if (host.overlayVisible) host.closeRail();
@@ -186,7 +187,7 @@ export function writingWorkspace(host: WritingWorkspaceHost) {
       return;
     }
 
-    const outcome = await chooseCampaign(host.workspace);
+    const outcome = await chooseCampaign(host.workspace, recent);
     finishFolderChange();
     await showFolderOutcome(outcome, focused);
   }

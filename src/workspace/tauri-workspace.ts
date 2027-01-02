@@ -4,6 +4,7 @@ import { Option } from "byenull";
 import * as v from "valibot";
 import {
   type CampaignWorkspace,
+  type CampaignKey,
   type NoteImageStore,
   type NotePath,
   type RecoveryError,
@@ -17,6 +18,7 @@ import { tauriCampaignPdfs } from "./tauri-campaign-pdfs";
 import * as protocol from "./workspace-protocol";
 
 type CommandArgs =
+  | { recent: CampaignKey }
   | v.InferOutput<typeof protocol.readRequest>
   | { request: v.InferOutput<typeof protocol.newNoteRequest> }
   | { request: v.InferOutput<typeof protocol.createRequest> }
@@ -223,16 +225,16 @@ function renameCommands(
 export function createCampaignWorkspace(invokeCommand: InvokeCommand = invoke): CampaignWorkspace {
   const call = nativeCommand(invokeCommand);
 
-  function open(command: "open_last" | "choose_and_open") {
+  function open(command: "open_last" | "choose_and_open", recent?: CampaignKey) {
     return Result.pipe(
-      call(command, protocol.catalog, protocol.workspaceError),
+      call(command, protocol.catalog, protocol.workspaceError, recent ? { recent } : undefined),
       Result.map((catalog) => Option.some(catalog)),
     );
   }
 
   return {
     openLast: () => open("open_last"),
-    chooseAndOpen: () => open("choose_and_open"),
+    chooseAndOpen: (recent) => open("choose_and_open", recent),
     ...tauriNoteImages(invokeCommand),
     ...tauriCampaignPdfs(invokeCommand),
     ...deletionCommands(call),

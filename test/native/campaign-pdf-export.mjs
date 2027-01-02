@@ -266,7 +266,12 @@ export function registerPdfExportSuite() {
       await observePreview(client);
 
       const open = () =>
-        client.execute(() => window.__TAURI_INTERNALS__.invoke("perform_test_export_pdf"));
+        client.execute(() =>
+          window.__TAURI_INTERNALS__.invoke("perform_test_file_item", {
+            submenu: "Export",
+            title: "PDF…",
+          }),
+        );
 
       const editor = client.$(".editor-session:not([inert]) .cm-content");
       const dialog = client.$('[role="dialog"]');
