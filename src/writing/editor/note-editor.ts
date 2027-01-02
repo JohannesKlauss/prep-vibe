@@ -213,7 +213,7 @@ function campaignLinkAtCaret(state: EditorState) {
     : undefined;
 }
 
-function editorSource(view: EditorView) {
+function editorDocument(view: EditorView, contextSlot: Compartment) {
   function readDocument() {
     return readPfmDocument(view.state);
   }
@@ -229,6 +229,14 @@ function editorSource(view: EditorView) {
     },
     readEmbedSource(context: NoteContext): EmbedSource {
       return { context, markdown: view.state.sliceDoc(), document: readDocument() };
+    },
+    updateContext(context: NoteContext) {
+      const current = view.state.facet(noteContext);
+      const sameNote = current?.path === context.path && current.title === context.title;
+
+      if (!sameNote || current?.campaign !== context.campaign) {
+        view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
+      }
     },
   };
 }
@@ -550,18 +558,10 @@ export function mountNoteEditor(
 
       if (step) callbacks.onEdit(step, "saved");
     },
-    ...editorSource(view),
+    ...editorDocument(view, contextSlot),
     anchorEmbedTarget,
     watchHeadlines,
     goState: () => goState(view),
-    updateContext(context: NoteContext) {
-      const current = view.state.facet(noteContext);
-      const sameNote = current?.path === context.path && current.title === context.title;
-
-      if (!sameNote || current?.campaign !== context.campaign) {
-        view.dispatch({ effects: contextSlot.reconfigure(noteContext.of(context)) });
-      }
-    },
     captureReturnPoint: () =>
       captureReturnPoint(view, view.state.facet(noteContext)?.path ?? context.path),
     restoreReturnPoint: (point: ReturnPoint) => restoreSelectionAndViewport(view, point),
