@@ -14,10 +14,10 @@ it("keeps navigation and thumbnail pages inside the document", () => {
 
       expect(position.page).toBeGreaterThanOrEqual(1);
       expect(position.page).toBeLessThanOrEqual(pageCount);
-      expect(thumbnails.length).toBe(Math.min(12, pageCount));
+      expect(thumbnails.length).toBe(pageCount);
       expect(thumbnails).toContain(position.page);
-      expect(thumbnails[0]).toBeGreaterThanOrEqual(1);
-      expect(thumbnails.at(-1)).toBeLessThanOrEqual(pageCount);
+      expect(thumbnails[0]).toBe(1);
+      expect(thumbnails.at(-1)).toBe(pageCount);
     }),
   );
 });
