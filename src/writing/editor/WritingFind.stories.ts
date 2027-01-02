@@ -2,7 +2,12 @@ import { EditorView } from "@codemirror/view";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { glassStationWorkspaceFromNotes } from "../../../test/glass-station-workspace";
-import { primaryModifier, readingShortcut, setViewport } from "../../../test/writing-screen";
+import {
+  editorScroller,
+  primaryModifier,
+  readingShortcut,
+  setViewport,
+} from "../../../test/writing-screen";
 import { pfmMarker } from "../../authoring/pfm/note-protection";
 import WritingScreen from "../WritingScreen.svelte";
 
@@ -66,9 +71,15 @@ export const FindInNote: StoryObj<typeof meta> = {
     await userEvent.click(canvas.getByRole("button", { name: /Find in Note/ }));
     const reopened = canvas.getByRole("textbox", { name: "Find in note" });
     await expect(reopened).toHaveValue("Signal");
+    const next = canvas.getByRole("button", { name: "Next match" });
+    await userEvent.keyboard("{Enter}");
+    await expect(view.state.selection.main).toMatchObject(selection);
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await expect(view.state.selection.main).toMatchObject(selection);
+    await userEvent.click(next);
+    await expect(view.state.selection.main).toMatchObject(selection);
     await userEvent.keyboard("{Escape}");
-    await expect(view.state.selection.main.anchor).toBe(selection.anchor);
-    await expect(view.state.selection.main.head).toBe(selection.head);
+    await expect(view.state.selection.main).toMatchObject(selection);
     await userEvent.keyboard(shortcut);
     await userEvent.keyboard("signal");
     await expect(editor.querySelector(".find-current")).toHaveTextContent("Signal");
@@ -86,5 +97,49 @@ export const FindInNote: StoryObj<typeof meta> = {
     await canvas.findByRole("article", { name: "Note preview" });
     await userEvent.keyboard(shortcut);
     await expect(canvas.queryByRole("search", { name: "Find in note" })).toBeNull();
+  },
+};
+
+const rows = Array.from(
+  { length: 100 },
+  (_, index) => `${index + 1}. ${index === 54 ? "Beacon" : "Quiet"}`,
+);
+
+export const FindTableOutcome: StoryObj<typeof meta> = {
+  args: {
+    workspace: glassStationWorkspaceFromNotes(
+      new Map([
+        [
+          "Notes/Log.md",
+          `Beacon\n\n:::RandomTable[Signals]\n\nLayout: 1\n\n${rows.join("\n")}\n\n:::`,
+        ],
+      ]),
+    ),
+  },
+  beforeEach: () => setViewport(1080, 480),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Log" }));
+    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+    const scroller = editorScroller(editor);
+    editor.focus();
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{${mod}>}f{/${mod}}Beacon{Enter}`);
+    const bar = within(await canvas.findByRole("search", { name: "Find in note" }));
+    await expect(bar.getByRole("status")).toHaveTextContent("2 of 2");
+    const outcome = await canvas.findByText("Beacon", { selector: ".outcome span" });
+    await waitFor(async () => {
+      const bounds = outcome.getBoundingClientRect();
+      const viewport = scroller.getBoundingClientRect();
+      await expect(bounds.top).toBeGreaterThanOrEqual(viewport.top);
+      await expect(bounds.bottom).toBeLessThanOrEqual(viewport.bottom);
+    });
+
+    await userEvent.click(canvas.getByRole("button", { name: "Edit random table" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "Cancel" }));
+    await waitFor(async () => {
+      const [match] = Array.from(CSS.highlights.get("find-current") ?? []);
+      await expect(match?.startContainer.isConnected).toBe(true);
+      await expect(match?.startContainer.textContent).toBe("Beacon");
+    });
   },
 };

@@ -1,5 +1,5 @@
 import { Option } from "byenull";
-import type { PfmDocument, PfmProjection, SourceRange } from "../../authoring/pfm/pfm";
+import type { ListItem, PfmDocument, PfmProjection, SourceRange } from "../../authoring/pfm/pfm";
 import { range } from "../../authoring/pfm/pfm-tree";
 
 export type NoteMatch =
@@ -30,20 +30,31 @@ export function moveMatch(
   return count ? (index + direction + count) % count : 0;
 }
 
-function hiddenMarkers(projection: PfmProjection) {
+function listPrefix(source: string, { marker, task }: ListItem) {
+  if (!task) return marker;
+
+  const end = task.range.toUtf16;
+  const gap = /^[ \t]*/.exec(source.slice(end))?.[0] ?? "";
+
+  return range(marker.fromUtf16, end + gap.length);
+}
+
+function hiddenMarkers({ markdownLf, projection }: PfmDocument) {
   return projection.blocks.map((block) =>
     block.kind === "heading"
       ? range(block.range.fromUtf16, block.content.fromUtf16)
-      : (block.task?.range ?? block.marker),
+      : listPrefix(markdownLf, block),
   );
 }
 
-function hiddenRanges(projection: PfmProjection) {
+function hiddenRanges(document: PfmDocument) {
+  const { projection } = document;
+
   const hidden = [
     ...projection.protected,
     ...projection.definitions,
     ...projection.escapes,
-    ...hiddenMarkers(projection),
+    ...hiddenMarkers(document),
   ];
 
   for (const { range: span, content } of projection.inline) {
@@ -51,7 +62,7 @@ function hiddenRanges(projection: PfmProjection) {
   }
 
   for (const { value, range: span, opening, title, closing } of projection.directives) {
-    if (value.kind === "random-table") {
+    if (value.kind === "random-table" || value.kind === "note-embed") {
       hidden.push(span);
     } else {
       hidden.push(range(opening.fromUtf16, title.fromUtf16), range(title.toUtf16, opening.toUtf16));
@@ -65,24 +76,36 @@ function hiddenRanges(projection: PfmProjection) {
     .sort((a, b) => a.fromUtf16 - b.fromUtf16);
 }
 
-export function selectedQuery({ markdownLf, projection }: PfmDocument, selection: SourceRange) {
-  const { fromUtf16, toUtf16 } = selection;
+type VisibleRun = { sourceStart: number; textStart: number };
 
-  if (fromUtf16 === toUtf16) return "";
-
-  let start = fromUtf16;
+function visibleText(document: PfmDocument, selection = range(0, document.markdownLf.length)) {
+  const runs: VisibleRun[] = [];
+  let start = selection.fromUtf16;
   let text = "";
 
-  for (const hidden of hiddenRanges(projection)) {
-    if (hidden.fromUtf16 >= toUtf16) break;
+  function append(end: number) {
+    if (end <= start) return;
 
-    if (hidden.toUtf16 <= start) continue;
-
-    text += markdownLf.slice(start, hidden.fromUtf16);
-    start = hidden.toUtf16;
+    runs.push({ sourceStart: start, textStart: text.length });
+    text += document.markdownLf.slice(start, end);
   }
 
-  return (text + markdownLf.slice(start, toUtf16)).replaceAll("\n", "");
+  for (const hidden of hiddenRanges(document)) {
+    if (hidden.fromUtf16 >= selection.toUtf16) break;
+
+    append(hidden.fromUtf16);
+    start = Math.max(start, hidden.toUtf16);
+  }
+
+  append(selection.toUtf16);
+
+  return { text, runs };
+}
+
+export function selectedQuery(document: PfmDocument, selection: SourceRange) {
+  if (selection.fromUtf16 === selection.toUtf16) return "";
+
+  return visibleText(document, selection).text.replaceAll("\n", "");
 }
 
 function widgetMatches(
@@ -94,20 +117,23 @@ function widgetMatches(
   );
 }
 
-function sourceMatches({ markdownLf, projection }: PfmDocument, matchText: MatchText) {
-  const matches: NoteMatch[] = [];
-  const hidden = hiddenRanges(projection);
+function sourceMatches(document: PfmDocument, matchText: MatchText): NoteMatch[] {
+  const { text, runs } = visibleText(document);
   let index = 0;
 
-  for (const match of matchText(markdownLf)) {
-    while (hidden[index]?.toUtf16 <= match.fromUtf16) index++;
+  function sourceOffset(offset: number) {
+    while (runs[index + 1]?.textStart <= offset) index++;
 
-    if (hidden[index]?.fromUtf16 < match.toUtf16) continue;
+    const { sourceStart, textStart } = runs[index];
 
-    matches.push({ kind: "source", ...match });
+    return sourceStart + offset - textStart;
   }
 
-  return matches;
+  return matchText(text).map(({ fromUtf16, toUtf16 }) => ({
+    kind: "source",
+    fromUtf16: sourceOffset(fromUtf16),
+    toUtf16: sourceOffset(toUtf16 - 1) + 1,
+  }));
 }
 
 function tableMatches(projection: PfmProjection, matchText: MatchText) {

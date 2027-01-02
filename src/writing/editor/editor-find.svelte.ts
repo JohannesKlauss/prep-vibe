@@ -103,29 +103,74 @@ function clearWidgets() {
   CSS.highlights?.delete("find-current");
 }
 
+function revealWidget(view: EditorView, match: NoteMatch) {
+  const range = widgetRange(widgetFields(view), match);
+
+  if (!range) return false;
+
+  const { top, bottom } = range.getBoundingClientRect();
+  const viewport = view.scrollDOM.getBoundingClientRect();
+  view.scrollDOM.scrollTop += (top + bottom - viewport.top - viewport.bottom) / 2;
+
+  return true;
+}
+
 function runFind(view: EditorView, change: FindAction) {
-  const transaction = view.state.update({ effects: changeFind.of(change) });
-  const next = transaction.state.field(results);
-  const match = next?.matches[next.index];
-  view.dispatch(transaction);
+  view.dispatch({ effects: changeFind.of(change) });
+  const found = view.state.field(results);
+  const match = found?.matches[found.index];
 
   if (!match) return;
 
-  if (match.kind === "widget" && match.position === "title") {
-    view.scrollDOM.scrollTop = 0;
-  } else {
-    view.dispatch({ effects: EditorView.scrollIntoView(matchPosition(match), { y: "center" }) });
+  if (match.kind === "widget") {
+    if (match.position === "title") {
+      view.scrollDOM.scrollTop = 0;
+
+      return;
+    }
+
+    if (revealWidget(view, match)) return;
   }
+
+  const position = matchPosition(match);
+  view.dispatch({ effects: EditorView.scrollIntoView(position, { y: "center" }) });
+
+  if (match.kind === "widget" && view.coordsAtPos(position)) revealWidget(view, match);
+}
+
+function tableChanged({ addedNodes, removedNodes }: MutationRecord) {
+  return [...addedNodes, ...removedNodes].some(
+    (node) => node instanceof Element && node.matches("[data-random-table]"),
+  );
 }
 
 export function createNoteFind() {
   let found = $state.raw<Results>();
   let input: HTMLInputElement | undefined;
+  let observer: MutationObserver | undefined;
+
+  function watchTables(view: EditorView, next: Results | undefined) {
+    if (!next?.matches.some((match) => match.kind === "widget")) {
+      observer?.disconnect();
+      observer = undefined;
+
+      return;
+    }
+
+    if (observer) return;
+
+    observer = new MutationObserver((changes) => {
+      if (found && changes.some(tableChanged)) highlightWidgets(view, found);
+    });
+    observer.observe(view.contentDOM, { childList: true, subtree: true });
+  }
 
   function update({ view, state, viewportChanged }: ViewUpdate) {
     const next = state.field(results);
 
     if (next === found && !viewportChanged) return;
+
+    if (next !== found) watchTables(view, next);
 
     if (next) highlightWidgets(view, next);
     else if (found) clearWidgets();
@@ -176,6 +221,8 @@ export function createNoteFind() {
     extension: [results, EditorView.updateListener.of(update)],
     connect,
     destroy() {
+      observer?.disconnect();
+
       if (found) clearWidgets();
       found = undefined;
     },
