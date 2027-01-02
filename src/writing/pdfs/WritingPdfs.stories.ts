@@ -101,21 +101,37 @@ export const ScrollThumbnails: Story = {
     await expect(bottom).toBeGreaterThan(0);
     await expect(strip.getBoundingClientRect().top).toBe(top);
 
-    strip.scrollTop = strip.scrollHeight;
+    const first = canvas.getByRole("button", { name: "Go to page 1" });
     const last = canvas.getByRole("button", { name: "Go to page 24" });
+    await expect(last.querySelector("canvas")).toBeNull();
+    strip.scrollTop = strip.scrollHeight;
     await waitFor(() =>
       expect(last.querySelector("canvas")).toHaveAttribute("data-rendered-page", "24"),
     );
+    await waitFor(() => expect(first.querySelector("canvas")).toBeNull());
     await expect(last.getBoundingClientRect().bottom).toBeLessThanOrEqual(
       viewport.getBoundingClientRect().bottom,
     );
     await expect(viewport.scrollTop).toBe(bottom);
     await userEvent.click(last);
     await expect(await canvas.findByLabelText("Page 24 of Guide.pdf")).toBeVisible();
+    viewport.focus();
+    await userEvent.tab();
+    await expect(last).toHaveFocus();
+    await userEvent.keyboard("{Home}");
+    await expect(first).toHaveFocus();
+    await userEvent.keyboard("{End}");
+    await expect(last).toHaveFocus();
+    await userEvent.keyboard("{Home}{ArrowDown}");
+    await expect(canvas.getByRole("button", { name: "Go to page 2" })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect(first).toHaveFocus();
+    await expect(last).toHaveAttribute("aria-current", "page");
+    await userEvent.tab();
+    await expect(strip.contains(document.activeElement)).toBe(false);
     const number = canvas.getByRole("spinbutton", { name: "Page number" });
     await userEvent.clear(number);
     await userEvent.type(number, "1{Enter}");
-    const first = canvas.getByRole("button", { name: "Go to page 1" });
     await waitFor(() => expect(first).toHaveAttribute("aria-current", "page"));
     await expect(strip.scrollTop).toBe(0);
   },

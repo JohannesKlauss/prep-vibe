@@ -16,6 +16,37 @@
 
   const thumbnails = $derived(thumbnailPages(document.pageCount));
   const visible = new SvelteSet<number>();
+  let focused = $state<number>();
+
+  function moveFocus(event: KeyboardEvent & { currentTarget: HTMLButtonElement }, number: number) {
+    const buttons = event.currentTarget.parentElement?.children;
+
+    if (!buttons) return;
+
+    let next: number;
+
+    switch (event.key) {
+      case "ArrowUp":
+        next = Math.max(1, number - 1);
+        break;
+      case "ArrowDown":
+        next = Math.min(buttons.length, number + 1);
+        break;
+      case "Home":
+        next = 1;
+        break;
+      case "End":
+        next = buttons.length;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    const button = buttons[next - 1];
+
+    if (button instanceof HTMLButtonElement) button.focus();
+  }
 
   function observe(nav: HTMLElement, current: number) {
     const observer = new IntersectionObserver(
@@ -57,6 +88,10 @@
       data-page={number}
       aria-label={`Go to page ${number}`}
       aria-current={number === page ? "page" : undefined}
+      tabindex={number === (focused ?? page) ? 0 : -1}
+      onfocus={() => (focused = number)}
+      onblur={() => (focused = undefined)}
+      onkeydown={(event) => moveFocus(event, number)}
       onclick={() => onPage(number)}
     >
       <span class="thumbnail-preview">
