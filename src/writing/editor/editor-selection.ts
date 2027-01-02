@@ -34,18 +34,15 @@ function copyEditableText(text: string, state: EditorState) {
   return text === parts.join(state.lineBreak) ? parts.join("") : text;
 }
 
-function replaceEditableText(view: EditorView, _from: number, _to: number, text: string) {
-  const { state } = view;
-  const { ranges, main } = state.selection;
+function replaceEditableText(view: EditorView, text: string) {
+  const { ranges } = view.state.selection;
 
   if (view.composing || ranges.length === 1) return false;
 
   if (ranges.some((range) => range.empty)) return false;
 
-  const changes = state.changes(replaceSelectedText(state, text));
   view.dispatch({
-    changes,
-    selection: { anchor: changes.mapPos(main.to, 1) },
+    ...replaceSelectedText(view.state, text),
     userEvent: "input.type",
     scrollIntoView: true,
   });
@@ -53,17 +50,41 @@ function replaceEditableText(view: EditorView, _from: number, _to: number, text:
   return true;
 }
 
-function collapseDeletedSelection(tr: Transaction) {
-  if (!tr.isUserEvent("delete") || tr.newSelection.ranges.length === 1) return tr;
+function replaceWithNewline(view: EditorView) {
+  return replaceEditableText(view, view.state.lineBreak);
+}
 
-  return [tr, { selection: tr.newSelection.main, sequential: true }];
+function collapseCarets(tr: Transaction) {
+  const { main, ranges } = tr.newSelection;
+
+  if (!main.empty) return tr;
+
+  if (tr.isUserEvent("delete") && tr.docChanged) {
+    const { visibleStart } = readPfmDocument(tr.state).protection;
+    const anchor = Math.max(main.head, visibleStart);
+
+    if (ranges.length > 1 || anchor !== main.head) {
+      return [tr, { selection: { anchor }, sequential: true }];
+    }
+  }
+
+  if (tr.isUserEvent("select") && ranges.length > 1) {
+    return [tr, { selection: main, sequential: true }];
+  }
+
+  return tr;
 }
 
 export const editableSelection = [
-  Prec.high(keymap.of([{ key: "Mod-a", run: selectEditableText }])),
+  Prec.high(
+    keymap.of([
+      { key: "Mod-a", run: selectEditableText },
+      { key: "Enter", run: replaceWithNewline, shift: replaceWithNewline },
+    ]),
+  ),
   EditorState.allowMultipleSelections.of(true),
   EditorView.clickAddsSelectionRange.of(() => false),
   EditorView.clipboardOutputFilter.of(copyEditableText),
-  EditorView.inputHandler.of(replaceEditableText),
-  EditorState.transactionFilter.of(collapseDeletedSelection),
+  EditorView.inputHandler.of((view, _from, _to, text) => replaceEditableText(view, text)),
+  EditorState.transactionFilter.of(collapseCarets),
 ];

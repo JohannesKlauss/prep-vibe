@@ -21,26 +21,30 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
+const metadata = `---\ntitle: Relay\n---\n${pfmMarker}\n<!-- hidden -->\n`;
+const relaySource = `---\ntitle: Relay\n---\n${pfmMarker}\n# Signal\n<!-- hidden -->\nListen.`;
+
+function relayNote(source = relaySource) {
+  return { workspace: glassStationWorkspaceFromNotes(new Map([["Notes/Relay.md", source]])) };
+}
+
+async function openRelay({ canvas, userEvent }: Parameters<NonNullable<Story["play"]>>[0]) {
+  await userEvent.click(await canvas.findByRole("button", { name: "Relay" }));
+  const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
+  const view = EditorView.findFromDOM(editor);
+
+  if (!view) throw new Error("Missing editor");
+
+  editor.focus();
+
+  return { editor, view, mod: primaryModifier() };
+}
+
 export const SelectEditableText: Story = {
-  args: {
-    workspace: glassStationWorkspaceFromNotes(
-      new Map([
-        [
-          "Notes/Relay.md",
-          `---\ntitle: Relay\n---\n${pfmMarker}\n# Signal\n<!-- hidden -->\nListen.`,
-        ],
-      ]),
-    ),
-  },
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Relay" }));
-    const editor = await canvas.findByRole("textbox", { name: "Campaign note" });
-    const view = EditorView.findFromDOM(editor);
-
-    if (!view) throw new Error("Missing editor");
-
-    editor.focus();
-    const mod = primaryModifier();
+  args: relayNote(),
+  play: async (context) => {
+    const { userEvent } = context;
+    const { editor, view, mod } = await openRelay(context);
     const selectAll = `{${mod}>}a{/${mod}}`;
     await userEvent.keyboard(selectAll);
     const data = new DataTransfer();
@@ -49,7 +53,6 @@ export const SelectEditableText: Story = {
     );
     await expect(data.getData("text/plain")).toBe("# Signal\nListen.");
 
-    const metadata = `---\ntitle: Relay\n---\n${pfmMarker}\n<!-- hidden -->\n`;
     await userEvent.keyboard("X");
     await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "X"));
     await userEvent.keyboard(`{${mod}>}z{/${mod}}`);
@@ -65,6 +68,38 @@ export const SelectEditableText: Story = {
     await expect(view.state.sliceDoc()).toBe(metadata);
     await userEvent.keyboard("Y");
     await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "Y"));
+  },
+};
+
+export const MoveAfterSelectAll: Story = {
+  args: relayNote(),
+  play: async (context) => {
+    const { view, mod } = await openRelay(context);
+    await context.userEvent.keyboard(`{${mod}>}a{/${mod}}{ArrowRight}X`);
+    await waitFor(() => expect(view.state.sliceDoc()).toBe(relaySource + "X"));
+  },
+};
+
+export const NewlineAfterSelectAll: Story = {
+  args: relayNote(),
+  play: async (context) => {
+    const { view, mod } = await openRelay(context);
+
+    for (const enter of ["{Enter}", "{Shift>}{Enter}{/Shift}"]) {
+      await context.userEvent.keyboard(`{${mod}>}a{/${mod}}${enter}X`);
+      await waitFor(() => expect(view.state.sliceDoc()).toBe(metadata + "\nX"));
+      await context.userEvent.keyboard(`{${mod}>}z{/${mod}}{${mod}>}z{/${mod}}`);
+      await expect(view.state.sliceDoc()).toBe(relaySource);
+    }
+  },
+};
+
+export const TypeAfterDeletingBeforeComment: Story = {
+  args: relayNote("Text\n<!-- hidden -->\n"),
+  play: async (context) => {
+    const { view, mod } = await openRelay(context);
+    await context.userEvent.keyboard(`{${mod}>}a{/${mod}}{Backspace}X`);
+    await waitFor(() => expect(view.state.sliceDoc()).toBe("<!-- hidden -->\nX"));
   },
 };
 

@@ -3,7 +3,10 @@ import { Option } from "byenull";
 import type { Meta, StoryObj } from "@storybook/svelte-vite";
 import { expect, fireEvent, fn, mocked, waitFor } from "storybook/test";
 import * as v from "valibot";
-import { glassStationWorkspace } from "../../test/glass-station-workspace";
+import {
+  glassStationWorkspace,
+  glassStationWorkspaceWithNote,
+} from "../../test/glass-station-workspace";
 import {
   editorScroller,
   keyboardCommand,
@@ -1245,9 +1248,7 @@ export const UnmappableReturn: Story = {
   },
 };
 
-function pauseDestinationSave(fail = false) {
-  const workspace = glassStationWorkspace();
-
+function pauseDestinationSave(fail = false, workspace = glassStationWorkspace()) {
   let release: (() => void) | undefined;
 
   return {
@@ -1361,6 +1362,30 @@ export const EditInterruptsReturn: Story = {
 };
 
 const protectedReturnSave = pauseDestinationSave(true);
+
+const failedSelectionSave = pauseDestinationSave(
+  true,
+  glassStationWorkspaceWithNote("Rooms/The Relay Gallery.md", (source) =>
+    source.replace("# The Relay Gallery", "# The Relay Gallery\n<!-- hidden -->\n"),
+  ),
+);
+
+export const ReplaceSelectionAfterFailedReturn: Story = {
+  args: { workspace: failedSelectionSave.workspace },
+  beforeEach: () => setViewport(1080),
+  play: async ({ args, canvas, userEvent }) => {
+    const { destination, returnShortcut } = await followGallery({ canvas, userEvent });
+    const mod = primaryModifier();
+    await userEvent.keyboard(`{End}!{${mod}>}a{/${mod}}${returnShortcut}X`);
+    await waitFor(() => expect(args.workspace.saveDraft).toHaveBeenCalledOnce());
+    failedSelectionSave.finish();
+
+    await expect(await canvas.findByRole("alert")).toHaveTextContent("Couldn’t save changes.");
+    await waitFor(() => expect(destination).toHaveTextContent(/^The Relay Gallery X$/));
+    await userEvent.keyboard("Y");
+    await waitFor(() => expect(destination).toHaveTextContent(/^The Relay Gallery XY$/));
+  },
+};
 
 export const KeepTypingWhenDestinationIsProtected: Story = {
   args: { workspace: protectedReturnSave.workspace },
