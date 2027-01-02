@@ -1,9 +1,9 @@
-import { EditorSelection, EditorState, type Transaction } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorSelection, EditorState, Prec, type Transaction } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
 import { replaceSelectedText } from "./editor-commands";
 import { readPfmDocument } from "./editor-pfm-state";
 
-export function selectEditableText(view: EditorView) {
+function selectEditableText(view: EditorView) {
   const { state } = view;
   const { protection } = readPfmDocument(state);
 
@@ -60,6 +60,7 @@ function collapseDeletedSelection(tr: Transaction) {
 }
 
 export const editableSelection = [
+  Prec.high(keymap.of([{ key: "Mod-a", run: selectEditableText }])),
   EditorState.allowMultipleSelections.of(true),
   EditorView.clickAddsSelectionRange.of(() => false),
   EditorView.clipboardOutputFilter.of(copyEditableText),

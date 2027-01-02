@@ -9,7 +9,6 @@ import type {
   NotePath,
   Snapshot,
 } from "../../workspace/campaign-workspace";
-import { selectEditableText } from "./editor-selection";
 import { editorLineEndings, endingState } from "./editor-line-endings";
 import { createNoteFind } from "./editor-find.svelte";
 import type { MountNoteTitle } from "./editor-note-title";
@@ -467,7 +466,6 @@ export function mountNoteEditor(
         { key: "Mod-Alt-l", run: makePassageLinkable, preventDefault: true },
         { key: "ArrowUp", run: (view) => moveBetweenEditableRows(view, false) },
         { key: "ArrowDown", run: (view) => moveBetweenEditableRows(view, true) },
-        { key: "Mod-a", run: selectEditableText },
         ...historyKeymap,
         ...defaultKeymap,
       ]),
