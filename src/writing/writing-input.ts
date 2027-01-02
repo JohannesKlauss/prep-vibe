@@ -56,7 +56,7 @@ export type WritingInputHost = {
   readonly reviewingDraft: boolean;
 };
 
-export function writingInput(host: WritingInputHost) {
+export function writingInput(host: WritingInputHost, exportPdf: () => void) {
   function linkedNote(event: MouseEvent) {
     if (!isCommandClick(event)) return;
 
@@ -165,6 +165,7 @@ export function writingInput(host: WritingInputHost) {
     activateTab: (tab: TabId) => host.activateNoteTab(tab),
     closeTab: (tab: TabId) => void host.closeNoteTab(tab),
     showNewNote: () => host.newNote.show(),
+    exportPdf,
     toggleReading: () => {
       if (!writingOverlayOpen()) void host.reading.toggle();
     },

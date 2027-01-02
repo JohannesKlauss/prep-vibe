@@ -15,6 +15,7 @@ type ShortcutHost = {
   activateTab(tab: TabId): void;
   closeTab(tab: TabId): void;
   showNewNote: () => void;
+  exportPdf: () => void;
   toggleReading: () => void;
 };
 
@@ -77,13 +78,8 @@ function newNoteShortcut(event: KeyboardEvent, isMac: boolean) {
   );
 }
 
-function readingShortcut(event: KeyboardEvent, isMac: boolean) {
-  return (
-    event.key.toLowerCase() === "e" &&
-    primaryModifierOnly(event, isMac) &&
-    event.shiftKey &&
-    !event.altKey
-  );
+function exportOrReadingShortcut(event: KeyboardEvent, isMac: boolean) {
+  return event.key.toLowerCase() === "e" && primaryModifierOnly(event, isMac) && !event.altKey;
 }
 
 function runShortcut(event: KeyboardEvent, action: () => void) {
@@ -95,7 +91,9 @@ function runShortcut(event: KeyboardEvent, action: () => void) {
 export function handleWritingShortcut(host: ShortcutHost, event: KeyboardEvent) {
   if (handleTabShortcut(host, event)) return;
 
-  if (readingShortcut(event, host.isMac)) return runShortcut(event, host.toggleReading);
+  if (exportOrReadingShortcut(event, host.isMac)) {
+    return runShortcut(event, event.shiftKey ? host.toggleReading : host.exportPdf);
+  }
 
   if (host.canCreateNote && newNoteShortcut(event, host.isMac)) {
     runShortcut(event, host.showNewNote);

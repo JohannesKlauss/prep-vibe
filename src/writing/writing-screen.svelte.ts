@@ -206,7 +206,7 @@ export function writingScreen(id: string, props: () => WritingScreenProps, openE
   const noteOpening = writingNoteOpening(host);
   const saveStatus = writingSaveStatus(host);
   const campaignSession = writingWorkspace(host);
-  const input = writingInput(host);
+  const input = writingInput(host, exportPdf);
   const focus = writingFocus(host);
   const noteMutations = writingNoteMutations(host);
   let renameInteractionBlocked = () => false;

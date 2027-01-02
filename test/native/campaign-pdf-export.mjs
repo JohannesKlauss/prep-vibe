@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { Key } from "webdriverio";
 import { pfmHeader } from "./draft-fixture.mjs";
 import { captureTestArtifact } from "./wdio.conf.mjs";
 import { launchFixture } from "./webdriver-fixture.mjs";
@@ -276,9 +277,13 @@ export function registerPdfExportSuite() {
 
       const editor = client.$(".editor-session:not([inert]) .cm-content");
       const dialog = client.$('[role="dialog"]');
+      const note = join(root, "Glass Station.md");
+      const source = readFileSync(note);
       await editor.click();
       await expect(editor).toBeFocused();
-      await open();
+      await client.keys([Key.Shift, Key.ArrowRight]);
+      await client.keys([Key.Command, "e"]);
+      await expect(dialog.$('input[aria-label="Export title"]')).toHaveValue("Glass Station");
       await dialog.$("button=Cancel").click();
       await expect(dialog).not.toExist();
       await expect(editor).toBeFocused();
@@ -325,6 +330,7 @@ export function registerPdfExportSuite() {
       rmSync(destination);
       await client.$("button=Show in Finder").click();
       await expect(client.$("div=Could not show the PDF in Finder.")).toBeDisplayed();
+      expect(readFileSync(note).equals(source)).toBe(true);
     } finally {
       app?.child.kill();
       await app?.exited;
