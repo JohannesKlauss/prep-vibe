@@ -92,16 +92,19 @@ export function registerNoteLinkPreviewSuite() {
         const draftButton = client.$(`button=${draft}`);
         await draftButton.click();
         await selectLines(sentence, 8, { focusOffset: 4, client });
-        const scroller = ".editor-session:not([inert]) .cm-scroller";
-        await client.execute((selector) => {
-          document.querySelector(selector).scrollTop = 90;
-        }, scroller);
         const npcLink = client.$(`.note-link=${npc}`);
         const roomLink = client.$(`.note-link=${room}`);
         const card = () => client.$('[role="tooltip"].note-link-preview');
 
         await expect(npcLink).toHaveAttribute("data-note-path", "Relay Custodian.md");
         await expect(roomLink).toHaveAttribute("data-note-path", "The Relay Gallery.md");
+        await client.execute(async () => {
+          const scroller = document.querySelector(".editor-session:not([inert]) .cm-scroller");
+          scroller.scrollTop = 90;
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+        });
         const before = await draftPosition(client);
         expect(before.focused).toBe(true);
         expect(before.selected).toBe("crew");

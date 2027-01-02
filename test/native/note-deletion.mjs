@@ -191,7 +191,8 @@ export function registerNoteDeletionSuite() {
         expect(readFileSync(target, "utf8")).toBe(source);
 
         writeFileSync(pause, "");
-        await selectLines("Draft text", 10, { client });
+        await client.$(activeEditor).click();
+        await client.keys([Key.Command, Key.ArrowDown]);
         await client.keys("X");
         await client.waitUntil(() => existsSync(join(fixture, "save-paused")));
         await backspaceOnRow(client, filename);
